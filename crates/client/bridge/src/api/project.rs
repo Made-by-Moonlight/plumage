@@ -1,9 +1,13 @@
 use plumage_client_app::{
-    OpenWork, ProjectApi, ProjectApiError, ProjectList, ProjectOpen, ProjectView, age_label,
+    Archival, OpenWork, ProjectApi, ProjectApiError, ProjectList, ProjectOpen, ProjectView,
+    chat_notice,
 };
-use plumage_kernel::{ChatMessage, PlumeName, ProjectId, Prose, Title, WorkId, WorkState};
+use plumage_kernel::{
+    ChatMessage, ChatProposal, DraftItem, ProjectId, ProposalId, Prose, SentItem, Title,
+    UnixMillis, WorkId,
+};
 
-use super::{BoardClient, runtime};
+use super::{BoardClient, StatementDto, ago, person, runtime, statement_dto};
 
 pub enum ProjectProblem {
     RuntimeUnavailable,
@@ -14,6 +18,9 @@ pub enum ProjectProblem {
     ServerUnreachable,
     BoardUnavailable,
     ServerMisbehaved,
+    ProposalGone,
+    ProposalHandled,
+    ProposalRefused,
 }
 
 pub struct ProjectFailure {
@@ -31,25 +38,66 @@ fn api_failure(error: &ProjectApiError) -> ProjectFailure {
         ProjectApiError::InvalidFields(_) => ProjectProblem::BadInput,
         ProjectApiError::BrainRefused => ProjectProblem::BrainRefused,
         ProjectApiError::BoardUnavailable => ProjectProblem::BoardUnavailable,
+        ProjectApiError::ProposalNotFound => ProjectProblem::ProposalGone,
+        ProjectApiError::ProposalHandled { .. } => ProjectProblem::ProposalHandled,
+        ProjectApiError::ProposalRefused(_) => ProjectProblem::ProposalRefused,
         ProjectApiError::Unreachable(_) => ProjectProblem::ServerUnreachable,
-        ProjectApiError::Unimplemented | ProjectApiError::BadResponse(_) => {
-            ProjectProblem::ServerMisbehaved
-        }
+        ProjectApiError::Contended
+        | ProjectApiError::NotHeld { .. }
+        | ProjectApiError::Unimplemented
+        | ProjectApiError::BadResponse(_) => ProjectProblem::ServerMisbehaved,
     })
 }
 
 pub struct WorkDto {
     pub id: String,
     pub label: String,
-    pub waiting_question: Option<String>,
-    pub waiting_about: Option<String>,
+    pub archived: bool,
+    pub waiting: Option<WaitingDto>,
+    pub replies: u32,
+    pub latest_reply: Option<LatestReplyDto>,
+}
+
+pub struct LatestReplyDto {
+    pub by: String,
+    pub is_me: bool,
+    pub ago: String,
+    pub text: String,
+}
+
+pub struct WaitingDto {
+    pub question_id: String,
+    pub statement: StatementDto,
 }
 
 pub struct ChatMessageDto {
     pub work: String,
     pub by: String,
+    pub is_me: bool,
     pub ago: String,
     pub text: String,
+    pub proposals: Vec<ChatProposalDto>,
+    pub sent: Vec<ChatSentDto>,
+}
+
+pub struct ChatDraftDto {
+    pub name: String,
+    pub title: String,
+    pub outcome: String,
+}
+
+pub struct ChatProposalDto {
+    pub id: String,
+    pub decided: Option<String>,
+    pub why: Option<String>,
+    pub considered: Vec<String>,
+    pub drafts: Vec<ChatDraftDto>,
+}
+
+pub struct ChatSentDto {
+    pub name: String,
+    pub title: String,
+    pub work: String,
 }
 
 pub struct ProjectDto {
@@ -57,6 +105,7 @@ pub struct ProjectDto {
     pub title: String,
     pub open: Vec<WorkDto>,
     pub messages: Vec<ChatMessageDto>,
+    pub notice: Option<String>,
 }
 
 pub struct ProjectSummaryDto {
@@ -65,45 +114,112 @@ pub struct ProjectSummaryDto {
     pub open: Vec<WorkDto>,
 }
 
-fn work_dto(open: &OpenWork) -> WorkDto {
+fn work_dto(open: &OpenWork, now: UnixMillis) -> WorkDto {
     WorkDto {
         id: open.work.id.to_string(),
         label: open.work.label.as_str().to_owned(),
-        waiting_question: open
-            .asked
-            .as_ref()
-            .map(|asked| asked.question.id.to_string()),
-        waiting_about: open
-            .asked
-            .as_ref()
-            .map(|asked| asked.title.as_str().to_owned()),
+        archived: open.work.archived,
+        waiting: open.asked.as_ref().map(|asked| WaitingDto {
+            question_id: asked.question.id.to_string(),
+            statement: statement_dto(asked.question.statement()),
+        }),
+        replies: open.replies,
+        latest_reply: open.latest_reply.as_ref().map(|reply| LatestReplyDto {
+            by: reply.by.to_string(),
+            is_me: reply.by == person(),
+            ago: ago(now, reply.at),
+            text: reply.text.to_string(),
+        }),
     }
 }
 
-fn message_dto(message: &ChatMessage, view: &ProjectView) -> ChatMessageDto {
+fn draft_dto(draft: &DraftItem) -> ChatDraftDto {
+    ChatDraftDto {
+        name: draft.name.to_string(),
+        title: draft.title.as_str().to_owned(),
+        outcome: draft.outcome.to_string(),
+    }
+}
+
+fn proposal_dto(proposal: &ChatProposal) -> ChatProposalDto {
+    ChatProposalDto {
+        id: proposal.id.to_string(),
+        decided: proposal
+            .ruling
+            .as_ref()
+            .map(|ruling| ruling.decided.to_string()),
+        why: proposal
+            .ruling
+            .as_ref()
+            .map(|ruling| ruling.why.to_string()),
+        considered: proposal
+            .ruling
+            .iter()
+            .flat_map(|ruling| ruling.considered.iter().map(ToString::to_string))
+            .collect(),
+        drafts: proposal.drafts.iter().map(draft_dto).collect(),
+    }
+}
+
+fn sent_dto(sent: &SentItem, work: &WorkId) -> ChatSentDto {
+    ChatSentDto {
+        name: sent.draft.name.to_string(),
+        title: sent.draft.title.as_str().to_owned(),
+        work: work.to_string(),
+    }
+}
+
+fn message_dto(index: usize, message: &ChatMessage, view: &ProjectView) -> ChatMessageDto {
+    let proposals = view
+        .ideas
+        .iter()
+        .flat_map(|ideas| {
+            ideas
+                .proposals
+                .iter()
+                .filter(|proposal| proposal.handled.is_none())
+                .filter(move |proposal| ideas.answer_index(proposal, &view.messages) == Some(index))
+        })
+        .map(proposal_dto)
+        .collect();
+    let last_of_work = view
+        .messages
+        .iter()
+        .rposition(|other| other.work == message.work)
+        == Some(index);
+    let sent = view
+        .ideas
+        .iter()
+        .filter(|ideas| last_of_work && ideas.work == message.work)
+        .flat_map(|ideas| ideas.sent.iter().map(|sent| sent_dto(sent, &ideas.work)))
+        .collect();
     ChatMessageDto {
         work: message.work.to_string(),
         by: message.by.to_string(),
-        ago: age_label(view.now, message.at),
+        is_me: message.by == person(),
+        ago: ago(view.now, message.at),
         text: message.text.to_string(),
+        proposals,
+        sent,
     }
 }
 
-fn project_dto(view: &ProjectView) -> ProjectDto {
+fn project_dto(view: &ProjectView, notice: Option<&str>) -> ProjectDto {
     ProjectDto {
         id: view.project.id.to_string(),
         title: view.project.title.as_str().to_owned(),
         open: view
             .open
             .iter()
-            .filter(|open| open.work.state == WorkState::Open)
-            .map(work_dto)
+            .map(|open| work_dto(open, view.now))
             .collect(),
         messages: view
             .messages
             .iter()
-            .map(|message| message_dto(message, view))
+            .enumerate()
+            .map(|(index, message)| message_dto(index, message, view))
             .collect(),
+        notice: notice.map(str::to_owned),
     }
 }
 
@@ -111,28 +227,35 @@ fn project_id(raw: &str) -> Result<ProjectId, ProjectFailure> {
     ProjectId::parse(raw).map_err(|_bad| failed(ProjectProblem::BadInput))
 }
 
+fn proposal_id(raw: &str) -> Result<ProposalId, ProjectFailure> {
+    ProposalId::parse(raw).map_err(|_bad| failed(ProjectProblem::BadInput))
+}
+
 fn work_id(raw: &str) -> Result<WorkId, ProjectFailure> {
     WorkId::parse(raw).map_err(|_bad| failed(ProjectProblem::BadInput))
 }
 
-fn summary_dto(listed: &ProjectOpen) -> ProjectSummaryDto {
+fn summary_dto(listed: &ProjectOpen, now: UnixMillis) -> ProjectSummaryDto {
     ProjectSummaryDto {
         id: listed.project.id.to_string(),
         title: listed.project.title.as_str().to_owned(),
-        open: listed.open.iter().map(work_dto).collect(),
+        open: listed.open.iter().map(|open| work_dto(open, now)).collect(),
     }
 }
 
 fn summaries(list: &ProjectList) -> Vec<ProjectSummaryDto> {
-    list.projects.iter().map(summary_dto).collect()
+    list.projects
+        .iter()
+        .map(|listed| summary_dto(listed, list.now))
+        .collect()
 }
 
 impl BoardClient {
-    pub fn list_projects(&self) -> Result<Vec<ProjectSummaryDto>, ProjectFailure> {
+    pub fn list_projects(&self, archived: bool) -> Result<Vec<ProjectSummaryDto>, ProjectFailure> {
         let runtime =
             runtime().map_err(|_unstartable| failed(ProjectProblem::RuntimeUnavailable))?;
         let list = runtime
-            .block_on(self.api.list_projects())
+            .block_on(self.api.list_projects(archived))
             .map_err(|error| api_failure(&error))?;
         Ok(summaries(&list))
     }
@@ -155,33 +278,106 @@ impl BoardClient {
         &self,
         project: &str,
         only: Option<String>,
+        archived: bool,
     ) -> Result<ProjectDto, ProjectFailure> {
         let project = project_id(project)?;
         let only = only.as_deref().map(work_id).transpose()?;
         let runtime =
             runtime().map_err(|_unstartable| failed(ProjectProblem::RuntimeUnavailable))?;
         let view = runtime
-            .block_on(self.api.read_project(&project, only.as_ref()))
+            .block_on(self.api.read_project(&project, only.as_ref(), archived))
             .map_err(|error| api_failure(&error))?;
-        Ok(project_dto(&view))
+        let notice = runtime.block_on(chat_notice(self.roost.as_ref()));
+        Ok(project_dto(&view, notice))
     }
 
     pub fn say_in_project(
         &self,
         project: &str,
-        work: &str,
-        by: &str,
+        work: Option<String>,
         text: &str,
     ) -> Result<(), ProjectFailure> {
         let project = project_id(project)?;
-        let work = work_id(work)?;
-        let by = PlumeName::parse(by).map_err(|_bad| failed(ProjectProblem::BadInput))?;
+        let work = work.as_deref().map(work_id).transpose()?;
         let text = Prose::parse(text).map_err(|_bad| failed(ProjectProblem::BadInput))?;
         let runtime =
             runtime().map_err(|_unstartable| failed(ProjectProblem::RuntimeUnavailable))?;
         runtime
-            .block_on(self.api.say_in_project(&project, &work, &by, &text))
+            .block_on(
+                self.api
+                    .say_in_project(&project, work.as_ref(), &person(), &text),
+            )
             .map(|_said| ())
+            .map_err(|error| api_failure(&error))
+    }
+
+    pub fn accept_chat_proposal(
+        &self,
+        project: &str,
+        proposal: &str,
+    ) -> Result<(), ProjectFailure> {
+        let project = project_id(project)?;
+        let proposal = proposal_id(proposal)?;
+        let runtime =
+            runtime().map_err(|_unstartable| failed(ProjectProblem::RuntimeUnavailable))?;
+        runtime
+            .block_on(
+                self.api
+                    .accept_chat_proposal(&project, &proposal, &person()),
+            )
+            .map(|_accepted| ())
+            .map_err(|error| api_failure(&error))
+    }
+
+    pub fn discard_chat_proposal(
+        &self,
+        project: &str,
+        proposal: &str,
+    ) -> Result<(), ProjectFailure> {
+        let project = project_id(project)?;
+        let proposal = proposal_id(proposal)?;
+        let runtime =
+            runtime().map_err(|_unstartable| failed(ProjectProblem::RuntimeUnavailable))?;
+        runtime
+            .block_on(
+                self.api
+                    .discard_chat_proposal(&project, &proposal, &person()),
+            )
+            .map_err(|error| api_failure(&error))
+    }
+
+    pub fn archive_work(
+        &self,
+        project: &str,
+        work: Vec<String>,
+        anyway: bool,
+    ) -> Result<Vec<String>, ProjectFailure> {
+        let project = project_id(project)?;
+        let work = work
+            .iter()
+            .map(|raw| work_id(raw))
+            .collect::<Result<Vec<_>, _>>()?;
+        let runtime =
+            runtime().map_err(|_unstartable| failed(ProjectProblem::RuntimeUnavailable))?;
+        let archival = runtime
+            .block_on(self.api.archive_work(&project, &work, anyway))
+            .map_err(|error| api_failure(&error))?;
+        Ok(match archival {
+            Archival::Done => Vec::new(),
+            Archival::Waiting(waiting) => waiting.iter().map(ToString::to_string).collect(),
+        })
+    }
+
+    pub fn restore_work(&self, project: &str, work: Vec<String>) -> Result<(), ProjectFailure> {
+        let project = project_id(project)?;
+        let work = work
+            .iter()
+            .map(|raw| work_id(raw))
+            .collect::<Result<Vec<_>, _>>()?;
+        let runtime =
+            runtime().map_err(|_unstartable| failed(ProjectProblem::RuntimeUnavailable))?;
+        runtime
+            .block_on(self.api.restore_work(&project, &work))
             .map_err(|error| api_failure(&error))
     }
 

@@ -4,11 +4,11 @@ use std::time::Duration;
 use plumage_kernel::ItemCost;
 use plumage_kernel::{
     BranchName, CheckCommand, CheckOutput, CommitId, Decision, DecisionId, IssueRef, ItemEdit,
-    ItemName, Line, Outcome, Phase, PlumeName, Prose, Question, RepoName, SessionCost, ThreadId,
-    TokenUsage, UnixMillis, VerifyWhen,
+    ItemName, Line, Outcome, Phase, PlumeName, Prose, Question, RepoName, SessionCost, TokenUsage,
+    UnixMillis, VerifyWhen, WorkId,
 };
 
-use crate::{Card, CardState, age_label};
+use crate::{Card, CardState, age_label, span_label};
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Brief {
@@ -82,6 +82,36 @@ pub struct ItemDetail {
     pub sessions: Vec<RunCost>,
     pub cost: ItemCost,
     pub shared_design: Vec<SharedDesign>,
+    pub taking: Option<Taking>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Taking {
+    pub started_at: UnixMillis,
+    pub total: Duration,
+    pub split: Option<Split>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Split {
+    pub building: Duration,
+    pub checking: Duration,
+    pub waiting: Duration,
+}
+
+impl Taking {
+    pub fn summary(&self) -> String {
+        match &self.split {
+            Some(split) => format!(
+                "{} in all: building {}, checking {}, waiting {}",
+                span_label(self.total),
+                span_label(split.building),
+                span_label(split.checking),
+                span_label(split.waiting)
+            ),
+            None => format!("{} in all, not split", span_label(self.total)),
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -115,7 +145,7 @@ impl ShownStatus {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RunCost {
     pub item: Option<ItemName>,
-    pub thread: Option<ThreadId>,
+    pub work: Option<WorkId>,
     pub plume: PlumeName,
     pub harness: String,
     pub model: Option<String>,
@@ -126,7 +156,7 @@ pub struct RunCost {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SharedDesign {
-    pub thread: ThreadId,
+    pub work: WorkId,
     pub items: u32,
     pub cost: ItemCost,
 }
@@ -186,8 +216,7 @@ impl ItemDetail {
             .iter()
             .map(|gave_up| {
                 format!(
-                    "{} is not offered it for {} more, unless it changes first",
-                    gave_up.plume,
+                    "A plume that gave it up is not offered it for {} more, unless it changes first",
                     age_label(gave_up.until, self.now)
                 )
             })
@@ -209,13 +238,8 @@ impl ItemDetail {
                     return Some(entry.done.to_string());
                 }
                 if self.card.given_up.len() >= 2 {
-                    let givers: Vec<&PlumeName> = self
-                        .card
-                        .given_up
-                        .iter()
-                        .map(|gave_up| &gave_up.plume)
-                        .collect();
-                    return Some(Prose::given_up_by_several(&givers).to_string());
+                    let givers = self.card.given_up.len();
+                    return Some(Prose::given_up_by_several(givers).to_string());
                 }
                 Some("No plume may take this item until a person allows it.".to_owned())
             }
@@ -238,16 +262,45 @@ mod tests {
         Remark, RepoName, Statement, Title, UnixMillis, Withdrawal,
     };
 
-    use super::{Brief, ItemDetail, Links, ProgressEntry, ROOST_SILENT, RepoWanted, ShownStatus};
+    use std::time::Duration;
+
+    use super::{
+        Brief, ItemDetail, Links, ProgressEntry, ROOST_SILENT, RepoWanted, ShownStatus, Split,
+        Taking,
+    };
     use crate::{Card, CardState, GaveUp};
 
     const MINUTE: i64 = 60_000;
+
+    #[test]
+    fn a_taking_without_a_split_says_only_its_total() {
+        let total = Duration::from_mins(72);
+        let unsplit = Taking {
+            started_at: UnixMillis::new(0),
+            total,
+            split: None,
+        };
+        assert_eq!(unsplit.summary(), "1 h 12 min in all, not split");
+        let split = Taking {
+            split: Some(Split {
+                building: Duration::from_mins(60),
+                checking: Duration::from_mins(10),
+                waiting: Duration::from_mins(2),
+            }),
+            ..unsplit
+        };
+        assert_eq!(
+            split.summary(),
+            "1 h 12 min in all: building 1 h, checking 10 min, waiting 2 min"
+        );
+    }
 
     fn detail(state: CardState, repos: &[(&str, Option<i64>)]) -> ItemDetail {
         ItemDetail {
             sessions: Vec::new(),
             cost: plumage_kernel::ItemCost::default(),
             shared_design: Vec::new(),
+            taking: None,
             now: UnixMillis::new(60 * MINUTE),
             card: Card {
                 given_up: Vec::new(),
@@ -269,6 +322,7 @@ mod tests {
                 decided_in: None,
                 decision: None,
                 claimed_before: false,
+                picked_up_at: None,
                 priority: false,
             },
             brief: Brief::default(),
@@ -375,8 +429,8 @@ mod tests {
         assert_eq!(
             open.given_back(),
             [
-                "snowy is not offered it for 30 min more, unless it changes first",
-                "tawny is not offered it for 15 min more, unless it changes first",
+                "A plume that gave it up is not offered it for 30 min more, unless it changes first",
+                "A plume that gave it up is not offered it for 15 min more, unless it changes first",
             ]
         );
     }
@@ -393,7 +447,7 @@ mod tests {
         recorded.progress = vec![ProgressEntry {
             plume: snowy.clone(),
             at: UnixMillis::new(55 * MINUTE),
-            done: Prose::given_up_by_several(&[&snowy, &tawny]),
+            done: Prose::given_up_by_several(2),
             learned: None,
             left: None,
             branch: None,
@@ -402,8 +456,7 @@ mod tests {
         assert_eq!(
             recorded.needs_person_reason().as_deref(),
             Some(
-                "snowy, tawny each gave this item up, so no plume may take it until a person \
-                 allows it."
+                "2 plumes each gave this feature up, so no plume may take it until a person allows it."
             )
         );
 
@@ -422,8 +475,7 @@ mod tests {
         assert_eq!(
             from_give_ups.needs_person_reason().as_deref(),
             Some(
-                "snowy, tawny each gave this item up, so no plume may take it until a person \
-                 allows it."
+                "2 plumes each gave this feature up, so no plume may take it until a person allows it."
             )
         );
 

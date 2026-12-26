@@ -32,7 +32,7 @@ async fn submitted(bench: &Bench) -> CommitId {
     bench.write(&work, "draft", "not committed");
     bench.write(&work, "build/stale", "from the agent");
     let place: Place = bench.place();
-    let submitted = Workspaces::save_submitted(&bench.workspaces, &place)
+    let submitted = Workspaces::save_submitted(&bench.workspaces, &place, None)
         .await
         .unwrap();
     submitted.commit.unwrap()

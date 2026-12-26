@@ -6,8 +6,9 @@ use plumage_backend_domain::{
 };
 use plumage_kernel::ItemEdit;
 use plumage_kernel::{
-    ChatMessage, DesignerSeen, Fault, IssueRef, ItemName, PlumeName, PlumePresence, Project,
-    ProjectId, QuestionId, RepoName, Thread, ThreadId, UnixMillis, Work, WorkId,
+    Awaited, ChatMessage, ChatProposal, Decision, Fault, Handled, IssueRef, ItemName, PlumeName,
+    PlumePresence, Project, ProjectId, ProposalId, QuestionId, RepoName, SentItem, UnixMillis,
+    Work, WorkId, WorkIdeas,
 };
 
 /// The time now. Comes in through a port so tests and simulations control it.
@@ -242,52 +243,6 @@ pub trait ItemStore: Send + Sync {
     fn work_asked(&self) -> impl Future<Output = Result<Vec<WorkAsked>, ItemStoreError>> + Send;
 }
 
-/// A design thread as the store holds it, with the revision a write must name.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct StoredThread {
-    pub thread: Thread,
-    pub revision: Revision,
-}
-
-/// A thread to write.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ThreadChange {
-    pub thread: Thread,
-    /// The revision the thread must still be at, or `None` for a new thread, whose id must be free.
-    pub expected: Option<Revision>,
-}
-
-/// Where design threads live, beside the items they become. Every adapter must pass
-/// `plumage_backend_testing::thread_store_contract`.
-pub trait ThreadStore: Send + Sync {
-    fn thread(
-        &self,
-        id: &ThreadId,
-    ) -> impl Future<Output = Result<Option<StoredThread>, ItemStoreError>> + Send;
-
-    /// Every thread, ordered by id.
-    fn threads(&self) -> impl Future<Output = Result<Vec<StoredThread>, ItemStoreError>> + Send;
-
-    /// Writes the thread and makes every change to items with it, or none of them if any cannot be
-    /// made, in one transaction. Messages, decisions and their wordings, and sent drafts are only
-    /// ever added; drafts that are not sent yet take the place of the ones stored.
-    fn write_thread(
-        &self,
-        thread: &ThreadChange,
-        items: &[Change],
-    ) -> impl Future<Output = Result<(), UpdateError>> + Send;
-
-    /// Notes that a designer plume asked for replies to write in a repo, in the place of what was
-    /// noted of it for that repo before.
-    fn seen_designer(
-        &self,
-        seen: &DesignerSeen,
-    ) -> impl Future<Output = Result<(), ItemStoreError>> + Send;
-
-    /// Every designer plume noted, once for each repo it asked in, ordered by name and then repo.
-    fn designers(&self) -> impl Future<Output = Result<Vec<DesignerSeen>, ItemStoreError>> + Send;
-}
-
 #[derive(Debug, thiserror::Error)]
 pub enum ChatWriteError {
     #[error("the project or piece of work exists already")]
@@ -296,8 +251,30 @@ pub enum ChatWriteError {
     UnknownProject,
     #[error("the piece of work is not in the project")]
     UnknownWork,
+    #[error("the piece of work is no longer as it was read")]
+    Changed,
     #[error("the chat store is unavailable")]
     Unavailable(#[source] Fault),
+}
+
+/// One step in the decisions and proposals of a piece of work.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum IdeasWrite {
+    /// Adds a proposal, which must be the work's next.
+    Propose(ChatProposal),
+    /// Marks the proposal as taken, records its decision if it has one, and files its drafts as
+    /// sent, each carrying out the decision it names. The proposal must not be handled yet.
+    Accept {
+        proposal: ProposalId,
+        decision: Option<Decision>,
+        sent: Vec<SentItem>,
+        handled: Handled,
+    },
+    /// Marks the proposal as put aside. It must not be handled yet.
+    Discard {
+        proposal: ProposalId,
+        handled: Handled,
+    },
 }
 
 /// Where projects, their pieces of work and the messages filed under them live. Every adapter
@@ -319,6 +296,13 @@ pub trait ChatStore: Send + Sync {
         only: Option<&WorkId>,
     ) -> impl Future<Output = Result<Vec<ChatMessage>, ItemStoreError>> + Send;
 
+    /// The decisions, proposals and sent items of each piece of the project's work that has any,
+    /// in the order the work was added; none for a project the store lacks.
+    fn work_ideas(
+        &self,
+        project: &ProjectId,
+    ) -> impl Future<Output = Result<Vec<WorkIdeas>, ItemStoreError>> + Send;
+
     fn add_project(
         &self,
         project: &Project,
@@ -327,8 +311,19 @@ pub trait ChatStore: Send + Sync {
     /// Adds work to its project, whose work must not have its id yet.
     fn add_work(&self, work: &Work) -> impl Future<Output = Result<(), ChatWriteError>> + Send;
 
-    /// Takes the place of the stored work of the same project and id.
+    /// Takes the place of the stored work of the same project and id, except for whether it is
+    /// archived and whether the designer is awaited.
     fn replace_work(&self, work: &Work) -> impl Future<Output = Result<(), ChatWriteError>> + Send;
+
+    /// Sets what the work waits for the designer as `next`, only if it is `expected` now: else
+    /// fails with `Changed` and stores nothing.
+    fn swap_awaited(
+        &self,
+        project: &ProjectId,
+        work: &WorkId,
+        expected: Option<&Awaited>,
+        next: Option<&Awaited>,
+    ) -> impl Future<Output = Result<(), ChatWriteError>> + Send;
 
     /// Adds a message after the project's others, filed under work the project has.
     fn file_message(
@@ -337,14 +332,44 @@ pub trait ChatStore: Send + Sync {
         message: &ChatMessage,
     ) -> impl Future<Output = Result<(), ChatWriteError>> + Send;
 
-    /// Deletes the work with its messages, in one transaction.
+    /// Files every message of the work `from` under the new work `into` and deletes `from`, in
+    /// one transaction. Fails with `Changed` and stores nothing if the project already has work
+    /// `into`: messages are never moved into existing work.
+    fn refile_work(
+        &self,
+        project: &ProjectId,
+        from: &WorkId,
+        into: &Work,
+    ) -> impl Future<Output = Result<(), ChatWriteError>> + Send;
+
+    /// Makes one step in the work's decisions and proposals, and every change to items with it, or
+    /// none of them if any cannot be made, in one transaction. Fails with `Changed` and stores
+    /// nothing if the work's proposals are not as the step expects, or an item's name is taken.
+    fn write_ideas(
+        &self,
+        project: &ProjectId,
+        work: &WorkId,
+        write: &IdeasWrite,
+        items: &[Change],
+    ) -> impl Future<Output = Result<(), ChatWriteError>> + Send;
+
+    /// Puts the work away or brings it back, all of it or none, keeping every message and the
+    /// state of each piece. Fails with `UnknownWork` if the project lacks any of them.
+    fn set_archived(
+        &self,
+        project: &ProjectId,
+        work: &[WorkId],
+        archived: bool,
+    ) -> impl Future<Output = Result<(), ChatWriteError>> + Send;
+
+    /// Deletes the work with its messages, decisions and proposals, in one transaction.
     fn remove_work(
         &self,
         project: &ProjectId,
         work: &WorkId,
     ) -> impl Future<Output = Result<(), ChatWriteError>> + Send;
 
-    /// Deletes the project with its work and messages, in one transaction.
+    /// Deletes the project with its work, messages, decisions and proposals, in one transaction.
     fn remove_project(
         &self,
         project: &ProjectId,
@@ -378,18 +403,18 @@ pub trait UsageStore: Send + Sync {
         item: &ItemName,
     ) -> impl Future<Output = Result<Vec<SessionUsage>, ItemStoreError>> + Send;
 
-    /// Keeps what a roost last reported of one run of a designer's session in a thread, in the
-    /// place of what it reported of that run before. A run is told apart by its thread, plume,
+    /// Keeps what a roost last reported of one run of a designer's session in a piece of work, in
+    /// the place of what it reported of that run before. A run is told apart by its work, plume,
     /// session and start.
     fn record_design_usage(
         &self,
         usage: &DesignUsage,
     ) -> impl Future<Output = Result<(), ItemStoreError>> + Send;
 
-    /// Every run reported for the thread, oldest first.
+    /// Every run reported for the work, oldest first.
     fn design_usages(
         &self,
-        thread: &ThreadId,
+        work: &WorkId,
     ) -> impl Future<Output = Result<Vec<DesignUsage>, ItemStoreError>> + Send;
 
     /// Every run of any item that started at or after `since`, oldest first.
@@ -398,7 +423,7 @@ pub trait UsageStore: Send + Sync {
         since: UnixMillis,
     ) -> impl Future<Output = Result<Vec<SessionUsage>, ItemStoreError>> + Send;
 
-    /// Every run of a designer's session in any thread that started at or after `since`, oldest
+    /// Every run of a designer's session in any work that started at or after `since`, oldest
     /// first.
     fn design_usages_since(
         &self,

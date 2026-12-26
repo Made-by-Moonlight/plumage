@@ -282,7 +282,7 @@ mod agent_session {
             Err(SaveHandoffError::SessionOver)
         ));
         assert!(matches!(
-            block_on(session.submit(prose("x"), None)),
+            block_on(session.submit(prose("x"), None, None)),
             Err(SubmitWorkError::SessionOver)
         ));
         assert!(matches!(
@@ -311,6 +311,8 @@ mod agent_session {
             AgentCall::Submit {
                 summary: prose("x"),
                 verdict: None,
+                commit: None,
+                evidence: None,
             },
             AgentCall::Ask(inquiry()),
             withdrawal(),
@@ -547,7 +549,7 @@ mod agent_session {
             Err(SaveHandoffError::NoItemYet)
         ));
         assert!(matches!(
-            block_on(session.submit(prose("x"), None)),
+            block_on(session.submit(prose("x"), None, None)),
             Err(SubmitWorkError::NoItemYet)
         ));
         assert!(matches!(
@@ -559,6 +561,8 @@ mod agent_session {
             AgentCall::Submit {
                 summary: prose("x"),
                 verdict: None,
+                commit: None,
+                evidence: None,
             },
         );
         assert!(answer.failed && answer.text.contains("`whoami`"));
@@ -578,6 +582,8 @@ mod agent_session {
             AgentCall::Submit {
                 summary: prose("Tokens rotate."),
                 verdict: None,
+                commit: None,
+                evidence: None,
             },
         );
 
@@ -704,7 +710,7 @@ mod agent_session {
             block_on(session.save_handoff(handoff("Halfway."))),
             Ok(FilesKept::ThrownAway)
         ));
-        block_on(session.submit(prose("Seen it."), Some(Verdict::Pass))).unwrap();
+        block_on(session.submit(prose("Seen it."), Some(Verdict::Pass), None)).unwrap();
         let result = world.item("verify-a").result.unwrap();
         assert_eq!(result.final_commit, Some(reviewed));
         assert_eq!(world.count("save"), 0);
@@ -735,6 +741,8 @@ mod agent_session {
         AgentCall::Submit {
             summary: prose(summary),
             verdict,
+            commit: None,
+            evidence: None,
         }
     }
 
@@ -748,7 +756,7 @@ mod agent_session {
             answer.text
         );
         assert!(matches!(
-            block_on(session.submit(prose("PASS"), None)),
+            block_on(session.submit(prose("PASS"), None, None)),
             Err(SubmitWorkError::VerdictMissing)
         ));
         assert!(world.is_held("verify-a", "tawny"));
@@ -770,7 +778,7 @@ mod agent_session {
             answer.text
         );
         assert!(matches!(
-            block_on(session.submit(prose("x"), Some(Verdict::Fail))),
+            block_on(session.submit(prose("x"), Some(Verdict::Fail), None)),
             Err(SubmitWorkError::VerdictNotYours)
         ));
         assert_eq!(world.board.submissions(), 0);
@@ -782,7 +790,7 @@ mod agent_session {
         let (world, mut session) = verifying();
         world.board.fail_next(unreachable());
         assert!(matches!(
-            block_on(session.submit(prose("x"), Some(Verdict::Pass))),
+            block_on(session.submit(prose("x"), Some(Verdict::Pass), None)),
             Err(SubmitWorkError::NotJudged(
                 JudgeItemError::ServerUnreachable(_)
             ))
@@ -796,7 +804,7 @@ mod agent_session {
         ));
         world.board.fail_next(BoardApiError::OtherCommit);
         assert!(matches!(
-            block_on(session.submit(prose("x"), Some(Verdict::Pass))),
+            block_on(session.submit(prose("x"), Some(Verdict::Pass), None)),
             Err(SubmitWorkError::VerdictRefused(JudgeItemError::OtherCommit))
         ));
         world.board.fail_next(BoardApiError::OtherCommit);
@@ -804,7 +812,7 @@ mod agent_session {
         assert!(answer.text.contains("Call `release`"), "{}", answer.text);
         world.board.fail_next(BoardApiError::ItemDone);
         assert!(matches!(
-            block_on(session.submit(prose("x"), Some(Verdict::Pass))),
+            block_on(session.submit(prose("x"), Some(Verdict::Pass), None)),
             Err(SubmitWorkError::ClaimLost)
         ));
         assert_over(&mut session);
@@ -835,7 +843,7 @@ mod agent_session {
             answer.text
         );
         assert!(matches!(
-            block_on(session.submit(prose("Done."), None)),
+            block_on(session.submit(prose("Done."), None, None)),
             Err(SubmitWorkError::MainMoved { files, default })
                 if files == ["readme"] && default == tip
         ));
@@ -846,7 +854,7 @@ mod agent_session {
             .files
             .merge_default(session.folder(), &world.repo)
             .unwrap();
-        block_on(session.submit(prose("Done."), None)).unwrap();
+        block_on(session.submit(prose("Done."), None, None)).unwrap();
         assert_eq!(world.board.submissions(), 1);
     }
 
@@ -862,15 +870,106 @@ mod agent_session {
             answer.text
         );
         assert!(matches!(
-            block_on(session.submit(prose("Done."), None)),
+            block_on(session.submit(prose("Done."), None, None)),
             Err(SubmitWorkError::NothingChanged)
         ));
         assert_eq!(world.board.submissions(), 0);
         assert!(matches!(session.standing(), Standing::Working { .. }));
 
         world.files.write(session.folder(), "feature", "done");
-        block_on(session.submit(prose("Done."), None)).unwrap();
+        block_on(session.submit(prose("Done."), None, None)).unwrap();
         assert_eq!(world.board.submissions(), 1);
+    }
+
+    #[test]
+    fn work_that_changes_nothing_is_submitted_with_evidence_at_the_default_branch() {
+        let world = World::with_item("a");
+        let mut session = world.working("tawny");
+
+        block_on(session.submit_or_deliver(
+            prose("The parts did it."),
+            None,
+            None,
+            Some(prose("Both parts are merged and their tests pass.")),
+        ))
+        .unwrap();
+        assert_eq!(world.board.submissions(), 1);
+        let default = world
+            .files
+            .default_tip(&world.repo)
+            .expect("the default branch has a tip");
+        assert_eq!(world.item("a").result.unwrap().final_commit, Some(default));
+        let Standing::Submitted { summary, .. } = session.standing() else {
+            panic!("{:?}", session.standing());
+        };
+        assert!(summary.as_str().contains("The parts did it."));
+        assert!(
+            summary
+                .as_str()
+                .contains("Both parts are merged and their tests pass.")
+        );
+    }
+
+    #[test]
+    fn evidence_without_a_builder_job_or_with_a_verdict_is_refused() {
+        let world = World::with_item("a");
+        let mut session = world.working("tawny");
+
+        assert!(matches!(
+            block_on(session.submit_or_deliver(
+                prose("x"),
+                Some(Verdict::Pass),
+                None,
+                Some(prose("y")),
+            )),
+            Err(SubmitWorkError::VerdictNotYours)
+        ));
+        assert!(matches!(
+            block_on(session.submit_or_deliver(prose("x"), None, None, None)),
+            Err(SubmitWorkError::NothingChanged)
+        ));
+        assert_eq!(world.board.submissions(), 0);
+    }
+
+    #[test]
+    fn evidence_does_not_stop_a_verifier_from_giving_its_verdict() {
+        let (world, mut session) = verifying();
+
+        assert!(matches!(
+            block_on(session.submit_or_deliver(
+                prose("It does not."),
+                None,
+                None,
+                Some(prose("y"))
+            )),
+            Err(SubmitWorkError::VerdictMissing)
+        ));
+        block_on(session.submit_or_deliver(
+            prose("It does not."),
+            Some(Verdict::Fail),
+            None,
+            Some(prose("y")),
+        ))
+        .unwrap();
+
+        assert!(matches!(session.standing(), Standing::Judged { .. }));
+        assert!(!world.is_held("verify-a", "tawny"));
+    }
+
+    #[test]
+    fn evidence_before_whoami_or_after_the_session_is_refused_as_such() {
+        let world = World::with_item("a");
+        let mut session = world.open("tawny");
+
+        assert!(matches!(
+            block_on(session.submit_or_deliver(
+                prose("x"),
+                Some(Verdict::Pass),
+                None,
+                Some(prose("y")),
+            )),
+            Err(SubmitWorkError::NoItemYet)
+        ));
     }
 
     #[test]
@@ -880,7 +979,7 @@ mod agent_session {
         world.files.write(session.folder(), "feature", "done");
         world.land("elsewhere", "x");
 
-        block_on(session.submit(prose("Done."), None)).unwrap();
+        block_on(session.submit(prose("Done."), None, None)).unwrap();
     }
 
     #[test]
@@ -896,7 +995,7 @@ mod agent_session {
             world.files.write(session.folder(), "feature", "done");
             world.files.fail_next_reach(error);
             assert!(matches!(
-                block_on(session.submit(prose("Done."), None)),
+                block_on(session.submit(prose("Done."), None, None)),
                 Err(SubmitWorkError::NotReached(_))
             ));
             world.files.fail_next_reach(ReachError::Busy);
@@ -908,7 +1007,7 @@ mod agent_session {
                 answer.text
             );
             assert!(matches!(
-                block_on(session.submit(prose("Done."), None)),
+                block_on(session.submit(prose("Done."), None, None)),
                 Ok(())
             ));
         }
@@ -993,7 +1092,7 @@ mod agent_session {
             answer.text
         );
         assert!(matches!(
-            block_on(session.submit(prose("Done."), None)),
+            block_on(session.submit(prose("Done."), None, None)),
             Err(SubmitWorkError::MergeOpen)
         ));
         assert_eq!(world.board.submissions(), 0);
@@ -1001,7 +1100,7 @@ mod agent_session {
 
         world.files.write(session.folder(), "readme", "both");
         world.files.commit(session.folder()).unwrap();
-        block_on(session.submit(prose("Done."), None)).unwrap();
+        block_on(session.submit(prose("Done."), None, None)).unwrap();
     }
 
     #[test]
@@ -1009,7 +1108,7 @@ mod agent_session {
         let world = World::with_item("a");
         let mut first = world.working("barn");
         world.files.write(first.folder(), "feature", "half right");
-        block_on(first.submit(prose("Done."), None)).unwrap();
+        block_on(first.submit(prose("Done."), None, None)).unwrap();
         world.board.finish(&name("a"));
         let failed = world.item("a").result.unwrap().final_commit.unwrap();
         world.land("news", "since then");
@@ -1048,7 +1147,7 @@ mod agent_session {
         world.add(raw, None, Links::default());
         let mut session = world.working(who);
         world.files.write(session.folder(), file, text);
-        block_on(session.submit(prose("Done."), None)).unwrap();
+        block_on(session.submit(prose("Done."), None, None)).unwrap();
         world.board.finish(&name(raw));
         world.item(raw).result.unwrap().final_commit.unwrap()
     }
@@ -1105,7 +1204,7 @@ mod agent_session {
             world.add_from(rework, links, Some(failed.clone()));
             let mut session = world.working("snowy");
             world.files.write(session.folder(), "clock", text);
-            block_on(session.submit(prose("Put right."), None)).unwrap();
+            block_on(session.submit(prose("Put right."), None, None)).unwrap();
             world.board.finish(&name(rework));
         }
         world.add("token-rotation", None, needing(&["clock-port"]));
@@ -1401,6 +1500,8 @@ mod agent_session {
             AgentCall::Submit {
                 summary: prose("x"),
                 verdict: None,
+                commit: None,
+                evidence: None,
             },
             AgentCall::Release { why: prose("x") },
         ] {
@@ -1432,6 +1533,8 @@ mod agent_session {
                 AgentCall::Submit {
                     summary: prose("x"),
                     verdict: None,
+                    commit: None,
+                    evidence: None,
                 }
             )
             .failed
@@ -1583,7 +1686,7 @@ mod agent_session {
             world.files.write(session.folder(), "feature", "done");
             world.board.fail_next(lost());
             assert!(matches!(
-                block_on(session.submit(prose("x"), None)),
+                block_on(session.submit(prose("x"), None, None)),
                 Err(SubmitWorkError::ClaimLost)
             ));
             assert!(matches!(session.standing(), Standing::ClaimLost { .. }));
@@ -1615,7 +1718,7 @@ mod agent_session {
         ));
         world.board.fail_next(unreachable());
         assert!(matches!(
-            block_on(session.submit(prose("x"), None)),
+            block_on(session.submit(prose("x"), None, None)),
             Err(SubmitWorkError::NotRecorded(
                 SubmitItemError::ServerUnreachable(_)
             ))
@@ -1624,7 +1727,7 @@ mod agent_session {
             .files
             .fail_next_save_submitted(SaveError::InUse(vec![7]));
         assert!(matches!(
-            block_on(session.submit(prose("x"), None)),
+            block_on(session.submit(prose("x"), None, None)),
             Err(SubmitWorkError::FilesNotSaved(SaveError::InUse(_)))
         ));
         world.board.fail_next(BoardApiError::BoardUnavailable);
@@ -1644,7 +1747,7 @@ mod agent_session {
 
         assert!(matches!(session.standing(), Standing::Working { .. }));
         assert!(world.is_held("a", "tawny"));
-        block_on(session.submit(prose("Done."), None)).unwrap();
+        block_on(session.submit(prose("Done."), None, None)).unwrap();
     }
 
     #[test]
@@ -1679,7 +1782,7 @@ mod agent_session {
         let world = World::with_item("a");
         let mut old = world.working("tawny");
         world.files.write(old.folder(), "feature", "done");
-        block_on(old.submit(prose("Done."), None)).unwrap();
+        block_on(old.submit(prose("Done."), None, None)).unwrap();
         world.files.write(old.folder(), "late", "precious");
         world.board.finish(&name("a"));
         world.add("b", None, Links::default());
@@ -1815,7 +1918,7 @@ mod agent_session {
     }
 
     #[test]
-    fn work_from_a_design_thread_is_told_its_decision_above_its_notes() {
+    fn work_from_a_decision_is_told_it_above_its_notes() {
         let world = World::with_item("greeting");
         world.board.carry_out(&name("greeting"), &decision(true));
         let mut session = world.working("tawny");
@@ -1833,9 +1936,9 @@ mod agent_session {
         .unwrap();
         let told = say(&mut session, AgentCall::Whoami).text;
         let decided = told
-            .find("| Decided in design thread token-lives, as token-lives-d1:")
+            .find("| Decided on work token-lives, as token-lives-d1:")
             .unwrap_or_else(|| panic!("{told}"));
-        assert!(told.find("under `Decided in design thread`").unwrap() < decided);
+        assert!(told.find("under `Decided on work`").unwrap() < decided);
         assert!(decided < told.find("| Notes so far").unwrap(), "{told}");
         assert!(told.contains("| Decided: Tokens live a day.\n| Why: A day is as long"));
         assert!(told.contains("| Considered and not taken:\n| - A week\n| - Never"));
@@ -1843,7 +1946,7 @@ mod agent_session {
     }
 
     #[test]
-    fn whoever_verifies_work_from_a_design_thread_is_told_its_decision() {
+    fn whoever_verifies_work_from_a_decision_is_told_it() {
         let world = World::with_item("work");
         world.board.carry_out(&name("work"), &decision(false));
         let commit = world.land("greeting", "Hello");
@@ -1855,7 +1958,7 @@ mod agent_session {
 
         let plain = World::with_item("greeting");
         let told = say(&mut plain.working("tawny"), AgentCall::Whoami).text;
-        assert!(!told.contains("design thread"), "{told}");
+        assert!(!told.contains("Decided on work"), "{told}");
     }
 
     fn verifying_work_with_every_source() -> World {
@@ -1892,7 +1995,7 @@ mod agent_session {
         let told = say(&mut session, AgentCall::Whoami).text;
         for part in [
             "work was built from its outcome and what is out of scope, the decision under \
-             `Decided in design thread`, as it is worded now, and the other repos to read, listed \
+             `Decided on work`, as it is worded now, and the other repos to read, listed \
              below.",
             "Judge whether its own outcome is true, and read the rest as context for that.",
             "Never fail the work for something listed under `Out of scope`, or for something that \
@@ -1933,6 +2036,8 @@ mod agent_session {
         let missed = AgentCall::Submit {
             summary: prose("Tokens never expire, which every source rules out."),
             verdict: Some(Verdict::Fail),
+            commit: None,
+            evidence: None,
         };
         assert!(!say(&mut judging, missed).failed);
         assert!(matches!(
@@ -2208,6 +2313,8 @@ mod agent_session {
         let guess = AgentCall::Submit {
             summary: prose("Hello, I guess."),
             verdict: None,
+            commit: None,
+            evidence: None,
         };
         let said = say(&mut session, guess);
         assert!(said.failed && said.text.contains("greeting-q1 is still open"));
@@ -2258,7 +2365,7 @@ mod agent_session {
             block_on(session.withdraw_question("x".parse().unwrap())),
             Err(WithdrawError::NothingToExplain)
         ));
-        block_on(session.submit(prose("It greets."), None)).unwrap();
+        block_on(session.submit(prose("It greets."), None, None)).unwrap();
         assert_eq!(world.item("greeting").questions[0].later.len(), 2);
     }
 
@@ -2284,7 +2391,7 @@ mod agent_session {
         assert!(told.contains("You are snowy, a builder"), "{told}");
         assert!(told.contains("| barn answered, 0 s ago: Hello."), "{told}");
         assert_eq!(world.item("greeting").questions.len(), 1);
-        block_on(session.submit(prose("It greets."), None)).unwrap();
+        block_on(session.submit(prose("It greets."), None, None)).unwrap();
     }
 
     #[test]
@@ -2297,7 +2404,7 @@ mod agent_session {
         world.want_more("verify-work-q1", None);
         let mut verifier = world.working("snowy");
         assert!(matches!(
-            block_on(verifier.submit(prose("Fine."), Some(Verdict::Pass))),
+            block_on(verifier.submit(prose("Fine."), Some(Verdict::Pass), None)),
             Err(SubmitWorkError::QuestionOpen { question }) if question.as_str() == "verify-work-q1"
         ));
         assert!(!say(&mut verifier, explanation()).failed);
@@ -2504,6 +2611,8 @@ mod agent_session {
         let pass = AgentCall::Submit {
             summary: prose("Fine."),
             verdict: Some(Verdict::Pass),
+            commit: None,
+            evidence: None,
         };
         assert!(!say(&mut session, pass).failed);
     }
@@ -2551,12 +2660,14 @@ mod agent_session {
             assert!(text.contains(part), "{part:?} is not in {text}");
         }
         assert!(matches!(
-            block_on(session.submit(prose("Looks right."), Some(Verdict::Pass))),
+            block_on(session.submit(prose("Looks right."), Some(Verdict::Pass), None)),
             Err(SubmitWorkError::Unchecked)
         ));
         let pass = AgentCall::Submit {
             summary: prose("Looks right."),
             verdict: Some(Verdict::Pass),
+            commit: None,
+            evidence: None,
         };
         let refused = say(&mut session, pass);
         assert!(
@@ -2568,6 +2679,8 @@ mod agent_session {
         let fail = AgentCall::Submit {
             summary: prose("Its checks never ran."),
             verdict: Some(Verdict::Fail),
+            commit: None,
+            evidence: None,
         };
         assert!(!say(&mut session, fail).failed);
     }
@@ -2597,7 +2710,7 @@ mod agent_session {
                 vec![Tag::parse(tag).unwrap()]
             },
             links: Vec::new(),
-            confirmed_by: CommitId::parse(&"a".repeat(40)).unwrap(),
+            confirmed_by: Some(CommitId::parse(&"a".repeat(40)).unwrap()),
             stale,
             over_limit: false,
             retired: false,

@@ -1,0 +1,199 @@
+use plumage_kernel::{Line, PlumeName, TextError};
+
+use crate::{BoardCommand, Command, CurateCommand, ProjectCommand};
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Designer {
+    pub plume: PlumeName,
+    pub asked_by: Option<PlumeName>,
+}
+
+#[derive(Debug, PartialEq, Eq, thiserror::Error)]
+pub enum Refusal {
+    #[error(
+        "a designer does not claim, submit or judge work; plumes do. Tell the person what you \
+         found instead"
+    )]
+    NotItsWork,
+    #[error("a designer answers in the chat with `reply`, not by writing in it with this command")]
+    ChatThroughReply,
+    #[error(
+        "a designer's changes are recorded under its own name, for the person who asked; leave \
+         out --as"
+    )]
+    NotAsAnother,
+}
+
+impl Designer {
+    fn name(&self) -> PlumeName {
+        match &self.asked_by {
+            Some(person) => self.plume.acting_for(person),
+            None => self.plume.clone(),
+        }
+    }
+
+    fn noted(&self) -> Result<Line, TextError> {
+        let asked = match &self.asked_by {
+            Some(person) => format!("{person} asked for it in a project's chat"),
+            None => "proposed in a project's chat".to_owned(),
+        };
+        Line::parse(&format!("{asked}; the designer {} added it", self.plume))
+    }
+
+    pub fn prepare(&self, command: &mut Command) -> Result<(), Refusal> {
+        let name = self.name();
+        let fill = |person: &mut Option<PlumeName>| {
+            if person.is_some() {
+                return Err(Refusal::NotAsAnother);
+            }
+            *person = Some(name.clone());
+            Ok(())
+        };
+        match command {
+            Command::Board(board) => match board {
+                BoardCommand::Claim { .. }
+                | BoardCommand::Renew { .. }
+                | BoardCommand::Release { .. }
+                | BoardCommand::Submit { .. }
+                | BoardCommand::Done { .. }
+                | BoardCommand::ChecksFailed { .. }
+                | BoardCommand::Verdict { .. } => Err(Refusal::NotItsWork),
+                BoardCommand::Add(args) => {
+                    if let (None, Ok(noted)) = (&args.decision, self.noted()) {
+                        args.decision = Some(noted);
+                    }
+                    Ok(())
+                }
+                BoardCommand::Answer { person, .. } | BoardCommand::MoreContext { person, .. } => {
+                    fill(person)
+                }
+                BoardCommand::Board
+                | BoardCommand::Show { .. }
+                | BoardCommand::Questions
+                | BoardCommand::Allow { .. }
+                | BoardCommand::Prices
+                | BoardCommand::Price(_) => Ok(()),
+            },
+            Command::Curate(curate) => match curate {
+                CurateCommand::Withdraw { person, .. } => fill(person),
+                CurateCommand::Edit(args) => fill(&mut args.person),
+                CurateCommand::Delete { .. } => Ok(()),
+            },
+            Command::Project(project) => match project {
+                ProjectCommand::Say { .. } | ProjectCommand::SayInProject { .. } => {
+                    Err(Refusal::ChatThroughReply)
+                }
+                ProjectCommand::AcceptProposal { person, .. }
+                | ProjectCommand::DiscardProposal { person, .. } => fill(person),
+                ProjectCommand::Projects { .. }
+                | ProjectCommand::StartProject { .. }
+                | ProjectCommand::Project { .. }
+                | ProjectCommand::ArchiveWork { .. }
+                | ProjectCommand::RestoreWork { .. }
+                | ProjectCommand::RemoveWork { .. }
+                | ProjectCommand::RemoveProject { .. } => Ok(()),
+            },
+            Command::Plume(_) => Ok(()),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use clap::Parser;
+
+    use super::{Designer, Refusal};
+    use crate::{Args, BoardCommand, Command, CurateCommand};
+
+    fn kite() -> Designer {
+        Designer {
+            plume: "kite".parse().unwrap(),
+            asked_by: Some("tawny".parse().unwrap()),
+        }
+    }
+
+    fn command(args: &[&str]) -> Command {
+        let parsed = Args::try_parse_from(std::iter::once("plumage").chain(args.iter().copied()));
+        parsed.unwrap().command.unwrap()
+    }
+
+    #[test]
+    fn every_command_parses_beside_the_designers_own_options() {
+        use clap::CommandFactory;
+        Args::command().debug_assert();
+        let spawn = Args::try_parse_from([
+            "plumage",
+            "spawn",
+            "owl",
+            "--harness",
+            "claude",
+            "--designer",
+        ]);
+        assert!(matches!(
+            spawn.unwrap().command,
+            Some(Command::Plume(crate::PlumeCommand::Spawn(_)))
+        ));
+    }
+
+    #[test]
+    fn a_designers_edit_is_recorded_under_its_name_for_the_person_who_asked() {
+        let mut edit = command(&["edit", "draft", "--outcome", "It reads well."]);
+        kite().prepare(&mut edit).unwrap();
+        let Command::Curate(CurateCommand::Edit(args)) = edit else {
+            panic!("{edit:?}");
+        };
+        assert_eq!(args.person.unwrap().as_str(), "kite-for-tawny");
+    }
+
+    #[test]
+    fn a_designers_new_item_says_who_asked_for_it_and_who_added_it() {
+        let mut add = command(&["add", "draft", "--title", "Write the draft"]);
+        kite().prepare(&mut add).unwrap();
+        let Command::Board(BoardCommand::Add(args)) = add else {
+            panic!("{add:?}");
+        };
+        assert_eq!(
+            args.decision.unwrap().as_str(),
+            "tawny asked for it in a project's chat; the designer kite added it"
+        );
+    }
+
+    #[test]
+    fn a_designer_never_claims_submits_or_judges_and_never_writes_as_the_person() {
+        let refused = [
+            (vec!["claim", "draft", "--as", "kite"], Refusal::NotItsWork),
+            (
+                vec!["submit", "draft", "--as", "kite", "--summary", "Done."],
+                Refusal::NotItsWork,
+            ),
+            (
+                vec![
+                    "verdict",
+                    "draft",
+                    "pass",
+                    "--as",
+                    "kite",
+                    "--reasons",
+                    "Fine.",
+                ],
+                Refusal::NotItsWork,
+            ),
+            (
+                vec!["say", "plumage", "Hello.", "--as", "kite"],
+                Refusal::ChatThroughReply,
+            ),
+            (
+                vec!["withdraw", "draft", "--reason", "Gone.", "--as", "tawny"],
+                Refusal::NotAsAnother,
+            ),
+            (
+                vec!["answer", "draft-q1", "Yes.", "--as", "tawny"],
+                Refusal::NotAsAnother,
+            ),
+        ];
+        for (args, refusal) in refused {
+            let mut parsed = command(&args);
+            assert_eq!(kite().prepare(&mut parsed), Err(refusal), "{args:?}");
+        }
+    }
+}

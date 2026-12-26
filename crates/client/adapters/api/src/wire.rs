@@ -1,5 +1,6 @@
 use std::collections::BTreeSet;
 use std::fmt::Display;
+use std::time::Duration;
 
 use plumage_client_app::{
     Asking, Assignee, CheckReport, Draft, ItemChanges, ModelPrice, PriceChange, ProgressNote,
@@ -7,7 +8,8 @@ use plumage_client_app::{
 };
 use plumage_client_domain::{
     AfterMerge, AskedQuestion, Brief, Card, CardState, CheckRun, Checked, GaveUp, ItemDetail,
-    Links, Pausing, ProgressEntry, RepoWanted, RunCost, SharedDesign, ShownStatus, WorkResult,
+    Links, Pausing, ProgressEntry, RepoWanted, RunCost, SharedDesign, ShownStatus, Split, Taking,
+    WorkResult,
 };
 use plumage_kernel::{
     AnswerText, BranchName, CheckCommand, CheckOutput, Choice, Choices, ChoicesError, CommitId,
@@ -15,8 +17,8 @@ use plumage_kernel::{
     ItemCost, ItemEdit, ItemField, ItemKind, ItemLevel, ItemName, Line, Micros, NameError, Opening,
     Outcome, Phase, PlumeName, PlumePresence, PlumeRole, Prose, Question, QuestionId, QuestionText,
     Recorded, ReleaseReason, Remark, RepoName, Ruling, SessionCost, Stage, Statement, StatusSource,
-    Step, Tag, TextError, ThreadId, Title, TitleError, TokenUsage, Turn, UnixMillis, Verdict,
-    VerifyWhen, Withdrawal,
+    Step, Tag, TextError, Title, TitleError, TokenUsage, Turn, UnixMillis, Verdict,
+    VerifyAgainReason, VerifyWhen, Withdrawal, WorkId,
 };
 use plumage_protocol::board::v1 as pb;
 
@@ -74,10 +76,10 @@ pub enum WireError {
     NoReason,
     #[error("error reason {0:?} does not belong to this request")]
     OtherReason(String),
-    #[error("the response has no thread")]
-    MissingThread,
     #[error("the response has no project")]
     MissingProject,
+    #[error("the response has no brief")]
+    MissingBrief,
     #[error("a piece of work is missing")]
     MissingWork,
     #[error("the response has no message")]
@@ -98,8 +100,6 @@ pub enum WireError {
     UnknownLevel(i32),
     #[error("plume role {0} is not one this client knows")]
     UnknownPlumeRole(i32),
-    #[error("thread kind {0} is not one this client knows")]
-    UnknownThreadKind(i32),
     #[error("`{field}` holds {raw:?}, which is not a count")]
     BadCount { field: &'static str, raw: String },
     #[error("the response has no brain entry")]
@@ -134,8 +134,10 @@ pub fn commit_id(field: &'static str, raw: &str) -> Result<CommitId, WireError> 
     CommitId::parse(raw).map_err(|source| WireError::BadCommit { field, source })
 }
 
-pub fn required_decision(sent: Option<&pb::Decision>) -> Result<Decision, WireError> {
-    decision(sent.ok_or(WireError::MissingDecision)?)
+pub fn verify_again_reason(reason: VerifyAgainReason) -> pb::VerifyAgainReason {
+    match reason {
+        VerifyAgainReason::DiffChanged => pb::VerifyAgainReason::DiffChanged,
+    }
 }
 
 pub fn name(field: &'static str, raw: &str) -> Result<ItemName, WireError> {
@@ -146,8 +148,8 @@ fn item_name(field: &'static str, raw: &str) -> Result<ItemName, WireError> {
     ItemName::parse(raw).map_err(|source| WireError::BadName { field, source })
 }
 
-fn thread_id(field: &'static str, raw: &str) -> Result<ThreadId, WireError> {
-    ThreadId::parse(raw).map_err(|source| WireError::BadName { field, source })
+fn work_id(field: &'static str, raw: &str) -> Result<WorkId, WireError> {
+    WorkId::parse(raw).map_err(|source| WireError::BadName { field, source })
 }
 
 pub fn plume(field: &'static str, raw: &str) -> Result<PlumeName, WireError> {
@@ -311,13 +313,11 @@ pub(crate) fn craft_to_wire(craft: &Craft) -> pb::Craft {
         model: craft
             .model
             .as_ref()
-            .map(ToString::to_string)
-            .unwrap_or_default(),
+            .map_or_else(Default::default, ToString::to_string),
         effort: craft
             .effort
             .as_ref()
-            .map(ToString::to_string)
-            .unwrap_or_default(),
+            .map_or_else(Default::default, ToString::to_string),
     }
 }
 
@@ -386,6 +386,7 @@ pub fn card(item: pb::Item) -> Result<Card, WireError> {
         decided_in: given(&item.decided_in, |raw| decision_id("decided_in", raw))?,
         decision: given(&item.decision, text("decision", Line::parse))?,
         claimed_before: item.claimed_before,
+        picked_up_at: item.picked_up_at_ms.map(UnixMillis::new),
         after_merge: given(
             &item.verify_after_merge,
             text("verify_after_merge", Line::parse),
@@ -482,8 +483,7 @@ pub fn assign_request(assignee: &Assignee) -> pb::AssignItemRequest {
         repo: assignee
             .repos
             .first()
-            .map(ToString::to_string)
-            .unwrap_or_default(),
+            .map_or_else(Default::default, ToString::to_string),
         tags: assignee.tags.iter().map(ToString::to_string).collect(),
         explains_questions: true,
         repos: assignee.repos.iter().map(ToString::to_string).collect(),
@@ -648,19 +648,38 @@ pub fn detail(response: pb::GetItemResponse) -> Result<ItemDetail, WireError> {
             .iter()
             .map(run_cost)
             .collect::<Result<_, _>>()?,
-        cost: response.cost.as_ref().map(item_cost).unwrap_or_default(),
+        cost: response
+            .cost
+            .as_ref()
+            .map_or_else(Default::default, item_cost),
         shared_design: response
             .shared_design
             .iter()
             .map(|shared| {
                 Ok(SharedDesign {
-                    thread: thread_id("shared_design.thread", &shared.thread)?,
+                    work: work_id("shared_design.work", &shared.work)?,
                     items: shared.items,
-                    cost: shared.cost.as_ref().map(item_cost).unwrap_or_default(),
+                    cost: shared
+                        .cost
+                        .as_ref()
+                        .map_or_else(Default::default, item_cost),
                 })
             })
             .collect::<Result<_, WireError>>()?,
+        taking: response.taking.as_ref().map(|sent| Taking {
+            started_at: UnixMillis::new(sent.started_at_ms),
+            total: span(sent.total_ms),
+            split: sent.split.as_ref().map(|split| Split {
+                building: span(split.building_ms),
+                checking: span(split.checking_ms),
+                waiting: span(split.waiting_ms),
+            }),
+        }),
     })
+}
+
+fn span(millis: i64) -> Duration {
+    Duration::from_millis(u64::try_from(millis).unwrap_or(0))
 }
 
 fn shown_status(sent: &pb::StatusReport) -> Result<ShownStatus, WireError> {
@@ -705,10 +724,10 @@ fn run_cost(sent: &pb::SessionCost) -> Result<RunCost, WireError> {
             .as_deref()
             .map(|raw| item_name("sessions.item", raw))
             .transpose()?,
-        thread: sent
-            .thread
+        work: sent
+            .work
             .as_deref()
-            .map(|raw| thread_id("sessions.thread", raw))
+            .map(|raw| work_id("sessions.work", raw))
             .transpose()?,
         plume: plume("sessions.plume", &sent.plume)?,
         harness: sent.harness.clone(),
@@ -722,7 +741,7 @@ fn run_cost(sent: &pb::SessionCost) -> Result<RunCost, WireError> {
 pub fn plume_cost(sent: &pb::PlumeCost) -> Result<(PlumeName, ItemCost), WireError> {
     Ok((
         plume("plume", &sent.plume)?,
-        sent.cost.as_ref().map(item_cost).unwrap_or_default(),
+        sent.cost.as_ref().map_or_else(Default::default, item_cost),
     ))
 }
 
@@ -751,12 +770,12 @@ pub fn usage_request(
 }
 
 pub fn design_usage_request(
-    thread: &ThreadId,
+    work: &WorkId,
     plume: &PlumeName,
     run: &RunReport,
 ) -> pb::ReportDesignUsageRequest {
     pb::ReportDesignUsageRequest {
-        thread: thread.to_string(),
+        work: work.to_string(),
         plume: plume.to_string(),
         session: run.session.clone(),
         started_at_ms: run.started_at.get(),
@@ -861,7 +880,7 @@ pub fn check_run_request(run: &CheckRun) -> pb::CheckRun {
 }
 
 pub fn sent<T: Display>(value: Option<&T>) -> String {
-    value.map(ToString::to_string).unwrap_or_default()
+    value.map_or_else(Default::default, ToString::to_string)
 }
 
 pub(crate) fn all_sent<T: Display>(values: &[T]) -> Vec<String> {
@@ -887,8 +906,7 @@ pub fn add_item_request(draft: &Draft) -> pb::AddItemRequest {
         verifies: draft
             .verifies
             .as_ref()
-            .map(ToString::to_string)
-            .unwrap_or_default(),
+            .map_or_else(Default::default, ToString::to_string),
         tags: draft.tags.iter().map(ToString::to_string).collect(),
         brief: Some(brief_request(&draft.brief)),
         links: Some(links_request(&draft.links)),
@@ -1034,6 +1052,7 @@ mod tests {
             decided_in: String::new(),
             decision: String::new(),
             claimed_before: false,
+            picked_up_at_ms: None,
             verify_after_merge: String::new(),
             after_merge_verified: false,
             given_up: Vec::new(),
@@ -1057,6 +1076,7 @@ mod tests {
                 decided_in: "plan-d1".to_owned(),
                 decision: "Ship it".to_owned(),
                 claimed_before: true,
+                picked_up_at_ms: None,
                 ..item(Some(pb::item::State::Open(pb::Open {})))
             }),
             edits: vec![pb::ItemEdit {
@@ -1175,6 +1195,7 @@ mod tests {
             repos: Vec::new(),
             sessions: Vec::new(),
             cost: None,
+            taking: None,
             shared_design: Vec::new(),
         })
         .unwrap();
@@ -1325,6 +1346,7 @@ mod tests {
             repos: Vec::new(),
             sessions: Vec::new(),
             cost: None,
+            taking: None,
             shared_design: Vec::new(),
         };
         let mut bad = full();

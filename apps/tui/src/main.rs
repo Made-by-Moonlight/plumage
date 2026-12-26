@@ -1,5 +1,5 @@
 mod commands;
-mod design;
+mod designer;
 mod detail;
 mod interactive;
 mod markdown;
@@ -14,13 +14,14 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 
 use clap::{Args as ClapArgs, Parser, Subcommand, ValueEnum};
+use designer::Designer;
 use plumage_client_api::GrpcBoardApi;
-use plumage_client_app::parse_dollars;
+use plumage_client_app::{ASKED_BY_VARIABLE, DESIGNER_VARIABLE, parse_dollars};
 use plumage_client_control::{RoostSocket, default_home};
 use plumage_kernel::{
-    AnswerText, CheckCommand, CommitId, DecisionId, ItemLevel, ItemName, Line, Micros, Outcome,
-    PlumeName, ProjectId, ProposalId, Prose, QuestionId, ReleaseReason, Remark, RepoName, Tag,
-    ThreadId, Verdict, WorkId,
+    AnswerText, CheckCommand, CommitId, ItemLevel, ItemName, Line, Micros, Outcome, PlumeName,
+    ProjectId, ProposalId, Prose, QuestionId, ReleaseReason, Remark, RepoName, Tag, Verdict,
+    WorkId,
 };
 
 #[derive(Debug, Parser)]
@@ -44,6 +45,23 @@ struct Args {
         help = "The folder of this machine's roost; the one in your data folder if left out"
     )]
     home: Option<PathBuf>,
+    #[arg(
+        long = "acting-designer",
+        id = "acting_designer",
+        env = DESIGNER_VARIABLE,
+        global = true,
+        hide = true
+    )]
+    acting_designer: Option<PlumeName>,
+    #[arg(
+        long = "acting-for",
+        id = "acting_for",
+        env = ASKED_BY_VARIABLE,
+        global = true,
+        hide = true,
+        requires = "acting_designer"
+    )]
+    acting_for: Option<PlumeName>,
     #[command(subcommand)]
     command: Option<Command>,
 }
@@ -195,10 +213,7 @@ struct SpawnArgs {
         help = "It is given items with this tag first; repeat for more"
     )]
     tags: Vec<Tag>,
-    #[arg(
-        long,
-        help = "It answers in design threads whose design agent is on, and takes no items"
-    )]
+    #[arg(long, help = "It answers in projects' chat, and takes no items")]
     designer: bool,
 }
 
@@ -210,13 +225,13 @@ enum PlumeCommand {
     Plumes,
     #[command(
         about = "End every build, check and verification on this machine at once and start none \
-                 until `plumage resume`; designers go on answering in design threads. Items are \
+                 until `plumage resume`; designers go on answering in projects' chat. Items are \
                  kept for a while and files stay as they are."
     )]
     Pause {
         #[arg(
             long,
-            help = "Stop the designers too, so that nothing answers in design threads"
+            help = "Stop the designers too, so that nothing answers in projects' chat"
         )]
         design: bool,
     },
@@ -333,208 +348,7 @@ enum RepoCommand {
     },
 }
 
-#[derive(Debug, ClapArgs)]
-struct RulingArgs {
-    #[arg(help = "What was decided, in one line")]
-    decided: Line,
-    #[arg(long, help = "Why it was decided so")]
-    why: Prose,
-    #[arg(
-        long = "considered",
-        help = "Another way that was weighed and not taken; repeat for more"
-    )]
-    considered: Vec<Line>,
-}
-
-#[derive(Debug, ClapArgs)]
-struct DraftArgs {
-    #[arg(help = "As `plumage threads` prints it")]
-    thread: ThreadId,
-    #[arg(help = "What the item is called on the board")]
-    name: ItemName,
-    #[arg(long)]
-    title: String,
-    #[arg(
-        long,
-        help = "The thread's decision this carries out, such as token-lives-d1"
-    )]
-    decision: DecisionId,
-    #[arg(long, help = "One sentence saying what is true once this is done")]
-    outcome: Outcome,
-    #[arg(long, help = "Why it matters")]
-    why: Option<Prose>,
-    #[arg(long, help = "The repo it is about; the thread's if left out")]
-    repo: Option<RepoName>,
-    #[arg(
-        long = "read",
-        help = "Another repo to read beside it, checked out apart; repeat for more"
-    )]
-    reads: Vec<RepoName>,
-    #[arg(long = "tag", help = "Left out, the item gets the thread's tags")]
-    tags: Vec<Tag>,
-    #[arg(long = "path", help = "A path worth reading first")]
-    paths: Vec<Line>,
-    #[arg(long = "out-of-scope", help = "Something to leave alone")]
-    out_of_scope: Vec<Line>,
-    #[arg(
-        long = "check",
-        help = "A command that passes once this is done; left out, the repo's defaults apply"
-    )]
-    checks: Vec<CheckCommand>,
-    #[arg(
-        long = "needs",
-        help = "An item on the board, or another draft of the thread, to finish first"
-    )]
-    needs: Vec<ItemName>,
-    #[arg(long, help = "Take it, verify it and merge it before other work")]
-    priority: bool,
-}
-
 const AS_PERSON: &str = "The name to write under; made from your login name if left out";
-
-#[derive(Debug, Subcommand)]
-enum DesignCommand {
-    #[command(about = "Print the design threads, the open ones first.")]
-    Threads,
-    #[command(about = "Print everything said, decided and drafted in one design thread.")]
-    Thread {
-        #[arg(help = "As `plumage threads` prints it")]
-        thread: ThreadId,
-    },
-    #[command(
-        about = "Print the big-picture thread, where the design as a whole is talked over before \
-                 any of it is a feature; started if there is none. Talk in it with `plumage say`."
-    )]
-    BigPicture {
-        #[arg(long = "as", help = AS_PERSON)]
-        person: Option<PlumeName>,
-    },
-    #[command(
-        about = "Start a design thread, to work out what to build before it goes on the board."
-    )]
-    NewThread {
-        #[arg(
-            required = true,
-            help = "What you want to work out, in your own words; a designer answers and files it"
-        )]
-        words: Vec<String>,
-        #[arg(long, help = "Name it yourself; left out, the designer names it")]
-        title: Option<String>,
-        #[arg(
-            long = "tag",
-            help = "Work drafted in it gets these tags unless it names its own"
-        )]
-        tags: Vec<Tag>,
-        #[arg(
-            long = "follows",
-            help = "A decision, as of the big-picture thread, that this feature starts from; \
-                    repeat for more"
-        )]
-        follows: Vec<DecisionId>,
-        #[arg(long = "as", help = AS_PERSON)]
-        person: Option<PlumeName>,
-    },
-    #[command(about = "Turn a thread's design agent on, or off with --off.")]
-    DesignAgent {
-        thread: ThreadId,
-        #[arg(long)]
-        off: bool,
-    },
-    #[command(
-        about = "Take what a designer proposed, in one step: its decision is recorded under your \
-                 name and its drafts go on the board, linked to it. If any cannot go, nothing is \
-                 taken and the designer is told why. Repos it proposes adding are added to the \
-                 roost on this machine."
-    )]
-    Accept {
-        #[arg(help = "As `plumage thread` prints it, such as token-lives-p1")]
-        proposal: ProposalId,
-        #[arg(long, help = "Word the decision anew; give --why with it")]
-        decided: Option<Line>,
-        #[arg(long, help = "Why it was decided so")]
-        why: Option<Prose>,
-        #[arg(
-            long = "considered",
-            help = "Another way that was weighed and not taken; repeat for more"
-        )]
-        considered: Vec<Line>,
-        #[arg(long = "as", help = AS_PERSON)]
-        person: Option<PlumeName>,
-        #[arg(
-            long,
-            help = "Replace drafts of other decisions that have its drafts' names; without it, \
-                    accepting names them and stops"
-        )]
-        replace: bool,
-    },
-    #[command(about = "Put aside what a designer proposed.")]
-    PutAside {
-        proposal: ProposalId,
-        #[arg(long = "as", help = AS_PERSON)]
-        person: Option<PlumeName>,
-    },
-    #[command(about = "Write in a design thread.")]
-    Say {
-        thread: ThreadId,
-        text: Prose,
-        #[arg(long = "as", help = AS_PERSON)]
-        person: Option<PlumeName>,
-    },
-    #[command(
-        about = "Record a decision in a design thread: what, why, and what else was weighed."
-    )]
-    Decide {
-        thread: ThreadId,
-        #[command(flatten)]
-        ruling: RulingArgs,
-        #[arg(long = "as", help = AS_PERSON)]
-        person: Option<PlumeName>,
-    },
-    #[command(about = "Word a decision anew; the earlier wording is kept and shown with it.")]
-    Redecide {
-        #[arg(help = "As `plumage thread` prints it, such as token-lives-d1")]
-        decision: DecisionId,
-        #[command(flatten)]
-        ruling: RulingArgs,
-        #[arg(long = "as", help = AS_PERSON)]
-        person: Option<PlumeName>,
-    },
-    #[command(about = "Draft a work item in a design thread, or replace the draft with that name.")]
-    Draft(Box<DraftArgs>),
-    #[command(about = "Take a draft that is not sent out of a design thread.")]
-    Discard { thread: ThreadId, name: ItemName },
-    #[command(
-        about = "Put every draft you wrote by hand in a design thread on the board at once, each \
-                 linked to its decision; if one cannot go, none does. Accepting a proposal sends \
-                 its own drafts."
-    )]
-    Send {
-        thread: ThreadId,
-        #[arg(long = "as", help = AS_PERSON)]
-        person: Option<PlumeName>,
-    },
-    #[command(
-        about = "Rename or retag a design thread. What you leave out stays; drafts sent before \
-                 keep their tags. A thread belongs to no repo: each draft names its own."
-    )]
-    EditThread {
-        thread: ThreadId,
-        #[arg(long, help = "A new title")]
-        title: Option<String>,
-        #[arg(long = "tag", help = "A tag; replaces them all; repeat for more")]
-        tags: Vec<Tag>,
-        #[arg(long, conflicts_with = "tags", help = "Have no tags")]
-        no_tags: bool,
-    },
-    #[command(about = "Close a design thread, or open it again.")]
-    CloseThread {
-        thread: ThreadId,
-        #[arg(long)]
-        reopen: bool,
-        #[arg(long = "as", help = AS_PERSON)]
-        person: Option<PlumeName>,
-    },
-}
 
 #[derive(Debug, Subcommand)]
 enum ProjectCommand {
@@ -542,6 +356,8 @@ enum ProjectCommand {
     Projects {
         #[arg(long, help = "Print each waiting question in full, not in one line")]
         more: bool,
+        #[arg(long, help = "Include archived work")]
+        archived: bool,
     },
     #[command(about = "Start a project from a title, which gives it its id.")]
     StartProject { title: String },
@@ -555,14 +371,61 @@ enum ProjectCommand {
         work: Option<WorkId>,
         #[arg(long, help = "Print each waiting question in full, not in one line")]
         more: bool,
+        #[arg(long, help = "Include archived work and its messages")]
+        archived: bool,
     },
-    #[command(about = "Say something in a project's chat, filed under one piece of its work.")]
+    #[command(
+        about = "Say something in a project's chat without naming a thread. It starts a new \
+                 thread, and the designer answers there and gives it a title."
+    )]
+    Say {
+        project: ProjectId,
+        text: Prose,
+        #[arg(long = "as", help = AS_PERSON)]
+        person: Option<PlumeName>,
+    },
+    #[command(about = "Say something in a thread of a project's chat.")]
     SayInProject {
         project: ProjectId,
         work: WorkId,
         text: Prose,
         #[arg(long = "as", help = AS_PERSON)]
         person: Option<PlumeName>,
+    },
+    #[command(
+        about = "Send what the designer proposed in a project's chat to the board in one step: \
+                 its decision is recorded under your name and its drafts become items."
+    )]
+    AcceptProposal {
+        project: ProjectId,
+        proposal: ProposalId,
+        #[arg(long = "as", help = AS_PERSON)]
+        person: Option<PlumeName>,
+    },
+    #[command(about = "Put aside what the designer proposed in a project's chat.")]
+    DiscardProposal {
+        project: ProjectId,
+        proposal: ProposalId,
+        #[arg(long = "as", help = AS_PERSON)]
+        person: Option<PlumeName>,
+    },
+    #[command(
+        about = "Archive pieces of work: put them away, with their messages and decisions, out of \
+                 the chat and the work list. Work a plume waits on you for is named and kept \
+                 unless you pass --anyway."
+    )]
+    ArchiveWork {
+        project: ProjectId,
+        #[arg(required = true)]
+        work: Vec<WorkId>,
+        #[arg(long, help = "Archive work even if a plume waits on you for it")]
+        anyway: bool,
+    },
+    #[command(about = "Bring archived pieces of work back, as they were.")]
+    RestoreWork {
+        project: ProjectId,
+        #[arg(required = true)]
+        work: Vec<WorkId>,
     },
     #[command(
         about = "Remove a piece of work with its messages; a summary of it goes to the brain first."
@@ -581,8 +444,6 @@ enum Command {
     Project(ProjectCommand),
     #[command(flatten)]
     Board(BoardCommand),
-    #[command(flatten)]
-    Design(DesignCommand),
     #[command(flatten)]
     Plume(PlumeCommand),
     #[command(flatten)]
@@ -694,21 +555,6 @@ enum BoardCommand {
             help = "The name to answer under; made from your login name if left out"
         )]
         person: Option<PlumeName>,
-        #[arg(
-            long,
-            requires = "why",
-            help = "Also record this, in one line, as a decision of the design thread the item \
-                    came from"
-        )]
-        decide: Option<Line>,
-        #[arg(long, requires = "decide", help = "Why it was decided so")]
-        why: Option<Prose>,
-        #[arg(
-            long = "considered",
-            requires = "decide",
-            help = "Another way that was weighed and not taken; repeat for more"
-        )]
-        considered: Vec<Line>,
     },
     #[command(
         about = "Have a plume explain a question that does not say enough to decide, and ask again."
@@ -855,23 +701,29 @@ fn main() -> ExitCode {
     }
 }
 
-fn start(args: Args) -> Result<ExitCode, StartError> {
+fn start(mut args: Args) -> Result<ExitCode, StartError> {
+    if let (Some(plume), Some(command)) = (args.acting_designer.take(), args.command.as_mut()) {
+        let designer = Designer {
+            plume,
+            asked_by: args.acting_for.take(),
+        };
+        if let Err(refusal) = designer.prepare(command) {
+            eprintln!("plumage: {refusal}");
+            return Ok(ExitCode::FAILURE);
+        }
+    }
     let runtime = tokio::runtime::Runtime::new().map_err(StartError::Runtime)?;
     let _inside_runtime = runtime.enter();
     let board = match args.command {
         None => None,
         Some(Command::Board(command)) => Some(command),
-        Some(Command::Design(command)) => {
-            let api = GrpcBoardApi::new(&args.server).map_err(StartError::Server)?;
-            let roost = args
-                .home
-                .or_else(|| default_home(|name| std::env::var_os(name).map(PathBuf::from)))
-                .map(|home| RoostSocket::of(&home));
-            return Ok(runtime.block_on(design::run(&api, roost.as_ref(), command)));
-        }
         Some(Command::Project(command)) => {
             let api = GrpcBoardApi::new(&args.server).map_err(StartError::Server)?;
-            return Ok(runtime.block_on(project::run(&api, command)));
+            let home = args
+                .home
+                .or_else(|| default_home(|name| std::env::var_os(name).map(PathBuf::from)));
+            let roost = home.map(|home| RoostSocket::of(&home));
+            return Ok(runtime.block_on(project::run(&api, roost.as_ref(), command)));
         }
         Some(Command::Curate(command)) => {
             let api = GrpcBoardApi::new(&args.server).map_err(StartError::Server)?;

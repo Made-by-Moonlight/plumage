@@ -1,0 +1,101 @@
+use std::time::Duration;
+
+use plumage_client_api::GrpcBoardApi;
+use plumage_client_app::{
+    Clock, LocalServices, Machine, RoostControl, UpdateWatch, Updater, full_reason,
+};
+use plumage_client_control::RoostSocket;
+use plumage_client_homebrew::{BoardFolder, Homebrew};
+use plumage_client_records::UpdateFile;
+use plumage_client_systemd::SystemdUnits;
+
+use crate::clock::SystemClock;
+
+const FIRST_LOOK: Duration = Duration::from_mins(2);
+const BETWEEN_LOOKS: Duration = Duration::from_hours(1);
+
+pub struct Updates {
+    pub roost: RoostSocket,
+    pub board: GrpcBoardApi,
+    pub services: LocalServices<SystemdUnits>,
+    pub homebrew: Homebrew,
+    pub notes: UpdateFile,
+    pub watch: UpdateWatch,
+}
+
+async fn tell(title: &str, words: &str) {
+    eprintln!("plumage-tray: {title}: {words}");
+    #[cfg(target_os = "linux")]
+    crate::linux::tell(title, words).await;
+}
+
+impl Updates {
+    pub async fn keep_up(self) {
+        let clock = SystemClock;
+        let backup = BoardFolder::of(&self.homebrew);
+        let updater = Updater {
+            machine: Machine {
+                roost: &self.roost,
+                board: &self.board,
+                services: &self.services,
+            },
+            packages: &self.homebrew,
+            backup: &backup,
+            notes: &self.notes,
+            clock: &clock,
+            running: env!("CARGO_PKG_VERSION"),
+        };
+        drop(updater.machine.roost.set_intake_closed(false).await);
+        clock.sleep(FIRST_LOOK).await;
+        loop {
+            match updater.look().await {
+                Ok(Some(release)) => {
+                    self.watch.looked(true);
+                    eprintln!(
+                        "plumage-tray: Plumage {} is out; it is installed once no session or check runs",
+                        release.version
+                    );
+                    self.install(&updater, &release).await;
+                }
+                Ok(None) => self.watch.looked(true),
+                Err(error) => {
+                    self.watch.looked(false);
+                    eprintln!("plumage-tray: {}", full_reason(&error));
+                }
+            }
+            clock.sleep(BETWEEN_LOOKS).await;
+        }
+    }
+
+    async fn install(
+        &self,
+        updater: &Updater<
+            '_,
+            RoostSocket,
+            GrpcBoardApi,
+            SystemdUnits,
+            Homebrew,
+            BoardFolder,
+            UpdateFile,
+            SystemClock,
+        >,
+        release: &plumage_client_app::Release,
+    ) {
+        let Some(installed) = updater.install_in_turn(release).await else {
+            return;
+        };
+        match installed {
+            Ok(()) => {
+                let words = format!(
+                    "Plumage {} is installed and running. Its board was backed up first.",
+                    release.version
+                );
+                tell("Plumage was updated", &words).await;
+                if !updater.restart_icon().await {
+                    eprintln!("plumage-tray: the icon shows its new version once it starts again");
+                }
+            }
+            Err(error) => tell("Plumage was not updated", &full_reason(&error)).await,
+        }
+    }
+}

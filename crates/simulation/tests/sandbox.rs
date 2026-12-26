@@ -56,6 +56,7 @@ mod sandbox {
             resume: None,
             toolchain: Toolchain::default(),
             builds: false,
+            command: None,
             identity: GitIdentity {
                 name: "Test".to_owned(),
                 email: "test@localhost".to_owned(),

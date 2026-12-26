@@ -5,9 +5,8 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use plumage_backend_app::{
-    Change, ChatStore, ChatWriteError, Detail, InsertError, ItemStore, ItemStoreError,
-    PresenceStore, Revision, Stored, StoredThread, TakeError, ThreadChange, ThreadStore,
-    UpdateError, UsageStore, WorkAsked,
+    Change, ChatStore, ChatWriteError, Detail, IdeasWrite, InsertError, ItemStore, ItemStoreError,
+    PresenceStore, Revision, Stored, TakeError, UpdateError, UsageStore, WorkAsked,
 };
 use plumage_backend_domain::{
     DesignUsage, Item, ItemState, ModelPrice, ProgressEntry, Question, SessionUsage, StatusReport,
@@ -15,8 +14,8 @@ use plumage_backend_domain::{
 };
 use plumage_kernel::ItemEdit;
 use plumage_kernel::{
-    ChatMessage, DesignerSeen, Fault, ItemName, PlumeName, PlumePresence, Project, ProjectId,
-    QuestionId, RepoName, ThreadId, UnixMillis, Work, WorkId,
+    Awaited, ChatMessage, Fault, ItemName, PlumeName, PlumePresence, Project, ProjectId,
+    QuestionId, RepoName, UnixMillis, Work, WorkId, WorkIdeas,
 };
 
 use crate::InjectedFault;
@@ -59,6 +58,7 @@ struct Chats {
     projects: BTreeMap<ProjectId, Project>,
     work: Vec<Work>,
     messages: Vec<(ProjectId, ChatMessage)>,
+    ideas: BTreeMap<(ProjectId, WorkId), WorkIdeas>,
 }
 
 impl Chats {
@@ -73,8 +73,6 @@ impl Chats {
 pub struct InMemoryItemStore {
     chats: Mutex<Chats>,
     items: Mutex<BTreeMap<ItemName, Entry>>,
-    threads: Mutex<BTreeMap<ThreadId, StoredThread>>,
-    designers: Mutex<BTreeMap<(PlumeName, RepoName), DesignerSeen>>,
     asked: Mutex<BTreeMap<RepoName, UnixMillis>>,
     plumes: Mutex<BTreeMap<PlumeName, PlumePresence>>,
     usages: Mutex<Vec<SessionUsage>>,
@@ -108,8 +106,11 @@ impl InMemoryItemStore {
         self.items.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    fn thread_map(&self) -> MutexGuard<'_, BTreeMap<ThreadId, StoredThread>> {
-        self.threads.lock().unwrap_or_else(PoisonError::into_inner)
+    fn available(&self) -> Result<(), ItemStoreError> {
+        match self.fault() {
+            Some(fault) => Err(ItemStoreError::Unavailable(fault)),
+            None => Ok(()),
+        }
     }
 
     fn chats(&self) -> MutexGuard<'_, Chats> {
@@ -131,6 +132,79 @@ impl InMemoryItemStore {
             Some(fault) => Err(ChatWriteError::Unavailable(fault)),
             None => write(&mut self.chats()),
         }
+    }
+
+    fn write_ideas_now(
+        &self,
+        project: &ProjectId,
+        work: &WorkId,
+        write: &IdeasWrite,
+        changes: &[Change],
+    ) -> Result<(), ChatWriteError> {
+        if let Some(fault) = self.fault() {
+            return Err(ChatWriteError::Unavailable(fault));
+        }
+        let mut chats = self.chats();
+        if !chats.projects.contains_key(project) {
+            return Err(ChatWriteError::UnknownProject);
+        }
+        if !chats.has_work(project, work) {
+            return Err(ChatWriteError::UnknownWork);
+        }
+        if self.take_stale() {
+            return Err(ChatWriteError::Changed);
+        }
+        let key = (project.clone(), work.clone());
+        let mut ideas = chats
+            .ideas
+            .get(&key)
+            .cloned()
+            .unwrap_or_else(|| WorkIdeas::none(work));
+        match write {
+            IdeasWrite::Propose(proposal) => {
+                if proposal.id != ideas.next_proposal() {
+                    return Err(ChatWriteError::Changed);
+                }
+                ideas.proposals.push(proposal.clone());
+            }
+            IdeasWrite::Accept {
+                proposal,
+                decision,
+                sent,
+                handled,
+            } => {
+                let stored = ideas
+                    .proposals
+                    .iter_mut()
+                    .find(|stored| &stored.id == proposal)
+                    .filter(|stored| stored.handled.is_none())
+                    .ok_or(ChatWriteError::Changed)?;
+                stored.handled = Some(handled.clone());
+                for draft in &mut stored.drafts {
+                    if let Some(carried) = sent.iter().find(|it| it.draft.name == draft.name) {
+                        draft.clone_from(&carried.draft);
+                    }
+                }
+                ideas.decisions.extend(decision.clone());
+                ideas.sent.extend(sent.iter().cloned());
+            }
+            IdeasWrite::Discard { proposal, handled } => {
+                let stored = ideas
+                    .proposals
+                    .iter_mut()
+                    .find(|stored| &stored.id == proposal)
+                    .filter(|stored| stored.handled.is_none())
+                    .ok_or(ChatWriteError::Changed)?;
+                stored.handled = Some(handled.clone());
+            }
+        }
+        let mut items = self.items();
+        *items = applied(&items, changes).map_err(|error| match error {
+            UpdateError::Stale => ChatWriteError::Changed,
+            UpdateError::Unavailable(fault) => ChatWriteError::Unavailable(fault),
+        })?;
+        chats.ideas.insert(key, ideas);
+        Ok(())
     }
 
     fn fault(&self) -> Option<Fault> {
@@ -253,48 +327,6 @@ impl InMemoryItemStore {
         Ok(())
     }
 
-    fn write_thread_now(
-        &self,
-        change: &ThreadChange,
-        changes: &[Change],
-    ) -> Result<(), UpdateError> {
-        if let Some(fault) = self.fault() {
-            return Err(UpdateError::Unavailable(fault));
-        }
-        if self.take_stale() {
-            return Err(UpdateError::Stale);
-        }
-        let mut threads = self.thread_map();
-        let before = threads.get(&change.thread.id).map(|stored| stored.revision);
-        if before != change.expected {
-            return Err(UpdateError::Stale);
-        }
-        let mut items = self.items();
-        *items = applied(&items, changes)?;
-        threads.insert(
-            change.thread.id.clone(),
-            StoredThread {
-                thread: change.thread.clone(),
-                revision: change.expected.map_or(Revision::FIRST, Revision::next),
-            },
-        );
-        Ok(())
-    }
-
-    fn thread_now(&self, id: &ThreadId) -> Result<Option<StoredThread>, ItemStoreError> {
-        if let Some(fault) = self.fault() {
-            return Err(ItemStoreError::Unavailable(fault));
-        }
-        Ok(self.thread_map().get(id).cloned())
-    }
-
-    fn threads_now(&self) -> Result<Vec<StoredThread>, ItemStoreError> {
-        if let Some(fault) = self.fault() {
-            return Err(ItemStoreError::Unavailable(fault));
-        }
-        Ok(self.thread_map().values().cloned().collect())
-    }
-
     fn take_now(
         &self,
         item: &Item,
@@ -372,51 +404,6 @@ fn applied(
     Ok(written)
 }
 
-impl ThreadStore for InMemoryItemStore {
-    fn thread(
-        &self,
-        id: &ThreadId,
-    ) -> impl Future<Output = Result<Option<StoredThread>, ItemStoreError>> {
-        ready(self.thread_now(id))
-    }
-
-    fn threads(&self) -> impl Future<Output = Result<Vec<StoredThread>, ItemStoreError>> {
-        ready(self.threads_now())
-    }
-
-    fn write_thread(
-        &self,
-        thread: &ThreadChange,
-        items: &[Change],
-    ) -> impl Future<Output = Result<(), UpdateError>> {
-        ready(self.write_thread_now(thread, items))
-    }
-
-    fn seen_designer(
-        &self,
-        seen: &DesignerSeen,
-    ) -> impl Future<Output = Result<(), ItemStoreError>> {
-        let noted = self.threads_now().map(|_| {
-            self.designers
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .insert((seen.plume.clone(), seen.repo.clone()), seen.clone());
-        });
-        ready(noted)
-    }
-
-    fn designers(&self) -> impl Future<Output = Result<Vec<DesignerSeen>, ItemStoreError>> {
-        let seen = self.threads_now().map(|_| {
-            let designers = self
-                .designers
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner);
-            designers.values().cloned().collect()
-        });
-        ready(seen)
-    }
-}
-
 impl ChatStore for InMemoryItemStore {
     fn projects(&self) -> impl Future<Output = Result<Vec<Project>, ItemStoreError>> {
         ready(self.chat_read(|chats| chats.projects.values().cloned().collect()))
@@ -453,6 +440,35 @@ impl ChatStore for InMemoryItemStore {
         }))
     }
 
+    fn work_ideas(
+        &self,
+        project: &ProjectId,
+    ) -> impl Future<Output = Result<Vec<WorkIdeas>, ItemStoreError>> {
+        ready(self.chat_read(|chats| {
+            chats
+                .work
+                .iter()
+                .filter(|work| &work.project == project)
+                .filter_map(|work| {
+                    chats
+                        .ideas
+                        .get(&(project.clone(), work.id.clone()))
+                        .cloned()
+                })
+                .collect()
+        }))
+    }
+
+    fn write_ideas(
+        &self,
+        project: &ProjectId,
+        work: &WorkId,
+        write: &IdeasWrite,
+        items: &[Change],
+    ) -> impl Future<Output = Result<(), ChatWriteError>> {
+        ready(self.write_ideas_now(project, work, write, items))
+    }
+
     fn add_project(&self, project: &Project) -> impl Future<Output = Result<(), ChatWriteError>> {
         ready(self.chat_write(|chats| {
             if chats.projects.contains_key(&project.id) {
@@ -483,7 +499,32 @@ impl ChatStore for InMemoryItemStore {
                 .iter_mut()
                 .find(|stored| stored.project == work.project && stored.id == work.id)
                 .ok_or(ChatWriteError::UnknownWork)?;
+            let archived = stored.archived;
+            let awaited = stored.awaited.take();
             *stored = work.clone();
+            stored.archived = archived;
+            stored.awaited = awaited;
+            Ok(())
+        }))
+    }
+
+    fn swap_awaited(
+        &self,
+        project: &ProjectId,
+        work: &WorkId,
+        expected: Option<&Awaited>,
+        next: Option<&Awaited>,
+    ) -> impl Future<Output = Result<(), ChatWriteError>> {
+        ready(self.chat_write(|chats| {
+            let stored = chats
+                .work
+                .iter_mut()
+                .find(|stored| &stored.project == project && &stored.id == work)
+                .ok_or(ChatWriteError::UnknownWork)?;
+            if self.take_stale() || stored.awaited.as_ref() != expected {
+                return Err(ChatWriteError::Changed);
+            }
+            stored.awaited = next.cloned();
             Ok(())
         }))
     }
@@ -498,6 +539,51 @@ impl ChatStore for InMemoryItemStore {
                 return Err(ChatWriteError::UnknownWork);
             }
             chats.messages.push((project.clone(), message.clone()));
+            Ok(())
+        }))
+    }
+
+    fn refile_work(
+        &self,
+        project: &ProjectId,
+        from: &WorkId,
+        into: &Work,
+    ) -> impl Future<Output = Result<(), ChatWriteError>> {
+        ready(self.chat_write(|chats| {
+            if !chats.has_work(project, from) || into.project != *project {
+                return Err(ChatWriteError::UnknownWork);
+            }
+            if chats.has_work(project, &into.id) {
+                return Err(ChatWriteError::Changed);
+            }
+            chats.work.push(into.clone());
+            for (of, message) in &mut chats.messages {
+                if of == project && &message.work == from {
+                    message.work = into.id.clone();
+                }
+            }
+            chats
+                .work
+                .retain(|stored| !(&stored.project == project && &stored.id == from));
+            Ok(())
+        }))
+    }
+
+    fn set_archived(
+        &self,
+        project: &ProjectId,
+        work: &[WorkId],
+        archived: bool,
+    ) -> impl Future<Output = Result<(), ChatWriteError>> {
+        ready(self.chat_write(|chats| {
+            if work.iter().any(|id| !chats.has_work(project, id)) {
+                return Err(ChatWriteError::UnknownWork);
+            }
+            for stored in &mut chats.work {
+                if &stored.project == project && work.contains(&stored.id) {
+                    stored.archived = archived;
+                }
+            }
             Ok(())
         }))
     }
@@ -517,6 +603,7 @@ impl ChatStore for InMemoryItemStore {
             chats
                 .messages
                 .retain(|(of, message)| !(of == project && &message.work == work));
+            chats.ideas.remove(&(project.clone(), work.clone()));
             Ok(())
         }))
     }
@@ -532,6 +619,7 @@ impl ChatStore for InMemoryItemStore {
                 .ok_or(ChatWriteError::UnknownProject)?;
             chats.work.retain(|stored| &stored.project != project);
             chats.messages.retain(|(of, _)| of != project);
+            chats.ideas.retain(|(of, _), _| of != project);
             Ok(())
         }))
     }
@@ -542,7 +630,7 @@ impl PresenceStore for InMemoryItemStore {
         &self,
         presence: &PlumePresence,
     ) -> impl Future<Output = Result<(), ItemStoreError>> {
-        let noted = self.threads_now().map(|_| {
+        let noted = self.available().map(|()| {
             self.plumes
                 .lock()
                 .unwrap_or_else(PoisonError::into_inner)
@@ -552,7 +640,7 @@ impl PresenceStore for InMemoryItemStore {
     }
 
     fn plumes(&self) -> impl Future<Output = Result<Vec<PlumePresence>, ItemStoreError>> {
-        let noted = self.threads_now().map(|_| {
+        let noted = self.available().map(|()| {
             let plumes = self.plumes.lock().unwrap_or_else(PoisonError::into_inner);
             plumes.values().cloned().collect()
         });
@@ -565,7 +653,7 @@ impl UsageStore for InMemoryItemStore {
         &self,
         usage: &SessionUsage,
     ) -> impl Future<Output = Result<(), ItemStoreError>> {
-        let recorded = self.threads_now().map(|_| {
+        let recorded = self.available().map(|()| {
             let mut runs = self.usages.lock().unwrap_or_else(PoisonError::into_inner);
             let same = |run: &SessionUsage| {
                 (&run.item, &run.plume, &run.session, run.started_at)
@@ -583,7 +671,7 @@ impl UsageStore for InMemoryItemStore {
         &self,
         item: &ItemName,
     ) -> impl Future<Output = Result<Vec<SessionUsage>, ItemStoreError>> {
-        let found = self.threads_now().map(|_| {
+        let found = self.available().map(|()| {
             let runs = self.usages.lock().unwrap_or_else(PoisonError::into_inner);
             let mut mine: Vec<SessionUsage> = runs
                 .iter()
@@ -600,19 +688,14 @@ impl UsageStore for InMemoryItemStore {
         &self,
         usage: &DesignUsage,
     ) -> impl Future<Output = Result<(), ItemStoreError>> {
-        let recorded = self.threads_now().map(|_| {
+        let recorded = self.available().map(|()| {
             let mut runs = self
                 .design_usages
                 .lock()
                 .unwrap_or_else(PoisonError::into_inner);
             let same = |run: &DesignUsage| {
-                (&run.thread, &run.plume, &run.session, run.started_at)
-                    == (
-                        &usage.thread,
-                        &usage.plume,
-                        &usage.session,
-                        usage.started_at,
-                    )
+                (&run.work, &run.plume, &run.session, run.started_at)
+                    == (&usage.work, &usage.plume, &usage.session, usage.started_at)
             };
             match runs.iter_mut().find(|run| same(run)) {
                 Some(run) => *run = usage.clone(),
@@ -624,16 +707,16 @@ impl UsageStore for InMemoryItemStore {
 
     fn design_usages(
         &self,
-        thread: &ThreadId,
+        work: &WorkId,
     ) -> impl Future<Output = Result<Vec<DesignUsage>, ItemStoreError>> {
-        let found = self.threads_now().map(|_| {
+        let found = self.available().map(|()| {
             let runs = self
                 .design_usages
                 .lock()
                 .unwrap_or_else(PoisonError::into_inner);
             let mut mine: Vec<DesignUsage> = runs
                 .iter()
-                .filter(|run| &run.thread == thread)
+                .filter(|run| &run.work == work)
                 .cloned()
                 .collect();
             mine.sort_by_key(|run| run.started_at);
@@ -646,7 +729,7 @@ impl UsageStore for InMemoryItemStore {
         &self,
         since: UnixMillis,
     ) -> impl Future<Output = Result<Vec<SessionUsage>, ItemStoreError>> {
-        let found = self.threads_now().map(|_| {
+        let found = self.available().map(|()| {
             let runs = self.usages.lock().unwrap_or_else(PoisonError::into_inner);
             let mut recent: Vec<SessionUsage> = runs
                 .iter()
@@ -663,7 +746,7 @@ impl UsageStore for InMemoryItemStore {
         &self,
         since: UnixMillis,
     ) -> impl Future<Output = Result<Vec<DesignUsage>, ItemStoreError>> {
-        let found = self.threads_now().map(|_| {
+        let found = self.available().map(|()| {
             let runs = self
                 .design_usages
                 .lock()
@@ -680,7 +763,7 @@ impl UsageStore for InMemoryItemStore {
     }
 
     fn prices(&self) -> impl Future<Output = Result<Vec<ModelPrice>, ItemStoreError>> {
-        let found = self.threads_now().map(|_| {
+        let found = self.available().map(|()| {
             let prices = self.prices.lock().unwrap_or_else(PoisonError::into_inner);
             prices.values().cloned().collect()
         });
@@ -691,7 +774,7 @@ impl UsageStore for InMemoryItemStore {
         &self,
         price: &ModelPrice,
     ) -> impl Future<Output = Result<(), ItemStoreError>> {
-        let kept = self.threads_now().map(|_| {
+        let kept = self.available().map(|()| {
             self.prices
                 .lock()
                 .unwrap_or_else(PoisonError::into_inner)
@@ -769,7 +852,7 @@ impl ItemStore for InMemoryItemStore {
         &self,
         asked: &[WorkAsked],
     ) -> impl Future<Output = Result<(), ItemStoreError>> {
-        let noted = self.threads_now().map(|_| {
+        let noted = self.available().map(|()| {
             let mut known = self.asked.lock().unwrap_or_else(PoisonError::into_inner);
             for one in asked {
                 known.insert(one.repo.clone(), one.at);
@@ -779,7 +862,7 @@ impl ItemStore for InMemoryItemStore {
     }
 
     fn work_asked(&self) -> impl Future<Output = Result<Vec<WorkAsked>, ItemStoreError>> {
-        let seen = self.threads_now().map(|_| {
+        let seen = self.available().map(|()| {
             let known = self.asked.lock().unwrap_or_else(PoisonError::into_inner);
             known
                 .iter()

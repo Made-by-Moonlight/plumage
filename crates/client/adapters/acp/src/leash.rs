@@ -7,8 +7,8 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use plumage_client_app::{
-    GitIdentity, KnownProcess, SandboxError, SaveRecordError, SessionMarker, SessionWitness,
-    StopSessionError, Toolchain,
+    ASKED_BY_VARIABLE, CommandAccess, GitIdentity, KnownProcess, SandboxError, SaveRecordError,
+    SessionMarker, SessionWitness, StopSessionError, Toolchain,
 };
 use plumage_kernel::Fault;
 use tokio::io::{AsyncRead, AsyncReadExt};
@@ -29,6 +29,19 @@ pub fn with_toolchain(command: &mut Command, toolchain: &Toolchain) {
     }
     for variable in toolchain.variables() {
         command.env(&variable.name, &variable.value);
+    }
+}
+
+pub fn with_plumage(command: &mut Command, toolchain: &Toolchain, access: &CommandAccess) {
+    let first = std::iter::once(access.command.folder.clone());
+    let folders = first.chain(toolchain.folders().iter().cloned());
+    if let Ok(searched) = Toolchain::new(folders) {
+        let inherited = std::env::var_os(PATH).unwrap_or_default();
+        command.env(PATH, searched.path_before(&inherited));
+    }
+    command.env_remove(ASKED_BY_VARIABLE);
+    for (name, value) in access.variables() {
+        command.env(name, value);
     }
 }
 
@@ -261,28 +274,59 @@ mod scratch_tests {
 mod identity_tests {
     use std::ffi::OsStr;
 
-    use plumage_client_app::GitIdentity;
+    use std::path::PathBuf;
+
+    use plumage_client_app::{CommandAccess, GitIdentity, PlumageCommand, Toolchain};
     use tokio::process::Command;
 
-    use super::with_identity;
+    use super::{with_identity, with_plumage};
+
+    fn set(command: &Command, name: &str) -> Option<String> {
+        let mut found = command.as_std().get_envs();
+        found
+            .find(|(key, _)| *key == OsStr::new(name))
+            .and_then(|(_, value)| value)
+            .map(|value| value.to_string_lossy().into_owned())
+    }
+
+    #[test]
+    fn a_designer_finds_plumage_first_on_its_path_set_to_its_roost_and_acting_as_itself() {
+        let access = CommandAccess {
+            command: PlumageCommand {
+                folder: PathBuf::from("/opt/plumage/bin"),
+                server: "http://127.0.0.1:9".to_owned(),
+                home: PathBuf::from("/var/roost"),
+            },
+            designer: "kite".parse().unwrap(),
+            asked_by: Some("tawny".parse().unwrap()),
+        };
+        let toolchain = Toolchain::new([PathBuf::from("/opt/mise/shims")]).unwrap();
+        let mut command = Command::new("true");
+        with_plumage(&mut command, &toolchain, &access);
+        let path = set(&command, "PATH").unwrap();
+        assert!(
+            path.starts_with("/opt/plumage/bin:/opt/mise/shims"),
+            "{path}"
+        );
+        assert_eq!(
+            set(&command, "PLUMAGE_SERVER").as_deref(),
+            Some("http://127.0.0.1:9")
+        );
+        assert_eq!(set(&command, "PLUMAGE_HOME").as_deref(), Some("/var/roost"));
+        assert_eq!(set(&command, "PLUMAGE_DESIGNER").as_deref(), Some("kite"));
+        assert_eq!(set(&command, "PLUMAGE_ASKED_BY").as_deref(), Some("tawny"));
+    }
 
     #[test]
     fn a_harness_commits_as_the_identity_it_was_given() {
         let identity = GitIdentity::parse("Kit Wren", "kit@example.com").unwrap();
         let mut command = Command::new("true");
         with_identity(&mut command, &identity);
-        let set = |name: &str| {
-            let mut found = command.as_std().get_envs();
-            found
-                .find(|(key, _)| *key == OsStr::new(name))
-                .and_then(|(_, value)| value)
-                .map(|value| value.to_string_lossy().into_owned())
-        };
         for name in ["GIT_AUTHOR_NAME", "GIT_COMMITTER_NAME"] {
-            assert_eq!(set(name).as_deref(), Some("Kit Wren"));
+            assert_eq!(set(&command, name).as_deref(), Some("Kit Wren"));
         }
         for email in ["GIT_AUTHOR_EMAIL", "GIT_COMMITTER_EMAIL"] {
-            assert_eq!(set(email).as_deref(), Some("kit@example.com"));
+            assert_eq!(set(&command, email).as_deref(), Some("kit@example.com"));
         }
     }
 }

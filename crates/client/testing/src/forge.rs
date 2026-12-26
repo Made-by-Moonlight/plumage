@@ -3,12 +3,12 @@ use std::future::{Future, ready};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use plumage_client_app::{
-    CiState, Forge, MergeError, MergeMethod, OpenPullRequestError, PullRequest, ReadCiError,
-    RepoSource,
+    CiState, FailedCheck, Forge, MergeError, MergeMethod, OpenPullRequestError, PullRequest,
+    ReadCiError, RepoSource,
 };
 use plumage_kernel::{BranchName, CommitId, Fault};
 
-use crate::FakeWorkspaces;
+use crate::{FakeWorkspaces, InjectedFault};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FakeMerge {
@@ -21,8 +21,11 @@ pub struct FakeMerge {
 #[derive(Debug, Default)]
 struct World {
     pulls: Vec<PullRequest>,
+    titles: Vec<String>,
     branches: HashMap<BranchName, CommitId>,
     ci: HashMap<CommitId, CiState>,
+    failures: Vec<FailedCheck>,
+    failures_unreadable: bool,
     conflicting: HashSet<BranchName>,
     forbidden: HashSet<BranchName>,
     rebase_forbidden: HashSet<BranchName>,
@@ -32,6 +35,7 @@ struct World {
     rerun_failures: VecDeque<ReadCiError>,
     merge_failures: VecDeque<MergeError>,
     behind_until: VecDeque<CommitId>,
+    moved_until: VecDeque<CommitId>,
     follows: Option<FakeWorkspaces>,
     new_commits_are: Option<CiState>,
     reruns: Vec<CommitId>,
@@ -45,6 +49,10 @@ pub struct FakeForge(Arc<Mutex<World>>);
 impl FakeForge {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    pub fn titles(&self) -> Vec<String> {
+        self.world().titles.clone()
     }
 
     pub fn following(workspaces: &FakeWorkspaces) -> Self {
@@ -98,6 +106,14 @@ impl FakeForge {
         self.world().ci.insert(commit.clone(), state);
     }
 
+    pub fn report_failures(&self, failures: Vec<FailedCheck>) {
+        self.world().failures = failures;
+    }
+
+    pub fn cannot_read_failures(&self) {
+        self.world().failures_unreadable = true;
+    }
+
     pub fn conflict(&self, branch: &BranchName) {
         self.world().conflicting.insert(branch.clone());
     }
@@ -130,6 +146,10 @@ impl FakeForge {
         self.world().behind_until.push_back(updated_head.clone());
     }
 
+    pub fn move_branch_before_next_merge(&self, updated_head: &CommitId) {
+        self.world().moved_until.push_back(updated_head.clone());
+    }
+
     pub fn pulls(&self) -> Vec<PullRequest> {
         self.world().pulls.clone()
     }
@@ -140,7 +160,11 @@ impl FakeForge {
 }
 
 impl FakeForge {
-    fn opened(&self, branch: &BranchName) -> Result<PullRequest, OpenPullRequestError> {
+    fn opened(
+        &self,
+        branch: &BranchName,
+        title: &str,
+    ) -> Result<PullRequest, OpenPullRequestError> {
         let mut world = self.world();
         if let Some(error) = world.open_failures.pop_front() {
             return Err(error);
@@ -173,6 +197,7 @@ impl FakeForge {
             merge_commit: None,
         };
         world.pulls.push(pull.clone());
+        world.titles.push(title.to_owned());
         Ok(pull)
     }
 
@@ -215,6 +240,13 @@ impl FakeForge {
         let mut world = self.world();
         if let Some(error) = world.merge_failures.pop_front() {
             return Err(error);
+        }
+        if let Some(updated) = world.moved_until.pop_front() {
+            for pull in &mut world.pulls {
+                if pull.number == number && !pull.merged {
+                    pull.head = updated.clone();
+                }
+            }
         }
         if let Some(updated) = world.behind_until.pop_front() {
             for pull in &mut world.pulls {
@@ -278,9 +310,9 @@ impl Forge for FakeForge {
         &self,
         _repo: &RepoSource,
         branch: &BranchName,
-        _title: &str,
+        title: &str,
     ) -> impl Future<Output = Result<PullRequest, OpenPullRequestError>> + Send {
-        ready(self.opened(branch))
+        ready(self.opened(branch, title))
     }
 
     fn ci_at(
@@ -289,6 +321,19 @@ impl Forge for FakeForge {
         commit: &CommitId,
     ) -> impl Future<Output = Result<CiState, ReadCiError>> + Send {
         ready(self.read_ci(commit))
+    }
+
+    fn failures_at(
+        &self,
+        _repo: &RepoSource,
+        _commit: &CommitId,
+    ) -> impl Future<Output = Result<Vec<FailedCheck>, ReadCiError>> + Send {
+        let world = self.world();
+        ready(if world.failures_unreadable {
+            Err(ReadCiError::Unavailable(Fault::new(InjectedFault)))
+        } else {
+            Ok(world.failures.clone())
+        })
     }
 
     fn rerun_failed(

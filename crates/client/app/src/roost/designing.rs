@@ -1,27 +1,30 @@
-use std::path::PathBuf;
 use std::sync::Arc;
 
-use plumage_kernel::{Line, RepoName, Thread, ThreadId};
+use plumage_kernel::{Line, PlumeName, ProjectId, RepoName, WorkId};
 
 use super::keeper::{Keeper, Rest, Session, run_report};
 use super::session::{Ending, PROMPT, permissions};
 use super::signal::{First, race};
 use super::trouble::Trouble;
 use crate::{
-    Admittance as _, AgentDoor as _, AgentSession, Clock as _, Doing, HarnessSession as _, Place,
-    ReadingOrder, Replies as _, Reply, RepoSource, RoostPorts, Seat, SessionLaunch, Standing,
+    Admittance as _, AgentDoor as _, AgentSession, Assignee, Clock as _, CommandAccess, Doing,
+    Freshness, HarnessSession as _, Place, ProjectApi as _, ProjectApiError, Proposing, Reading,
+    ReadingOrder, RepoSource, RoostPorts, Seat, SessionLaunch, Standing, WorkBrief,
     Workspaces as _, full_reason,
 };
 
 impl<P: RoostPorts> Keeper<P> {
-    /// A designer writes one reply at a time, in a thread whose design agent waits for one. Its
-    /// agent reads a fresh checkout of the latest default branch of the repo the thread hints at,
-    /// or else the roost's first, and any other repo of the roost it asks for. All of them are
-    /// thrown away afterwards.
+    /// A designer writes one answer at a time, in the chat of a piece of work that waits for one.
+    /// Its agent reads a fresh checkout of the latest default branch of the roost's first repo,
+    /// and any other repo of the roost it asks for. All of them are thrown away afterwards.
     pub(super) async fn design(&mut self) -> Result<Rest, Trouble> {
         let setup = self.ledger.record().setup;
         let ledger = Arc::clone(&self.ledger);
         let repos = self.repos();
+        if ledger.asks.intake_closed() {
+            ledger.show(Doing::WaitingForUpdate);
+            return Ok(Rest::UntilAsked);
+        }
         let Some(first) = repos.first().cloned() else {
             let wait = self.ask.step();
             ledger.show(Doing::Held {
@@ -33,20 +36,16 @@ impl<P: RoostPorts> Keeper<P> {
         };
         let names: Vec<RepoName> = repos.iter().map(|one| one.name.clone()).collect();
         let assignee = setup.assignee(names);
-        let taking = self.ports.board().take_reply(&assignee);
-        let Some(taken) = ledger.asks.unless_halted(taking).await else {
+        let Some(taken) = self.take_subject(&assignee).await else {
             return Ok(Rest::No);
         };
-        let Some(thread) = taken.map_err(|error| Trouble::server(&error))? else {
-            self.retry.reset();
+        let Some(brief) = taken? else {
             ledger.show(Doing::Idle);
+            self.retry.reset();
             return Ok(Rest::For(self.ask.step()));
         };
         self.ask.reset();
-        let own = thread.repo.as_ref();
-        let repo = own
-            .and_then(|own| repos.iter().find(|one| one.name == *own).cloned())
-            .unwrap_or(first);
+        let repo = first;
         let order = ReadingOrder {
             plume: setup.plume.clone(),
             repo: repo.clone(),
@@ -57,42 +56,58 @@ impl<P: RoostPorts> Keeper<P> {
         };
         let opened = self.ports.workspaces().open_reading(&order).await;
         let replied = match opened {
-            Ok(folder) => self.write_reply(&thread, folder, repo).await,
+            Ok(reading) => self.write_reply(&brief, reading, repo).await,
             Err(error) => Err(error.into()),
         };
         let closed = self.ports.workspaces().close_checkout(&place).await;
         let unread = self.ports.workspaces().close_reads(&place).await;
-        self.let_go_of_reply(&thread.id).await;
+        self.let_go_of_chat(&brief.project.id, &brief.work.id).await;
         closed?;
         unread?;
         replied
     }
 
-    /// Renews the plume's hold on the thread's reply. False if it is no longer the plume's.
-    pub(super) async fn keep_reply(&self, thread: &ThreadId) -> bool {
-        let plume = self.ledger.record().setup.plume;
-        let kept = self.ports.board().keep_reply(thread, &plume, false).await;
-        match kept {
-            Ok(thread) => thread
-                .awaited
-                .and_then(|awaited| awaited.hold)
-                .is_some_and(|hold| hold.by == plume),
-            Err(_) => true,
-        }
+    /// The chat work that waits longest, whose answer the plume writes now. `None` if the roost
+    /// is halted.
+    async fn take_subject(
+        &self,
+        assignee: &Assignee,
+    ) -> Option<Result<Option<WorkBrief>, Trouble>> {
+        let taking = self.ports.projects().take_chat_reply(assignee);
+        let taken = self.ledger.asks.unless_halted(taking).await?;
+        Some(taken.map_err(|error| Trouble::server(&error)))
     }
 
-    async fn let_go_of_reply(&self, thread: &ThreadId) {
+    /// Renews the plume's hold on the work's chat reply. False if it is no longer the plume's.
+    pub(super) async fn keep_chat(&self, project: &ProjectId, work: &WorkId) -> bool {
         let plume = self.ledger.record().setup.plume;
-        let letting_go = self.ports.board().keep_reply(thread, &plume, true);
+        let kept = self
+            .ports
+            .projects()
+            .keep_chat_reply(project, work, &plume, false)
+            .await;
+        !matches!(kept, Err(ProjectApiError::NotHeld { .. }))
+    }
+
+    async fn let_go_of_chat(&self, project: &ProjectId, work: &WorkId) {
+        let plume = self.ledger.record().setup.plume;
+        let letting_go = self
+            .ports
+            .projects()
+            .keep_chat_reply(project, work, &plume, true);
         drop(self.ledger.asks.unless_halted(letting_go).await);
     }
 
     async fn write_reply(
         &mut self,
-        thread: &Thread,
-        folder: PathBuf,
+        brief: &WorkBrief,
+        reading: Reading,
         repo: RepoSource,
     ) -> Result<Rest, Trouble> {
+        let Reading {
+            path: folder,
+            freshness,
+        } = reading;
         let setup = self.ledger.record().setup;
         let mut definitions = self.ports.definitions().iter();
         let Some(harness) = definitions.find(|known| known.name == setup.harness) else {
@@ -105,15 +120,16 @@ impl<P: RoostPorts> Keeper<P> {
         };
         let seat = Seat {
             craft: setup.craft(),
-            plume: setup.plume,
+            plume: setup.plume.clone(),
             tags: setup.tags,
-            repo,
+            repo: repo.clone(),
             repos: self.repos(),
             model,
         };
         let (board, workspaces) = (self.ports.board().clone(), self.ports.workspaces().clone());
         let session =
-            AgentSession::replying(board, workspaces, seat, folder.clone(), thread.id.clone());
+            AgentSession::chatting(board, workspaces, seat, folder.clone(), brief.clone())
+                .reading(freshness.clone());
         let admitted = self.ports.door().admit(session)?;
         let launch = SessionLaunch {
             harness: harness.clone(),
@@ -127,10 +143,18 @@ impl<P: RoostPorts> Keeper<P> {
             toolchain: self.toolchain(),
             builds: false,
             identity: self.identity()?,
+            command: self.ports.command().map(|command| CommandAccess {
+                command: command.clone(),
+                designer: setup.plume.clone(),
+                asked_by: asker(brief, &setup.plume),
+            }),
         };
         let ledger = Arc::clone(&self.ledger);
-        ledger.show(Doing::Replying {
-            thread: thread.id.clone(),
+        if freshness != Freshness::Latest {
+            self.known().cut_off_from(repo.remote.clone());
+        }
+        ledger.show(Doing::Answering {
+            work: brief.work.id.clone(),
         });
         let started_at = self.ports.clock().now();
         let running = match self.launch(&launch).await {
@@ -141,11 +165,11 @@ impl<P: RoostPorts> Keeper<P> {
             }
             None => return ledger.clear_away().await.map(|()| Rest::UntilAsked),
         };
-        self.replying = Some(thread.id.clone());
+        self.chatting = Some((brief.project.id.clone(), brief.work.id.clone()));
         let following = self.follow(&running, &admitted, PROMPT);
         let ending = ledger.asks.unless_halted(following).await;
-        self.replying = None;
-        self.note_design_run(&thread.id, run_report(&running, &launch, started_at));
+        self.chatting = None;
+        self.note_design_run(&brief.work.id, run_report(&running, &launch, started_at));
         let stopped = if ending.is_none() {
             running.stop_now().await
         } else {
@@ -163,38 +187,57 @@ impl<P: RoostPorts> Keeper<P> {
                 Ok(Rest::UntilAsked)
             }
             (Some(ending), First::Left(Some(session))) => {
-                self.replied(thread, ending, &session).await
+                self.answered(brief, ending, &session).await
             }
         }
     }
 
-    /// Decides what a designer's session that ended means. A reply that was not written is let
-    /// go of, so that the next try, here or on another roost, starts afresh.
-    async fn replied(
+    /// Decides what a designer's session in a work's chat that ended means. An answer that was
+    /// not written is let go of, so that the next try, here or on another roost, starts afresh.
+    async fn answered(
         &mut self,
-        thread: &Thread,
+        brief: &WorkBrief,
         ending: Ending,
         session: &Session<P>,
     ) -> Result<Rest, Trouble> {
         let limits = self.ports.pace().clone();
+        let plume = self.ledger.record().setup.plume;
         let why = match session.standing() {
-            Standing::Replied { .. } => {
-                self.retry.reset();
-                self.ledger.change(|record| {
-                    record.tally.unfinished = 0;
-                    record.tally.never_asked = 0;
-                })?;
-                return Ok(Rest::No);
+            Standing::Answered {
+                work,
+                text,
+                filing,
+                proposing,
+            } => {
+                let written = self
+                    .ports
+                    .projects()
+                    .answer_chat_reply(
+                        &brief.project.id,
+                        &work,
+                        &plume,
+                        &text,
+                        filing.as_ref(),
+                        &proposing,
+                    )
+                    .await;
+                return match written {
+                    Ok(_) => {
+                        self.retry.reset();
+                        self.ledger.change(|record| {
+                            record.tally.unfinished = 0;
+                            record.tally.never_asked = 0;
+                        })?;
+                        Ok(Rest::No)
+                    }
+                    Err(ProjectApiError::NotHeld { .. }) => Ok(Rest::For(self.ask.step())),
+                    Err(error) => Err(Trouble::server(&error)),
+                };
             }
             Standing::NoWork | Standing::ClaimLost { .. } => return Ok(Rest::For(self.ask.step())),
             Standing::NothingAsked => return self.never_asked(ending, limits.never_asked),
-            Standing::Unanswered { why }
-            | Standing::Designing {
-                unheard: Some(why), ..
-            } => {
-                return Err(Trouble::Server(why));
-            }
-            Standing::Designing { unheard: None, .. } => unwritten_because(&ending),
+            Standing::Unanswered { why } => return Err(Trouble::Server(why)),
+            Standing::Chatting { .. } => unwritten_because(&ending),
             Standing::Working { .. }
             | Standing::Submitted { .. }
             | Standing::Judged { .. }
@@ -208,27 +251,36 @@ impl<P: RoostPorts> Keeper<P> {
         let times = self.ledger.record().tally.unfinished;
         if times < limits.unfinished {
             return Err(Trouble::Harness(format!(
-                "a reply in design thread {} {why}",
-                thread.id
+                "an answer in the chat of {} {why}",
+                brief.work.id
             )));
         }
-        let plume = self.ledger.record().setup.plume;
         let text = format!(
             "I tried {times} times to answer and stopped: the last session {why}. Write again in \
-             this thread to have a designer try once more."
+             this work to have a designer try once more."
         );
-        let reply = Reply {
-            text: text.parse().map_err(|error| Trouble::harness(&error))?,
-            ruling: None,
-            drafts: Vec::new(),
-            threads: Vec::new(),
-            repos: Vec::new(),
-        };
-        let written = self.ports.board().reply(&thread.id, &plume, &reply).await;
+        let text = text.parse().map_err(|error| Trouble::harness(&error))?;
+        let written = self
+            .ports
+            .projects()
+            .answer_chat_reply(
+                &brief.project.id,
+                &brief.work.id,
+                &plume,
+                &text,
+                None,
+                &Proposing::default(),
+            )
+            .await;
         written.map_err(|error| Trouble::server(&error))?;
         self.ledger.change(|record| record.tally.unfinished = 0)?;
         Ok(Rest::No)
     }
+}
+
+fn asker(brief: &WorkBrief, designer: &PlumeName) -> Option<PlumeName> {
+    let last = brief.messages.last()?;
+    (last.by != *designer).then(|| last.by.clone())
 }
 
 fn unwritten_because(ending: &Ending) -> String {

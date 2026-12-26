@@ -65,6 +65,7 @@ jobs:
         with:
           install_args: just protoc flutter
           cache: false
+      - run: tools/release/set-version.sh "$VERSION"
       - run: just package aarch64-apple-darwin
       - run: just package-app
       - name: Run the tray for 10 seconds
@@ -128,3 +129,17 @@ jobs:
           gh release upload "v$VERSION" --clobber SHA256SUMS
           gh release download "v$VERSION" --dir uploaded
           (cd uploaded && sha256sum --strict --check SHA256SUMS && cmp SHA256SUMS ../SHA256SUMS)
+
+  tell-homebrew:
+    needs: publish
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: Made-by-Moonlight/homebrew-tap
+          ssh-key: ${{ secrets.TAP_DEPLOY_KEY }}
+      - name: Push the tag that has the tap update its packages
+        env:
+          TAG: plumage-v${{ inputs.version }}-macos
+        run: git push origin "HEAD:refs/tags/$TAG"

@@ -1,4 +1,4 @@
-use plumage_kernel::{Fault, Project, ProjectId, ThreadId, Title};
+use plumage_kernel::{Fault, Project, ProjectId, Title};
 
 use crate::{ChatStore, ChatWriteError, Clock};
 
@@ -18,9 +18,7 @@ pub struct StartProject<'a, S, C> {
 impl<S: ChatStore, C: Clock> StartProject<'_, S, C> {
     pub async fn run(&self, title: &Title) -> Result<Project, StartProjectError> {
         for number in 1.. {
-            let name = ThreadId::from_title(title.as_str(), number);
-            let id = ProjectId::parse(name.as_str())
-                .map_err(|error| StartProjectError::Unavailable(Fault::new(error)))?;
+            let id = ProjectId::from_title(title.as_str(), number);
             let project = Project {
                 id,
                 title: title.clone(),
@@ -32,7 +30,11 @@ impl<S: ChatStore, C: Clock> StartProject<'_, S, C> {
                 Err(ChatWriteError::Unavailable(fault)) => {
                     return Err(StartProjectError::Unavailable(fault));
                 }
-                Err(error @ (ChatWriteError::UnknownProject | ChatWriteError::UnknownWork)) => {
+                Err(
+                    error @ (ChatWriteError::UnknownProject
+                    | ChatWriteError::UnknownWork
+                    | ChatWriteError::Changed),
+                ) => {
                     return Err(StartProjectError::Unavailable(Fault::new(error)));
                 }
             }

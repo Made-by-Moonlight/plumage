@@ -5,10 +5,10 @@ use plumage_client_app::{
 };
 use plumage_client_domain::{Brief, Links};
 use plumage_kernel::{
-    AnswerText, CheckCommand, Choice, Choices, ChoicesError, CommitId, CommitIdError, DecisionId,
-    DraftItem, EntryKind, EntryName, ItemName, Line, NameError, Outcome, Phase, ProposedRepo,
-    ProposedThread, Prose, QuestionId, QuestionText, Remark, RepoName, Ruling, Statement,
-    StatusSource, Tag, TextError, ThreadFiling, ThreadId, Title, TitleError, Verdict,
+    ChatFiling, CheckCommand, Choice, Choices, ChoicesError, CommitId, CommitIdError, DecisionId,
+    DraftItem, EntryKind, EntryName, ItemName, Line, NameError, Outcome, Phase, Prose,
+    QuestionText, Remark, RepoName, Ruling, Statement, StatusSource, Tag, TextError, Title,
+    TitleError, Verdict, WorkId,
 };
 use rmcp::model::Tool;
 use serde::Deserialize;
@@ -31,19 +31,16 @@ const PATHS: &str = "paths";
 const OUT_OF_SCOPE: &str = "out_of_scope";
 const NEEDS: &str = "needs";
 const REPLY: &str = "reply";
-const FILE_THREAD: &str = "file_thread";
-const ANSWER_QUESTION: &str = "answer_question";
 const READ_REPO: &str = "read_repo";
 const RECALL: &str = "recall";
 const LEARN: &str = "learn";
 const CONFIRM_ENTRY: &str = "confirm_entry";
 const RETIRE_ENTRY: &str = "retire_entry";
-const REPOS: &str = "repos";
 const TAGS: &str = "tags";
 const READS: &str = "reads";
 const DECISION: &str = "decision";
 const DRAFTS: &str = "drafts";
-const THREADS: &str = "threads";
+const FILE_UNDER: &str = "file_under";
 const VERDICT: &str = "verdict";
 const CHOICES: &str = "choices";
 
@@ -54,8 +51,8 @@ const MAX_RECALL_LIMIT: usize = 50;
 pub(crate) enum CallProblem {
     #[error(
         "there is no tool called `{0}`. The tools are `whoami`, `save_handoff`, `status`, `submit`, \
-         `ask`, `withdraw_question`, `release`, `split`, `suggest`, `read_repo`, `file_thread`, \
-         `answer_question`, `reply`, `recall`, `learn`, `confirm_entry` and `retire_entry`"
+         `ask`, `withdraw_question`, `release`, `split`, `suggest`, `read_repo`, `reply`, \
+         `recall`, `learn`, `confirm_entry` and `retire_entry`"
     )]
     UnknownTool(String),
     #[error("the arguments are wrong: {0}")]
@@ -82,10 +79,12 @@ pub(crate) enum CallProblem {
     #[error("`title` is wrong: {0}")]
     Title(#[source] TitleError),
     #[error(
-        "draft `{0}` carries out no decision: propose a `decision`, or name one the thread has in \
+        "draft `{0}` carries out no decision: propose a `decision`, or name one the work has in \
          `carries_out`"
     )]
     NoDecision(String),
+    #[error("`file_under` needs the `title` of the thread")]
+    FileUnder,
 }
 
 #[derive(Deserialize)]
@@ -109,6 +108,8 @@ struct StatusArguments {
 struct SubmitArguments {
     summary: String,
     verdict: Option<VerdictArgument>,
+    commit: Option<String>,
+    evidence: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -174,26 +175,17 @@ struct ItemArgument {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct AnswerArguments {
-    question: String,
-    answer: String,
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
 struct ReplyArguments {
     text: String,
     decision: Option<DecisionArgument>,
     drafts: Option<Vec<DraftArgument>>,
-    threads: Option<Vec<ThreadArgument>>,
-    repos: Option<Vec<RepoArgument>>,
+    file_under: Option<FileUnderArgument>,
 }
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct RepoArgument {
-    name: String,
-    remote: String,
+struct FileUnderArgument {
+    title: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -236,21 +228,6 @@ struct LearnArguments {
 struct EntryRefArguments {
     name: String,
     confirmed_by: Option<String>,
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct ThreadArgument {
-    title: String,
-    about: String,
-    follows: Option<Vec<String>>,
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct FilingArguments {
-    title: Option<String>,
-    tags: Option<Vec<String>>,
 }
 
 #[derive(Deserialize)]
@@ -308,7 +285,7 @@ fn names<T: Ord>(
 fn proposed_draft(draft: DraftArgument, proposes: bool) -> Result<DraftItem, CallProblem> {
     let decision = match (draft.carries_out, proposes) {
         (_, true) => {
-            let placeholder = name("carries_out", ThreadId::parse("proposed"))?;
+            let placeholder = name("carries_out", WorkId::parse("proposed"))?;
             DecisionId::of(&placeholder, 0)
         }
         (Some(named), false) => name("carries_out", DecisionId::parse(&named))?,
@@ -385,23 +362,6 @@ fn division(arguments: SplitArguments) -> Result<Division, CallProblem> {
     })
 }
 
-fn filing(arguments: FilingArguments) -> Result<ThreadFiling, CallProblem> {
-    Ok(ThreadFiling {
-        title: arguments
-            .title
-            .filter(|title| !title.trim().is_empty())
-            .map(|title| Title::parse(&title).map_err(CallProblem::Title))
-            .transpose()?,
-        tags: arguments
-            .tags
-            .map(|tags| names("tags", Some(tags), Tag::parse))
-            .transpose()?,
-        repo: None,
-        reads: None,
-        issues: None,
-    })
-}
-
 fn reply(arguments: ReplyArguments) -> Result<Reply, CallProblem> {
     let ruling = arguments
         .decision
@@ -423,41 +383,17 @@ fn reply(arguments: ReplyArguments) -> Result<Reply, CallProblem> {
             .into_iter()
             .map(|draft| proposed_draft(draft, proposes))
             .collect::<Result<_, _>>()?,
-        threads: arguments
-            .threads
-            .unwrap_or_default()
-            .into_iter()
-            .map(|split| {
-                Ok(ProposedThread {
-                    title: Title::parse(&split.title).map_err(CallProblem::Title)?,
-                    about: prose("about", &split.about)?,
-                    follows: names("follows", split.follows, DecisionId::parse)?,
-                })
-            })
-            .collect::<Result<_, CallProblem>>()?,
-        repos: arguments
-            .repos
-            .unwrap_or_default()
-            .iter()
-            .map(|repo| {
-                Ok(ProposedRepo {
-                    name: text("repos", RepoName::parse(repo.name.trim()))?,
-                    remote: text("repos", Line::parse(&repo.remote))?,
-                })
-            })
-            .collect::<Result<_, CallProblem>>()?,
+        filing: arguments.file_under.map(chat_filing).transpose()?,
     })
 }
 
-fn answered(arguments: AnswerArguments) -> Result<AgentCall, CallProblem> {
-    let AnswerArguments { question, answer } = arguments;
-    Ok(AgentCall::AnswerQuestion {
-        question: QuestionId::parse(question.trim()).map_err(|problem| CallProblem::Name {
-            field: "question",
-            problem,
-        })?,
-        answer: text("answer", AnswerText::parse(&answer))?,
-    })
+fn chat_filing(file_under: FileUnderArgument) -> Result<ChatFiling, CallProblem> {
+    match file_under.title {
+        Some(title) => Ok(ChatFiling::New(
+            Title::parse(&title).map_err(CallProblem::Title)?,
+        )),
+        None => Err(CallProblem::FileUnder),
+    }
 }
 
 fn reported(arguments: StatusArguments) -> Result<StatusSaid, CallProblem> {
@@ -490,13 +426,23 @@ pub(crate) fn parse(tool: &str, arguments: Map<String, Value>) -> Result<AgentCa
         }
         STATUS => Ok(AgentCall::Status(reported(read(arguments)?)?)),
         SUBMIT => {
-            let SubmitArguments { summary, verdict } = read(arguments)?;
+            let SubmitArguments {
+                summary,
+                verdict,
+                commit,
+                evidence,
+            } = read(arguments)?;
             Ok(AgentCall::Submit {
+                evidence: optional("evidence", evidence)?,
                 summary: prose("summary", &summary)?,
                 verdict: verdict.map(|verdict| match verdict {
                     VerdictArgument::Pass => Verdict::Pass,
                     VerdictArgument::Fail => Verdict::Fail,
                 }),
+                commit: commit
+                    .filter(|commit| !commit.trim().is_empty())
+                    .map(|commit| text("commit", Line::parse(&commit)))
+                    .transpose()?,
             })
         }
         ASK => {
@@ -542,7 +488,6 @@ pub(crate) fn parse(tool: &str, arguments: Map<String, Value>) -> Result<AgentCa
         SPLIT => Ok(AgentCall::Split(division(read(arguments)?)?)),
         SUGGEST => Ok(AgentCall::Suggest(Box::new(new_work(read(arguments)?)?))),
         REPLY => Ok(AgentCall::Reply(reply(read(arguments)?)?)),
-        FILE_THREAD => Ok(AgentCall::FileThread(filing(read(arguments)?)?)),
         READ_REPO => {
             let ReadRepoArguments { repo } = read(arguments)?;
             Ok(AgentCall::ReadRepo(text(
@@ -550,7 +495,6 @@ pub(crate) fn parse(tool: &str, arguments: Map<String, Value>) -> Result<AgentCa
                 RepoName::parse(repo.trim()),
             )?))
         }
-        ANSWER_QUESTION => answered(read(arguments)?),
         RECALL => parse_recall(arguments),
         LEARN => parse_learn(arguments),
         CONFIRM_ENTRY => {
@@ -660,6 +604,36 @@ fn status_tool() -> Tool {
     )
 }
 
+fn submit_tool() -> Tool {
+    tool(
+        SUBMIT,
+        "Hand in the item when its outcome is true, or your verdict when you are the verifier. \
+             If the answer does not say otherwise, this ends your work: end your turn afterwards.",
+        &[(
+            "summary",
+            "Builder: what is now true, and how you know. Verifier: the reason for each point.",
+        )],
+        &[
+            (
+                VERDICT,
+                "Verifier only, and then it must be given: whether the outcome is true. A \
+                     builder leaves it out.",
+            ),
+            (
+                "commit",
+                "Builder only, for files you could not commit yourself: the subject line of \
+                     the commit Plumage makes of them, worded as this repo words its commits.",
+            ),
+            (
+                "evidence",
+                "Builder only, when the default branch already makes the outcome true and you \
+                     changed nothing: how you know, point by point. Without it, work that \
+                     changes nothing is refused.",
+            ),
+        ],
+    )
+}
+
 pub(crate) fn definitions() -> Vec<Tool> {
     vec![
         tool(
@@ -683,20 +657,7 @@ pub(crate) fn definitions() -> Vec<Tool> {
             ],
         ),
         status_tool(),
-        tool(
-            SUBMIT,
-            "Hand in the item when its outcome is true, or your verdict when you are the verifier. \
-             If the answer does not say otherwise, this ends your work: end your turn afterwards.",
-            &[(
-                "summary",
-                "Builder: what is now true, and how you know. Verifier: the reason for each point.",
-            )],
-            &[(
-                VERDICT,
-                "Verifier only, and then it must be given: whether the outcome is true. A builder \
-                 leaves it out.",
-            )],
-        ),
+        submit_tool(),
         tool(
             ASK,
             "Put one question to a person when you cannot go on without a decision: the answer \
@@ -753,8 +714,6 @@ pub(crate) fn definitions() -> Vec<Tool> {
         split_tool(),
         suggest_tool(),
         read_repo_tool(),
-        file_thread_tool(),
-        answer_question_tool(),
         reply_tool(),
         recall_tool(),
         learn_tool(),
@@ -778,7 +737,7 @@ fn split_tool() -> Tool {
                 PARTS,
                 "The work items to split into, in the order to do them. Each has a `name`, a \
                  `title`, an `outcome`, and may have `why`, `checks`, `paths`, `out_of_scope`, \
-                 `needs`, `repo`, `reads` and `tags`.",
+                 `needs`, `repo`, `reads` and `tags`. Without a `repo` it is about yours.",
             ),
             ("done", "What is finished so far."),
         ],
@@ -964,26 +923,6 @@ fn retire_entry_tool() -> Tool {
     )
 }
 
-fn answer_question_tool() -> Tool {
-    tool(
-        ANSWER_QUESTION,
-        "Designer only: record the answer to one of the open questions `whoami` lists for your \
-         thread, so the plume that asked carries on with it. Call it only once the answer is \
-         settled: the person gave it in the thread, or the thread's decisions, the design \
-         documents or the repo already settle it. Then say so in your `reply`. It does not end \
-         your work.",
-        &[
-            ("question", "The question's id, such as `fix-login-q1`."),
-            (
-                "answer",
-                "The answer, worded so the plume can act on it without reading the thread. When \
-                 it is the person's, keep their meaning.",
-            ),
-        ],
-        &[],
-    )
-}
-
 fn read_repo_tool() -> Tool {
     tool(
         READ_REPO,
@@ -995,40 +934,18 @@ fn read_repo_tool() -> Tool {
     )
 }
 
-fn file_thread_tool() -> Tool {
-    tool(
-        FILE_THREAD,
-        "Designer only: name and file your design thread from what the conversation is about, as \
-         a person would. Give only what you set or change; the rest stays. A person sees it and \
-         can change it. Call it before `reply`; it does not end your work.",
-        &[],
-        &[
-            (
-                "title",
-                "A short title saying what is being worked out, in one line.",
-            ),
-            (
-                TAGS,
-                "Lowercase words joined by hyphens that say what it touches. Replaces them all; \
-                 an empty list leaves none.",
-            ),
-        ],
-    )
-}
-
 fn reply_tool() -> Tool {
     tool(
         REPLY,
-        "Designer only: answer in your design thread, once. Lay out the options in `text`. You \
-         may propose one decision and the work items that carry it out, or feature threads to \
-         split the conversation into; a person accepts, edits or discards them. This ends your \
-         work: end your turn afterwards.",
+        "Designer only: answer in your work's chat, once, in `text`, as a colleague would. You \
+         may propose one decision and the work items that carry it out; a person accepts or \
+         discards them. This ends your work: end your turn afterwards.",
         &[(
             "text",
-            "Your answer in Markdown, read at a glance: one or two plain sentences on what you \
-             propose or what needs deciding, the options as a short list or a table, then your \
-             pick and why in a sentence. No file paths or function names unless asked. At most \
-             1,200 characters, or 4,000 when the person asked for more detail.",
+            "Your answer as a colleague would say it: a few plain sentences, answer first, at \
+             most one question, no headings, lists, tables, file names or ids unless asked, and \
+             never a placeholder. At most 1,200 characters, or 4,000 when the person asked for \
+             more detail.",
         )],
         &[
             (
@@ -1045,19 +962,12 @@ fn reply_tool() -> Tool {
                  it. Set `priority` to true only when the person asked for the work to be \
                  expedited: priority work is taken, verified and merged before the rest. Work that crosses repos is one item per repo, linked \
                  with `needs`. Without a `decision`, each names the decision it carries out in \
-                 `carries_out`. The big-picture thread takes no drafts.",
+                 `carries_out`.",
             ),
             (
-                THREADS,
-                "Feature threads to split the conversation into, each with a `title`, `about` \
-                 (what it works out, said as its first message) and `follows`, ids of this \
-                 thread's decisions it starts from. Accepted, each is started following them \
-                 and the proposed `decision`.",
-            ),
-            (
-                REPOS,
-                "Repos the work lives in that your roost does not hold, each with its `name` and \
-                 the `remote` it is cloned from. Accepted, they are added to the roost.",
+                FILE_UNDER,
+                "Only when your brief says the message starts a thread: \
+                 its `title`, a short label, and your answer with it.",
             ),
         ],
     )
@@ -1149,32 +1059,14 @@ fn field_schema(field: &str, meaning: &str) -> Value {
             });
             json!({"type": "array", "items": items, "description": meaning})
         }
-        REPOS => {
-            let items = json!({
-                "type": "object",
-                "properties": {
-                    "name": {"type": "string"},
-                    "remote": {"type": "string"},
-                },
-                "required": ["name", "remote"],
-                "additionalProperties": false,
-            });
-            json!({"type": "array", "items": items, "description": meaning})
-        }
-        THREADS => {
-            let lines = json!({"type": "array", "items": {"type": "string"}});
-            let items = json!({
-                "type": "object",
-                "properties": {
-                    "title": {"type": "string"},
-                    "about": {"type": "string"},
-                    "follows": lines,
-                },
-                "required": ["title", "about"],
-                "additionalProperties": false,
-            });
-            json!({"type": "array", "items": items, "description": meaning})
-        }
+        FILE_UNDER => json!({
+            "type": "object",
+            "properties": {
+                "title": {"type": "string"},
+            },
+            "additionalProperties": false,
+            "description": meaning,
+        }),
         _ => json!({"type": "string", "description": meaning}),
     }
 }
@@ -1207,7 +1099,7 @@ fn tool(
 mod tests {
     use super::{CallProblem, definitions, parse};
     use plumage_client_app::AgentCall;
-    use plumage_kernel::{Phase, Verdict};
+    use plumage_kernel::{ChatFiling, Phase, Title, Verdict};
     use serde_json::{Map, Value, json};
 
     fn object(value: Value) -> Map<String, Value> {
@@ -1313,37 +1205,7 @@ mod tests {
     }
 
     #[test]
-    fn a_designer_records_an_answer_to_a_question() {
-        let arguments = json!({"question": "fix-login-q1", "answer": "Keep the old login."});
-        let AgentCall::AnswerQuestion { question, answer } =
-            parse("answer_question", object(arguments)).unwrap()
-        else {
-            panic!("not an answer");
-        };
-        assert_eq!(question.as_str(), "fix-login-q1");
-        assert_eq!(answer.as_str(), "Keep the old login.");
-        let blank = json!({"question": "fix-login-q1", "answer": " "});
-        assert!(parse("answer_question", object(blank)).is_err());
-        let bad = json!({"question": "Not An Id", "answer": "Yes."});
-        assert!(parse("answer_question", object(bad)).is_err());
-    }
-
-    #[test]
-    fn a_designer_files_only_what_it_names() {
-        let arguments = json!({"title": "Token lives", "tags": []});
-        let AgentCall::FileThread(filing) = parse("file_thread", object(arguments)).unwrap() else {
-            panic!("not a filing");
-        };
-        assert_eq!(filing.title.unwrap().as_str(), "Token lives");
-        assert_eq!(filing.tags, Some(std::collections::BTreeSet::new()));
-        assert_eq!(filing.repo, None);
-        assert_eq!(filing.reads, None);
-        let threaded = json!({"repo": "plumage"});
-        assert!(parse("file_thread", object(threaded)).is_err());
-    }
-
-    #[test]
-    fn a_designer_reads_a_roost_repo_and_proposes_one_it_lacks() {
+    fn a_designer_reads_a_roost_repo_and_cannot_propose_one() {
         let AgentCall::ReadRepo(repo) =
             parse("read_repo", object(json!({"repo": "notes"}))).unwrap()
         else {
@@ -1355,16 +1217,7 @@ mod tests {
             "text": "The billing repo holds this; add it?",
             "repos": [{"name": "billing", "remote": "git@example.com:acme/billing.git"}],
         });
-        let AgentCall::Reply(reply) = parse("reply", object(arguments)).unwrap() else {
-            panic!("not a reply");
-        };
-        assert_eq!(reply.repos[0].name.as_str(), "billing");
-        assert_eq!(
-            reply.repos[0].remote.as_str(),
-            "git@example.com:acme/billing.git"
-        );
-        let nameless = json!({"text": "x", "repos": [{"remote": "git@example.com:a/b.git"}]});
-        assert!(parse("reply", object(nameless)).is_err());
+        assert!(parse("reply", object(arguments)).is_err());
     }
 
     #[test]
@@ -1397,15 +1250,25 @@ mod tests {
             panic!("not a reply");
         };
         assert_eq!(reply.drafts[0].decision.to_string(), "tokens-d2");
-        let split = json!({
-            "text": "This is two features.",
-            "threads": [{"title": "Token rotation", "about": "How tokens rotate.",
-                         "follows": ["big-picture-d1"]}],
-        });
-        let AgentCall::Reply(reply) = parse("reply", object(split)).unwrap() else {
+        let named = json!({"text": "New.", "file_under": {"title": "Dark mode"}});
+        let AgentCall::Reply(reply) = parse("reply", object(named)).unwrap() else {
             panic!("not a reply");
         };
-        assert_eq!(reply.threads[0].follows.len(), 1);
+        assert_eq!(
+            reply.filing,
+            Some(ChatFiling::New(Title::parse("Dark mode").unwrap()))
+        );
+        assert!(matches!(
+            parse("reply", object(json!({"text": "x", "file_under": {}}))),
+            Err(CallProblem::FileUnder)
+        ));
+        assert!(matches!(
+            parse(
+                "reply",
+                object(json!({"text": "x", "file_under": {"work": "store"}}))
+            ),
+            Err(CallProblem::Arguments(_))
+        ));
         for (bad, problem) in [
             (
                 json!({"text": "x", "drafts": [{"name": "Bad Name", "title": "t", "outcome": "o", "carries_out": "a-d1"}]}),
@@ -1426,7 +1289,8 @@ mod tests {
                 | CallProblem::Choices(_)
                 | CallProblem::Phase(_)
                 | CallProblem::Commit { .. }
-                | CallProblem::NoDecision(_) => "other",
+                | CallProblem::NoDecision(_)
+                | CallProblem::FileUnder => "other",
             };
             assert_eq!(named, problem);
         }
@@ -1504,6 +1368,25 @@ mod tests {
         ] {
             let call = parse("submit", object(arguments)).unwrap();
             assert!(matches!(call, AgentCall::Submit { verdict, .. } if verdict == expected));
+        }
+    }
+
+    #[test]
+    fn evidence_is_read_from_its_own_field_and_blank_evidence_is_none() {
+        for (arguments, expected) in [
+            (json!({"summary": "x"}), None),
+            (json!({"summary": "x", "evidence": "  "}), None),
+            (
+                json!({"summary": "x", "evidence": "Merged."}),
+                Some("Merged."),
+            ),
+        ] {
+            let call = parse("submit", object(arguments)).unwrap();
+            assert!(matches!(
+                call,
+                AgentCall::Submit { evidence, .. }
+                    if evidence.as_ref().map(plumage_kernel::Prose::as_str) == expected
+            ));
         }
     }
 

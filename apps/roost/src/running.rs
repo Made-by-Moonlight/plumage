@@ -28,6 +28,7 @@ impl<F: Forge + 'static> Running<F> {
         for keeper in keepers {
             running.spawn(keeper.run());
         }
+        running.spawn(roost.watcher().run());
         Self {
             roost,
             keepers: Mutex::new(Some(running)),
@@ -157,6 +158,14 @@ impl<F: Forge + 'static> RoostControl for Running<F> {
 
     async fn pause_design(&self) -> Result<(), RoostControlError> {
         self.roost.pause_design().await
+    }
+
+    fn set_intake_closed(
+        &self,
+        closed: bool,
+    ) -> impl Future<Output = Result<(), RoostControlError>> {
+        self.roost.set_intake_closed(closed);
+        ready(Ok(()))
     }
 
     fn resume(&self) -> impl Future<Output = Result<(), RoostControlError>> {

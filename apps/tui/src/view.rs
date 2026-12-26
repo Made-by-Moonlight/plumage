@@ -85,7 +85,7 @@ fn draw_waiting(frame: &mut Frame, body: Rect, board: &BoardView) -> Rect {
             Line::from(vec![
                 Span::styled("◇ ", Style::new().fg(theme::ATTENTION)),
                 Span::styled(
-                    card.name.to_string(),
+                    card.title.as_str().to_owned(),
                     Style::new().fg(theme::TEXT).add_modifier(Modifier::BOLD),
                 ),
                 Span::styled(
@@ -155,7 +155,7 @@ fn card_lines(card: &Card, board: &BoardView) -> Vec<Line<'static>> {
     let mut heading = vec![
         Span::styled(format!("{mark} "), Style::new().fg(colour)),
         Span::styled(
-            card.name.to_string(),
+            card.title.as_str().to_owned(),
             Style::new().fg(theme::TEXT).add_modifier(Modifier::BOLD),
         ),
     ];
@@ -165,12 +165,16 @@ fn card_lines(card: &Card, board: &BoardView) -> Vec<Line<'static>> {
             Style::new().fg(theme::ACCENT).add_modifier(Modifier::BOLD),
         ));
     }
-    let mut lines = vec![
-        Line::from(heading),
+    let subtitle = card.subtitle();
+    let status = (subtitle != card.title.as_str()).then(|| {
         Line::from(Span::styled(
-            format!("  {}", card.subtitle()),
+            format!("  {subtitle}"),
             Style::new().fg(theme::TEXT_2),
-        )),
+        ))
+    });
+    let mut lines = vec![Line::from(heading)];
+    lines.extend(status);
+    lines.extend([
         Line::from(vec![
             Span::styled(
                 format!("  {}", card.hands()),
@@ -185,7 +189,7 @@ fn card_lines(card: &Card, board: &BoardView) -> Vec<Line<'static>> {
             format!("  {tags}"),
             Style::new().fg(theme::TEXT_MUTED),
         )),
-    ];
+    ]);
     for link in linked.into_iter().flatten() {
         lines.push(Line::from(Span::styled(
             format!("  ↳ {link}"),
@@ -230,6 +234,7 @@ mod tests {
             decided_in: None,
             decision: None,
             claimed_before: false,
+            picked_up_at: None,
             priority: false,
         }
     }
@@ -285,9 +290,13 @@ mod tests {
 
     #[test]
     fn marks_priority_cards_and_lists_them_first() {
-        let plain = card("plain-work", ItemKind::Work, CardState::Open);
+        let plain = Card {
+            title: Title::parse("Plain feature").unwrap(),
+            ..card("plain-work", ItemKind::Work, CardState::Open)
+        };
         let urgent = Card {
             priority: true,
+            title: Title::parse("Urgent feature").unwrap(),
             ..card("urgent-work", ItemKind::Work, CardState::Open)
         };
         let board = BoardView::arrange(UnixMillis::new(120_000), vec![plain, urgent]);
@@ -298,9 +307,12 @@ mod tests {
             status: Status::Loaded,
         });
 
-        assert!(text.contains("urgent-work priority"), "{text}");
-        assert!(!text.contains("plain-work priority"), "{text}");
-        assert!(text.find("urgent-work") < text.find("plain-work"), "{text}");
+        assert!(text.contains("Urgent feature priority"), "{text}");
+        assert!(!text.contains("Plain feature priority"), "{text}");
+        assert!(
+            text.find("Urgent feature") < text.find("Plain feature"),
+            "{text}"
+        );
     }
 
     #[test]

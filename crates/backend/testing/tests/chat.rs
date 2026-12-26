@@ -50,6 +50,8 @@ mod chat {
             label: Title::parse("Chat").unwrap(),
             state: WorkState::Open,
             waiting: None,
+            archived: false,
+            awaited: None,
         };
         let message = ChatMessage {
             work: work.id.clone(),
@@ -79,6 +81,14 @@ mod chat {
         assert!(matches!(
             block_on(store.add_work(&work)),
             Err(ChatWriteError::AlreadyExists)
+        ));
+        let waiting = plumage_kernel::Awaited {
+            asked_at: UnixMillis::new(3),
+            hold: None,
+        };
+        assert!(matches!(
+            block_on(store.swap_awaited(&id, &work.id, Some(&waiting), None)),
+            Err(ChatWriteError::Changed)
         ));
     }
 }

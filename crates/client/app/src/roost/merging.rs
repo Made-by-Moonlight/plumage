@@ -1,12 +1,13 @@
 use plumage_client_domain::Guarded;
-use plumage_kernel::{BranchName, CommitId, ItemName, RepoName, Verdict};
+use plumage_kernel::{BranchName, CommitId, ItemName, RepoName, Verdict, VerifyAgainReason};
 
 use super::keeper::{Keeper, Rest};
 use super::pulling::{merging, opened};
 use super::trouble::Trouble;
 use crate::{
-    CiState, Duty, Forge as _, MergeError, MergeMethod, Mergeability, OpenPullRequestError,
-    PullRequest, RepoSource, RoostPorts, Workspaces as _, full_reason,
+    CiState, Clock as _, Duty, Forge as _, MergeError, MergeMethod, Mergeability,
+    MergeabilityError, OpenPullRequestError, PullRequest, RepoSource, RoostPorts, VerifyAgainError,
+    Workspaces as _, full_reason,
 };
 
 /// How trying to land a verified pull request ended.
@@ -17,6 +18,9 @@ pub(super) enum Landing {
     Waiting,
     /// It changes files its repo guards, so only a person merges it. Look again for their merge.
     Guarded(Vec<String>),
+    /// Its branch moved on to this commit, which changes more than the default branch brought in
+    /// since the verified one, for the reason given.
+    Changed(CommitId, String),
     /// It cannot be merged as it is.
     Blocked(String),
 }
@@ -45,12 +49,16 @@ impl<P: RoostPorts> Keeper<P> {
             return Ok(Rest::No);
         }
         let source = self.source(&repo)?;
+        if self.is_on_default(&source, &commit).await? {
+            self.finished()?;
+            return Ok(Rest::No);
+        }
         let branch = BranchName::for_item(&work);
-        let title = built.card.title.as_str();
+        let title = self.pull_title(&source, &built, &commit).await?;
         let pull = match self
             .ports
             .forge()
-            .find_or_open(&source, &branch, title)
+            .find_or_open(&source, &branch, &title)
             .await
         {
             Ok(pull) => pull,
@@ -60,13 +68,6 @@ impl<P: RoostPorts> Keeper<P> {
             }
             Err(error) => return Err(opened(error)),
         };
-        if pull.head != commit && !pull.merged && !self.brought_up_to_date(&commit) {
-            let why = format!(
-                "the branch of {work} is at {} and no longer at {commit}, which was verified",
-                pull.head
-            );
-            return self.not_merged(&work, &why);
-        }
         match self.land(&source, &commit, &pull).await? {
             Landing::Merged(_) => {
                 self.finished()?;
@@ -81,7 +82,48 @@ impl<P: RoostPorts> Keeper<P> {
                 self.finished()?;
                 Ok(Rest::No)
             }
+            Landing::Changed(head, why) => self.verify_again(&work, &head, &why).await,
             Landing::Blocked(why) => self.not_merged(&work, &why),
+        }
+    }
+
+    /// Has work whose diff changed after it was verified verified again at its new head, which
+    /// merges it once that passes. Work is verified again only a few times, so a branch that keeps
+    /// changing is left for a person.
+    async fn verify_again(
+        &self,
+        work: &ItemName,
+        head: &CommitId,
+        why: &str,
+    ) -> Result<Rest, Trouble> {
+        let by = self.ledger.record().setup.plume;
+        let asked = self
+            .board()
+            .verify_again(work, head, VerifyAgainReason::DiffChanged, &by)
+            .await;
+        match asked {
+            Ok(verification) => {
+                self.notice(format!(
+                    "{work} changed after it was verified: {why}. {verification} verifies it \
+                     again at {head}, and it is merged once that passes"
+                ))?;
+                self.finished()?;
+                Ok(Rest::No)
+            }
+            Err(VerifyAgainError::TooOften) => self.not_merged(
+                work,
+                &format!("{why}, and it was verified again as often as it may be"),
+            ),
+            Err(VerifyAgainError::NotFound | VerifyAgainError::NotVerified) => {
+                self.not_merged(work, why)
+            }
+            Err(
+                error @ (VerifyAgainError::Contended
+                | VerifyAgainError::InvalidFields(_)
+                | VerifyAgainError::ServerUnreachable(_)
+                | VerifyAgainError::BoardUnavailable
+                | VerifyAgainError::ServerMisbehaved(_)),
+            ) => Err(Trouble::server(&error)),
         }
     }
 
@@ -116,23 +158,26 @@ impl<P: RoostPorts> Keeper<P> {
         if pull.merged {
             return Ok(Landing::Merged(pull.merge_commit.clone()));
         }
-        let commit = if self.brought_up_to_date(verified) && pull.head != *verified {
-            let only_updated = self
+        let commit = if pull.head == *verified {
+            verified
+        } else {
+            let moved = format!(
+                "the branch of pull request #{} moved on to {} with more than the default branch \
+                 since {verified} was verified",
+                pull.number, pull.head
+            );
+            match self
                 .ports
                 .workspaces()
                 .only_brings_in_default(repo, verified, &pull.head)
                 .await
-                .map_err(merging)?;
-            if !only_updated {
-                return Ok(Landing::Blocked(format!(
-                    "the branch of pull request #{} moved on to {} with more than the default \
-                     branch since {verified} was verified",
-                    pull.number, pull.head
-                )));
+            {
+                Ok(true) => {}
+                Ok(false) => return Ok(Landing::Changed(pull.head.clone(), moved)),
+                Err(MergeabilityError::UnknownCommit(_)) => return Ok(Landing::Blocked(moved)),
+                Err(error) => return Err(merging(error)),
             }
             &pull.head
-        } else {
-            verified
         };
         let changes = self
             .ports
@@ -204,6 +249,9 @@ impl<P: RoostPorts> Keeper<P> {
                 .merge(repo, pull.number, commit, MergeMethod::Squash)
                 .await;
         }
+        if !matches!(merged, Err(MergeError::MethodNotAllowed)) {
+            self.refused_since = None;
+        }
         match merged {
             Ok(landed) => Ok(Landing::Merged(Some(landed))),
             Err(MergeError::AlreadyMerged) => {
@@ -218,23 +266,32 @@ impl<P: RoostPorts> Keeper<P> {
                 };
                 Ok(Landing::Merged(landed))
             }
-            Err(MergeError::HeadMoved { now_at }) => Ok(Landing::Blocked(format!(
-                "the branch moved on to {now_at} while it was being merged"
-            ))),
             Err(MergeError::Conflict) => Ok(Landing::Blocked(format!(
                 "pull request #{} conflicts with the default branch",
                 pull.number
             ))),
-            Err(MergeError::MethodNotAllowed) => Ok(Landing::Blocked(
-                "the repo allows neither rebase nor squash merges, or does not yet allow this \
-                 merge"
-                    .to_owned(),
-            )),
+            Err(MergeError::MethodNotAllowed) => {
+                let now = self.ports.clock().now();
+                let since = match &self.refused_since {
+                    Some((refused, since)) if refused == commit => *since,
+                    Some(_) | None => now,
+                };
+                self.refused_since = Some((commit.clone(), since));
+                if now < since.plus(self.ports.pace().merge_allowed) {
+                    return Ok(Landing::Waiting);
+                }
+                self.refused_since = None;
+                Ok(Landing::Blocked(
+                    "the repo allows neither rebase nor squash merges, or does not yet allow \
+                     this merge"
+                        .to_owned(),
+                ))
+            }
             Err(MergeError::Behind) => {
                 self.updated = Some(verified.clone());
                 Ok(Landing::Waiting)
             }
-            Err(MergeError::Computing) => Ok(Landing::Waiting),
+            Err(MergeError::HeadMoved { .. } | MergeError::Computing) => Ok(Landing::Waiting),
             Err(MergeError::NotClean { state }) => Ok(Landing::Blocked(format!(
                 "pull request #{} is not clean: {state}",
                 pull.number

@@ -25,8 +25,8 @@ impl PlumeSetup {
     /// What the plume's work is recorded with. A setup whose names are not words records nothing.
     pub fn craft(&self) -> Option<Craft> {
         Craft::parse(&self.harness, self.model.as_deref(), self.effort.as_deref())
-            .map(Some)
-            .unwrap_or_default()
+            .into_iter()
+            .next()
     }
 
     pub(crate) fn assignee(&self, repos: Vec<RepoName>) -> Assignee {
@@ -45,7 +45,7 @@ pub enum Role {
     /// Takes items from the board, builds and verifies them.
     #[default]
     Builder,
-    /// Answers in design threads whose design agent is on. It reads the thread's repo and only
+    /// Answers in the chat of projects' work. It reads the roost's repos and only
     /// proposes: it takes no items and changes nothing on the board.
     Designer,
 }

@@ -2,14 +2,14 @@ use std::collections::BTreeSet;
 use std::time::Duration;
 
 use plumage_kernel::{
-    Craft, DecisionId, ItemKind, ItemLevel, ItemName, Line, PlumeName, Question, Tag, Title,
+    Craft, DecisionId, ItemKind, ItemLevel, ItemName, Line, PlumeName, Question, Stage, Tag, Title,
     UnixMillis, Verdict, Withdrawal,
 };
 
 use std::collections::BTreeMap;
 
-use crate::age_label;
 use crate::board_links::{CardLinks, DecisionGroup, decision_groups, links_of};
+use crate::{age_label, span_label};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Pausing {
@@ -68,6 +68,7 @@ pub struct Card {
     pub decided_in: Option<DecisionId>,
     pub decision: Option<Line>,
     pub claimed_before: bool,
+    pub picked_up_at: Option<UnixMillis>,
     pub given_up: Vec<GaveUp>,
     pub after_merge: Option<AfterMerge>,
 }
@@ -91,12 +92,8 @@ impl Card {
         match &self.state {
             CardState::Open => "unclaimed".to_owned(),
             CardState::Waiting(_) => "waiting".to_owned(),
-            CardState::Claimed { plume, craft, .. } | CardState::Done { plume, craft, .. } => {
-                match craft {
-                    Some(craft) => format!("{plume} using {craft}"),
-                    None => plume.to_string(),
-                }
-            }
+            CardState::Claimed { craft, .. } => with_craft("in progress", craft.as_ref()),
+            CardState::Done { craft, .. } => with_craft("done", craft.as_ref()),
         }
     }
 
@@ -160,27 +157,33 @@ impl Card {
             CardState::Open if self.needs_person => "waits for a person to allow it".to_owned(),
             CardState::Open => format!("added {} ago", age_label(now, self.added_at)),
             CardState::Waiting(question) => format!(
-                "{} asked {} ago",
-                question.asked_by(),
+                "{}, asked {} ago",
+                match question.stage() {
+                    Stage::AwaitsPerson => "waits for your answer",
+                    Stage::AwaitsPlume { .. } | Stage::Settled(_) =>
+                        "waits for more context on its question",
+                },
                 age_label(now, question.opening.at)
             ),
             CardState::Claimed {
                 paused: Some(Pausing { since, .. }),
                 ..
             } => format!("paused {} ago", age_label(now, *since)),
-            CardState::Claimed { renewed_at, .. } => {
-                format!("renewed {} ago", age_label(now, *renewed_at))
-            }
-            CardState::Done { at, .. } if self.merged_and_verifying().is_some() => {
-                format!("merged {} ago", age_label(now, *at))
-            }
+            CardState::Claimed { renewed_at, .. } => match self.picked_up_at {
+                Some(started) => format!("started {} ago", age_label(now, started)),
+                None => format!("renewed {} ago", age_label(now, *renewed_at)),
+            },
             CardState::Done { at, verdict, .. } => {
                 let how = match verdict {
+                    _ if self.merged_and_verifying().is_some() => "merged",
                     None => "done",
                     Some(Verdict::Pass) => "passed",
                     Some(Verdict::Fail) => "failed",
                 };
-                format!("{how} {} ago", age_label(now, *at))
+                match self.picked_up_at {
+                    Some(started) => format!("{how}, took {}", span_label(at.since(started))),
+                    None => format!("{how}, time not known"),
+                }
             }
         }
     }
@@ -332,6 +335,13 @@ fn done_at(card: &Card) -> UnixMillis {
     }
 }
 
+fn with_craft(state: &str, craft: Option<&Craft>) -> String {
+    match craft {
+        Some(craft) => format!("{state} with {craft}"),
+        None => state.to_owned(),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use plumage_kernel::{
@@ -368,6 +378,7 @@ mod tests {
             decided_in: None,
             decision: None,
             claimed_before: false,
+            picked_up_at: None,
             priority: false,
         }
     }
@@ -390,10 +401,10 @@ mod tests {
         let craft = Craft::parse("claude", Some("opus"), Some("high")).unwrap();
         assert_eq!(
             held(Some(craft.clone())).hands(),
-            "tawny using claude opus (high)"
+            "in progress with claude opus (high)"
         );
         assert_eq!(held(Some(craft.clone())).craft(), Some(&craft));
-        assert_eq!(held(None).hands(), "tawny");
+        assert_eq!(held(None).hands(), "in progress");
         assert_eq!(held(None).craft(), None);
         let finished = card(
             "b",
@@ -405,7 +416,7 @@ mod tests {
                 craft: Some(craft),
             },
         );
-        assert_eq!(finished.hands(), "snowy using claude opus (high)");
+        assert_eq!(finished.hands(), "done with claude opus (high)");
     }
 
     #[test]
@@ -568,7 +579,7 @@ mod tests {
         assert_eq!(view.card_count(), 2);
         assert_eq!(waiting[0].name.as_str(), "b");
         assert_eq!(waiting[0].subtitle(), "Paused on: Hello or hi?");
-        assert_eq!(waiting[0].when(now), "tawny asked 2 h ago");
+        assert_eq!(waiting[0].when(now), "waits for your answer, asked 2 h ago");
         assert_eq!(waiting[0].holder(), None);
         assert_eq!(waiting[0].hands(), "waiting");
     }
@@ -625,7 +636,7 @@ mod tests {
                 }
             )
             .when(now),
-            "done 1 h ago"
+            "done, time not known"
         );
         assert_eq!(ColumnKind::InProgress.heading(), "In progress");
     }
@@ -634,8 +645,8 @@ mod tests {
     fn says_how_a_verification_went_and_what_waits_for_a_person() {
         let now = UnixMillis::new(HOUR);
         for (verdict, when) in [
-            (Verdict::Pass, "passed 1 h ago"),
-            (Verdict::Fail, "failed 1 h ago"),
+            (Verdict::Pass, "passed, time not known"),
+            (Verdict::Fail, "failed, time not known"),
         ] {
             let state = CardState::Done {
                 craft: None,
@@ -648,6 +659,37 @@ mod tests {
         let mut waiting = card("x-rework-4", 0, CardState::Open);
         waiting.needs_person = true;
         assert_eq!(waiting.when(now), "waits for a person to allow it");
+    }
+
+    #[test]
+    fn work_in_progress_says_when_it_was_first_picked_up_and_done_work_how_long_it_took() {
+        let now = UnixMillis::new(2 * HOUR);
+        let mut working = card(
+            "x",
+            0,
+            CardState::Claimed {
+                craft: None,
+                plume: tawny(),
+                renewed_at: UnixMillis::new(2 * HOUR - 1_000),
+                paused: None,
+                failed_tries: 0,
+            },
+        );
+        working.picked_up_at = Some(UnixMillis::new(2 * HOUR - 20 * 60_000));
+        assert_eq!(working.when(now), "started 20 min ago");
+
+        let mut finished = card(
+            "x",
+            0,
+            CardState::Done {
+                craft: None,
+                plume: tawny(),
+                at: UnixMillis::new(HOUR + 12 * 60_000),
+                verdict: Some(Verdict::Pass),
+            },
+        );
+        finished.picked_up_at = Some(UnixMillis::new(0));
+        assert_eq!(finished.when(now), "passed, took 1 h 12 min");
     }
 
     fn merged_work() -> Card {
@@ -673,7 +715,7 @@ mod tests {
             merged.subtitle(),
             "Merged, verifying: the install trial runs on main"
         );
-        assert_eq!(merged.when(UnixMillis::new(HOUR)), "merged 1 h ago");
+        assert_eq!(merged.when(UnixMillis::new(HOUR)), "merged, time not known");
     }
 
     #[test]

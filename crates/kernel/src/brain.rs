@@ -1,7 +1,4 @@
-use crate::{
-    CommitId, Decision, EntryName, ItemName, Line, Prose, RepoName, Tag, ThreadId, ThreadKind,
-    Title, UnixMillis,
-};
+use crate::{CommitId, EntryName, ItemName, Line, Prose, RepoName, Tag, Title, UnixMillis};
 
 /// What kind of lasting knowledge a brain entry holds.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -21,7 +18,7 @@ pub struct EntryDraft {
     pub paths: Vec<Line>,
     pub tags: Vec<Tag>,
     pub links: Vec<Line>,
-    pub confirmed_by: CommitId,
+    pub confirmed_by: Option<CommitId>,
 }
 
 /// One page of the brain, with its name and current state.
@@ -34,7 +31,7 @@ pub struct BrainEntry {
     pub paths: Vec<Line>,
     pub tags: Vec<Tag>,
     pub links: Vec<Line>,
-    pub confirmed_by: CommitId,
+    pub confirmed_by: Option<CommitId>,
     pub stale: bool,
     pub over_limit: bool,
     pub retired: bool,
@@ -66,16 +63,7 @@ pub struct BrainOverlap {
     pub fields: Vec<BrainField>,
 }
 
-/// A decision recorded in a design thread, with the thread it came from.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ThreadDecision {
-    pub thread: ThreadId,
-    pub thread_title: Title,
-    pub thread_kind: ThreadKind,
-    pub decision: Decision,
-}
-
-/// Where a board item sent from a design thread stands now.
+/// Where a board item sent from a piece of work stands now.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FeatureItemState {
     Open,
@@ -85,21 +73,10 @@ pub enum FeatureItemState {
     Withdrawn,
 }
 
-/// One item a feature thread sent to the board, with its current state.
+/// One item a piece of work sent to the board, with its current state.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FeatureItem {
     pub name: ItemName,
     pub title: Title,
     pub state: FeatureItemState,
-}
-
-/// A feature thread, what it decided, and where its board items stand.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct FeatureSummary {
-    pub thread: ThreadId,
-    pub title: Title,
-    pub tags: Vec<Tag>,
-    pub closed: bool,
-    pub decisions: Vec<Decision>,
-    pub items: Vec<FeatureItem>,
 }

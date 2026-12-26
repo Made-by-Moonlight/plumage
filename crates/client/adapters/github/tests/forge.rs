@@ -216,6 +216,44 @@ mod forge {
     }
 
     #[tokio::test]
+    async fn find_or_open_makes_a_plain_title_semantic_and_leaves_a_semantic_one() {
+        let titled = |title: &str| {
+            let pull = pr_json(17, "open", None, &sha("a"));
+            format!(
+                "[{}]",
+                pull.replacen('{', &format!(r#"{{"title":"{title}","#), 1)
+            )
+        };
+        let plain = FakeGh::replaying(&[
+            RecordedReply::ok(&titled("Token rotation")),
+            RecordedReply::ok("{}"),
+        ]);
+        let found = plain
+            .forge
+            .find_or_open(&repo(), &branch(), "feat: Token rotation")
+            .await
+            .unwrap();
+        assert_eq!(found.number, 17);
+        let calls = plain.calls();
+        assert_eq!(calls.len(), 2);
+        assert!(calls[1].contains(&"PATCH".to_owned()));
+        assert!(calls[1].contains(&"repos/plumage-dev/plumage/pulls/17".to_owned()));
+        assert!(calls[1].contains(&"title=feat: Token rotation".to_owned()));
+
+        for (is, wanted) in [
+            ("fix: Tokens", "feat: Tokens"),
+            ("Tokens", "Token rotation"),
+        ] {
+            let left = FakeGh::replaying(&[RecordedReply::ok(&titled(is))]);
+            left.forge
+                .find_or_open(&repo(), &branch(), wanted)
+                .await
+                .unwrap();
+            assert_eq!(left.calls().len(), 1);
+        }
+    }
+
+    #[tokio::test]
     async fn find_or_open_returns_existing_merged_pull_request() {
         let list = format!(
             "[{},{}]",
@@ -647,6 +685,89 @@ mod forge {
             CiState::Failed
         );
         assert_eq!(gh.calls().len(), 3);
+    }
+
+    #[tokio::test]
+    async fn failures_at_names_each_failed_job_and_step_with_the_end_of_its_log() {
+        let runs = r#"[{"total_count":2,"check_runs":[{"name":"build","status":"completed","conclusion":"failure","details_url":"https://github.com/plumage-dev/plumage/actions/runs/900/job/55"},{"name":"lint","status":"completed","conclusion":"success","details_url":"https://github.com/plumage-dev/plumage/actions/runs/900/job/56"}]}]"#;
+        let job = r#"{"steps":[{"name":"checkout","conclusion":"success"},{"name":"cargo test","conclusion":"failure"}]}"#;
+        let log = (0..100)
+            .map(|n| format!("line {n}"))
+            .collect::<Vec<_>>()
+            .join("\n");
+        let gh = FakeGh::replaying(&[
+            RecordedReply::ok(runs),
+            RecordedReply::ok(job),
+            RecordedReply::ok(&log),
+        ]);
+
+        let failures = gh.forge.failures_at(&repo(), &commit("a")).await.unwrap();
+
+        assert_eq!(failures.len(), 1);
+        assert_eq!(failures[0].job, "build");
+        assert_eq!(failures[0].step.as_deref(), Some("cargo test"));
+        assert_eq!(
+            failures[0].log_tail.last().map(String::as_str),
+            Some("line 99")
+        );
+        assert!(failures[0].log_tail.len() < 100);
+        let calls = gh.calls();
+        assert_eq!(
+            calls[2].last().map(String::as_str),
+            Some("repos/plumage-dev/plumage/actions/jobs/55/logs")
+        );
+    }
+
+    #[tokio::test]
+    async fn failures_at_shows_the_failed_step_and_not_the_cleanup_after_it() {
+        let runs = r#"[{"total_count":1,"check_runs":[{"name":"build","status":"completed","conclusion":"failure","details_url":"https://github.com/plumage-dev/plumage/actions/runs/900/job/55"}]}]"#;
+        let job = r#"{"steps":[{"name":"cargo test","conclusion":"failure"}]}"#;
+        let mut lines = vec!["error: test failed".to_owned()];
+        lines.extend((0..50).map(|n| format!("cleanup {n}")));
+        lines.insert(1, "Post job cleanup.".to_owned());
+        let gh = FakeGh::replaying(&[
+            RecordedReply::ok(runs),
+            RecordedReply::ok(job),
+            RecordedReply::ok(&lines.join("\n")),
+        ]);
+
+        let failures = gh.forge.failures_at(&repo(), &commit("a")).await.unwrap();
+
+        assert_eq!(failures[0].log_tail, vec!["error: test failed".to_owned()]);
+    }
+
+    #[tokio::test]
+    async fn failures_at_keeps_the_job_and_step_when_its_log_cannot_be_read() {
+        let runs = r#"[{"total_count":1,"check_runs":[{"name":"build","status":"completed","conclusion":"cancelled","details_url":"https://github.com/plumage-dev/plumage/actions/runs/900/job/55"}]}]"#;
+        let job = r#"{"steps":[{"name":"cargo test","conclusion":"failure"}]}"#;
+        let gh = FakeGh::replaying(&[
+            RecordedReply::ok(runs),
+            RecordedReply::ok(job),
+            RecordedReply::err(
+                1,
+                r#"{"message":"Not Found","status":"404"}"#,
+                "gh: Not Found (HTTP 404)\n",
+            ),
+        ]);
+
+        let failures = gh.forge.failures_at(&repo(), &commit("a")).await.unwrap();
+
+        assert_eq!(failures[0].job, "build");
+        assert_eq!(failures[0].step.as_deref(), Some("cargo test"));
+        assert_eq!(failures[0].log_tail, Vec::<String>::new());
+    }
+
+    #[tokio::test]
+    async fn failures_at_names_a_failed_check_that_keeps_no_log() {
+        let runs = r#"[{"total_count":1,"check_runs":[{"name":"external","status":"completed","conclusion":"failure"}]}]"#;
+        let gh = FakeGh::replaying(&[RecordedReply::ok(runs)]);
+
+        let failures = gh.forge.failures_at(&repo(), &commit("a")).await.unwrap();
+
+        assert_eq!(failures.len(), 1);
+        assert_eq!(failures[0].job, "external");
+        assert_eq!(failures[0].step, None);
+        assert_eq!(failures[0].log_tail, Vec::<String>::new());
     }
 
     #[tokio::test]

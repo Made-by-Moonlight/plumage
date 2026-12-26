@@ -1,5 +1,6 @@
 use std::collections::BTreeSet;
 use std::fmt::Display;
+use std::time::Duration;
 
 use plumage_backend_app::{
     AskedQuestion, ItemView, LinkedIssue, NewPrice, PricedDesign, PricedSession, Questions,
@@ -8,14 +9,14 @@ use plumage_backend_app::{
 use plumage_backend_domain::{
     Brief, CheckRun, CheckRuns, DesignUsage, GIVING_UP_LASTS, Item, ItemChanges, ItemState, Links,
     ModelPrice, Opening, ProgressEntry, Question, SessionUsage, Statement, StatusReport, Step,
-    Task, Term, WorkResult,
+    Taking, Task, Term, WorkResult,
 };
 use plumage_kernel::{
     CheckCommand, CheckOutput, Choice, Choices, CommitId, Craft, Decision, EffortLevel,
     HarnessName, IssueRef, ItemCost, ItemLevel, ItemName, Line, Micros, ModelName, Outcome, Phase,
     PlumeName, PlumePresence, PlumeRole, Prose, QuestionText, ReleaseReason, RepoName,
-    ReworkReason, Ruling, SessionCost, StatusSource, Tag, ThreadId, TokenUsage, UnixMillis,
-    Verdict, VerifyWhen,
+    ReworkReason, Ruling, SessionCost, StatusSource, Tag, TokenUsage, UnixMillis, Verdict,
+    VerifyAgainReason, VerifyWhen, WorkId,
 };
 use plumage_kernel::{ItemEdit, ItemField, Withdrawal};
 use plumage_protocol::board::v1 as pb;
@@ -90,6 +91,7 @@ pub fn item(item: &Item) -> pb::Item {
         decided_in: text(item.links.decided_in.as_ref()),
         decision: text(item.links.decision.as_ref()),
         claimed_before: item.claimed_before,
+        picked_up_at_ms: item.picked_up_at().map(UnixMillis::get),
         verify_after_merge: text(item.brief.verify.reason()),
         after_merge_verified: false,
         given_up: item
@@ -216,7 +218,7 @@ pub fn questions(questions: &Questions) -> pb::ListQuestionsResponse {
 }
 
 pub fn text<T: Display>(value: Option<&T>) -> String {
-    value.map(ToString::to_string).unwrap_or_default()
+    value.map_or_else(Default::default, ToString::to_string)
 }
 
 pub fn texts<'a, T: Display + 'a>(values: impl IntoIterator<Item = &'a T>) -> Vec<String> {
@@ -372,7 +374,24 @@ pub fn item_view(view: &ItemView) -> pb::GetItemResponse {
             .collect(),
         cost: Some(item_cost(&view.cost)),
         shared_design: view.shared_design.iter().map(shared_design).collect(),
+        taking: view.taking.as_ref().map(taking),
     }
+}
+
+fn taking(taking: &Taking) -> pb::Taking {
+    pb::Taking {
+        started_at_ms: taking.started_at.get(),
+        total_ms: millis(taking.total),
+        split: taking.split.as_ref().map(|split| pb::TakingSplit {
+            building_ms: millis(split.building),
+            checking_ms: millis(split.checking),
+            waiting_ms: millis(split.waiting),
+        }),
+    }
+}
+
+fn millis(duration: Duration) -> i64 {
+    i64::try_from(duration.as_millis()).unwrap_or(i64::MAX)
 }
 
 fn tokens(usage: &TokenUsage) -> pb::TokenUsage {
@@ -402,13 +421,13 @@ fn design_cost(session: &PricedDesign) -> pb::SessionCost {
         tokens: usage.usage.as_ref().map(tokens),
         price: Some(price(session.cost)),
         item: None,
-        thread: Some(usage.thread.to_string()),
+        work: Some(usage.work.to_string()),
     }
 }
 
 fn shared_design(shared: &SharedDesign) -> pb::SharedDesign {
     pb::SharedDesign {
-        thread: shared.thread.to_string(),
+        work: shared.work.to_string(),
         items: shared.items,
         cost: Some(item_cost(&shared.cost)),
     }
@@ -424,7 +443,7 @@ fn session_cost(session: &PricedSession) -> pb::SessionCost {
         tokens: usage.usage.as_ref().map(tokens),
         price: Some(price(session.cost)),
         item: Some(usage.item.to_string()),
-        thread: None,
+        work: None,
     }
 }
 
@@ -468,13 +487,13 @@ pub fn session_usage(request: &pb::ReportUsageRequest) -> Result<SessionUsage, t
 
 pub fn design_usage(request: &pb::ReportDesignUsageRequest) -> Result<DesignUsage, tonic::Status> {
     let mut reader = Reader::default();
-    let thread = reader.one("thread", ThreadId::parse(&request.thread));
+    let work = reader.one("work", WorkId::parse(&request.work));
     let plume = reader.one("plume", PlumeName::parse(&request.plume));
-    let (Some(thread), Some(plume)) = (thread, plume) else {
+    let (Some(work), Some(plume)) = (work, plume) else {
         return Err(crate::status::invalid(&reader.violations));
     };
     Ok(DesignUsage {
-        thread,
+        work,
         plume,
         session: request.session.clone(),
         started_at: UnixMillis::new(request.started_at_ms),
@@ -627,6 +646,23 @@ pub fn rework_reason(raw: i32) -> Result<ReworkReason, impl Display> {
         Ok(pb::ReworkReason::Conflict) => Ok(ReworkReason::Conflict),
         Ok(pb::ReworkReason::CiFailed) => Ok(ReworkReason::CiFailed),
         Ok(pb::ReworkReason::Unspecified) | Err(_) => Err(Unsaid::Reason),
+    }
+}
+
+pub fn verify_again_reason(raw: i32) -> Result<VerifyAgainReason, impl Display> {
+    enum Unsaid {
+        Reason,
+    }
+    impl Display for Unsaid {
+        fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            match self {
+                Unsaid::Reason => f.write_str("say why: the diff changed"),
+            }
+        }
+    }
+    match pb::VerifyAgainReason::try_from(raw) {
+        Ok(pb::VerifyAgainReason::DiffChanged) => Ok(VerifyAgainReason::DiffChanged),
+        Ok(pb::VerifyAgainReason::Unspecified) | Err(_) => Err(Unsaid::Reason),
     }
 }
 

@@ -1,20 +1,21 @@
 mod chat;
+mod draft;
 mod edit;
 mod history;
+mod ideas;
 mod question;
 mod row;
-mod thread;
 mod usage;
 
 use plumage_backend_app::WorkAsked;
 use plumage_backend_app::{
     Change, Detail, InsertError, ItemStore, ItemStoreError, PresenceStore, Revision, Stored,
-    StoredThread, TakeError, ThreadChange, ThreadStore, UpdateError,
+    TakeError, UpdateError,
 };
 use plumage_backend_domain::{Item, ProgressEntry, Question, StatusReport, WorkResult};
 use plumage_kernel::{
-    BranchName, CheckOutput, CommitId, DesignerSeen, Fault, ItemName, PlumeName, PlumePresence,
-    Prose, QuestionId, Tag, ThreadId, UnixMillis,
+    BranchName, CheckOutput, CommitId, Fault, ItemName, PlumeName, PlumePresence, Prose,
+    QuestionId, Tag, UnixMillis,
 };
 use plumage_kernel::{EffortLevel, ItemEdit, Line, ModelName, RepoName};
 use sqlx::postgres::{PgArguments, PgPoolOptions};
@@ -25,11 +26,6 @@ use edit::{EditColumns, EditRow, into_edits};
 use history::{CheckRunRow, ProgressRow, ResultRow, StatusRow};
 use question::{TurnColumns, TurnRow, by_item, into_questions};
 use row::{Columns, CorruptRow, ItemRow, PresenceRow};
-use thread::{
-    DesignerRow, DraftColumns, MessageRow, ProposalColumns, ProposalRow, ProposedDraftRow,
-    ProposedThreadColumns, ProposedThreadRow, ThreadColumns, ThreadRow, ThreadRows, WordingRow,
-    considered,
-};
 
 #[derive(Debug, thiserror::Error)]
 pub enum OpenError {
@@ -51,7 +47,7 @@ macro_rules! select {
              judge, parent, needs, reworks, decision, added_at, state, plume, claimed_at, renewed_at, \
              expires_at, done_at, revision, given_up_by, paused_at, built_by, \
              needs_person, failed_tries, verdict, decided_in, withdrawn_by, withdrawn_at, \
-             withdrawn_reason, claimed_before, reads, harness, model, effort, issues, verify_after_merge, level, priority FROM items ",
+             withdrawn_reason, claimed_before, reads, harness, model, effort, issues, verify_after_merge, level, priority, first_claimed_at, worked_ms FROM items ",
             $rest
         )
     };
@@ -166,6 +162,8 @@ fn bind<'q>(
         .bind(c.verify_after_merge)
         .bind(c.level)
         .bind(c.priority)
+        .bind(c.first_claimed_at)
+        .bind(c.worked_ms)
 }
 
 fn replace(item: &Item, expected: Revision) -> Query<'_, Postgres, PgArguments> {
@@ -177,7 +175,7 @@ fn replace(item: &Item, expected: Revision) -> Query<'_, Postgres, PgArguments> 
                  renewed_at = $21, expires_at = $22, done_at = $23, given_up_by = $25, paused_at = $26, \
                  built_by = $27, needs_person = $28, failed_tries = $29, verdict = $30, decided_in = $31, \
                  withdrawn_by = $32, withdrawn_at = $33, withdrawn_reason = $34, claimed_before = $35, reads = $36, harness = $37, model = $38, effort = $39, issues = $40, verify_after_merge = $41, \
-                 level = $42, priority = $43, revision = revision + 1 \
+                 level = $42, priority = $43, first_claimed_at = $44, worked_ms = $45, revision = revision + 1 \
                  WHERE name = $1 AND revision = $24",
         ),
         item,
@@ -192,9 +190,9 @@ fn add(item: &Item) -> Query<'_, Postgres, PgArguments> {
                  judge, parent, needs, reworks, decision, added_at, state, plume, claimed_at, renewed_at, \
                  expires_at, done_at, revision, given_up_by, paused_at, \
                  built_by, needs_person, failed_tries, verdict, decided_in, withdrawn_by, withdrawn_at, \
-                 withdrawn_reason, claimed_before, reads, harness, model, effort, issues, verify_after_merge, level, priority) \
+                 withdrawn_reason, claimed_before, reads, harness, model, effort, issues, verify_after_merge, level, priority, first_claimed_at, worked_ms) \
                  VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, \
-                 $21, $22, $23, $24, $25, $26, $27, $28, $29, $30, $31, $32, $33, $34, $35, $36, $37, $38, $39, $40, $41, $42, $43)",
+                 $21, $22, $23, $24, $25, $26, $27, $28, $29, $30, $31, $32, $33, $34, $35, $36, $37, $38, $39, $40, $41, $42, $43, $44, $45)",
         ),
         item,
         Revision::FIRST,
@@ -715,300 +713,6 @@ async fn delete_in(
     Ok(())
 }
 
-async fn write_thread_row(
-    connection: &mut PgConnection,
-    change: &ThreadChange,
-) -> Result<(), UpdateError> {
-    let c = ThreadColumns::of(&change.thread);
-    let written = match change.expected {
-        None => sqlx::query(
-            "INSERT INTO threads (id, title, tags, repo, started_by, started_at, closed_by, closed_at, revision, \
-             design_agent, asked_at, held_by, held_since, held_until, reads, untitled, kind, follows, opened_for, issues) \
-             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20)",
-        ),
-        Some(_) => sqlx::query(
-            "UPDATE threads SET title = $2, tags = $3, repo = $4, started_by = $5, started_at = $6, \
-             closed_by = $7, closed_at = $8, design_agent = $10, asked_at = $11, held_by = $12, \
-             held_since = $13, held_until = $14, reads = $15, untitled = $16, kind = $17, follows = $18, opened_for = $19, issues = $20, revision = revision + 1 WHERE id = $1 AND revision = $9",
-        ),
-    }
-    .bind(c.id)
-    .bind(c.title)
-    .bind(c.tags)
-    .bind(c.repo)
-    .bind(c.started_by)
-    .bind(c.started_at)
-    .bind(c.closed_by)
-    .bind(c.closed_at)
-    .bind(row::revision_column(change.expected.unwrap_or(Revision::FIRST)))
-    .bind(c.design_agent)
-    .bind(c.asked_at)
-    .bind(c.held_by)
-    .bind(c.held_since)
-    .bind(c.held_until)
-    .bind(c.reads)
-    .bind(c.untitled)
-    .bind(c.kind)
-    .bind(c.follows)
-    .bind(c.opened_for)
-    .bind(c.issues)
-    .execute(connection)
-    .await;
-    match written {
-        Ok(done) => applied(done.rows_affected()),
-        Err(error) if change.expected.is_none() && is_taken(&error) => Err(UpdateError::Stale),
-        Err(error) => Err(unwritable(error)),
-    }
-}
-
-async fn write_thread_parts(
-    connection: &mut PgConnection,
-    thread: &plumage_kernel::Thread,
-) -> Result<(), sqlx::Error> {
-    let id = thread.id.as_str();
-    for (number, message) in (0_i64..).zip(&thread.messages) {
-        sqlx::query(
-            "INSERT INTO thread_messages (thread, number, by_name, at, body, designer) \
-             VALUES ($1, $2, $3, $4, $5, $6) \
-             ON CONFLICT (thread, number) DO NOTHING",
-        )
-        .bind(id)
-        .bind(number)
-        .bind(message.by.as_str())
-        .bind(message.at.get())
-        .bind(message.text.as_str())
-        .bind(message.designer)
-        .execute(&mut *connection)
-        .await?;
-    }
-    for decision in &thread.decisions {
-        let number = i64::from(decision.id.number());
-        sqlx::query(
-            "INSERT INTO decisions (thread, number, answers) VALUES ($1, $2, $3) \
-             ON CONFLICT (thread, number) DO NOTHING",
-        )
-        .bind(id)
-        .bind(number)
-        .bind(decision.answers.as_ref().map(QuestionId::as_str))
-        .execute(&mut *connection)
-        .await?;
-        for (wording_number, wording) in (0_i64..).zip(decision.wordings()) {
-            sqlx::query(
-                "INSERT INTO decision_wordings (thread, decision, number, by_name, at, decided, why, considered) \
-                 VALUES ($1, $2, $3, $4, $5, $6, $7, $8) ON CONFLICT (thread, decision, number) DO NOTHING",
-            )
-            .bind(id)
-            .bind(number)
-            .bind(wording_number)
-            .bind(wording.by.as_str())
-            .bind(wording.at.get())
-            .bind(wording.ruling.decided.as_str())
-            .bind(wording.ruling.why.as_str())
-            .bind(considered(&wording.ruling))
-            .execute(&mut *connection)
-            .await?;
-        }
-    }
-    write_proposals(connection, thread).await?;
-    sqlx::query("DELETE FROM thread_drafts WHERE thread = $1")
-        .bind(id)
-        .execute(&mut *connection)
-        .await?;
-    let drafts = thread
-        .drafts
-        .iter()
-        .map(|draft| DraftColumns::of(draft, None));
-    let sent = thread
-        .sent
-        .iter()
-        .map(|sent| DraftColumns::of(&sent.draft, Some(sent)));
-    for (position, c) in (0_i64..).zip(drafts.chain(sent)) {
-        sqlx::query(
-            "INSERT INTO thread_drafts (thread, name, position, title, decision, tags, outcome, why, repo, \
-             checks, paths, out_of_scope, needs, sent_by, sent_at, reads, issues, priority) \
-             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18)",
-        )
-        .bind(id)
-        .bind(c.name)
-        .bind(position)
-        .bind(c.title)
-        .bind(c.decision)
-        .bind(c.tags)
-        .bind(c.outcome)
-        .bind(c.why)
-        .bind(c.repo)
-        .bind(c.checks)
-        .bind(c.paths)
-        .bind(c.out_of_scope)
-        .bind(c.needs)
-        .bind(c.sent_by)
-        .bind(c.sent_at)
-        .bind(c.reads)
-        .bind(c.issues)
-        .bind(c.priority)
-        .execute(&mut *connection)
-        .await?;
-    }
-    Ok(())
-}
-
-async fn write_proposals(
-    connection: &mut PgConnection,
-    thread: &plumage_kernel::Thread,
-) -> Result<(), sqlx::Error> {
-    let id = thread.id.as_str();
-    for proposal in &thread.proposals {
-        let c = ProposalColumns::of(proposal);
-        sqlx::query(
-            "INSERT INTO proposals (thread, number, by_name, at, decided, why, considered, handled_by, \
-             handled_at, accepted, refused_by, refused_at, refusal, repos) \
-             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14) \
-             ON CONFLICT (thread, number) DO UPDATE SET handled_by = excluded.handled_by, \
-             handled_at = excluded.handled_at, accepted = excluded.accepted, \
-             refused_by = excluded.refused_by, refused_at = excluded.refused_at, \
-             refusal = excluded.refusal",
-        )
-        .bind(id)
-        .bind(c.number)
-        .bind(c.by)
-        .bind(c.at)
-        .bind(c.decided)
-        .bind(c.why)
-        .bind(c.considered)
-        .bind(c.handled_by)
-        .bind(c.handled_at)
-        .bind(c.accepted)
-        .bind(c.refused_by)
-        .bind(c.refused_at)
-        .bind(c.refusal)
-        .bind(c.repos)
-        .execute(&mut *connection)
-        .await?;
-        for (position, draft) in (0_i64..).zip(&proposal.drafts) {
-            let d = DraftColumns::of(draft, None);
-            sqlx::query(
-                "INSERT INTO proposed_drafts (thread, proposal, name, position, title, decision, tags, \
-                 outcome, why, repo, checks, paths, out_of_scope, needs, reads, issues, priority) \
-                 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17) \
-                 ON CONFLICT (thread, proposal, name) DO NOTHING",
-            )
-            .bind(id)
-            .bind(c.number)
-            .bind(d.name)
-            .bind(position)
-            .bind(d.title)
-            .bind(d.decision)
-            .bind(d.tags)
-            .bind(d.outcome)
-            .bind(d.why)
-            .bind(d.repo)
-            .bind(d.checks)
-            .bind(d.paths)
-            .bind(d.out_of_scope)
-            .bind(d.needs)
-            .bind(d.reads)
-            .bind(d.issues)
-            .bind(d.priority)
-            .execute(&mut *connection)
-            .await?;
-        }
-        for (position, split) in (0_i64..).zip(&proposal.threads) {
-            let t = ProposedThreadColumns::of(split);
-            sqlx::query(
-                "INSERT INTO proposed_threads (thread, proposal, position, title, about, follows) \
-                 VALUES ($1, $2, $3, $4, $5, $6) \
-                 ON CONFLICT (thread, proposal, position) DO UPDATE SET follows = excluded.follows",
-            )
-            .bind(id)
-            .bind(c.number)
-            .bind(position)
-            .bind(t.title)
-            .bind(t.about)
-            .bind(t.follows)
-            .execute(&mut *connection)
-            .await?;
-        }
-    }
-    Ok(())
-}
-
-async fn read_thread(
-    connection: &mut PgConnection,
-    id: &str,
-) -> Result<Option<StoredThread>, ItemStoreError> {
-    let thread: Option<ThreadRow> = sqlx::query_as(
-        "SELECT id, title, tags, repo, started_by, started_at, closed_by, closed_at, revision, \
-         design_agent, asked_at, held_by, held_since, held_until, reads, untitled, kind, follows, opened_for, issues FROM threads WHERE id = $1",
-    )
-    .bind(id)
-    .fetch_optional(&mut *connection)
-    .await
-    .map_err(unreadable)?;
-    let Some(thread) = thread else {
-        return Ok(None);
-    };
-    let messages: Vec<MessageRow> = sqlx::query_as(
-        "SELECT by_name, at, body, designer FROM thread_messages WHERE thread = $1 ORDER BY number",
-    )
-    .bind(id)
-    .fetch_all(&mut *connection)
-    .await
-    .map_err(unreadable)?;
-    let wordings: Vec<WordingRow> = sqlx::query_as(
-        "SELECT decisions.number AS decision, answers, by_name, at, decided, why, considered \
-         FROM decisions JOIN decision_wordings \
-         ON decision_wordings.thread = decisions.thread AND decision_wordings.decision = decisions.number \
-         WHERE decisions.thread = $1 ORDER BY decisions.number, decision_wordings.number",
-    )
-    .bind(id)
-    .fetch_all(&mut *connection)
-    .await
-    .map_err(unreadable)?;
-    let drafts = sqlx::query_as(
-        "SELECT name, title, decision, tags, outcome, why, repo, checks, paths, out_of_scope, needs, \
-         sent_by, sent_at, reads, issues, priority FROM thread_drafts WHERE thread = $1 ORDER BY position",
-    )
-    .bind(id)
-    .fetch_all(&mut *connection)
-    .await
-    .map_err(unreadable)?;
-    let proposals: Vec<ProposalRow> = sqlx::query_as(
-        "SELECT number, by_name, at, decided, why, considered, handled_by, handled_at, accepted, \
-         refused_by, refused_at, refusal, repos FROM proposals WHERE thread = $1 ORDER BY number",
-    )
-    .bind(id)
-    .fetch_all(&mut *connection)
-    .await
-    .map_err(unreadable)?;
-    let proposed: Vec<ProposedDraftRow> = sqlx::query_as(
-        "SELECT proposal, name, title, decision, tags, outcome, why, repo, checks, paths, out_of_scope, \
-         needs, NULL::TEXT AS sent_by, NULL::BIGINT AS sent_at, reads, issues, priority FROM proposed_drafts WHERE thread = $1 \
-         ORDER BY proposal, position",
-    )
-    .bind(id)
-    .fetch_all(&mut *connection)
-    .await
-    .map_err(unreadable)?;
-    let splits: Vec<ProposedThreadRow> = sqlx::query_as(
-        "SELECT proposal, title, about, follows FROM proposed_threads WHERE thread = $1 \
-         ORDER BY proposal, position",
-    )
-    .bind(id)
-    .fetch_all(&mut *connection)
-    .await
-    .map_err(unreadable)?;
-    let rows = ThreadRows {
-        thread,
-        messages,
-        wordings,
-        drafts,
-        proposals,
-        proposed,
-        splits,
-    };
-    rows.into_stored().map(Some).map_err(corrupt)
-}
-
 impl PresenceStore for PgItemStore {
     async fn note_plume(&self, presence: &PlumePresence) -> Result<(), ItemStoreError> {
         let tags = row::joined(presence.tags.iter().map(Tag::as_str), " ");
@@ -1043,70 +747,6 @@ impl PresenceStore for PgItemStore {
                 .map_err(unreadable)?;
         rows.into_iter()
             .map(PresenceRow::into_presence)
-            .collect::<Result<_, _>>()
-            .map_err(corrupt)
-    }
-}
-
-impl ThreadStore for PgItemStore {
-    async fn thread(&self, id: &ThreadId) -> Result<Option<StoredThread>, ItemStoreError> {
-        let mut snapshot = self.snapshot().await?;
-        read_thread(&mut snapshot, id.as_str()).await
-    }
-
-    async fn threads(&self) -> Result<Vec<StoredThread>, ItemStoreError> {
-        let mut snapshot = self.snapshot().await?;
-        let ids: Vec<String> = sqlx::query_scalar("SELECT id FROM threads ORDER BY id")
-            .fetch_all(&mut *snapshot)
-            .await
-            .map_err(unreadable)?;
-        let mut threads = Vec::new();
-        for id in ids {
-            threads.extend(read_thread(&mut snapshot, &id).await?);
-        }
-        Ok(threads)
-    }
-
-    async fn write_thread(
-        &self,
-        change: &ThreadChange,
-        items: &[Change],
-    ) -> Result<(), UpdateError> {
-        let mut transaction = self
-            .pool
-            .begin_with("BEGIN ISOLATION LEVEL READ COMMITTED")
-            .await
-            .map_err(unwritable)?;
-        write_thread_row(&mut transaction, change).await?;
-        write_thread_parts(&mut transaction, &change.thread)
-            .await
-            .map_err(unwritable)?;
-        apply_in(&mut transaction, items).await?;
-        transaction.commit().await.map_err(unwritable)
-    }
-
-    async fn seen_designer(&self, seen: &DesignerSeen) -> Result<(), ItemStoreError> {
-        sqlx::query(
-            "INSERT INTO designers (plume, repo, seen_at) VALUES ($1, $2, $3) \
-             ON CONFLICT (plume, repo) DO UPDATE SET seen_at = excluded.seen_at",
-        )
-        .bind(seen.plume.as_str())
-        .bind(seen.repo.as_str())
-        .bind(seen.at.get())
-        .execute(&self.pool)
-        .await
-        .map(|_| ())
-        .map_err(unreadable)
-    }
-
-    async fn designers(&self) -> Result<Vec<DesignerSeen>, ItemStoreError> {
-        let rows: Vec<DesignerRow> =
-            sqlx::query_as("SELECT plume, repo, seen_at FROM designers ORDER BY plume, repo")
-                .fetch_all(&self.pool)
-                .await
-                .map_err(unreadable)?;
-        rows.into_iter()
-            .map(DesignerRow::into_seen)
             .collect::<Result<_, _>>()
             .map_err(corrupt)
     }

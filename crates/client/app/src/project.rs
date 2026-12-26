@@ -1,8 +1,11 @@
 use std::future::Future;
 
 use plumage_client_domain::AskedQuestion;
+
+use crate::Assignee;
 use plumage_kernel::{
-    ChatMessage, Fault, PlumeName, Project, ProjectId, Prose, Title, UnixMillis, Work, WorkId,
+    ChatFiling, ChatMessage, Decision, DraftItem, Fault, FeatureItem, ItemName, PlumeName, Project,
+    ProjectId, ProposalId, Prose, Question, Ruling, Title, UnixMillis, Work, WorkId, WorkIdeas,
 };
 
 /// A piece of work that is not done, with the question of a plume that waits on a person for it.
@@ -10,6 +13,10 @@ use plumage_kernel::{
 pub struct OpenWork {
     pub work: Work,
     pub asked: Option<AskedQuestion>,
+    /// The messages of the thread after the one that started it.
+    pub replies: u32,
+    /// The last of the replies; not set while there are none.
+    pub latest_reply: Option<ChatMessage>,
 }
 
 /// What a person sees of a project: its open work with the questions waiting, and its chat.
@@ -21,6 +28,25 @@ pub struct ProjectView {
     pub open: Vec<OpenWork>,
     /// Oldest first; of one piece of work when the view was filtered by it.
     pub messages: Vec<ChatMessage>,
+    /// The decisions, proposals and sent items of each piece of work that has any.
+    pub ideas: Vec<WorkIdeas>,
+}
+
+/// What a designer proposes in an answer in a work's chat, for a person to accept.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Proposing {
+    pub ruling: Option<Ruling>,
+    /// With a ruling, each carries it out whatever decision it names.
+    pub drafts: Vec<DraftItem>,
+}
+
+/// What accepting a proposal did.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Accepted {
+    /// The decision it recorded. None if it proposed none, or an earlier accept recorded it.
+    pub decision: Option<Decision>,
+    /// The items it put on the board; none if an earlier accept already had.
+    pub items: Vec<ItemName>,
 }
 
 /// A project with the work of it that is not done.
@@ -39,6 +65,41 @@ pub struct ProjectList {
     pub projects: Vec<ProjectOpen>,
 }
 
+/// What archiving did.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Archival {
+    /// All of the work was put away.
+    Done,
+    /// A plume waits on a person for each of these, so nothing was put away. Archive again, saying
+    /// so is meant, to archive them anyway.
+    Waiting(Vec<WorkId>),
+}
+
+/// One line about a piece of work a designer is not answering in.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OtherWork {
+    pub id: WorkId,
+    pub label: Title,
+}
+
+/// What a designer needs to answer in one piece of work: its decisions, messages, items and open
+/// questions, and a line for each other piece of work that is open.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WorkBrief {
+    pub project: Project,
+    pub work: Work,
+    /// In the order they were recorded.
+    pub decisions: Vec<Decision>,
+    /// Oldest first.
+    pub messages: Vec<ChatMessage>,
+    /// The board items sent from the work, with where each stands.
+    pub items: Vec<FeatureItem>,
+    /// The questions about those items that are not settled, and the one the work waits on.
+    pub questions: Vec<Question>,
+    /// In the order the work was added.
+    pub others: Vec<OtherWork>,
+}
+
 /// Every answer the project part of the server can give, named by its `ErrorReason`.
 #[derive(Debug, thiserror::Error)]
 pub enum ProjectApiError {
@@ -46,6 +107,17 @@ pub enum ProjectApiError {
     UnknownProject,
     #[error("the project has no work with this id")]
     UnknownWork,
+    #[error("the work has no proposal with this id")]
+    ProposalNotFound,
+    #[error("{by} already {} this proposal", if *.accepted { "took" } else { "put aside" })]
+    ProposalHandled { by: PlumeName, accepted: bool },
+    /// Something in the proposal has to change: a name on the board, an unknown need, no repo.
+    #[error("the proposal was refused: {0}")]
+    ProposalRefused(String),
+    #[error("others kept writing in the chat; try again")]
+    Contended,
+    #[error("the work is not held by this designer: {}", .by.as_ref().map_or_else(|| "nobody holds it".to_owned(), |by| format!("{by} answers in it")))]
+    NotHeld { by: Option<PlumeName> },
     #[error("the server rejected {}", .0.join(", "))]
     InvalidFields(Vec<String>),
     #[error(
@@ -66,23 +138,46 @@ pub enum ProjectApiError {
 /// of its work. Implemented over gRPC in `client/adapters/api`.
 pub trait ProjectApi: Send + Sync {
     /// The project's open work with the questions waiting, and its chat, whole or of one piece of
-    /// work.
+    /// work. Archived work and its messages are left out unless `archived` asks for them.
     fn read_project(
         &self,
         project: &ProjectId,
         only: Option<&WorkId>,
+        archived: bool,
     ) -> impl Future<Output = Result<ProjectView, ProjectApiError>> + Send;
 
+    /// Says something in the project's chat, filed under `work`. Without work, it starts a new
+    /// thread, and the designer answers there and gives it a title.
     fn say_in_project(
         &self,
         project: &ProjectId,
-        work: &WorkId,
+        work: Option<&WorkId>,
         by: &PlumeName,
         text: &Prose,
     ) -> impl Future<Output = Result<ChatMessage, ProjectApiError>> + Send;
 
-    /// Every project with its open work and the questions waiting on a person for it.
-    fn list_projects(&self) -> impl Future<Output = Result<ProjectList, ProjectApiError>> + Send;
+    /// Every project with its open work and the questions waiting on a person for it. Archived work
+    /// is left out unless `archived` asks for it.
+    fn list_projects(
+        &self,
+        archived: bool,
+    ) -> impl Future<Output = Result<ProjectList, ProjectApiError>> + Send;
+
+    /// Puts work away, all or none, keeping its messages and decisions. Work a plume waits on a
+    /// person for is named and nothing is put away, unless `anyway` is set.
+    fn archive_work(
+        &self,
+        project: &ProjectId,
+        work: &[WorkId],
+        anyway: bool,
+    ) -> impl Future<Output = Result<Archival, ProjectApiError>> + Send;
+
+    /// Brings archived work back, all or none, as it was.
+    fn restore_work(
+        &self,
+        project: &ProjectId,
+        work: &[WorkId],
+    ) -> impl Future<Output = Result<(), ProjectApiError>> + Send;
 
     /// Starts a project; its id is made from the title.
     fn start_project(
@@ -103,4 +198,58 @@ pub trait ProjectApi: Send + Sync {
         &self,
         project: &ProjectId,
     ) -> impl Future<Output = Result<(), ProjectApiError>> + Send;
+
+    /// Gives the designer the one piece of work it answers in now, held on a lease: the one it
+    /// holds, or else the one that waited longest. None if nothing waits.
+    fn take_chat_reply(
+        &self,
+        designer: &Assignee,
+    ) -> impl Future<Output = Result<Option<WorkBrief>, ProjectApiError>> + Send;
+
+    /// Renews the designer's hold on the work, or lets go of it so that another designer may take
+    /// it.
+    fn keep_chat_reply(
+        &self,
+        project: &ProjectId,
+        work: &WorkId,
+        plume: &PlumeName,
+        let_go: bool,
+    ) -> impl Future<Output = Result<(), ProjectApiError>> + Send;
+
+    /// The designer that holds the work answers in its chat, which clears the mark that the work
+    /// waits for the designer. A thread without a title is first given the title `filing` names, and the
+    /// answer goes there. What it proposes is kept for a person to accept.
+    fn answer_chat_reply(
+        &self,
+        project: &ProjectId,
+        work: &WorkId,
+        plume: &PlumeName,
+        text: &Prose,
+        filing: Option<&ChatFiling>,
+        proposing: &Proposing,
+    ) -> impl Future<Output = Result<ChatMessage, ProjectApiError>> + Send;
+
+    /// A person takes what a designer proposed: its decision is recorded under their name and its
+    /// drafts go on the board linked to it, all or none. Taking it again changes nothing.
+    fn accept_chat_proposal(
+        &self,
+        project: &ProjectId,
+        id: &ProposalId,
+        by: &PlumeName,
+    ) -> impl Future<Output = Result<Accepted, ProjectApiError>> + Send;
+
+    /// A person puts aside what a designer proposed. Doing it again changes nothing.
+    fn discard_chat_proposal(
+        &self,
+        project: &ProjectId,
+        id: &ProposalId,
+        by: &PlumeName,
+    ) -> impl Future<Output = Result<(), ProjectApiError>> + Send;
+
+    /// What a designer needs to answer in one piece of work, without taking it.
+    fn read_work_brief(
+        &self,
+        project: &ProjectId,
+        work: &WorkId,
+    ) -> impl Future<Output = Result<WorkBrief, ProjectApiError>> + Send;
 }

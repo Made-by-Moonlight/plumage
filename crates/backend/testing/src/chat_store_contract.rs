@@ -1,7 +1,10 @@
-use plumage_backend_app::{ChatStore, ChatWriteError};
+use std::collections::BTreeSet;
+
+use plumage_backend_app::{ChatStore, ChatWriteError, IdeasWrite};
 use plumage_kernel::{
-    ChatMessage, PlumeName, Project, ProjectId, Prose, QuestionId, Title, UnixMillis, Work, WorkId,
-    WorkState,
+    Awaited, ChatMessage, ChatProposal, Decision, DraftItem, Handled, ItemName, Line, Outcome,
+    PlumeName, Project, ProjectId, Prose, QuestionId, Recorded, ReplyHold, RepoName, Ruling,
+    SentItem, Title, UnixMillis, Work, WorkId, WorkIdeas, WorkState,
 };
 
 pub use crate::item_store_contract::Breach;
@@ -34,6 +37,8 @@ fn work(project: &str, raw: &str) -> Result<Work, Breach> {
         label: valid(Title::parse("Chat storage"))?,
         state: WorkState::Open,
         waiting: None,
+        archived: false,
+        awaited: None,
     })
 }
 
@@ -170,6 +175,54 @@ async fn files_messages_under_work<S: ChatStore>(store: &S) -> Result<(), Breach
     )
 }
 
+async fn archives_work_and_brings_it_back<S: ChatStore>(store: &S) -> Result<(), Breach> {
+    let check = "archives work all or none, keeps its messages and brings it back";
+    let plumage = project_id("plumage")?;
+    let both = [work_id("first")?, work_id("second")?];
+    let before = must(store.project_work(&plumage).await, check)?;
+    let messages = must(store.chat_messages(&plumage, None).await, check)?;
+
+    let lost = store
+        .set_archived(&plumage, &[work_id("first")?, work_id("third")?], true)
+        .await;
+    ensure(
+        matches!(lost, Err(ChatWriteError::UnknownWork)),
+        check,
+        &lost,
+    )?;
+    let unchanged = must(store.project_work(&plumage).await, check)?;
+    ensure(unchanged == before, check, &unchanged)?;
+
+    must(store.set_archived(&plumage, &both, true).await, check)?;
+    let away = must(store.project_work(&plumage).await, check)?;
+    ensure(away.iter().all(|work| work.archived), check, &away)?;
+    let kept = must(store.chat_messages(&plumage, None).await, check)?;
+    ensure(kept == messages, check, &kept)?;
+    let other = must(store.project_work(&project_id("other")?).await, check)?;
+    ensure(other == vec![work("other", "second")?], check, &other)?;
+
+    let replaced = Work {
+        label: valid(Title::parse("Chat storage again"))?,
+        ..work("plumage", "first")?
+    };
+    must(store.replace_work(&replaced).await, check)?;
+    let still = must(store.project_work(&plumage).await, check)?;
+    ensure(still.iter().all(|work| work.archived), check, &still)?;
+
+    must(store.set_archived(&plumage, &both, false).await, check)?;
+    let back = must(store.project_work(&plumage).await, check)?;
+    ensure(back.iter().all(|work| !work.archived), check, &back)?;
+    must(
+        store
+            .replace_work(&Work {
+                label: valid(Title::parse("Chat storage"))?,
+                ..work("plumage", "first")?
+            })
+            .await,
+        check,
+    )
+}
+
 async fn removes_work_with_its_messages<S: ChatStore>(store: &S) -> Result<(), Breach> {
     let check = "removes a piece of work with its messages and nothing else";
     let plumage = project_id("plumage")?;
@@ -219,23 +272,356 @@ async fn removes_a_project_with_all_of_it<S: ChatStore>(store: &S) -> Result<(),
     must(store.remove_project(&project_id("other")?).await, check)
 }
 
-pub async fn starts_chats_empty<S: ChatStore>(store: &S) -> Result<(), Breach> {
-    let check = "takes no design thread for a project";
-    let projects = must(store.projects().await, check)?;
-    ensure(projects.is_empty(), check, &projects)?;
-    let work = must(store.project_work(&project_id("old-open")?).await, check)?;
-    ensure(work.is_empty(), check, &work)?;
-    let messages = must(
-        store.chat_messages(&project_id("old-open")?, None).await,
+async fn swaps_the_designer_wait_only_from_what_it_was<S: ChatStore>(
+    store: &S,
+) -> Result<(), Breach> {
+    let check = "swaps what work waits for the designer only if it is as expected";
+    let plumage = project_id("plumage")?;
+    let id = work_id("first")?;
+    must(store.add_project(&project("plumage", 1)?).await, check)?;
+    must(store.add_work(&work("plumage", "first")?).await, check)?;
+
+    let asked = Awaited {
+        asked_at: UnixMillis::new(7),
+        hold: None,
+    };
+    let held = Awaited {
+        asked_at: UnixMillis::new(7),
+        hold: Some(ReplyHold {
+            by: valid(PlumeName::parse("wren"))?,
+            since: UnixMillis::new(9),
+            until: UnixMillis::new(19),
+        }),
+    };
+    must(
+        store.swap_awaited(&plumage, &id, None, Some(&asked)).await,
         check,
     )?;
-    ensure(messages.is_empty(), check, &messages)
+    let stale = store.swap_awaited(&plumage, &id, None, Some(&held)).await;
+    ensure(matches!(stale, Err(ChatWriteError::Changed)), check, &stale)?;
+    must(
+        store
+            .swap_awaited(&plumage, &id, Some(&asked), Some(&held))
+            .await,
+        check,
+    )?;
+    let found = must(store.project_work(&plumage).await, check)?;
+    ensure(
+        found.first().and_then(|stored| stored.awaited.as_ref()) == Some(&held),
+        check,
+        &found,
+    )?;
+
+    let mut renamed = work("plumage", "first")?;
+    renamed.label = valid(Title::parse("Renamed"))?;
+    must(store.replace_work(&renamed).await, check)?;
+    let found = must(store.project_work(&plumage).await, check)?;
+    ensure(
+        found.first().and_then(|stored| stored.awaited.as_ref()) == Some(&held),
+        check,
+        &found,
+    )?;
+
+    let wrong = store.swap_awaited(&plumage, &id, Some(&asked), None).await;
+    ensure(matches!(wrong, Err(ChatWriteError::Changed)), check, &wrong)?;
+    must(
+        store.swap_awaited(&plumage, &id, Some(&held), None).await,
+        check,
+    )?;
+    let found = must(store.project_work(&plumage).await, check)?;
+    ensure(
+        found.first().is_some_and(|stored| stored.awaited.is_none()),
+        check,
+        &found,
+    )?;
+
+    let unknown = store
+        .swap_awaited(&plumage, &work_id("second")?, None, None)
+        .await;
+    ensure(
+        matches!(unknown, Err(ChatWriteError::UnknownWork)),
+        check,
+        &unknown,
+    )?;
+
+    let mut waiting = work("plumage", "second")?;
+    waiting.awaited = Some(held);
+    must(store.add_work(&waiting).await, check)?;
+    let found = must(store.project_work(&plumage).await, check)?;
+    ensure(found.get(1) == Some(&waiting), check, &found)?;
+    must(store.remove_project(&plumage).await, check)
+}
+
+async fn refiles_unfiled_work_under_its_work<S: ChatStore>(store: &S) -> Result<(), Breach> {
+    let check = "files an unfiled message under new or open work, and drops the unfiled work";
+    must(store.add_project(&project("plumage", 1)?).await, check)?;
+    let plumage = project_id("plumage")?;
+    let asked = Awaited {
+        asked_at: UnixMillis::new(40),
+        hold: Some(ReplyHold {
+            by: valid(PlumeName::parse("wren"))?,
+            since: UnixMillis::new(41),
+            until: UnixMillis::new(90),
+        }),
+    };
+    must(store.add_work(&work("plumage", "store")?).await, check)?;
+    let mut loose = work("plumage", "unfiled-40")?;
+    loose.awaited = Some(asked.clone());
+    must(store.add_work(&loose).await, check)?;
+    must(
+        store
+            .file_message(&plumage, &said("store", 30, "before")?)
+            .await,
+        check,
+    )?;
+    must(
+        store
+            .file_message(&plumage, &said("unfiled-40", 40, "new idea")?)
+            .await,
+        check,
+    )?;
+
+    let mut named = work("plumage", "new-idea")?;
+    named.awaited = Some(asked.clone());
+    must(store.refile_work(&plumage, &loose.id, &named).await, check)?;
+    let found = must(store.project_work(&plumage).await, check)?;
+    let ids: Vec<&str> = found.iter().map(|stored| stored.id.as_str()).collect();
+    ensure(ids == ["store", "new-idea"], check, &ids)?;
+    ensure(found.get(1) == Some(&named), check, &found)?;
+    let moved = must(store.chat_messages(&plumage, Some(&named.id)).await, check)?;
+    ensure(texts(&moved) == ["new idea"], check, &moved)?;
+
+    let mut again = work("plumage", "unfiled-50")?;
+    again.awaited = Some(asked.clone());
+    must(store.add_work(&again).await, check)?;
+    must(
+        store
+            .file_message(&plumage, &said("unfiled-50", 50, "about the store")?)
+            .await,
+        check,
+    )?;
+    let mut store_work = work("plumage", "store")?;
+    store_work.awaited = Some(asked.clone());
+    let taken = store.refile_work(&plumage, &again.id, &store_work).await;
+    ensure(matches!(taken, Err(ChatWriteError::Changed)), check, &taken)?;
+    let kept = must(store.chat_messages(&plumage, Some(&again.id)).await, check)?;
+    ensure(texts(&kept) == ["about the store"], check, &kept)?;
+    let untouched = must(
+        store.chat_messages(&plumage, Some(&store_work.id)).await,
+        check,
+    )?;
+    ensure(texts(&untouched) == ["before"], check, &untouched)?;
+
+    let gone = store.refile_work(&plumage, &loose.id, &named).await;
+    ensure(
+        matches!(gone, Err(ChatWriteError::UnknownWork)),
+        check,
+        &gone,
+    )?;
+    must(store.remove_project(&plumage).await, check)
+}
+
+fn proposal_of(ideas: &WorkIdeas, ruled: bool, names: &[&str]) -> Result<ChatProposal, Breach> {
+    let decision = ideas.next_decision();
+    let drafts = names
+        .iter()
+        .map(|raw| {
+            Ok(DraftItem {
+                name: valid(ItemName::parse(raw))?,
+                title: valid(Title::parse("Keep proposals"))?,
+                decision: decision.clone(),
+                tags: BTreeSet::new(),
+                outcome: valid(Outcome::parse("Proposals survive a restart."))?,
+                why: None,
+                repo: Some(valid(RepoName::parse("plumage"))?),
+                checks: Vec::new(),
+                paths: Vec::new(),
+                out_of_scope: Vec::new(),
+                reads: BTreeSet::new(),
+                needs: BTreeSet::new(),
+                issues: BTreeSet::new(),
+                priority: false,
+            })
+        })
+        .collect::<Result<Vec<_>, Breach>>()?;
+    Ok(ChatProposal {
+        id: ideas.next_proposal(),
+        by: valid(PlumeName::parse("wren"))?,
+        at: UnixMillis::new(3),
+        ruling: if ruled {
+            Some(Ruling {
+                decided: valid(Line::parse("Keep them in the work"))?,
+                why: valid(Prose::parse("The chat is where they are agreed."))?,
+                considered: vec![valid(Line::parse("Separate pages"))?],
+            })
+        } else {
+            None
+        },
+        drafts,
+        handled: None,
+    })
+}
+
+fn handled(accepted: bool, at: i64) -> Result<Handled, Breach> {
+    Ok(Handled {
+        by: valid(PlumeName::parse("ethan"))?,
+        at: UnixMillis::new(at),
+        accepted,
+    })
+}
+
+async fn proposes_in_the_order_it_expects<S: ChatStore>(
+    store: &S,
+) -> Result<(WorkIdeas, ChatProposal, ChatProposal), Breach> {
+    let check = "keeps proposals in the order made, and refuses one out of turn";
+    let plumage = project_id("plumage")?;
+    let ideas_work = work_id("ideas")?;
+    must(store.add_project(&project("plumage", 1)?).await, check)?;
+    must(store.add_work(&work("plumage", "ideas")?).await, check)?;
+    must(store.add_work(&work("plumage", "other")?).await, check)?;
+
+    let none = must(store.work_ideas(&plumage).await, check)?;
+    ensure(none.is_empty(), check, &none)?;
+
+    let mut ideas = WorkIdeas::none(&ideas_work);
+    let first = proposal_of(&ideas, true, &["keep-one", "keep-two"])?;
+    let propose = IdeasWrite::Propose(first.clone());
+    must(
+        store
+            .write_ideas(&plumage, &ideas_work, &propose, &[])
+            .await,
+        check,
+    )?;
+    let again = store
+        .write_ideas(&plumage, &ideas_work, &propose, &[])
+        .await;
+    ensure(matches!(again, Err(ChatWriteError::Changed)), check, &again)?;
+    let lost = store
+        .write_ideas(&plumage, &work_id("missing")?, &propose, &[])
+        .await;
+    ensure(
+        matches!(lost, Err(ChatWriteError::UnknownWork)),
+        check,
+        &lost,
+    )?;
+    ideas.proposals.push(first.clone());
+    let read = must(store.work_ideas(&plumage).await, check)?;
+    ensure(read == vec![ideas.clone()], check, &read)?;
+
+    let second = proposal_of(&ideas, false, &["keep-three"])?;
+    must(
+        store
+            .write_ideas(
+                &plumage,
+                &ideas_work,
+                &IdeasWrite::Propose(second.clone()),
+                &[],
+            )
+            .await,
+        check,
+    )?;
+    ideas.proposals.push(second.clone());
+    let read = must(store.work_ideas(&plumage).await, check)?;
+    ensure(read == vec![ideas.clone()], check, &read)?;
+    Ok((ideas, first, second))
+}
+
+async fn takes_or_puts_aside_a_proposal_once_and_drops_it_with_the_work<S: ChatStore>(
+    store: &S,
+    (ideas, first, second): (WorkIdeas, ChatProposal, ChatProposal),
+) -> Result<(), Breach> {
+    let check = "takes or puts a proposal aside once, and drops it with the work";
+    let plumage = project_id("plumage")?;
+    let ideas_work = ideas.work.clone();
+    let ruling = must(
+        first.ruling.clone().ok_or("the proposal has a ruling"),
+        check,
+    )?;
+    let by = valid(PlumeName::parse("ethan"))?;
+    let decision = Decision {
+        id: ideas.next_decision(),
+        answers: None,
+        first: Recorded {
+            by: by.clone(),
+            at: UnixMillis::new(5),
+            ruling,
+        },
+        edits: Vec::new(),
+    };
+    let carried = |draft: &DraftItem| SentItem {
+        draft: DraftItem {
+            decision: decision.id.clone(),
+            ..draft.clone()
+        },
+        by: by.clone(),
+        at: UnixMillis::new(5),
+    };
+    let sent: Vec<SentItem> = first.drafts.iter().rev().map(carried).collect();
+    let accept = IdeasWrite::Accept {
+        proposal: first.id.clone(),
+        decision: Some(decision.clone()),
+        sent: sent.clone(),
+        handled: handled(true, 5)?,
+    };
+    must(
+        store.write_ideas(&plumage, &ideas_work, &accept, &[]).await,
+        check,
+    )?;
+    let twice = store.write_ideas(&plumage, &ideas_work, &accept, &[]).await;
+    ensure(matches!(twice, Err(ChatWriteError::Changed)), check, &twice)?;
+    let discard = IdeasWrite::Discard {
+        proposal: second.id.clone(),
+        handled: handled(false, 6)?,
+    };
+    must(
+        store
+            .write_ideas(&plumage, &ideas_work, &discard, &[])
+            .await,
+        check,
+    )?;
+    let after = store
+        .write_ideas(&plumage, &ideas_work, &discard, &[])
+        .await;
+    ensure(matches!(after, Err(ChatWriteError::Changed)), check, &after)?;
+
+    let expected = WorkIdeas {
+        work: ideas_work.clone(),
+        decisions: vec![decision.clone()],
+        proposals: vec![
+            ChatProposal {
+                drafts: first
+                    .drafts
+                    .iter()
+                    .map(|draft| carried(draft).draft)
+                    .collect(),
+                handled: Some(handled(true, 5)?),
+                ..first
+            },
+            ChatProposal {
+                handled: Some(handled(false, 6)?),
+                ..second
+            },
+        ],
+        sent,
+    };
+    let read = must(store.work_ideas(&plumage).await, check)?;
+    ensure(read == vec![expected], check, &read)?;
+
+    must(store.remove_work(&plumage, &ideas_work).await, check)?;
+    let left = must(store.work_ideas(&plumage).await, check)?;
+    ensure(left.is_empty(), check, &left)?;
+    must(store.remove_project(&plumage).await, check)
 }
 
 pub async fn run<S: ChatStore>(store: &S) -> Result<(), Breach> {
     keeps_projects_apart(store).await?;
     keeps_work_in_the_order_it_was_added(store).await?;
     files_messages_under_work(store).await?;
+    archives_work_and_brings_it_back(store).await?;
     removes_work_with_its_messages(store).await?;
-    removes_a_project_with_all_of_it(store).await
+    removes_a_project_with_all_of_it(store).await?;
+    swaps_the_designer_wait_only_from_what_it_was(store).await?;
+    refiles_unfiled_work_under_its_work(store).await?;
+    let proposed = proposes_in_the_order_it_expects(store).await?;
+    takes_or_puts_aside_a_proposal_once_and_drops_it_with_the_work(store, proposed).await
 }

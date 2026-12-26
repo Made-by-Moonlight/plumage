@@ -100,15 +100,6 @@ List<CardDto> needsAPerson(BoardDto board, String tag) => [
     if (card.tags.contains(tag)) card,
 ];
 
-ThreadDto? threadFor(DesignDto design, String tag) {
-  for (final thread in design.threads) {
-    if (thread.tags.contains(tag)) {
-      return thread;
-    }
-  }
-  return null;
-}
-
 int _colorIndex(String tag) => tag.codeUnits.fold(0, (sum, unit) => sum + unit);
 
 class FocusCanvas extends StatefulWidget {

@@ -1,7 +1,7 @@
 use std::fmt;
 use std::str::FromStr;
 
-use crate::{CommitId, DecisionId, ItemName, PlumeName, QuestionId, ReworkReason};
+use crate::{CommitId, DecisionId, ItemName, QuestionId, ReworkReason, VerifyAgainReason};
 
 /// Why a piece of text cannot be kept on an item.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -147,6 +147,8 @@ pub struct QuestionText(String);
 pub const MOST_QUESTION: usize = 150;
 /// The most characters the facts that come with a question may have.
 pub const MOST_FACTS: usize = 1_000;
+/// The most characters a designer's reply may have unless the person asked for detail.
+pub const MOST_REPLY: usize = 1_200;
 const MOST_STORED_QUESTION: usize = 2_000;
 const SHORTEST_HASH: usize = 7;
 const MOST_ITEM_WORDS: usize = 2;
@@ -351,6 +353,33 @@ impl Prose {
 }
 
 impl Prose {
+    /// For work handed in with no change of its own, because the default branch already makes its
+    /// outcome true: what is true, and the evidence for it, each shortened to fit.
+    pub fn delivered_by_main(summary: &Prose, evidence: &Prose) -> Self {
+        Self(format!(
+            "{}\n\nThe default branch already makes this true; no change was made. Evidence: {}",
+            shortened(summary.as_str(), MOST_OF_EACH_DELIVERY),
+            shortened(evidence.as_str(), MOST_OF_EACH_DELIVERY)
+        ))
+    }
+
+    /// Whether this says nothing, as the one word "placeholder" or a bare "todo" does, however it
+    /// is cased or punctuated.
+    pub fn is_placeholder(&self) -> bool {
+        let word: String = self
+            .0
+            .chars()
+            .filter(|c| c.is_alphanumeric())
+            .flat_map(char::to_lowercase)
+            .collect();
+        matches!(
+            word.as_str(),
+            "placeholder" | "todo" | "tbd" | "reply" | "text" | "answer"
+        )
+    }
+}
+
+impl Prose {
     /// For the progress log of a rework opened on work that was already verified.
     pub fn rework_opened(reason: ReworkReason) -> Self {
         Self(match reason {
@@ -361,9 +390,20 @@ impl Prose {
         }
         .to_owned())
     }
+
+    /// For the progress log of a verification opened again on work that was already verified.
+    pub fn verification_opened_again(reason: VerifyAgainReason, commit: &CommitId) -> Self {
+        Self(match reason {
+            VerifyAgainReason::DiffChanged => format!(
+                "Opened because the diff of the verified work changed, so it is verified again \
+                 at commit {commit}."
+            ),
+        })
+    }
 }
 
 const MOST_OF_EACH_VERDICT: usize = 250;
+const MOST_OF_EACH_DELIVERY: usize = 4_800;
 
 fn shortened(text: &str, most: usize) -> String {
     if text.chars().count() <= most {
@@ -375,14 +415,9 @@ fn shortened(text: &str, most: usize) -> String {
 
 impl Prose {
     /// Why an item no plume may take waits for a person after several plumes gave it up.
-    pub fn given_up_by_several(plumes: &[&PlumeName]) -> Self {
-        let names = plumes
-            .iter()
-            .map(ToString::to_string)
-            .collect::<Vec<_>>()
-            .join(", ");
+    pub fn given_up_by_several(count: usize) -> Self {
         Self(format!(
-            "{names} each gave this item up, so no plume may take it until a person allows it."
+            "{count} plumes each gave this feature up, so no plume may take it until a person allows it."
         ))
     }
 
@@ -553,6 +588,9 @@ mod tests {
             Ok(side_by_side.clone())
         );
         assert!(side_by_side.as_str().contains('…'));
+        let delivered = Prose::delivered_by_main(&long, &long);
+        assert_eq!(Prose::parse(delivered.as_str()), Ok(delivered.clone()));
+        assert!(delivered.as_str().contains('…'));
         let short = Prose::parse("Fine.").unwrap();
         let both = Prose::side_by_side((&work, &short), (&work, &short));
         assert!(!both.as_str().contains('…'));
@@ -560,8 +598,8 @@ mod tests {
         assert_eq!(Prose::parse(why.as_str()), Ok(why));
         let edited = Remark::edited_instead();
         assert_eq!(Remark::parse(edited.as_str()), Ok(edited));
-        let thread = crate::ThreadId::parse(&"t".repeat(64)).unwrap();
-        let reworded = Remark::decision_reworded(&DecisionId::of(&thread, u32::MAX));
+        let work = crate::WorkId::parse(&"t".repeat(64)).unwrap();
+        let reworded = Remark::decision_reworded(&DecisionId::of(&work, u32::MAX));
         assert_eq!(Remark::parse(reworded.as_str()), Ok(reworded));
         for asked in [
             QuestionText::failed_again(),

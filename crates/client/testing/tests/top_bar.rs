@@ -172,9 +172,8 @@ mod top_bar {
                 "Plumage",
                 "Connected to plumage.test:7777",
                 "On this computer",
-                "barn: idle",
-                "snowy: working, Building token-rotation",
-                "tawny: verifying, Checking token-rotation",
+                "token-rotation: being built",
+                "token-rotation: being checked",
                 "--",
                 "Plumage 0.7.2",
                 "[Pause all 3 on this computer]",
@@ -215,13 +214,20 @@ mod top_bar {
             [
                 "Plumage",
                 "Connected to plumage.test:7777",
-                "[2 design questions waiting for you]",
+                "[Waiting for your answer: Rotate plume tokens daily, Rotate plume tokens daily]",
                 "On this computer",
             ]
         );
+        assert_eq!(
+            lines(&panel)[4],
+            "Nothing is being built until you answer the waiting questions"
+        );
         assert_eq!(scene.choose(Choice::OpenQuestions), Next::OpenQuestions);
         scene.bar.can_open(Some(Window::Terminal));
-        assert!(has(&scene.looked(), "2 design questions waiting for you"));
+        assert!(has(
+            &scene.looked(),
+            "Waiting for your answer: Rotate plume tokens daily, Rotate plume tokens…"
+        ));
         scene.bar.can_open(Some(Window::App));
 
         let answer = |id: &str| {
@@ -235,14 +241,20 @@ mod top_bar {
         block_on(scene.board.ask(&"two".parse().unwrap(), &holder, &asking())).unwrap();
         assert_eq!(scene.looked().questions, 2);
         answer("one-q1");
-        assert!(has(&scene.looked(), "[1 design question waiting for you]"));
+        assert!(has(
+            &scene.looked(),
+            "[Waiting for your answer: Rotate plume tokens daily]"
+        ));
         scene.board.go_offline(true);
         assert_eq!(scene.looked().questions, 1);
         scene.board.go_offline(false);
         answer("two-q1");
         let panel = scene.looked();
         assert_eq!((panel.questions, panel.face().is_asking), (0, false));
-        assert!(!has(&panel, "[1 design question waiting for you]"));
+        assert!(!has(
+            &panel,
+            "[Waiting for your answer: Rotate plume tokens daily]"
+        ));
     }
 
     #[test]
@@ -257,45 +269,49 @@ mod top_bar {
         let faulty = Doing::Faulty {
             why: "its agent never called `whoami`".to_owned(),
         };
-        let thread = Doing::Replying {
-            thread: "the-tray-menu".parse().unwrap(),
+        let answering = Doing::Answering {
+            work: "the-tray-menu".parse().unwrap(),
         };
         let starting = Doing::Starting { item: item() };
         let awaiting = Doing::AwaitingCheck { item: item() };
         let paused = |item| Doing::Paused { item, untold: None };
         for (doing, words, look) in [
+            (Doing::ClearingUp, "Ending an earlier session", Look::Fine),
+            (Doing::LookingForWork, "Looking for work", Look::Fine),
             (
-                Doing::ClearingUp,
-                "working, Ending its last session",
+                Doing::Idle,
+                "Nothing is being built: no work is ready",
                 Look::Fine,
             ),
-            (Doing::LookingForWork, "idle, Looking for work", Look::Fine),
-            (Doing::Idle, "idle", Look::Fine),
-            (starting, "working, Building token-rotation", Look::Fine),
-            (thread, "working, Replying in the-tray-menu", Look::Fine),
-            (awaiting, "verifying, Checking token-rotation", Look::Fine),
-            (paused(None), "paused", Look::Fine),
+            (starting, "token-rotation: being built", Look::Fine),
+            (
+                answering,
+                "A reply in the design chat is being written",
+                Look::Fine,
+            ),
+            (awaiting, "token-rotation: being checked", Look::Fine),
+            (paused(None), "Paused, nothing in hand", Look::Fine),
             (
                 paused(Some(item())),
-                "paused, Stopped mid token-rotation",
+                "token-rotation: paused mid-work",
                 Look::Fine,
             ),
-            (held, "idle, Next try in 40 s", Look::Problem),
+            (held, "Nothing started, next try in 40 s", Look::Problem),
             (
                 faulty,
-                "waiting on you, its agent never called `whoami`",
+                "Stuck until you step in: its agent never called `whoami`",
                 Look::Problem,
             ),
-            (removing(None), "idle, Being removed", Look::Fine),
+            (removing(None), "Being removed", Look::Fine),
             (
                 removing(Some("the server is away")),
-                "idle, Being removed",
+                "Being removed",
                 Look::Problem,
             ),
-            (Doing::Stopped, "idle, Stopped", Look::Fine),
+            (Doing::Stopped, "Stopped", Look::Fine),
         ] {
             let panel = scene(vec![plume("tawny", doing, &[])]).looked();
-            assert_eq!(lines(&panel)[3], format!("tawny: {words}"));
+            assert_eq!(lines(&panel)[3], words);
             assert_eq!(panel.look, look, "{words}");
         }
     }
@@ -315,7 +331,7 @@ mod top_bar {
                 "Retrying plumage.test:7777",
                 "Your 1 plume keeps its work and sends it when the server is back.",
                 "On this computer",
-                "tawny: working, Building token-rotation",
+                "token-rotation: being built",
                 "--",
                 "Plumage 0.7.2",
                 "[Retry now]",
@@ -463,7 +479,7 @@ mod top_bar {
                 "On this computer",
             ]
         );
-        assert!(has(&panel, "tawny: paused"));
+        assert!(has(&panel, "Paused, nothing in hand"));
         assert!(has(&panel, "[Resume]"));
 
         assert!(scene.bar.accept(Choice::Resume));
@@ -665,5 +681,32 @@ mod top_bar {
         assert!(has(&bar.panel(), "[Open Plumage in a terminal]"));
         assert!(bar.accept(Choice::Open));
         assert_eq!(block_on(bar.carry_out(Choice::Open)), Next::Open);
+    }
+
+    #[test]
+    fn says_in_one_line_that_updates_keep_failing_until_a_look_succeeds() {
+        let roost = FakeRoostControl::default();
+        let bar = without_services(&roost);
+        let watch = bar.update_watch();
+        let line = "Updates keep failing: run `brew update` in a terminal to see why";
+        let says = |bar: &Bar| {
+            let menu = bar.panel().menu;
+            let said = menu
+                .iter()
+                .filter(|entry| matches!(entry, Entry::Text(words) if words == line));
+            said.count()
+        };
+        watch.looked(false);
+        watch.looked(false);
+        assert_eq!(says(&bar), 0);
+        watch.looked(false);
+        assert_eq!(says(&bar), 1);
+        watch.looked(false);
+        assert_eq!(says(&bar), 1);
+        watch.looked(true);
+        assert_eq!(says(&bar), 0);
+        watch.looked(false);
+        watch.looked(false);
+        assert_eq!(says(&bar), 0);
     }
 }

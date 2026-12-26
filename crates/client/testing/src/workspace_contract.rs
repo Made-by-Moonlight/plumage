@@ -383,7 +383,7 @@ impl<W: Workspaces, H: Hands> Scene<'_, W, H> {
         let saved = must(self.workspaces.save(&self.place()).await, check)?;
         ensure(saved.merge_open == expected, check, &saved)?;
         let submitted = must(
-            self.workspaces.save_submitted(&self.place()).await,
+            self.workspaces.save_submitted(&self.place(), None).await,
             "submitting tells whether a merge is still open",
         )?;
         ensure(
@@ -438,7 +438,7 @@ impl<W: Workspaces, H: Hands> Scene<'_, W, H> {
         let held = self.prepare("submitted", StartFrom::DefaultBranch).await?;
         self.hands.write(&held.path, "draft", "finished");
         let first = must(
-            self.workspaces.save_submitted(&self.place()).await,
+            self.workspaces.save_submitted(&self.place(), None).await,
             "uncommitted work can be submitted",
         )?;
         let commit = first.commit.clone().ok_or_else(no_commit)?;
@@ -449,7 +449,7 @@ impl<W: Workspaces, H: Hands> Scene<'_, W, H> {
             &first,
         )?;
         let again = must(
-            self.workspaces.save_submitted(&self.place()).await,
+            self.workspaces.save_submitted(&self.place(), None).await,
             "submitting twice gives the same commit",
         )?;
         ensure(again == first, "submitting twice is idempotent", &again)?;
@@ -475,7 +475,7 @@ impl<W: Workspaces, H: Hands> Scene<'_, W, H> {
             .await?;
         self.hands.write(&held.path, "draft", "one");
         must(
-            self.workspaces.save_submitted(&self.place()).await,
+            self.workspaces.save_submitted(&self.place(), None).await,
             "work can be submitted",
         )?;
         self.hands.write(&held.path, "late", "two");
@@ -1002,7 +1002,7 @@ impl<W: Workspaces, H: Hands> Scene<'_, W, H> {
             .await?;
         self.hands.write(&done.path, "draft", "submitted");
         must(
-            self.workspaces.save_submitted(&self.place()).await,
+            self.workspaces.save_submitted(&self.place(), None).await,
             "finished work is submitted",
         )?;
         let packed = self.pack_up(None).await?;
@@ -1023,7 +1023,7 @@ impl<W: Workspaces, H: Hands> Scene<'_, W, H> {
         self.hands
             .write(&mid_check.path, "draft", "awaiting checks");
         must(
-            self.workspaces.save_submitted(&self.place()).await,
+            self.workspaces.save_submitted(&self.place(), None).await,
             "work awaiting checks is submitted",
         )?;
         let packed = self.pack_up(Some(&mid_item)).await?;

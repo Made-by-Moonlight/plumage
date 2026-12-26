@@ -29,6 +29,7 @@ members = [
   "crates/client/adapters/mcp",
   "crates/client/adapters/records",
   "crates/client/adapters/systemd",
+  "crates/client/adapters/homebrew",
   "crates/client/bridge",
   "crates/simulation",
   "apps/server",
@@ -40,7 +41,7 @@ members = [
 ]
 
 [workspace.package]
-version = "0.7.16"
+version = "0.0.0"
 edition = "2024"
 rust-version = "1.99"
 license = "MIT"
@@ -65,6 +66,7 @@ plumage-client-git = { path = "crates/client/adapters/git" }
 plumage-client-github = { path = "crates/client/adapters/github" }
 plumage-client-mcp = { path = "crates/client/adapters/mcp" }
 plumage-client-records = { path = "crates/client/adapters/records" }
+plumage-client-homebrew = { path = "crates/client/adapters/homebrew" }
 plumage-client-systemd = { path = "crates/client/adapters/systemd" }
 plumage-roost = { path = "apps/roost" }
 plumage-backend-sqlite = { path = "crates/backend/adapters/sqlite" }

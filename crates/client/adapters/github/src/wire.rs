@@ -9,6 +9,8 @@ pub struct PullRequestSummary {
     pub number: u64,
     pub state: String,
     #[serde(default)]
+    pub title: Option<String>,
+    #[serde(default)]
     pub merged: Option<bool>,
     #[serde(default)]
     pub merged_at: Option<String>,
@@ -116,6 +118,8 @@ pub struct CheckRun {
     #[serde(default)]
     pub id: Option<u64>,
     #[serde(default)]
+    pub name: Option<String>,
+    #[serde(default)]
     pub details_url: Option<String>,
     pub status: String,
     #[serde(default)]
@@ -127,6 +131,79 @@ pub struct CheckRun {
 #[derive(Debug, Deserialize)]
 pub struct CheckSuite {
     pub id: u64,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct JobDetail {
+    #[serde(default)]
+    pub steps: Vec<JobStep>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct JobStep {
+    pub name: String,
+    #[serde(default)]
+    pub conclusion: Option<String>,
+    #[serde(default)]
+    pub started_at: Option<String>,
+    #[serde(default)]
+    pub completed_at: Option<String>,
+}
+
+impl JobDetail {
+    pub fn failed_step(self) -> Option<JobStep> {
+        self.steps.into_iter().find(|step| {
+            step.conclusion.as_deref().is_some_and(|conclusion| {
+                conclusion.eq_ignore_ascii_case("failure")
+                    || conclusion.eq_ignore_ascii_case("timed_out")
+            })
+        })
+    }
+}
+
+const TIMESTAMP_SECONDS: usize = 19;
+const CLEANUP_MARKER: &str = "Post job cleanup.";
+
+fn seconds(timestamp: &str) -> Option<&str> {
+    timestamp.get(..TIMESTAMP_SECONDS)
+}
+
+impl JobStep {
+    pub fn slice_of<'a>(&self, log: &'a str) -> Vec<&'a str> {
+        let window = self
+            .started_at
+            .as_deref()
+            .and_then(seconds)
+            .zip(self.completed_at.as_deref().and_then(seconds));
+        let Some((from, to)) = window else {
+            return before_cleanup(log);
+        };
+        let mut inside = false;
+        let mut kept = Vec::new();
+        for line in log.lines() {
+            if let Some(stamp) =
+                seconds(line).filter(|stamp| stamp.as_bytes().get(4) == Some(&b'-'))
+            {
+                inside = stamp >= from && stamp <= to;
+            }
+            if inside {
+                kept.push(line);
+            }
+        }
+        if kept.is_empty() {
+            before_cleanup(log)
+        } else {
+            kept
+        }
+    }
+}
+
+fn before_cleanup(log: &str) -> Vec<&str> {
+    log.lines()
+        .enumerate()
+        .take_while(|(at, line)| *at == 0 || !line.contains(CLEANUP_MARKER))
+        .map(|(_, line)| line)
+        .collect()
 }
 
 #[derive(Debug, Deserialize)]
@@ -148,6 +225,7 @@ impl CheckRun {
     pub fn queued() -> Self {
         Self {
             id: None,
+            name: None,
             details_url: None,
             status: "queued".to_owned(),
             conclusion: None,
@@ -167,6 +245,17 @@ impl CheckRun {
         let url = self.details_url.as_deref()?;
         let (_, after) = url.split_once("/actions/runs/")?;
         after.split('/').next()?.parse::<u64>().into_iter().next()
+    }
+
+    pub fn job(&self) -> Option<u64> {
+        let url = self.details_url.as_deref()?;
+        let (_, after) = url.split_once("/actions/runs/")?;
+        let (_, job) = after.split_once("/job/")?;
+        job.split(['/', '?'])
+            .next()?
+            .parse::<u64>()
+            .into_iter()
+            .next()
     }
 
     pub fn rerun_path(&self) -> Option<String> {

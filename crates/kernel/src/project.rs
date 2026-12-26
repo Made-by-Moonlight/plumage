@@ -1,4 +1,7 @@
-use crate::{PlumeName, ProjectId, Prose, QuestionId, Title, UnixMillis, WorkId};
+use crate::{
+    Awaited, Decision, DecisionId, DraftItem, Handled, PlumeName, ProjectId, ProposalId, Prose,
+    QuestionId, Ruling, SentItem, Title, UnixMillis, WorkId,
+};
 
 /// What a person is building, with one chat for all of it. It does not fix which repos the work
 /// uses.
@@ -27,6 +30,12 @@ pub struct Work {
     pub state: WorkState,
     /// The question of a plume that waits for a person's answer, if one does.
     pub waiting: Option<QuestionId>,
+    /// Put away: left out of the chat, the work list and the designer's brief until a person asks
+    /// for archived work. It keeps its state, question and messages, and can be brought back.
+    pub archived: bool,
+    /// Set while a person waits for the designer to answer in this work. Saying more moves its
+    /// time on; the designer's answer clears it.
+    pub awaited: Option<Awaited>,
 }
 
 /// Something said in a project's chat, filed under the piece of work it is about.
@@ -36,4 +45,160 @@ pub struct ChatMessage {
     pub by: PlumeName,
     pub at: UnixMillis,
     pub text: Prose,
+}
+
+/// What the designer does with a thread a person started in the project's main chat: it gives it
+/// a title. It never moves a message to another thread.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ChatFiling {
+    /// The thread is titled with this label.
+    New(Title),
+}
+
+/// What a designer suggests in the chat of a piece of work. None of it counts until a person
+/// accepts it: the decision is then recorded under the person's name, and the drafts go on the
+/// board, linked to it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ChatProposal {
+    pub id: ProposalId,
+    pub by: PlumeName,
+    pub at: UnixMillis,
+    /// A decision to record. When there is one, every draft carries it out, and is given its id
+    /// once it is recorded.
+    pub ruling: Option<Ruling>,
+    /// Work to draft. Without a ruling, each names a decision the work has.
+    pub drafts: Vec<DraftItem>,
+    pub handled: Option<Handled>,
+}
+
+/// The decisions, proposals and board items of one piece of work, kept with the work and named
+/// from its id: `<work>-d1`, `<work>-p1`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WorkIdeas {
+    pub work: WorkId,
+    /// In the order they were recorded.
+    pub decisions: Vec<Decision>,
+    /// In the order they were made.
+    pub proposals: Vec<ChatProposal>,
+    /// On the board, in the order they were sent.
+    pub sent: Vec<SentItem>,
+}
+
+impl WorkIdeas {
+    pub fn none(work: &WorkId) -> Self {
+        Self {
+            work: work.clone(),
+            decisions: Vec::new(),
+            proposals: Vec::new(),
+            sent: Vec::new(),
+        }
+    }
+
+    pub fn proposal(&self, id: &ProposalId) -> Option<&ChatProposal> {
+        self.proposals.iter().find(|proposal| &proposal.id == id)
+    }
+
+    pub fn decision(&self, id: &DecisionId) -> Option<&Decision> {
+        self.decisions.iter().find(|decision| &decision.id == id)
+    }
+
+    /// The place in `messages` of the chat answer that carried the proposal: the first message
+    /// of this work by its author sent at or after it was made. Failing that, the author's last
+    /// message of the work, then the last message of the work.
+    pub fn answer_index(&self, proposal: &ChatProposal, messages: &[ChatMessage]) -> Option<usize> {
+        let of_work = || {
+            messages
+                .iter()
+                .enumerate()
+                .filter(|(_, message)| message.work == self.work)
+        };
+        let by_author = || of_work().filter(|(_, message)| message.by == proposal.by);
+        by_author()
+            .find(|(_, message)| message.at >= proposal.at)
+            .or_else(|| by_author().next_back())
+            .or_else(|| of_work().next_back())
+            .map(|(index, _)| index)
+    }
+
+    /// The id the next proposal gets.
+    pub fn next_proposal(&self) -> ProposalId {
+        let count = u32::try_from(self.proposals.len()).unwrap_or(u32::MAX);
+        ProposalId::of(&self.work, count.saturating_add(1))
+    }
+
+    /// The id the next decision gets.
+    pub fn next_decision(&self) -> DecisionId {
+        let count = u32::try_from(self.decisions.len()).unwrap_or(u32::MAX);
+        DecisionId::of(&self.work, count.saturating_add(1))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn message(by: &str, at: i64) -> ChatMessage {
+        ChatMessage {
+            work: "tokens".parse().unwrap(),
+            by: by.parse().unwrap(),
+            at: UnixMillis::new(at),
+            text: "hello".parse().unwrap(),
+        }
+    }
+
+    fn proposal(by: &str, at: i64) -> ChatProposal {
+        ChatProposal {
+            id: "tokens-p1".parse().unwrap(),
+            by: by.parse().unwrap(),
+            at: UnixMillis::new(at),
+            ruling: None,
+            drafts: Vec::new(),
+            handled: None,
+        }
+    }
+
+    fn ideas() -> WorkIdeas {
+        WorkIdeas::none(&"tokens".parse().unwrap())
+    }
+
+    #[test]
+    fn finds_the_answer_sent_just_after_the_proposal_was_made() {
+        let messages = [
+            message("ana", 10),
+            message("heron", 20),
+            message("ana", 30),
+            message("heron", 41),
+        ];
+        assert_eq!(
+            ideas().answer_index(&proposal("heron", 40), &messages),
+            Some(3)
+        );
+        assert_eq!(
+            ideas().answer_index(&proposal("heron", 19), &messages),
+            Some(1)
+        );
+    }
+
+    #[test]
+    fn skips_follow_up_messages_of_other_people() {
+        let messages = [message("heron", 20), message("ana", 30)];
+        assert_eq!(
+            ideas().answer_index(&proposal("heron", 20), &messages),
+            Some(0)
+        );
+        assert_eq!(
+            ideas().answer_index(&proposal("heron", 25), &messages),
+            Some(0)
+        );
+    }
+
+    #[test]
+    fn falls_back_to_the_last_message_of_the_work() {
+        let messages = [message("ana", 10), message("ana", 20)];
+        assert_eq!(
+            ideas().answer_index(&proposal("heron", 15), &messages),
+            Some(1)
+        );
+        assert_eq!(ideas().answer_index(&proposal("heron", 15), &[]), None);
+    }
 }

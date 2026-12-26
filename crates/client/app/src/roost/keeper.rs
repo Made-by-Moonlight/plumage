@@ -1,11 +1,11 @@
 use std::collections::{BTreeMap, BTreeSet};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use plumage_client_domain::{chain_for, first_usable};
 use plumage_kernel::{
-    CommitId, Craft, ItemLevel, ItemName, Line, Prose, ReleaseReason, RepoName, ThreadId,
-    UnixMillis,
+    CommitId, Craft, ItemLevel, ItemName, Line, ProjectId, Prose, ReleaseReason, RepoName,
+    UnixMillis, WorkId,
 };
 
 use super::ledger::{Ledger, Scribe};
@@ -20,8 +20,8 @@ use crate::{
     BoardApiError, CardState, CheckRun, ClaimAction, ClaimItemError, Clock as _, Conversation,
     Doing, Duty, FilesKept, GiveBackError, HarnessDefinition, HarnessMissing, HarnessSession,
     Harnesses, ItemChanges, ItemDetail, Leftovers, Offered, Place, PlumeRecord, PlumeSetup,
-    RepoSource, Role, RoostPorts, RunReport, Seat, SessionId, SessionLaunch, Standing,
-    StartSessionError, Tally, Toolchain, Workspaces as _, full_reason,
+    RemoteAddress, RepoSource, Role, RoostPorts, RunReport, Seat, SessionId, SessionLaunch,
+    Standing, StartSessionError, Tally, Toolchain, Workspaces as _, full_reason,
 };
 use crate::{Crossing, crossing, crossings};
 use crate::{GitIdentity, NO_IDENTITY};
@@ -45,6 +45,8 @@ enum Found<P: RoostPorts> {
     NoRepos,
     /// What the plume has to do changed. Look again.
     Changed,
+    /// A release waits to be installed, so nothing new is taken.
+    Closed,
     ToCheck(Box<ItemDetail>),
     /// The item it was given overlaps work in progress too much, and was given back.
     HeldBack(Box<ItemDetail>, Box<Crossing>),
@@ -84,8 +86,8 @@ pub struct Keeper<P: RoostPorts> {
     pub(super) may_hold: bool,
     /// When the server will let go of the paused claim, by its own clock.
     pub(super) pause_ends: Option<UnixMillis>,
-    /// The thread whose reply a designer's running session writes.
-    pub(super) replying: Option<ThreadId>,
+    /// The work whose chat a designer's running session answers in.
+    pub(super) chatting: Option<(ProjectId, WorkId)>,
     /// An item was held since the build output was last removed. A roost that was killed cannot
     /// tell, so this starts out true.
     pub(super) unswept: bool,
@@ -97,9 +99,13 @@ pub struct Keeper<P: RoostPorts> {
     pub(super) rerun: Option<CommitId>,
     /// The commit without any reported check, and since when it was seen so.
     pub(super) without_checks: Option<(CommitId, UnixMillis)>,
+    /// The commit whose pull request was last given a title, and that title.
+    pub(super) titled: Option<(CommitId, String)>,
     /// The verified commit whose pull request branch the forge was asked to bring up to date.
     /// Its head has moved on since, and only that move is accepted.
     pub(super) updated: Option<CommitId>,
+    /// The commit whose merge the forge refuses with both methods, and since when.
+    pub(super) refused_since: Option<(CommitId, UnixMillis)>,
     /// What the next session of the plume has to hear about its pull request.
     pub(super) pull_news: Option<String>,
     /// When a plume that gave back too many items tries another. A restart starts the wait anew.
@@ -130,12 +136,14 @@ impl<P: RoostPorts> Keeper<P> {
             unreported: Vec::new(),
             may_hold,
             pause_ends: None,
-            replying: None,
+            chatting: None,
             unswept: true,
             awaiting: None,
             rerun: None,
             without_checks: None,
+            titled: None,
             updated: None,
+            refused_since: None,
             pull_news: None,
             next_trial: None,
         }
@@ -145,6 +153,27 @@ impl<P: RoostPorts> Keeper<P> {
     pub(super) fn repos(&self) -> Vec<RepoSource> {
         let known = self.known.lock().unwrap_or_else(PoisonError::into_inner);
         known.repos.clone()
+    }
+
+    pub(super) fn known(&self) -> MutexGuard<'_, Known<P>> {
+        self.known.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// The remote this plume was last in trouble with: the one it failed to open, else that of the
+    /// repo it holds, else the roost's first.
+    fn remote_in_trouble(&self) -> Option<RemoteAddress> {
+        if let Some(failed) = &self.remote_failed {
+            return Some(failed.remote.clone());
+        }
+        let repos = self.repos();
+        let holding = self
+            .ledger
+            .record()
+            .duty
+            .holding()
+            .map(|(_, repo)| repo.clone());
+        let found = holding.and_then(|name| repos.iter().find(|one| one.name == name));
+        found.or(repos.first()).map(|one| one.remote.clone())
     }
 
     /// Where the roost reaches the repo, if it has it.
@@ -259,7 +288,11 @@ impl<P: RoostPorts> Keeper<P> {
                 Err(unrecorded) => self.hold_off(&unrecorded),
             };
         }
-        if !matches!(trouble, Trouble::Remote(_)) {
+        if matches!(trouble, Trouble::Remote(_)) {
+            if let Some(remote) = self.remote_in_trouble() {
+                self.known().cut_off_from(remote);
+            }
+        } else {
             self.remote_failed = None;
         }
         let stepped = self.retry.step();
@@ -360,6 +393,11 @@ impl<P: RoostPorts> Keeper<P> {
                 Ok(Rest::For(wait))
             }
             Found::Changed => Ok(Rest::No),
+            Found::Closed => {
+                self.retry.reset();
+                ledger.show(Doing::WaitingForUpdate);
+                Ok(Rest::UntilAsked)
+            }
             Found::ToCheck(item) => self.check(&item).await,
             Found::HeldBack(item, crossing) => self.hold_back(&item, &crossing).await,
             Found::OutOfTries(item, tries) => {
@@ -664,6 +702,7 @@ impl<P: RoostPorts> Keeper<P> {
                 Ok(Found::Changed)
             }
             Duty::Merging { .. } => Ok(Found::Changed),
+            Duty::Free if self.ledger.asks.intake_closed() => Ok(Found::Closed),
             Duty::Free => {
                 let remote_answers = match self.remote_failed.clone() {
                     Some(failed) => Some((failed.name.clone(), self.open(&failed.name).await?)),
@@ -913,6 +952,7 @@ impl<P: RoostPorts> Keeper<P> {
             toolchain: self.toolchain(),
             builds,
             identity: self.identity()?,
+            command: None,
         };
         let ledger = Arc::clone(&self.ledger);
         ledger.show(Doing::Starting { item: item.clone() });
@@ -988,8 +1028,8 @@ impl<P: RoostPorts> Keeper<P> {
         self.unreported.push((Spent::OnItem(item.clone()), run));
     }
 
-    pub(super) fn note_design_run(&mut self, thread: &ThreadId, run: RunReport) {
-        self.unreported.push((Spent::InThread(thread.clone()), run));
+    pub(super) fn note_design_run(&mut self, work: &WorkId, run: RunReport) {
+        self.unreported.push((Spent::OnWork(work.clone()), run));
     }
 
     /// Tells the board what runs spent, oldest first, until one cannot be told. A board that
@@ -999,9 +1039,9 @@ impl<P: RoostPorts> Keeper<P> {
         while let Some((spent, run)) = self.unreported.first() {
             let told = match spent {
                 Spent::OnItem(item) => self.ports.board().report_usage(item, &plume, run).await,
-                Spent::InThread(thread) => {
+                Spent::OnWork(work) => {
                     let board = self.ports.board();
-                    board.report_design_usage(thread, &plume, run).await
+                    board.report_design_usage(work, &plume, run).await
                 }
             };
             match told {
@@ -1065,6 +1105,28 @@ impl<P: RoostPorts> Keeper<P> {
     }
 
     /// Decides what a session that ended means for the plume. Nothing of it is running any more.
+    fn workspace_failed(
+        &mut self,
+        problem: &crate::WorkspaceProblem,
+        limits: &crate::Pace,
+    ) -> Result<Rest, Trouble> {
+        self.ledger.change(|record| {
+            record.tally.no_files += 1;
+            record.duty = Duty::Free;
+        })?;
+        if let Some(what) = problem.damage() {
+            return Err(Trouble::Damaged(what.to_owned()));
+        }
+        let why = full_reason(problem);
+        let times = self.ledger.record().tally.no_files;
+        if times >= limits.no_files {
+            return self.give_up_on_plume(format!(
+                "its files could not be made ready {times} times in a row, last because {why}"
+            ));
+        }
+        Err(Trouble::Workspace(why))
+    }
+
     async fn settle(&mut self, ending: Ending, session: Session<P>) -> Result<Rest, Trouble> {
         self.surface(&session).await?;
         let limits = self.ports.pace().clone();
@@ -1098,27 +1160,10 @@ impl<P: RoostPorts> Keeper<P> {
                 Ok(Rest::No)
             }
             Standing::NoWork | Standing::ClaimLost { .. } => self.lost(limits.unfinished),
-            Standing::Designing { .. } | Standing::Replied { .. } => Ok(Rest::No),
+            Standing::Chatting { .. } | Standing::Answered { .. } => Ok(Rest::No),
             Standing::RemoteUnreachable { why, .. } => Err(Trouble::Remote(why)),
             Standing::Unanswered { why } => Err(Trouble::Server(why)),
-            Standing::WorkspaceFailed { problem, .. } => {
-                self.ledger.change(|record| {
-                    record.tally.no_files += 1;
-                    record.duty = Duty::Free;
-                })?;
-                if let Some(what) = problem.damage() {
-                    return Err(Trouble::Damaged(what.to_owned()));
-                }
-                let why = full_reason(&*problem);
-                let times = self.ledger.record().tally.no_files;
-                if times >= limits.no_files {
-                    return self.give_up_on_plume(format!(
-                        "its files could not be made ready {times} times in a row, last because \
-                         {why}"
-                    ));
-                }
-                Err(Trouble::Workspace(why))
-            }
+            Standing::WorkspaceFailed { problem, .. } => self.workspace_failed(&problem, &limits),
             Standing::NothingAsked => self.never_asked(ending, limits.never_asked),
             Standing::Working {
                 item,
@@ -1338,7 +1383,7 @@ fn opening_prompt(carried_on: bool, news: Option<&String>) -> &str {
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Spent {
     OnItem(ItemName),
-    InThread(ThreadId),
+    OnWork(WorkId),
 }
 
 pub(super) fn run_report<S: HarnessSession>(
@@ -1365,8 +1410,8 @@ fn to_carry_on(standing: Standing, session: SessionId) -> Option<Conversation> {
         }),
         Standing::NothingAsked
         | Standing::Working { .. }
-        | Standing::Designing { .. }
-        | Standing::Replied { .. }
+        | Standing::Chatting { .. }
+        | Standing::Answered { .. }
         | Standing::Judged { .. }
         | Standing::GaveUp { .. }
         | Standing::Asked { .. }

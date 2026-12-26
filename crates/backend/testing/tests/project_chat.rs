@@ -6,16 +6,18 @@ mod project_chat {
     use std::time::Duration;
 
     use plumage_backend_app::{
-        AddItem, BrainStore, ChatStore, ClaimItem, ListProjects, ListProjectsError, NewItem,
-        NewThread, ReadProject, ReadProjectError, RecordDecision, RemoveProject,
-        RemoveProjectError, RemoveWork, ReportChecks, SayInProject, SayInProjectError,
-        StartProject, StartProjectError, StartThread, Submission, SubmitItem, WriteBrainError,
+        AddItem, ArchiveWork, ArchiveWorkError, Archived, BrainStore, ChatStore, ClaimItem,
+        IdeasWrite, ListProjects, ListProjectsError, NewItem, ReadProject, ReadProjectError,
+        RemoveProject, RemoveProjectError, RemoveWork, ReportChecks, RestoreWork, RestoreWorkError,
+        SayInProject, SayInProjectError, StartProject, StartProjectError, Submission, SubmitItem,
+        WriteBrainError,
     };
     use plumage_backend_domain::{Brief, CheckRuns, DefaultChecks, EntryKind, Lease, Links, Task};
     use plumage_backend_testing::{FixedClock, InMemoryBrainStore, InMemoryItemStore};
     use plumage_kernel::{
-        ChatMessage, CommitId, EntryName, ItemLevel, ItemName, Line, Outcome, PlumeName, Project,
-        ProjectId, Prose, RepoName, Ruling, Title, UnixMillis, Work, WorkId, WorkState,
+        ChatMessage, ChatProposal, CommitId, Decision, DecisionId, EntryName, Handled, ItemLevel,
+        ItemName, Line, Outcome, PlumeName, Project, ProjectId, ProposalId, Prose, QuestionId,
+        Recorded, RepoName, Ruling, Title, UnixMillis, Work, WorkId, WorkState,
     };
 
     fn clock() -> FixedClock {
@@ -115,6 +117,8 @@ mod project_chat {
             label: Title::parse(raw).unwrap(),
             state,
             waiting: None,
+            archived: false,
+            awaited: None,
         }
     }
 
@@ -141,7 +145,7 @@ mod project_chat {
                 store,
                 clock: &clock(),
             }
-            .run(project, &work_id(work), &plume(), &prose(text)),
+            .run(project, Some(&work_id(work)), &plume(), &prose(text)),
         )
         .unwrap();
     }
@@ -168,7 +172,8 @@ mod project_chat {
             clock: &clock(),
         };
 
-        let said = block_on(say_in.run(&id, &work_id("store"), &plume(), &prose("hello"))).unwrap();
+        let said =
+            block_on(say_in.run(&id, Some(&work_id("store")), &plume(), &prose("hello"))).unwrap();
 
         assert_eq!(said.at, UnixMillis::new(10));
         assert_eq!(
@@ -176,16 +181,21 @@ mod project_chat {
             vec![said]
         );
         assert!(matches!(
-            block_on(say_in.run(&id, &work_id("gui"), &plume(), &prose("x"))),
+            block_on(say_in.run(&id, Some(&work_id("gui")), &plume(), &prose("x"))),
             Err(SayInProjectError::UnknownWork)
         ));
         assert!(matches!(
-            block_on(say_in.run(&project("other"), &work_id("store"), &plume(), &prose("x"))),
+            block_on(say_in.run(
+                &project("other"),
+                Some(&work_id("store")),
+                &plume(),
+                &prose("x")
+            )),
             Err(SayInProjectError::UnknownProject)
         ));
         store.set_unavailable(true);
         assert!(matches!(
-            block_on(say_in.run(&id, &work_id("store"), &plume(), &prose("x"))),
+            block_on(say_in.run(&id, Some(&work_id("store")), &plume(), &prose("x"))),
             Err(SayInProjectError::Unavailable(_))
         ));
     }
@@ -202,27 +212,27 @@ mod project_chat {
             clock: &clock(),
         };
 
-        let whole = block_on(read.run(&id, None)).unwrap();
+        let whole = block_on(read.run(&id, None, false)).unwrap();
         assert_eq!(whole.open.len(), 1);
         assert_eq!(whole.open[0].work.id, work_id("store"));
         assert_eq!(whole.open[0].asked, None);
         assert_eq!(whole.messages.len(), 3);
 
-        let done = block_on(read.run(&id, Some(&work_id("tui")))).unwrap();
+        let done = block_on(read.run(&id, Some(&work_id("tui")), false)).unwrap();
         assert_eq!(done.messages.len(), 1);
         assert_eq!(done.messages[0].text.as_str(), "two");
 
         assert!(matches!(
-            block_on(read.run(&id, Some(&work_id("gui")))),
+            block_on(read.run(&id, Some(&work_id("gui")), false)),
             Err(ReadProjectError::UnknownWork)
         ));
         assert!(matches!(
-            block_on(read.run(&project("other"), None)),
+            block_on(read.run(&project("other"), None, false)),
             Err(ReadProjectError::UnknownProject)
         ));
         store.set_unavailable(true);
         assert!(matches!(
-            block_on(read.run(&id, None)),
+            block_on(read.run(&id, None, false)),
             Err(ReadProjectError::Unavailable(_))
         ));
     }
@@ -237,7 +247,6 @@ mod project_chat {
         let remove = RemoveWork {
             store: &store,
             brain: &brain,
-            clock: &clock(),
         };
 
         block_on(remove.run(&id, &work_id("store"))).unwrap();
@@ -255,36 +264,177 @@ mod project_chat {
         ));
     }
 
+    #[test]
+    fn archived_work_and_its_messages_leave_the_chat_and_come_back_whole() {
+        let store = stocked("plumage");
+        let id = project("plumage");
+        say(&store, &id, "store", "one");
+        say(&store, &id, "tui", "two");
+        let before = block_on(store.chat_messages(&id, None)).unwrap();
+        let archive = ArchiveWork { store: &store };
+        let read = ReadProject {
+            store: &store,
+            clock: &clock(),
+        };
+        let list = ListProjects {
+            store: &store,
+            clock: &clock(),
+        };
+
+        let archived = block_on(archive.run(&id, &[work_id("store"), work_id("tui")], false));
+
+        assert_eq!(archived.unwrap(), Archived::Done);
+        let hidden = block_on(read.run(&id, None, false)).unwrap();
+        assert_eq!(hidden.open.len(), 0);
+        assert_eq!(hidden.messages.len(), 0);
+        let listed = block_on(list.run(false)).unwrap();
+        assert_eq!(listed.projects[0].open.len(), 0);
+        let asked = block_on(read.run(&id, None, true)).unwrap();
+        assert_eq!(asked.open.len(), 2);
+        assert!(asked.open.iter().all(|open| open.work.archived));
+        assert_eq!(asked.messages, before);
+        let filtered = block_on(read.run(&id, Some(&work_id("store")), false)).unwrap();
+        assert_eq!(filtered.messages.len(), 1);
+        assert_eq!(block_on(list.run(true)).unwrap().projects[0].open.len(), 2);
+
+        let restore = RestoreWork { store: &store };
+        block_on(restore.run(&id, &[work_id("store")])).unwrap();
+        let back = block_on(read.run(&id, None, false)).unwrap();
+        assert_eq!(back.open.len(), 1);
+        assert_eq!(back.messages.len(), 1);
+        assert_eq!(back.messages[0].text.as_str(), "one");
+        block_on(restore.run(&id, &[work_id("tui")])).unwrap();
+        let whole = block_on(read.run(&id, None, false)).unwrap();
+        assert_eq!(whole.messages, before);
+    }
+
+    #[test]
+    fn archiving_names_work_with_a_waiting_question_and_archives_it_only_anyway() {
+        let store = stocked("plumage");
+        let id = project("plumage");
+        let asking = Work {
+            waiting: Some(QuestionId::parse("store-q1").unwrap()),
+            ..work(&id, "store", WorkState::Open)
+        };
+        block_on(store.replace_work(&asking)).unwrap();
+        let archive = ArchiveWork { store: &store };
+        let both = [work_id("store"), work_id("tui")];
+
+        let told = block_on(archive.run(&id, &both, false)).unwrap();
+
+        assert_eq!(told, Archived::Waiting(vec![work_id("store")]));
+        let stored = block_on(store.project_work(&id)).unwrap();
+        assert!(stored.iter().all(|work| !work.archived));
+        assert_eq!(
+            block_on(archive.run(&id, &both, true)).unwrap(),
+            Archived::Done
+        );
+        let stored = block_on(store.project_work(&id)).unwrap();
+        assert!(stored.iter().all(|work| work.archived));
+        assert_eq!(stored[0].waiting, asking.waiting);
+    }
+
+    #[test]
+    fn archiving_and_restoring_refuse_what_the_chat_lacks() {
+        let store = stocked("plumage");
+        let id = project("plumage");
+        let archive = ArchiveWork { store: &store };
+        let restore = RestoreWork { store: &store };
+
+        assert!(matches!(
+            block_on(archive.run(&id, &[work_id("store"), work_id("gui")], false)),
+            Err(ArchiveWorkError::UnknownWork)
+        ));
+        assert!(matches!(
+            block_on(archive.run(&project("other"), &[work_id("store")], false)),
+            Err(ArchiveWorkError::UnknownProject)
+        ));
+        assert!(matches!(
+            block_on(restore.run(&id, &[work_id("gui")])),
+            Err(RestoreWorkError::UnknownWork)
+        ));
+        assert!(matches!(
+            block_on(restore.run(&project("other"), &[work_id("store")])),
+            Err(RestoreWorkError::UnknownProject)
+        ));
+        store.set_unavailable(true);
+        assert!(matches!(
+            block_on(archive.run(&id, &[work_id("store")], false)),
+            Err(ArchiveWorkError::Unavailable(_))
+        ));
+        assert!(matches!(
+            block_on(restore.run(&id, &[work_id("store")])),
+            Err(RestoreWorkError::Unavailable(_))
+        ));
+    }
+
+    #[test]
+    fn saying_in_archived_work_is_refused_until_it_is_back() {
+        let store = stocked("plumage");
+        let id = project("plumage");
+        block_on(ArchiveWork { store: &store }.run(&id, &[work_id("store")], false)).unwrap();
+        let say_in = SayInProject {
+            store: &store,
+            clock: &clock(),
+        };
+
+        assert!(matches!(
+            block_on(say_in.run(&id, Some(&work_id("store")), &plume(), &prose("x"))),
+            Err(SayInProjectError::Archived)
+        ));
+        block_on(RestoreWork { store: &store }.run(&id, &[work_id("store")])).unwrap();
+        block_on(say_in.run(&id, Some(&work_id("store")), &plume(), &prose("x"))).unwrap();
+    }
+
     fn decide(store: &InMemoryItemStore, work: &str, why: &str) {
-        let clock = clock();
-        let thread = block_on(
-            StartThread {
-                store,
-                clock: &clock,
-            }
-            .run(NewThread {
-                title: Some(Title::parse(work).unwrap()),
-                tags: BTreeSet::new(),
-                repo: None,
-                reads: BTreeSet::new(),
-                by: plume(),
-                first: None,
-                follows: BTreeSet::new(),
-            }),
-        )
-        .unwrap();
+        let work = work_id(work);
         let ruling = Ruling {
             decided: Line::parse("Chat by project").unwrap(),
             why: prose(why),
             considered: Vec::new(),
         };
-        block_on(
-            RecordDecision {
-                store,
-                clock: &clock,
-            }
-            .run(&thread.id, &plume(), &ruling),
-        )
+        let proposal = ProposalId::of(&work, 1);
+        let at = UnixMillis::new(10);
+        block_on(store.write_ideas(
+            &project("plumage"),
+            &work,
+            &IdeasWrite::Propose(ChatProposal {
+                id: proposal.clone(),
+                by: plume(),
+                at,
+                ruling: Some(ruling.clone()),
+                drafts: Vec::new(),
+                handled: None,
+            }),
+            &[],
+        ))
+        .unwrap();
+        let handled = Handled {
+            by: plume(),
+            at,
+            accepted: true,
+        };
+        let decision = Decision {
+            id: DecisionId::of(&work, 1),
+            answers: None,
+            first: Recorded {
+                by: plume(),
+                at,
+                ruling,
+            },
+            edits: Vec::new(),
+        };
+        block_on(store.write_ideas(
+            &project("plumage"),
+            &work,
+            &IdeasWrite::Accept {
+                proposal,
+                decision: Some(decision),
+                sent: Vec::new(),
+                handled,
+            },
+            &[],
+        ))
         .unwrap();
     }
 
@@ -300,7 +450,6 @@ mod project_chat {
             RemoveProject {
                 store: &store,
                 brain: &brain,
-                clock: &clock(),
             }
             .run(&id),
         )
@@ -329,7 +478,6 @@ mod project_chat {
             RemoveWork {
                 store: &store,
                 brain: &brain,
-                clock: &clock(),
             }
             .run(&id, &work_id("store")),
         )
@@ -350,7 +498,6 @@ mod project_chat {
             RemoveProject {
                 store: &store,
                 brain: &brain,
-                clock: &clock(),
             }
             .run(&project("plumage")),
         )
@@ -367,7 +514,6 @@ mod project_chat {
         let remove = RemoveProject {
             store: &store,
             brain: &brain,
-            clock: &clock(),
         };
 
         assert!(matches!(
@@ -387,7 +533,6 @@ mod project_chat {
                 RemoveProject {
                     store: &store,
                     brain: &brain,
-                    clock: &clock(),
                 }
                 .run(&project(&long))
             ),
@@ -401,7 +546,6 @@ mod project_chat {
                 RemoveProject {
                     store: &store,
                     brain: &brain,
-                    clock: &clock(),
                 }
                 .run(&project("plumage"))
             ),
@@ -416,7 +560,6 @@ mod project_chat {
         let remove = RemoveProject {
             store: &store,
             brain: &brain,
-            clock: &clock(),
         };
 
         assert!(matches!(
@@ -447,7 +590,6 @@ mod project_chat {
             RemoveProject {
                 store: &store,
                 brain: &brain,
-                clock: &clock(),
             }
             .run(&project("plumage")),
         )
@@ -459,7 +601,7 @@ mod project_chat {
             summary.repos,
             vec![RepoName::parse("made-by-moonlight/plumage").unwrap()]
         );
-        assert_eq!(summary.confirmed_by, commit("b"));
+        assert_eq!(summary.confirmed_by, Some(commit("b")));
     }
 
     #[test]
@@ -479,7 +621,6 @@ mod project_chat {
                 RemoveProject {
                     store: &store,
                     brain: &brain,
-                    clock: &clock(),
                 }
                 .run(&id)
             ),
@@ -496,7 +637,7 @@ mod project_chat {
             clock: &clock(),
         };
 
-        let listed = block_on(list.run()).unwrap();
+        let listed = block_on(list.run(false)).unwrap();
 
         assert_eq!(listed.projects.len(), 1);
         assert_eq!(listed.projects[0].project.id, project("plumage"));
@@ -504,7 +645,7 @@ mod project_chat {
         assert_eq!(listed.projects[0].open[0].work.id, work_id("store"));
         store.set_unavailable(true);
         assert!(matches!(
-            block_on(list.run()),
+            block_on(list.run(false)),
             Err(ListProjectsError::Unavailable(_))
         ));
     }

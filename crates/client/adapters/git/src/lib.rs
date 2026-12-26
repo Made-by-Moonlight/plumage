@@ -20,14 +20,14 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use plumage_client_app::{
-    Changes, CheckoutError, CheckoutOrder, CleanError, DeleteBranchError, DiscardError,
+    Changes, CheckoutError, CheckoutOrder, CleanError, DeleteBranchError, DiscardError, Freshness,
     GitIdentity, Leftovers, Mergeability, MergeabilityError, Opening, Place, PrepareError,
-    Prepared, PublishError, Published, Reach, ReachError, ReadOrder, ReadingOrder, RemoteAddress,
-    ReplayError, ReplayOrder, Replayed, RepoSource, ResumeError, Resumed, Review, ReviewError,
-    ReviewOrder, SaveError, Saved, SharedCopy, StartFrom, Submitted, Trimmed, UnsavedWork,
-    WorkOrder, Workspaces,
+    Prepared, PublishError, Published, Reach, ReachError, ReadOrder, Reading, ReadingOrder,
+    RemoteAddress, ReplayError, ReplayOrder, Replayed, RepoSource, ResumeError, Resumed, Review,
+    ReviewError, ReviewOrder, SaveError, Saved, SharedCopy, StartFrom, Submitted, Trimmed,
+    UnsavedWork, WorkOrder, Workspaces,
 };
-use plumage_kernel::{BranchName, CommitId, Craft, ItemName, PlumeName, RepoName};
+use plumage_kernel::{BranchName, CommitId, Craft, ItemName, Line, PlumeName, RepoName};
 
 use checkout::{Checkout, Purpose};
 use command::Git;
@@ -533,7 +533,11 @@ impl GitWorkspaces {
         })
     }
 
-    async fn save_submitted(&self, place: &Place) -> Result<Submitted, Trouble> {
+    async fn save_submitted(
+        &self,
+        place: &Place,
+        subject: Option<&Line>,
+    ) -> Result<Submitted, Trouble> {
         let desk = self.desk(&place.plume, &place.repo).await?;
         let mut record = Record::load(&desk.record)?.unwrap_or_default();
         let Some(held) = record.held.clone().filter(|_| !record.disposable) else {
@@ -560,7 +564,7 @@ impl GitWorkspaces {
             scratch: &desk.scratch,
             keep_in: &desk.kept,
         }
-        .submit()
+        .submit(subject)
         .await?;
         if let Some(commit) = &submitted.commit
             && let Some(held) = record.held.as_mut()
@@ -741,6 +745,8 @@ impl GitWorkspaces {
         Ok(Changes {
             files: mirror.changed_files(&tip, commit).await?,
             rules: mirror.text_at(commit, "tools/rules.toml").await?,
+            subjects: mirror.subjects(&tip, commit).await?,
+            on_default: mirror.is_ancestor(commit, &tip).await?,
         })
     }
 
@@ -1031,12 +1037,21 @@ impl GitWorkspaces {
         Ok(desk.tree)
     }
 
-    async fn open_reading(&self, order: &ReadingOrder) -> Result<PathBuf, Trouble> {
+    async fn open_reading(&self, order: &ReadingOrder) -> Result<Reading, Trouble> {
         let mirror = self.mirror(&order.repo.name).await?;
-        let commit = mirror
-            .refresh(&order.repo.remote)
-            .await?
-            .ok_or(Trouble::NoDefaultBranch)?;
+        let (commit, freshness) = match mirror.refresh(&order.repo.remote).await {
+            Ok(commit) => (commit.ok_or(Trouble::NoDefaultBranch)?, Freshness::Latest),
+            Err(Trouble::Remote(why)) => {
+                let Some(copy) = mirror.default_tip().await? else {
+                    drop(mirror);
+                    let path = self.open_empty_reading(order).await?;
+                    let freshness = Freshness::Missing { why };
+                    return Ok(Reading { path, freshness });
+                };
+                (copy, Freshness::Behind { why })
+            }
+            Err(other) => return Err(other),
+        };
         drop(mirror);
         let checkout = CheckoutOrder {
             plume: order.plume.clone(),
@@ -1044,7 +1059,16 @@ impl GitWorkspaces {
             commit,
             keep_ignored: false,
         };
-        self.open_checkout(&checkout).await
+        let path = self.open_checkout(&checkout).await?;
+        Ok(Reading { path, freshness })
+    }
+
+    async fn open_empty_reading(&self, order: &ReadingOrder) -> Result<PathBuf, Trouble> {
+        let desk = self.checks_desk(&order.plume, &order.repo.name).await?;
+        self.remove_tree(&desk).await?;
+        at(&desk.tree, std::fs::create_dir_all(&desk.tree))?;
+        self.tidy(&desk).await?;
+        Ok(desk.tree)
     }
 
     async fn close_checkout(&self, place: &Place) -> Result<(), Trouble> {
@@ -1054,16 +1078,39 @@ impl GitWorkspaces {
     }
 
     async fn open_read(&self, order: &ReadOrder) -> Result<PathBuf, Trouble> {
+        let reading = self.read_beside(order, false).await?;
+        Ok(reading.path)
+    }
+
+    async fn open_reading_beside(&self, order: &ReadOrder) -> Result<Reading, Trouble> {
+        self.read_beside(order, true).await
+    }
+
+    async fn read_beside(&self, order: &ReadOrder, from_copy: bool) -> Result<Reading, Trouble> {
         let desk = self.desk(&order.plume, &order.beside).await?;
         let reads = desk.lock.folder().join(READS);
         let tree = reads.join(disk::folder_name(order.repo.name.as_str()));
         disk::wait_for_git_in(&tree, self.git.limits.running_git).await?;
         let desk = Desk { tree, ..desk };
         let mirror = self.mirror(&order.repo.name).await?;
-        let commit = mirror
-            .refresh(&order.repo.remote)
-            .await?
-            .ok_or(Trouble::NoDefaultBranch)?;
+        let (commit, freshness) = match mirror.refresh(&order.repo.remote).await {
+            Ok(commit) => (commit.ok_or(Trouble::NoDefaultBranch)?, Freshness::Latest),
+            Err(Trouble::Remote(why)) if from_copy => {
+                let Some(copy) = mirror.default_tip().await? else {
+                    drop(mirror);
+                    self.remove_tree(&desk).await?;
+                    at(&desk.tree, std::fs::create_dir_all(&desk.tree))?;
+                    self.tidy(&desk).await?;
+                    let freshness = Freshness::Missing { why };
+                    return Ok(Reading {
+                        path: desk.tree,
+                        freshness,
+                    });
+                };
+                (copy, Freshness::Behind { why })
+            }
+            Err(other) => return Err(other),
+        };
         self.remove_tree(&desk).await?;
         at(&reads, std::fs::create_dir_all(&reads))?;
         let checkout = self.checkout(&desk);
@@ -1077,7 +1124,10 @@ impl GitWorkspaces {
         self.remove_strangers(&desk, strangers).await?;
         checkout.put_in_repo().await?;
         self.tidy(&desk).await?;
-        Ok(desk.tree)
+        Ok(Reading {
+            path: desk.tree,
+            freshness,
+        })
     }
 
     async fn close_reads(&self, place: &Place) -> Result<(), Trouble> {
@@ -1137,8 +1187,8 @@ impl Workspaces for GitWorkspaces {
     async fn machine_identity(&self) -> Option<GitIdentity> {
         let found = self.git.machine_identity().await?;
         GitIdentity::parse(&found.name, &found.email)
-            .map(Some)
-            .unwrap_or_default()
+            .into_iter()
+            .next()
     }
 
     fn use_craft(&self, plume: &PlumeName, craft: &Craft) {
@@ -1176,8 +1226,14 @@ impl Workspaces for GitWorkspaces {
         self.save(place).await.map_err(trouble::saving)
     }
 
-    async fn save_submitted(&self, place: &Place) -> Result<Submitted, SaveError> {
-        self.save_submitted(place).await.map_err(trouble::saving)
+    async fn save_submitted(
+        &self,
+        place: &Place,
+        subject: Option<&Line>,
+    ) -> Result<Submitted, SaveError> {
+        self.save_submitted(place, subject)
+            .await
+            .map_err(trouble::saving)
     }
 
     async fn reach(
@@ -1274,7 +1330,7 @@ impl Workspaces for GitWorkspaces {
             .map_err(trouble::checking_out)
     }
 
-    async fn open_reading(&self, order: &ReadingOrder) -> Result<PathBuf, CheckoutError> {
+    async fn open_reading(&self, order: &ReadingOrder) -> Result<Reading, CheckoutError> {
         self.open_reading(order)
             .await
             .map_err(trouble::checking_out)
@@ -1288,6 +1344,12 @@ impl Workspaces for GitWorkspaces {
 
     async fn open_read(&self, order: &ReadOrder) -> Result<PathBuf, CheckoutError> {
         self.open_read(order).await.map_err(trouble::checking_out)
+    }
+
+    async fn open_reading_beside(&self, order: &ReadOrder) -> Result<Reading, CheckoutError> {
+        self.open_reading_beside(order)
+            .await
+            .map_err(trouble::checking_out)
     }
 
     async fn close_reads(&self, place: &Place) -> Result<(), CheckoutError> {

@@ -2,7 +2,7 @@ use std::path::PathBuf;
 
 use plumage_client_app::{Mergeability, MergeabilityError, PublishError, Workspaces};
 use plumage_client_testing::workspace_contract::Hands;
-use plumage_kernel::{BranchName, CommitId};
+use plumage_kernel::{BranchName, CommitId, Line};
 
 use super::bench::{Bench, git, item};
 
@@ -146,6 +146,28 @@ async fn a_commit_names_the_files_it_changes_and_the_rules_it_carries() {
 }
 
 #[tokio::test]
+async fn files_committed_for_a_plume_carry_the_subject_it_gave() {
+    let bench = Bench::new();
+    let path = bench.prepare("first").await.path;
+    bench.write(&path, "feature", "x");
+    let subject = Line::parse("feat: list projects").unwrap();
+    let commit = Workspaces::save_submitted(&bench.workspaces, &bench.place(), Some(&subject))
+        .await
+        .unwrap()
+        .commit
+        .unwrap();
+    Workspaces::publish_work(&bench.workspaces, &bench.repo(), &item("first"), &commit)
+        .await
+        .unwrap();
+
+    let changes = Workspaces::changes(&bench.workspaces, &bench.repo(), &commit)
+        .await
+        .unwrap();
+
+    assert_eq!(changes.subjects, ["feat: list projects"]);
+}
+
+#[tokio::test]
 async fn a_repo_without_rules_has_none_and_an_unknown_commit_has_no_changes() {
     let bench = Bench::new();
     let commit = submitted(&bench, "feature", "x").await;
@@ -275,4 +297,21 @@ async fn a_head_the_forge_made_after_two_updates_is_still_an_update_of_the_first
             .await;
 
     assert!(matches!(only, Ok(true)), "{only:?}");
+}
+
+#[tokio::test]
+async fn a_commit_is_on_the_default_branch_only_where_the_default_branch_holds_it() {
+    let bench = Bench::new();
+    let beside = published_work(&bench).await;
+    let tip = CommitId::parse(&git(&bench.remote(), &["rev-parse", "refs/heads/main"])).unwrap();
+
+    let beside_changes = Workspaces::changes(&bench.workspaces, &bench.repo(), &beside)
+        .await
+        .unwrap();
+    let tip_changes = Workspaces::changes(&bench.workspaces, &bench.repo(), &tip)
+        .await
+        .unwrap();
+
+    assert!(!beside_changes.on_default);
+    assert!(tip_changes.on_default);
 }

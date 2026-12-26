@@ -2,13 +2,12 @@ use std::error::Error;
 use std::process::ExitCode;
 
 use plumage_client_app::{
-    BoardActions, BoardApi, BoardView, Brief, Card, CardLinks, CheckReport, ClaimAction,
-    DesignActions, DesignApi, Draft, ItemChanges, Judgement, Links, ModelPrice, PriceChange,
-    Submission, date_label, price_dollars,
+    BoardActions, BoardApi, BoardView, Brief, Card, CardLinks, CheckReport, ClaimAction, Draft,
+    ItemChanges, Judgement, Links, ModelPrice, PriceChange, Submission, date_label, price_dollars,
 };
 use plumage_kernel::{
     AnswerText, CommitId, ItemEdit, ItemField, ItemName, PlumeName, Prose, QuestionId, Remark,
-    Ruling, Title, VerifyWhen,
+    Title, VerifyWhen,
 };
 
 use crate::detail::item_text;
@@ -123,12 +122,17 @@ pub fn board_text(view: &BoardView) -> String {
                     .flatten()
                     .map(|link| ["      ", link.as_str(), "\n"].concat())
                     .collect();
+                let subtitle = card.subtitle();
+                let status = if subtitle == card.title.as_str() {
+                    String::new()
+                } else {
+                    format!("      {subtitle}\n")
+                };
                 format!(
-                    "  {:<28} {:<14} {}\n      {}\n{links}",
-                    card.name.as_str(),
+                    "  {}\n      {} {}\n{status}{links}",
+                    card.title.as_str(),
                     card.hands(),
                     card.when(view.now),
-                    card.subtitle()
                 )
             });
             std::iter::once(heading).chain(cards)
@@ -141,7 +145,7 @@ fn draft(args: AddArgs, title: Title) -> Draft {
         name: args.name,
         title,
         verifies: args.verifies,
-        level: args.level.map(Into::into).unwrap_or_default(),
+        level: args.level.map_or_else(Default::default, Into::into),
         tags: args.tags,
         brief: Brief {
             outcome: args.outcome,
@@ -226,25 +230,7 @@ async fn judge<A: BoardApi>(
     }))
 }
 
-async fn answer_as_decision<A: DesignApi>(
-    api: &A,
-    question: &QuestionId,
-    person: &PlumeName,
-    answer: &AnswerText,
-    ruling: &Ruling,
-) -> ExitCode {
-    let decided = DesignActions { api }
-        .decide_question(question, person, answer, ruling)
-        .await;
-    say(decided.map(|decided| {
-        format!(
-            "answered {question}; {} can go on, and {} records it in {}",
-            decided.question.item, decided.decision.id, decided.thread
-        )
-    }))
-}
-
-pub async fn run<A: BoardApi + DesignApi>(api: &A, command: BoardCommand) -> ExitCode {
+pub async fn run<A: BoardApi>(api: &A, command: BoardCommand) -> ExitCode {
     let actions = BoardActions { api };
     match command {
         BoardCommand::Board => print(actions.load().await.map(|view| board_text(&view))),
@@ -311,22 +297,9 @@ pub async fn run<A: BoardApi + DesignApi>(api: &A, command: BoardCommand) -> Exi
             question,
             answer,
             person,
-            decide,
-            why,
-            considered,
         } => {
             let person = named(person);
-            match (decide, why) {
-                (Some(decided), Some(why)) => {
-                    let ruling = Ruling {
-                        decided,
-                        why,
-                        considered,
-                    };
-                    answer_as_decision(api, &question, &person, &answer, &ruling).await
-                }
-                (Some(_) | None, _) => answer_question(&actions, &question, &person, &answer).await,
-            }
+            answer_question(&actions, &question, &person, &answer).await
         }
         BoardCommand::MoreContext {
             question,

@@ -8,7 +8,9 @@
 
 import 'api.dart';
 import 'api/brain.dart';
+import 'api/folds.dart';
 import 'api/project.dart';
+import 'api/updates.dart';
 
 import 'dart:async';
 import 'dart:convert';
@@ -90,40 +92,28 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   CardLevel dco_decode_box_autoadd_card_level(dynamic raw);
 
   @protected
-  DecisionDto dco_decode_box_autoadd_decision_dto(dynamic raw);
-
-  @protected
-  DraftInput dco_decode_box_autoadd_draft_input(dynamic raw);
-
-  @protected
   EditInput dco_decode_box_autoadd_edit_input(dynamic raw);
 
   @protected
-  FilingInput dco_decode_box_autoadd_filing_input(dynamic raw);
+  LatestReplyDto dco_decode_box_autoadd_latest_reply_dto(dynamic raw);
 
   @protected
-  MessageDto dco_decode_box_autoadd_message_dto(dynamic raw);
+  LineageRulingDto dco_decode_box_autoadd_lineage_ruling_dto(dynamic raw);
 
   @protected
   PriceInput dco_decode_box_autoadd_price_input(dynamic raw);
 
   @protected
-  ProposalDto dco_decode_box_autoadd_proposal_dto(dynamic raw);
-
-  @protected
-  QuestionDto dco_decode_box_autoadd_question_dto(dynamic raw);
-
-  @protected
   RowHow dco_decode_box_autoadd_row_how(dynamic raw);
-
-  @protected
-  RulingInput dco_decode_box_autoadd_ruling_input(dynamic raw);
 
   @protected
   StatementDto dco_decode_box_autoadd_statement_dto(dynamic raw);
 
   @protected
   int dco_decode_box_autoadd_u_32(dynamic raw);
+
+  @protected
+  WaitingDto dco_decode_box_autoadd_waiting_dto(dynamic raw);
 
   @protected
   WithdrawnDto dco_decode_box_autoadd_withdrawn_dto(dynamic raw);
@@ -174,7 +164,16 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   CardStatus dco_decode_card_status(dynamic raw);
 
   @protected
+  ChatDraftDto dco_decode_chat_draft_dto(dynamic raw);
+
+  @protected
   ChatMessageDto dco_decode_chat_message_dto(dynamic raw);
+
+  @protected
+  ChatProposalDto dco_decode_chat_proposal_dto(dynamic raw);
+
+  @protected
+  ChatSentDto dco_decode_chat_sent_dto(dynamic raw);
 
   @protected
   ChoiceDto dco_decode_choice_dto(dynamic raw);
@@ -192,46 +191,19 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   CurateFailure dco_decode_curate_failure(dynamic raw);
 
   @protected
-  DecisionDto dco_decode_decision_dto(dynamic raw);
-
-  @protected
   DecisionGroupDto dco_decode_decision_group_dto(dynamic raw);
-
-  @protected
-  DesignDto dco_decode_design_dto(dynamic raw);
-
-  @protected
-  DesignFailure dco_decode_design_failure(dynamic raw);
-
-  @protected
-  DesignProblem dco_decode_design_problem(dynamic raw);
-
-  @protected
-  DesigningKind dco_decode_designing_kind(dynamic raw);
-
-  @protected
-  DraftDto dco_decode_draft_dto(dynamic raw);
-
-  @protected
-  DraftInput dco_decode_draft_input(dynamic raw);
 
   @protected
   EditInput dco_decode_edit_input(dynamic raw);
 
   @protected
-  EntryDto dco_decode_entry_dto(dynamic raw);
-
-  @protected
-  EntryKind dco_decode_entry_kind(dynamic raw);
-
-  @protected
   double dco_decode_f_32(dynamic raw);
 
   @protected
-  FilingInput dco_decode_filing_input(dynamic raw);
+  FocusDto dco_decode_focus_dto(dynamic raw);
 
   @protected
-  FocusDto dco_decode_focus_dto(dynamic raw);
+  FoldsFailure dco_decode_folds_failure(dynamic raw);
 
   @protected
   GraphClusterBy dco_decode_graph_cluster_by(dynamic raw);
@@ -258,7 +230,7 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   ItemDto dco_decode_item_dto(dynamic raw);
 
   @protected
-  LabelsInput dco_decode_labels_input(dynamic raw);
+  LatestReplyDto dco_decode_latest_reply_dto(dynamic raw);
 
   @protected
   LineageDecisionDto dco_decode_lineage_decision_dto(dynamic raw);
@@ -271,6 +243,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   LineageQuestionDto dco_decode_lineage_question_dto(dynamic raw);
+
+  @protected
+  LineageRulingDto dco_decode_lineage_ruling_dto(dynamic raw);
 
   @protected
   LinkFailure dco_decode_link_failure(dynamic raw);
@@ -303,7 +278,16 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<CardDto> dco_decode_list_card_dto(dynamic raw);
 
   @protected
+  List<ChatDraftDto> dco_decode_list_chat_draft_dto(dynamic raw);
+
+  @protected
   List<ChatMessageDto> dco_decode_list_chat_message_dto(dynamic raw);
+
+  @protected
+  List<ChatProposalDto> dco_decode_list_chat_proposal_dto(dynamic raw);
+
+  @protected
+  List<ChatSentDto> dco_decode_list_chat_sent_dto(dynamic raw);
 
   @protected
   List<ChoiceDto> dco_decode_list_choice_dto(dynamic raw);
@@ -312,25 +296,13 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<ColumnDto> dco_decode_list_column_dto(dynamic raw);
 
   @protected
-  List<DecisionDto> dco_decode_list_decision_dto(dynamic raw);
-
-  @protected
   List<DecisionGroupDto> dco_decode_list_decision_group_dto(dynamic raw);
-
-  @protected
-  List<DraftDto> dco_decode_list_draft_dto(dynamic raw);
-
-  @protected
-  List<EntryDto> dco_decode_list_entry_dto(dynamic raw);
 
   @protected
   List<GraphEdgeDto> dco_decode_list_graph_edge_dto(dynamic raw);
 
   @protected
   List<GraphNodeDto> dco_decode_list_graph_node_dto(dynamic raw);
-
-  @protected
-  List<LabelsInput> dco_decode_list_labels_input(dynamic raw);
 
   @protected
   List<LineageDecisionDto> dco_decode_list_lineage_decision_dto(dynamic raw);
@@ -363,15 +335,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<ProjectSummaryDto> dco_decode_list_project_summary_dto(dynamic raw);
 
   @protected
-  List<ProposalDto> dco_decode_list_proposal_dto(dynamic raw);
-
-  @protected
-  List<ProposedRepoDto> dco_decode_list_proposed_repo_dto(dynamic raw);
-
-  @protected
-  List<ProposedThreadDto> dco_decode_list_proposed_thread_dto(dynamic raw);
-
-  @protected
   List<QuestionDto> dco_decode_list_question_dto(dynamic raw);
 
   @protected
@@ -384,25 +347,13 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<SectionDto> dco_decode_list_section_dto(dynamic raw);
 
   @protected
-  List<SentDto> dco_decode_list_sent_dto(dynamic raw);
-
-  @protected
-  List<ThreadDto> dco_decode_list_thread_dto(dynamic raw);
-
-  @protected
   List<TreeRowDto> dco_decode_list_tree_row_dto(dynamic raw);
 
   @protected
   List<TurnDto> dco_decode_list_turn_dto(dynamic raw);
 
   @protected
-  List<WordingDto> dco_decode_list_wording_dto(dynamic raw);
-
-  @protected
   List<WorkDto> dco_decode_list_work_dto(dynamic raw);
-
-  @protected
-  MessageDto dco_decode_message_dto(dynamic raw);
 
   @protected
   NeighbourDto dco_decode_neighbour_dto(dynamic raw);
@@ -414,28 +365,22 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   CardLevel? dco_decode_opt_box_autoadd_card_level(dynamic raw);
 
   @protected
-  DecisionDto? dco_decode_opt_box_autoadd_decision_dto(dynamic raw);
+  LatestReplyDto? dco_decode_opt_box_autoadd_latest_reply_dto(dynamic raw);
 
   @protected
-  MessageDto? dco_decode_opt_box_autoadd_message_dto(dynamic raw);
-
-  @protected
-  ProposalDto? dco_decode_opt_box_autoadd_proposal_dto(dynamic raw);
-
-  @protected
-  QuestionDto? dco_decode_opt_box_autoadd_question_dto(dynamic raw);
+  LineageRulingDto? dco_decode_opt_box_autoadd_lineage_ruling_dto(dynamic raw);
 
   @protected
   RowHow? dco_decode_opt_box_autoadd_row_how(dynamic raw);
-
-  @protected
-  RulingInput? dco_decode_opt_box_autoadd_ruling_input(dynamic raw);
 
   @protected
   StatementDto? dco_decode_opt_box_autoadd_statement_dto(dynamic raw);
 
   @protected
   int? dco_decode_opt_box_autoadd_u_32(dynamic raw);
+
+  @protected
+  WaitingDto? dco_decode_opt_box_autoadd_waiting_dto(dynamic raw);
 
   @protected
   WithdrawnDto? dco_decode_opt_box_autoadd_withdrawn_dto(dynamic raw);
@@ -480,15 +425,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   ProjectSummaryDto dco_decode_project_summary_dto(dynamic raw);
 
   @protected
-  ProposalDto dco_decode_proposal_dto(dynamic raw);
-
-  @protected
-  ProposedRepoDto dco_decode_proposed_repo_dto(dynamic raw);
-
-  @protected
-  ProposedThreadDto dco_decode_proposed_thread_dto(dynamic raw);
-
-  @protected
   QuestionDto dco_decode_question_dto(dynamic raw);
 
   @protected
@@ -507,13 +443,7 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   RowHow dco_decode_row_how(dynamic raw);
 
   @protected
-  RulingInput dco_decode_ruling_input(dynamic raw);
-
-  @protected
   SectionDto dco_decode_section_dto(dynamic raw);
-
-  @protected
-  SentDto dco_decode_sent_dto(dynamic raw);
 
   @protected
   ServerHere dco_decode_server_here(dynamic raw);
@@ -523,9 +453,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   StatementDto dco_decode_statement_dto(dynamic raw);
-
-  @protected
-  ThreadDto dco_decode_thread_dto(dynamic raw);
 
   @protected
   TreeRowDto dco_decode_tree_row_dto(dynamic raw);
@@ -546,13 +473,19 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void dco_decode_unit(dynamic raw);
 
   @protected
+  UpdatesDto dco_decode_updates_dto(dynamic raw);
+
+  @protected
+  UpdatesFailure dco_decode_updates_failure(dynamic raw);
+
+  @protected
   BigInt dco_decode_usize(dynamic raw);
 
   @protected
-  WithdrawnDto dco_decode_withdrawn_dto(dynamic raw);
+  WaitingDto dco_decode_waiting_dto(dynamic raw);
 
   @protected
-  WordingDto dco_decode_wording_dto(dynamic raw);
+  WithdrawnDto dco_decode_withdrawn_dto(dynamic raw);
 
   @protected
   WorkDto dco_decode_work_dto(dynamic raw);
@@ -620,34 +553,23 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   CardLevel sse_decode_box_autoadd_card_level(SseDeserializer deserializer);
 
   @protected
-  DecisionDto sse_decode_box_autoadd_decision_dto(SseDeserializer deserializer);
-
-  @protected
-  DraftInput sse_decode_box_autoadd_draft_input(SseDeserializer deserializer);
-
-  @protected
   EditInput sse_decode_box_autoadd_edit_input(SseDeserializer deserializer);
 
   @protected
-  FilingInput sse_decode_box_autoadd_filing_input(SseDeserializer deserializer);
+  LatestReplyDto sse_decode_box_autoadd_latest_reply_dto(
+    SseDeserializer deserializer,
+  );
 
   @protected
-  MessageDto sse_decode_box_autoadd_message_dto(SseDeserializer deserializer);
+  LineageRulingDto sse_decode_box_autoadd_lineage_ruling_dto(
+    SseDeserializer deserializer,
+  );
 
   @protected
   PriceInput sse_decode_box_autoadd_price_input(SseDeserializer deserializer);
 
   @protected
-  ProposalDto sse_decode_box_autoadd_proposal_dto(SseDeserializer deserializer);
-
-  @protected
-  QuestionDto sse_decode_box_autoadd_question_dto(SseDeserializer deserializer);
-
-  @protected
   RowHow sse_decode_box_autoadd_row_how(SseDeserializer deserializer);
-
-  @protected
-  RulingInput sse_decode_box_autoadd_ruling_input(SseDeserializer deserializer);
 
   @protected
   StatementDto sse_decode_box_autoadd_statement_dto(
@@ -656,6 +578,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   int sse_decode_box_autoadd_u_32(SseDeserializer deserializer);
+
+  @protected
+  WaitingDto sse_decode_box_autoadd_waiting_dto(SseDeserializer deserializer);
 
   @protected
   WithdrawnDto sse_decode_box_autoadd_withdrawn_dto(
@@ -710,7 +635,16 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   CardStatus sse_decode_card_status(SseDeserializer deserializer);
 
   @protected
+  ChatDraftDto sse_decode_chat_draft_dto(SseDeserializer deserializer);
+
+  @protected
   ChatMessageDto sse_decode_chat_message_dto(SseDeserializer deserializer);
+
+  @protected
+  ChatProposalDto sse_decode_chat_proposal_dto(SseDeserializer deserializer);
+
+  @protected
+  ChatSentDto sse_decode_chat_sent_dto(SseDeserializer deserializer);
 
   @protected
   ChoiceDto sse_decode_choice_dto(SseDeserializer deserializer);
@@ -728,46 +662,19 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   CurateFailure sse_decode_curate_failure(SseDeserializer deserializer);
 
   @protected
-  DecisionDto sse_decode_decision_dto(SseDeserializer deserializer);
-
-  @protected
   DecisionGroupDto sse_decode_decision_group_dto(SseDeserializer deserializer);
-
-  @protected
-  DesignDto sse_decode_design_dto(SseDeserializer deserializer);
-
-  @protected
-  DesignFailure sse_decode_design_failure(SseDeserializer deserializer);
-
-  @protected
-  DesignProblem sse_decode_design_problem(SseDeserializer deserializer);
-
-  @protected
-  DesigningKind sse_decode_designing_kind(SseDeserializer deserializer);
-
-  @protected
-  DraftDto sse_decode_draft_dto(SseDeserializer deserializer);
-
-  @protected
-  DraftInput sse_decode_draft_input(SseDeserializer deserializer);
 
   @protected
   EditInput sse_decode_edit_input(SseDeserializer deserializer);
 
   @protected
-  EntryDto sse_decode_entry_dto(SseDeserializer deserializer);
-
-  @protected
-  EntryKind sse_decode_entry_kind(SseDeserializer deserializer);
-
-  @protected
   double sse_decode_f_32(SseDeserializer deserializer);
 
   @protected
-  FilingInput sse_decode_filing_input(SseDeserializer deserializer);
+  FocusDto sse_decode_focus_dto(SseDeserializer deserializer);
 
   @protected
-  FocusDto sse_decode_focus_dto(SseDeserializer deserializer);
+  FoldsFailure sse_decode_folds_failure(SseDeserializer deserializer);
 
   @protected
   GraphClusterBy sse_decode_graph_cluster_by(SseDeserializer deserializer);
@@ -794,7 +701,7 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   ItemDto sse_decode_item_dto(SseDeserializer deserializer);
 
   @protected
-  LabelsInput sse_decode_labels_input(SseDeserializer deserializer);
+  LatestReplyDto sse_decode_latest_reply_dto(SseDeserializer deserializer);
 
   @protected
   LineageDecisionDto sse_decode_lineage_decision_dto(
@@ -811,6 +718,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   LineageQuestionDto sse_decode_lineage_question_dto(
     SseDeserializer deserializer,
   );
+
+  @protected
+  LineageRulingDto sse_decode_lineage_ruling_dto(SseDeserializer deserializer);
 
   @protected
   LinkFailure sse_decode_link_failure(SseDeserializer deserializer);
@@ -851,9 +761,22 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<CardDto> sse_decode_list_card_dto(SseDeserializer deserializer);
 
   @protected
+  List<ChatDraftDto> sse_decode_list_chat_draft_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   List<ChatMessageDto> sse_decode_list_chat_message_dto(
     SseDeserializer deserializer,
   );
+
+  @protected
+  List<ChatProposalDto> sse_decode_list_chat_proposal_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  List<ChatSentDto> sse_decode_list_chat_sent_dto(SseDeserializer deserializer);
 
   @protected
   List<ChoiceDto> sse_decode_list_choice_dto(SseDeserializer deserializer);
@@ -862,18 +785,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<ColumnDto> sse_decode_list_column_dto(SseDeserializer deserializer);
 
   @protected
-  List<DecisionDto> sse_decode_list_decision_dto(SseDeserializer deserializer);
-
-  @protected
   List<DecisionGroupDto> sse_decode_list_decision_group_dto(
     SseDeserializer deserializer,
   );
-
-  @protected
-  List<DraftDto> sse_decode_list_draft_dto(SseDeserializer deserializer);
-
-  @protected
-  List<EntryDto> sse_decode_list_entry_dto(SseDeserializer deserializer);
 
   @protected
   List<GraphEdgeDto> sse_decode_list_graph_edge_dto(
@@ -884,9 +798,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<GraphNodeDto> sse_decode_list_graph_node_dto(
     SseDeserializer deserializer,
   );
-
-  @protected
-  List<LabelsInput> sse_decode_list_labels_input(SseDeserializer deserializer);
 
   @protected
   List<LineageDecisionDto> sse_decode_list_lineage_decision_dto(
@@ -931,19 +842,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
-  List<ProposalDto> sse_decode_list_proposal_dto(SseDeserializer deserializer);
-
-  @protected
-  List<ProposedRepoDto> sse_decode_list_proposed_repo_dto(
-    SseDeserializer deserializer,
-  );
-
-  @protected
-  List<ProposedThreadDto> sse_decode_list_proposed_thread_dto(
-    SseDeserializer deserializer,
-  );
-
-  @protected
   List<QuestionDto> sse_decode_list_question_dto(SseDeserializer deserializer);
 
   @protected
@@ -956,25 +854,13 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<SectionDto> sse_decode_list_section_dto(SseDeserializer deserializer);
 
   @protected
-  List<SentDto> sse_decode_list_sent_dto(SseDeserializer deserializer);
-
-  @protected
-  List<ThreadDto> sse_decode_list_thread_dto(SseDeserializer deserializer);
-
-  @protected
   List<TreeRowDto> sse_decode_list_tree_row_dto(SseDeserializer deserializer);
 
   @protected
   List<TurnDto> sse_decode_list_turn_dto(SseDeserializer deserializer);
 
   @protected
-  List<WordingDto> sse_decode_list_wording_dto(SseDeserializer deserializer);
-
-  @protected
   List<WorkDto> sse_decode_list_work_dto(SseDeserializer deserializer);
-
-  @protected
-  MessageDto sse_decode_message_dto(SseDeserializer deserializer);
 
   @protected
   NeighbourDto sse_decode_neighbour_dto(SseDeserializer deserializer);
@@ -988,32 +874,17 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
-  DecisionDto? sse_decode_opt_box_autoadd_decision_dto(
+  LatestReplyDto? sse_decode_opt_box_autoadd_latest_reply_dto(
     SseDeserializer deserializer,
   );
 
   @protected
-  MessageDto? sse_decode_opt_box_autoadd_message_dto(
-    SseDeserializer deserializer,
-  );
-
-  @protected
-  ProposalDto? sse_decode_opt_box_autoadd_proposal_dto(
-    SseDeserializer deserializer,
-  );
-
-  @protected
-  QuestionDto? sse_decode_opt_box_autoadd_question_dto(
+  LineageRulingDto? sse_decode_opt_box_autoadd_lineage_ruling_dto(
     SseDeserializer deserializer,
   );
 
   @protected
   RowHow? sse_decode_opt_box_autoadd_row_how(SseDeserializer deserializer);
-
-  @protected
-  RulingInput? sse_decode_opt_box_autoadd_ruling_input(
-    SseDeserializer deserializer,
-  );
 
   @protected
   StatementDto? sse_decode_opt_box_autoadd_statement_dto(
@@ -1022,6 +893,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   int? sse_decode_opt_box_autoadd_u_32(SseDeserializer deserializer);
+
+  @protected
+  WaitingDto? sse_decode_opt_box_autoadd_waiting_dto(
+    SseDeserializer deserializer,
+  );
 
   @protected
   WithdrawnDto? sse_decode_opt_box_autoadd_withdrawn_dto(
@@ -1072,17 +948,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
-  ProposalDto sse_decode_proposal_dto(SseDeserializer deserializer);
-
-  @protected
-  ProposedRepoDto sse_decode_proposed_repo_dto(SseDeserializer deserializer);
-
-  @protected
-  ProposedThreadDto sse_decode_proposed_thread_dto(
-    SseDeserializer deserializer,
-  );
-
-  @protected
   QuestionDto sse_decode_question_dto(SseDeserializer deserializer);
 
   @protected
@@ -1101,13 +966,7 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   RowHow sse_decode_row_how(SseDeserializer deserializer);
 
   @protected
-  RulingInput sse_decode_ruling_input(SseDeserializer deserializer);
-
-  @protected
   SectionDto sse_decode_section_dto(SseDeserializer deserializer);
-
-  @protected
-  SentDto sse_decode_sent_dto(SseDeserializer deserializer);
 
   @protected
   ServerHere sse_decode_server_here(SseDeserializer deserializer);
@@ -1117,9 +976,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   StatementDto sse_decode_statement_dto(SseDeserializer deserializer);
-
-  @protected
-  ThreadDto sse_decode_thread_dto(SseDeserializer deserializer);
 
   @protected
   TreeRowDto sse_decode_tree_row_dto(SseDeserializer deserializer);
@@ -1140,13 +996,19 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_decode_unit(SseDeserializer deserializer);
 
   @protected
+  UpdatesDto sse_decode_updates_dto(SseDeserializer deserializer);
+
+  @protected
+  UpdatesFailure sse_decode_updates_failure(SseDeserializer deserializer);
+
+  @protected
   BigInt sse_decode_usize(SseDeserializer deserializer);
 
   @protected
-  WithdrawnDto sse_decode_withdrawn_dto(SseDeserializer deserializer);
+  WaitingDto sse_decode_waiting_dto(SseDeserializer deserializer);
 
   @protected
-  WordingDto sse_decode_wording_dto(SseDeserializer deserializer);
+  WithdrawnDto sse_decode_withdrawn_dto(SseDeserializer deserializer);
 
   @protected
   WorkDto sse_decode_work_dto(SseDeserializer deserializer);
@@ -1224,32 +1086,20 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
-  void sse_encode_box_autoadd_decision_dto(
-    DecisionDto self,
-    SseSerializer serializer,
-  );
-
-  @protected
-  void sse_encode_box_autoadd_draft_input(
-    DraftInput self,
-    SseSerializer serializer,
-  );
-
-  @protected
   void sse_encode_box_autoadd_edit_input(
     EditInput self,
     SseSerializer serializer,
   );
 
   @protected
-  void sse_encode_box_autoadd_filing_input(
-    FilingInput self,
+  void sse_encode_box_autoadd_latest_reply_dto(
+    LatestReplyDto self,
     SseSerializer serializer,
   );
 
   @protected
-  void sse_encode_box_autoadd_message_dto(
-    MessageDto self,
+  void sse_encode_box_autoadd_lineage_ruling_dto(
+    LineageRulingDto self,
     SseSerializer serializer,
   );
 
@@ -1260,25 +1110,7 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
-  void sse_encode_box_autoadd_proposal_dto(
-    ProposalDto self,
-    SseSerializer serializer,
-  );
-
-  @protected
-  void sse_encode_box_autoadd_question_dto(
-    QuestionDto self,
-    SseSerializer serializer,
-  );
-
-  @protected
   void sse_encode_box_autoadd_row_how(RowHow self, SseSerializer serializer);
-
-  @protected
-  void sse_encode_box_autoadd_ruling_input(
-    RulingInput self,
-    SseSerializer serializer,
-  );
 
   @protected
   void sse_encode_box_autoadd_statement_dto(
@@ -1288,6 +1120,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_box_autoadd_u_32(int self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_box_autoadd_waiting_dto(
+    WaitingDto self,
+    SseSerializer serializer,
+  );
 
   @protected
   void sse_encode_box_autoadd_withdrawn_dto(
@@ -1344,10 +1182,22 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_card_status(CardStatus self, SseSerializer serializer);
 
   @protected
+  void sse_encode_chat_draft_dto(ChatDraftDto self, SseSerializer serializer);
+
+  @protected
   void sse_encode_chat_message_dto(
     ChatMessageDto self,
     SseSerializer serializer,
   );
+
+  @protected
+  void sse_encode_chat_proposal_dto(
+    ChatProposalDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_chat_sent_dto(ChatSentDto self, SseSerializer serializer);
 
   @protected
   void sse_encode_choice_dto(ChoiceDto self, SseSerializer serializer);
@@ -1365,49 +1215,22 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_curate_failure(CurateFailure self, SseSerializer serializer);
 
   @protected
-  void sse_encode_decision_dto(DecisionDto self, SseSerializer serializer);
-
-  @protected
   void sse_encode_decision_group_dto(
     DecisionGroupDto self,
     SseSerializer serializer,
   );
 
   @protected
-  void sse_encode_design_dto(DesignDto self, SseSerializer serializer);
-
-  @protected
-  void sse_encode_design_failure(DesignFailure self, SseSerializer serializer);
-
-  @protected
-  void sse_encode_design_problem(DesignProblem self, SseSerializer serializer);
-
-  @protected
-  void sse_encode_designing_kind(DesigningKind self, SseSerializer serializer);
-
-  @protected
-  void sse_encode_draft_dto(DraftDto self, SseSerializer serializer);
-
-  @protected
-  void sse_encode_draft_input(DraftInput self, SseSerializer serializer);
-
-  @protected
   void sse_encode_edit_input(EditInput self, SseSerializer serializer);
-
-  @protected
-  void sse_encode_entry_dto(EntryDto self, SseSerializer serializer);
-
-  @protected
-  void sse_encode_entry_kind(EntryKind self, SseSerializer serializer);
 
   @protected
   void sse_encode_f_32(double self, SseSerializer serializer);
 
   @protected
-  void sse_encode_filing_input(FilingInput self, SseSerializer serializer);
+  void sse_encode_focus_dto(FocusDto self, SseSerializer serializer);
 
   @protected
-  void sse_encode_focus_dto(FocusDto self, SseSerializer serializer);
+  void sse_encode_folds_failure(FoldsFailure self, SseSerializer serializer);
 
   @protected
   void sse_encode_graph_cluster_by(
@@ -1437,7 +1260,10 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_item_dto(ItemDto self, SseSerializer serializer);
 
   @protected
-  void sse_encode_labels_input(LabelsInput self, SseSerializer serializer);
+  void sse_encode_latest_reply_dto(
+    LatestReplyDto self,
+    SseSerializer serializer,
+  );
 
   @protected
   void sse_encode_lineage_decision_dto(
@@ -1457,6 +1283,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_lineage_question_dto(
     LineageQuestionDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_lineage_ruling_dto(
+    LineageRulingDto self,
     SseSerializer serializer,
   );
 
@@ -1509,8 +1341,26 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_list_card_dto(List<CardDto> self, SseSerializer serializer);
 
   @protected
+  void sse_encode_list_chat_draft_dto(
+    List<ChatDraftDto> self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_list_chat_message_dto(
     List<ChatMessageDto> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_chat_proposal_dto(
+    List<ChatProposalDto> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_chat_sent_dto(
+    List<ChatSentDto> self,
     SseSerializer serializer,
   );
 
@@ -1527,22 +1377,10 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
-  void sse_encode_list_decision_dto(
-    List<DecisionDto> self,
-    SseSerializer serializer,
-  );
-
-  @protected
   void sse_encode_list_decision_group_dto(
     List<DecisionGroupDto> self,
     SseSerializer serializer,
   );
-
-  @protected
-  void sse_encode_list_draft_dto(List<DraftDto> self, SseSerializer serializer);
-
-  @protected
-  void sse_encode_list_entry_dto(List<EntryDto> self, SseSerializer serializer);
 
   @protected
   void sse_encode_list_graph_edge_dto(
@@ -1553,12 +1391,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_list_graph_node_dto(
     List<GraphNodeDto> self,
-    SseSerializer serializer,
-  );
-
-  @protected
-  void sse_encode_list_labels_input(
-    List<LabelsInput> self,
     SseSerializer serializer,
   );
 
@@ -1620,24 +1452,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
-  void sse_encode_list_proposal_dto(
-    List<ProposalDto> self,
-    SseSerializer serializer,
-  );
-
-  @protected
-  void sse_encode_list_proposed_repo_dto(
-    List<ProposedRepoDto> self,
-    SseSerializer serializer,
-  );
-
-  @protected
-  void sse_encode_list_proposed_thread_dto(
-    List<ProposedThreadDto> self,
-    SseSerializer serializer,
-  );
-
-  @protected
   void sse_encode_list_question_dto(
     List<QuestionDto> self,
     SseSerializer serializer,
@@ -1659,15 +1473,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
-  void sse_encode_list_sent_dto(List<SentDto> self, SseSerializer serializer);
-
-  @protected
-  void sse_encode_list_thread_dto(
-    List<ThreadDto> self,
-    SseSerializer serializer,
-  );
-
-  @protected
   void sse_encode_list_tree_row_dto(
     List<TreeRowDto> self,
     SseSerializer serializer,
@@ -1677,16 +1482,7 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_list_turn_dto(List<TurnDto> self, SseSerializer serializer);
 
   @protected
-  void sse_encode_list_wording_dto(
-    List<WordingDto> self,
-    SseSerializer serializer,
-  );
-
-  @protected
   void sse_encode_list_work_dto(List<WorkDto> self, SseSerializer serializer);
-
-  @protected
-  void sse_encode_message_dto(MessageDto self, SseSerializer serializer);
 
   @protected
   void sse_encode_neighbour_dto(NeighbourDto self, SseSerializer serializer);
@@ -1701,38 +1497,20 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
-  void sse_encode_opt_box_autoadd_decision_dto(
-    DecisionDto? self,
+  void sse_encode_opt_box_autoadd_latest_reply_dto(
+    LatestReplyDto? self,
     SseSerializer serializer,
   );
 
   @protected
-  void sse_encode_opt_box_autoadd_message_dto(
-    MessageDto? self,
-    SseSerializer serializer,
-  );
-
-  @protected
-  void sse_encode_opt_box_autoadd_proposal_dto(
-    ProposalDto? self,
-    SseSerializer serializer,
-  );
-
-  @protected
-  void sse_encode_opt_box_autoadd_question_dto(
-    QuestionDto? self,
+  void sse_encode_opt_box_autoadd_lineage_ruling_dto(
+    LineageRulingDto? self,
     SseSerializer serializer,
   );
 
   @protected
   void sse_encode_opt_box_autoadd_row_how(
     RowHow? self,
-    SseSerializer serializer,
-  );
-
-  @protected
-  void sse_encode_opt_box_autoadd_ruling_input(
-    RulingInput? self,
     SseSerializer serializer,
   );
 
@@ -1744,6 +1522,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_opt_box_autoadd_u_32(int? self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_opt_box_autoadd_waiting_dto(
+    WaitingDto? self,
+    SseSerializer serializer,
+  );
 
   @protected
   void sse_encode_opt_box_autoadd_withdrawn_dto(
@@ -1806,21 +1590,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
-  void sse_encode_proposal_dto(ProposalDto self, SseSerializer serializer);
-
-  @protected
-  void sse_encode_proposed_repo_dto(
-    ProposedRepoDto self,
-    SseSerializer serializer,
-  );
-
-  @protected
-  void sse_encode_proposed_thread_dto(
-    ProposedThreadDto self,
-    SseSerializer serializer,
-  );
-
-  @protected
   void sse_encode_question_dto(QuestionDto self, SseSerializer serializer);
 
   @protected
@@ -1839,13 +1608,7 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_row_how(RowHow self, SseSerializer serializer);
 
   @protected
-  void sse_encode_ruling_input(RulingInput self, SseSerializer serializer);
-
-  @protected
   void sse_encode_section_dto(SectionDto self, SseSerializer serializer);
-
-  @protected
-  void sse_encode_sent_dto(SentDto self, SseSerializer serializer);
 
   @protected
   void sse_encode_server_here(ServerHere self, SseSerializer serializer);
@@ -1855,9 +1618,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_statement_dto(StatementDto self, SseSerializer serializer);
-
-  @protected
-  void sse_encode_thread_dto(ThreadDto self, SseSerializer serializer);
 
   @protected
   void sse_encode_tree_row_dto(TreeRowDto self, SseSerializer serializer);
@@ -1878,13 +1638,22 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_unit(void self, SseSerializer serializer);
 
   @protected
+  void sse_encode_updates_dto(UpdatesDto self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_updates_failure(
+    UpdatesFailure self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_usize(BigInt self, SseSerializer serializer);
 
   @protected
-  void sse_encode_withdrawn_dto(WithdrawnDto self, SseSerializer serializer);
+  void sse_encode_waiting_dto(WaitingDto self, SseSerializer serializer);
 
   @protected
-  void sse_encode_wording_dto(WordingDto self, SseSerializer serializer);
+  void sse_encode_withdrawn_dto(WithdrawnDto self, SseSerializer serializer);
 
   @protected
   void sse_encode_work_dto(WorkDto self, SseSerializer serializer);

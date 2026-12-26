@@ -44,7 +44,7 @@ fn search_failure(error: &SearchEntriesError) -> BrainFailure {
     })
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq)]
 pub enum BrainKind {
     Decision,
     Feature,
@@ -61,7 +61,7 @@ fn kind_dto(kind: EntryKind) -> BrainKind {
     }
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq)]
 pub enum BrainFilterChoice {
     All,
     Decisions,
@@ -140,7 +140,7 @@ pub struct BrainDto {
     pub changed: bool,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq)]
 pub enum RowHow {
     NamesTheSearch,
     Related,
@@ -157,14 +157,14 @@ pub struct BrainListDto {
     pub by_meaning: bool,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq)]
 pub enum GraphScope {
     Neighbourhood,
     Clusters,
     Everything,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq)]
 pub enum GraphClusterBy {
     Repo,
     Tag,
@@ -244,7 +244,12 @@ fn entry_dto(view: &BrainView, entry: &BrainEntry) -> BrainEntryDto {
                 held: view.entry(link).is_some(),
             })
             .collect(),
-        confirmed_at: entry.confirmed_at.to_string().chars().take(7).collect(),
+        confirmed_at: entry
+            .confirmed_at
+            .as_ref()
+            .map_or_else(Default::default, |commit| {
+                commit.to_string().chars().take(7).collect()
+            }),
         stale: entry.stale,
         flag: entry
             .over_limit

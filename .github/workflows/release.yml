@@ -2,7 +2,7 @@ name: release
 
 on:
   push:
-    tags: ['v*']
+    branches: [main]
   pull_request:
 
 permissions:
@@ -13,25 +13,24 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  check-tag:
+  version:
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    outputs:
+      version: ${{ steps.next.outputs.version }}
+      release: ${{ steps.next.outputs.release }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           fetch-depth: 0
           persist-credentials: false
-      - name: Check that a tag is on main and names the version
-        if: github.event_name == 'push'
-        run: |
-          set -euo pipefail
-          [[ "$GITHUB_REF_NAME" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
-          git merge-base --is-ancestor "$GITHUB_SHA" origin/main
-          cargo metadata --locked --no-deps --format-version 1 |
-            jq -e --arg version "${GITHUB_REF_NAME#v}" '[.packages[].version] | all(. == $version)'
+      - name: Work out the next version from the commits since the last tag
+        id: next
+        run: cargo run --quiet --locked -p plumage-repo -- next-version | tee -a "$GITHUB_OUTPUT"
 
   linux:
-    needs: check-tag
+    needs: version
+    if: github.event_name == 'pull_request' || needs.version.outputs.release == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
@@ -42,6 +41,7 @@ jobs:
         with:
           install_args: just protoc zig cargo-zigbuild
           cache: false
+      - run: tools/release/set-version.sh "${{ needs.version.outputs.version }}"
       - run: just package x86_64-unknown-linux-gnu
       - run: just package-harnesses
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
@@ -51,7 +51,8 @@ jobs:
           if-no-files-found: error
 
   linux-app:
-    needs: check-tag
+    needs: version
+    if: github.event_name == 'pull_request' || needs.version.outputs.release == 'true'
     runs-on: ubuntu-22.04
     timeout-minutes: 45
     steps:
@@ -63,6 +64,7 @@ jobs:
           install_args: just protoc flutter
           cache: false
       - run: sudo apt-get update && sudo apt-get install --yes clang cmake libgtk-3-dev ninja-build pkg-config
+      - run: tools/release/set-version.sh "${{ needs.version.outputs.version }}"
       - run: just package-linux-app
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
@@ -104,7 +106,7 @@ jobs:
 
   publish:
     if: github.event_name == 'push'
-    needs: try
+    needs: [version, try]
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
@@ -112,6 +114,7 @@ jobs:
     env:
       GH_TOKEN: ${{ github.token }}
       GH_REPO: ${{ github.repository }}
+      VERSION: ${{ needs.version.outputs.version }}
     steps:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         with:
@@ -120,8 +123,8 @@ jobs:
       - name: Put every file on a draft, then publish it
         run: |
           set -euo pipefail
-          tag=$GITHUB_REF_NAME
-          version=${tag#v}
+          version=$VERSION
+          tag=v$version
           files=(
             "plumage-$version-x86_64-unknown-linux-gnu.tar.gz"
             "plumage-tray-$version-x86_64-unknown-linux-gnu.tar.gz"
@@ -133,13 +136,27 @@ jobs:
           files+=(SHA256SUMS)
           draft=$(gh release view "$tag" --json isDraft --jq .isDraft) || draft=none
           case $draft in
-            none) gh release create "$tag" --draft --verify-tag --title "$tag" --generate-notes ;;
-            true) ;;
+            none) gh release create "$tag" --draft --target "$GITHUB_SHA" --title "$tag" --generate-notes ;;
+            true) gh release edit "$tag" --target "$GITHUB_SHA" ;;
             *) echo "::error::$tag is already published"; exit 1 ;;
           esac
           gh release upload "$tag" --clobber "${files[@]}"
           gh release download "$tag" --dir uploaded
           diff <(printf '%s\n' "${files[@]}" | LC_ALL=C sort) <(LC_ALL=C ls uploaded)
           (cd uploaded && sha256sum --check SHA256SUMS && cmp SHA256SUMS ../SHA256SUMS)
-          [[ "$(gh api "repos/$GH_REPO/commits/$tag" --jq .sha)" == "$GITHUB_SHA" ]]
           gh release edit "$tag" --draft=false
+          [[ "$(gh api "repos/$GH_REPO/commits/$tag" --jq .sha)" == "$GITHUB_SHA" ]]
+
+  tell-homebrew:
+    needs: [version, publish]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: Made-by-Moonlight/homebrew-tap
+          ssh-key: ${{ secrets.TAP_DEPLOY_KEY }}
+      - name: Push the tag that has the tap update its packages
+        env:
+          TAG: plumage-v${{ needs.version.outputs.version }}
+        run: git push origin "HEAD:refs/tags/$TAG"

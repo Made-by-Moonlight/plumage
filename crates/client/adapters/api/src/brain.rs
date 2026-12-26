@@ -1,17 +1,15 @@
 use plumage_client_app::{
     BrainApi, BrainApiError, BrainAuthor, BrainBriefQuery, BrainSearch, BrainSearchHit,
-    BrainWriteOutcome, BriefBrain, DesignerBrain, MatchedBrainEntry,
+    BrainWriteOutcome, BriefBrain, MatchedBrainEntry,
 };
 use plumage_client_domain::{
     BrainEntry as ViewEntry, BrainView, BrokenPage, Freshness as ViewFreshness,
 };
 use plumage_kernel::{
     BrainEntry, BrainField, BrainFreshness, BrainOverlap, CommitId, EntryDraft, EntryKind,
-    EntryName, Fault, FeatureItem, FeatureItemState, FeatureSummary, Line, RepoName, Tag,
-    ThreadDecision, ThreadId, ThreadKind, Title, UnixMillis,
+    EntryName, Fault, FeatureItemState, Line, RepoName, Tag, UnixMillis,
 };
 use plumage_protocol::brain::v1 as pb;
-use plumage_protocol::design::v1 as design_pb;
 
 use crate::GrpcBoardApi;
 use crate::status::into_brain_error;
@@ -81,7 +79,10 @@ fn parse_entry(raw: &pb::BrainEntry) -> Result<BrainEntry, WireError> {
             .iter()
             .map(|l| wire::line("links", l))
             .collect::<Result<_, _>>()?,
-        confirmed_by: wire::commit_id("confirmed_by", &raw.confirmed_by)?,
+        confirmed_by: match raw.confirmed_by.as_str() {
+            "" => None,
+            sent => Some(wire::commit_id("confirmed_by", sent)?),
+        },
         stale: raw.stale,
         over_limit: raw.over_limit,
         retired: raw.retired,
@@ -97,7 +98,10 @@ fn entry_req(entry: &BrainEntry) -> pb::BrainEntry {
         paths: entry.paths.iter().map(Line::to_string).collect(),
         tags: entry.tags.iter().map(Tag::to_string).collect(),
         links: entry.links.iter().map(Line::to_string).collect(),
-        confirmed_by: entry.confirmed_by.to_string(),
+        confirmed_by: entry
+            .confirmed_by
+            .as_ref()
+            .map_or_else(Default::default, ToString::to_string),
         stale: entry.stale,
         over_limit: entry.over_limit,
         retired: entry.retired,
@@ -112,7 +116,10 @@ fn draft_req(draft: &EntryDraft) -> pb::EntryDraft {
         paths: draft.paths.iter().map(Line::to_string).collect(),
         tags: draft.tags.iter().map(Tag::to_string).collect(),
         links: draft.links.iter().map(Line::to_string).collect(),
-        confirmed_by: draft.confirmed_by.to_string(),
+        confirmed_by: draft
+            .confirmed_by
+            .as_ref()
+            .map_or_else(Default::default, ToString::to_string),
     }
 }
 
@@ -144,25 +151,15 @@ fn parse_overlap(raw: pb::BrainOverlap) -> Result<BrainOverlap, WireError> {
 fn parse_outcome(
     entry: Option<&pb::BrainEntry>,
     overlap: Option<pb::BrainOverlap>,
-    conflict_noted: bool,
 ) -> Result<BrainWriteOutcome, WireError> {
     let entry = entry.ok_or(WireError::MissingBrainEntry)?;
     Ok(BrainWriteOutcome {
         entry: parse_entry(entry)?,
         overlap: overlap.map(parse_overlap).transpose()?,
-        conflict_noted,
     })
 }
 
-fn parse_thread_kind(raw: i32) -> Result<ThreadKind, WireError> {
-    match design_pb::ThreadKind::try_from(raw) {
-        Ok(design_pb::ThreadKind::Unspecified) => Ok(ThreadKind::Feature),
-        Ok(design_pb::ThreadKind::BigPicture) => Ok(ThreadKind::BigPicture),
-        Err(_) => Err(WireError::UnknownThreadKind(raw)),
-    }
-}
-
-fn parse_feature_item_state(raw: i32) -> Result<FeatureItemState, WireError> {
+pub fn parse_feature_item_state(raw: i32) -> Result<FeatureItemState, WireError> {
     match pb::FeatureItemState::try_from(raw) {
         Ok(pb::FeatureItemState::Open) => Ok(FeatureItemState::Open),
         Ok(pb::FeatureItemState::Waiting) => Ok(FeatureItemState::Waiting),
@@ -173,58 +170,6 @@ fn parse_feature_item_state(raw: i32) -> Result<FeatureItemState, WireError> {
             Err(WireError::UnknownFeatureItemState(raw))
         }
     }
-}
-
-fn parse_thread_decision(raw: &pb::ThreadDecision) -> Result<ThreadDecision, WireError> {
-    let thread = ThreadId::parse(&raw.thread).map_err(|source| WireError::BadName {
-        field: "thread",
-        source,
-    })?;
-    let thread_title = Title::parse(&raw.thread_title).map_err(WireError::BadTitle)?;
-    let decision = wire::required_decision(raw.decision.as_ref())?;
-    Ok(ThreadDecision {
-        thread,
-        thread_title,
-        thread_kind: parse_thread_kind(raw.thread_kind)?,
-        decision,
-    })
-}
-
-fn parse_feature_summary(raw: pb::FeatureSummary) -> Result<FeatureSummary, WireError> {
-    let thread = ThreadId::parse(&raw.thread).map_err(|source| WireError::BadName {
-        field: "thread",
-        source,
-    })?;
-    let title = Title::parse(&raw.title).map_err(WireError::BadTitle)?;
-    let tags = raw
-        .tags
-        .iter()
-        .map(|t| wire::tag("tags", t))
-        .collect::<Result<_, _>>()?;
-    let decisions = raw
-        .decisions
-        .iter()
-        .map(|d| wire::required_decision(Some(d)))
-        .collect::<Result<_, _>>()?;
-    let items = raw
-        .items
-        .into_iter()
-        .map(|item| {
-            Ok(FeatureItem {
-                name: wire::name("items.name", &item.name)?,
-                title: Title::parse(&item.title).map_err(WireError::BadTitle)?,
-                state: parse_feature_item_state(item.state)?,
-            })
-        })
-        .collect::<Result<_, WireError>>()?;
-    Ok(FeatureSummary {
-        thread,
-        title,
-        tags,
-        closed: raw.closed,
-        decisions,
-        items,
-    })
 }
 
 fn limit_u32(limit: usize) -> u32 {
@@ -344,49 +289,6 @@ impl BrainApi for GrpcBoardApi {
         })
     }
 
-    async fn designer_brain(
-        &self,
-        query: &BrainBriefQuery,
-    ) -> Result<DesignerBrain, BrainApiError> {
-        let response = self
-            .brain
-            .clone()
-            .designer_context(pb::DesignerContextRequest {
-                repos: query.repos.iter().map(RepoName::to_string).collect(),
-                paths: query.paths.iter().map(Line::to_string).collect(),
-                tags: query.tags.iter().map(Tag::to_string).collect(),
-                text: query.text.clone(),
-                lesson_limit: limit_u32(query.limit),
-            })
-            .await
-            .map_err(into_brain_error)?
-            .into_inner();
-        let decisions = response
-            .decisions
-            .iter()
-            .map(parse_thread_decision)
-            .collect::<Result<Vec<_>, WireError>>()
-            .map_err(unreadable)?;
-        let features = response
-            .features
-            .into_iter()
-            .map(parse_feature_summary)
-            .collect::<Result<Vec<_>, WireError>>()
-            .map_err(unreadable)?;
-        let entries = response
-            .entries
-            .iter()
-            .map(parse_entry)
-            .collect::<Result<Vec<_>, WireError>>()
-            .map_err(unreadable)?;
-        Ok(DesignerBrain {
-            decisions,
-            features,
-            entries,
-            freshness: parse_freshness(response.freshness).map_err(unreadable)?,
-        })
-    }
-
     async fn write_entry(
         &self,
         name: &EntryName,
@@ -406,12 +308,7 @@ impl BrainApi for GrpcBoardApi {
             .await
             .map_err(into_brain_error)?
             .into_inner();
-        parse_outcome(
-            response.entry.as_ref(),
-            response.overlap,
-            response.conflict_noted,
-        )
-        .map_err(unreadable)
+        parse_outcome(response.entry.as_ref(), response.overlap).map_err(unreadable)
     }
 
     async fn confirm_entry(
@@ -431,12 +328,7 @@ impl BrainApi for GrpcBoardApi {
             .await
             .map_err(into_brain_error)?
             .into_inner();
-        parse_outcome(
-            response.entry.as_ref(),
-            response.overlap,
-            response.conflict_noted,
-        )
-        .map_err(unreadable)
+        parse_outcome(response.entry.as_ref(), response.overlap).map_err(unreadable)
     }
 
     async fn retire_entry(
@@ -456,11 +348,6 @@ impl BrainApi for GrpcBoardApi {
             .await
             .map_err(into_brain_error)?
             .into_inner();
-        parse_outcome(
-            response.entry.as_ref(),
-            response.overlap,
-            response.conflict_noted,
-        )
-        .map_err(unreadable)
+        parse_outcome(response.entry.as_ref(), response.overlap).map_err(unreadable)
     }
 }

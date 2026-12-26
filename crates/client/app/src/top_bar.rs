@@ -1,12 +1,13 @@
+use std::collections::BTreeMap;
 use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
-use plumage_kernel::UnixMillis;
+use plumage_kernel::{ItemName, Title, UnixMillis};
 
 use crate::{
     BoardActions, BoardApi, Clock, Doing, LoadBoardError, LocalServices, Machine, PlumeStatus,
-    QuitPlumageError, RoostControl, RoostControlError, RoostStatus, ServiceManager, age_label,
-    full_reason,
+    QuitPlumageError, RoostControl, RoostControlError, RoostStatus, ServiceManager, UpdateWatch,
+    age_label, full_reason,
 };
 
 const LONGEST_LINE: usize = 72;
@@ -30,7 +31,7 @@ pub enum Choice {
     Pause,
     Resume,
     Open,
-    /// Opens the app on the design thread whose question waited longest.
+    /// Opens the app on the question that waited longest.
     OpenQuestions,
     /// Asks the board's server again, now.
     Retry,
@@ -97,7 +98,7 @@ pub enum Next {
     /// Stay, and write this in the log, because the menu shortens it.
     Report(String),
     Open,
-    /// Open the app on the design thread whose question waited longest.
+    /// Open the app on the question that waited longest.
     OpenQuestions,
     Leave,
 }
@@ -135,7 +136,8 @@ enum Busy {
 struct Seen {
     roost: Option<Result<RoostStatus, Absent>>,
     server: Option<Result<(), ServerTrouble>>,
-    questions: usize,
+    waiting: Vec<Title>,
+    titles: BTreeMap<ItemName, Title>,
     window: Option<Window>,
     busy: Option<Busy>,
     trouble: Option<(String, UnixMillis)>,
@@ -155,6 +157,7 @@ pub struct TopBar<R, B, C, S> {
     server: String,
     services: Option<LocalServices<S>>,
     version: String,
+    updates: UpdateWatch,
     seen: Mutex<Seen>,
 }
 
@@ -177,8 +180,14 @@ impl<R: RoostControl, B: BoardApi, C: Clock, S: ServiceManager> TopBar<R, B, C, 
             server,
             services,
             version: version.to_owned(),
+            updates: UpdateWatch::default(),
             seen: Mutex::default(),
         }
+    }
+
+    /// Where whatever looks for updates says how its looks went, so that the menu can tell.
+    pub fn update_watch(&self) -> UpdateWatch {
+        self.updates.clone()
     }
 
     fn seen(&self) -> MutexGuard<'_, Seen> {
@@ -222,7 +231,21 @@ impl<R: RoostControl, B: BoardApi, C: Clock, S: ServiceManager> TopBar<R, B, C, 
     pub async fn ask_server(&self) -> Option<String> {
         let (now, news) = match (BoardActions { api: &self.board }).load().await {
             Ok(board) => {
-                self.seen().questions = board.waiting.cards.len();
+                let mut seen = self.seen();
+                seen.waiting = board
+                    .waiting
+                    .cards
+                    .iter()
+                    .map(|card| card.title.clone())
+                    .collect();
+                let everything = board
+                    .waiting
+                    .cards
+                    .iter()
+                    .chain(board.columns.iter().flat_map(|column| &column.cards));
+                seen.titles = everything
+                    .map(|card| (card.name.clone(), card.title.clone()))
+                    .collect();
                 (Ok(()), "the board's server answers".to_owned())
             }
             Err(error) => {
@@ -351,8 +374,22 @@ impl<R: RoostControl, B: BoardApi, C: Clock, S: ServiceManager> TopBar<R, B, C, 
                     menu.push(text("On this computer"));
                 }
                 let paused = mood == Mood::Paused;
-                let plumes = roost.plumes.iter();
-                menu.extend(plumes.map(|plume| text(&plume_line(plume, paused, now))));
+                let all_idle = roost
+                    .plumes
+                    .iter()
+                    .all(|plume| matches!(plume.doing, Doing::Idle));
+                let lines = roost
+                    .plumes
+                    .iter()
+                    .filter(|plume| all_idle || !matches!(plume.doing, Doing::Idle))
+                    .map(|plume| plume_line(plume, paused, now, &seen))
+                    .fold(Vec::<String>::new(), |mut lines, line| {
+                        if !lines.contains(&line) {
+                            lines.push(line);
+                        }
+                        lines
+                    });
+                menu.extend(lines.iter().map(|line| text(line)));
             }
             if !roost.advice.is_empty() {
                 menu.push(text("This machine needs setting up: see `plumage plumes`"));
@@ -363,6 +400,7 @@ impl<R: RoostControl, B: BoardApi, C: Clock, S: ServiceManager> TopBar<R, B, C, 
         {
             menu.push(text(&format!("That did not work: {why}")));
         }
+        menu.extend(self.updates.line().map(|line| text(&line)));
         let did_not_quit = seen
             .did_not_quit
             .iter()
@@ -395,7 +433,7 @@ impl<R: RoostControl, B: BoardApi, C: Clock, S: ServiceManager> TopBar<R, B, C, 
         Panel {
             look,
             at_work,
-            questions: seen.questions,
+            questions: seen.waiting.len(),
             headline,
             menu,
         }
@@ -428,7 +466,7 @@ impl<R: RoostControl, B: BoardApi, C: Clock, S: ServiceManager> TopBar<R, B, C, 
                         "Your plumes keep their claims and will pick up where they stopped.",
                     ));
                 }
-                if let Some(waiting) = waiting_questions(seen.questions) {
+                if let Some(waiting) = waiting_questions(&seen.waiting) {
                     lines.push(match seen.window {
                         Some(Window::App) => Entry::Choice {
                             choice: Choice::OpenQuestions,
@@ -477,7 +515,7 @@ fn overview(seen: &Seen) -> (Look, usize, Mood) {
     } else {
         Mood::Busy
     };
-    let mood = if mood == Mood::Busy && seen.questions > 0 {
+    let mood = if mood == Mood::Busy && !seen.waiting.is_empty() {
         Mood::NeedsYou
     } else {
         mood
@@ -520,57 +558,75 @@ fn keeps_its_work(roost: &RoostStatus) -> Option<String> {
     })
 }
 
-fn waiting_questions(count: usize) -> Option<String> {
-    match count {
-        0 => None,
-        1 => Some("1 design question waiting for you".to_owned()),
-        many => Some(format!("{many} design questions waiting for you")),
+fn waiting_questions(waiting: &[Title]) -> Option<String> {
+    let names: Vec<&str> = waiting.iter().map(Title::as_str).collect();
+    match names.as_slice() {
+        [] => None,
+        [one] => Some(format!("Waiting for your answer: {one}")),
+        [first, second] => Some(format!("Waiting for your answer: {first}, {second}")),
+        [first, second, rest @ ..] => Some(format!(
+            "Waiting for your answer: {first}, {second} and {} more",
+            rest.len()
+        )),
     }
 }
 
-fn plume_line(plume: &PlumeStatus, is_paused: bool, now: UnixMillis) -> String {
-    let (state, doing) = if is_paused {
-        let stopped = if let Doing::Paused {
-            item: Some(item), ..
-        } = &plume.doing
-        {
-            Some(format!("Stopped mid {item}"))
-        } else {
-            None
-        };
-        ("paused", stopped)
-    } else {
-        state_and_doing(&plume.doing, now)
+fn plume_line(plume: &PlumeStatus, is_paused: bool, now: UnixMillis, seen: &Seen) -> String {
+    let feature = |item: &ItemName| match seen.titles.get(item) {
+        Some(title) => title.as_str().to_owned(),
+        None => item.to_string(),
     };
-    match doing {
-        Some(doing) => format!("{}: {state}, {doing}", plume.plume),
-        None => format!("{}: {state}", plume.plume),
+    if is_paused {
+        return match &plume.doing {
+            Doing::Paused {
+                item: Some(item), ..
+            } => format!("{}: paused mid-work", feature(item)),
+            Doing::Paused { item: None, .. }
+            | Doing::ClearingUp
+            | Doing::LookingForWork
+            | Doing::Idle
+            | Doing::Starting { .. }
+            | Doing::Working { .. }
+            | Doing::Answering { .. }
+            | Doing::AwaitingCheck { .. }
+            | Doing::Checking { .. }
+            | Doing::WaitingForUpdate
+            | Doing::Held { .. }
+            | Doing::Faulty { .. }
+            | Doing::Removing { .. }
+            | Doing::Stopped => "Paused, nothing in hand".to_owned(),
+        };
     }
-}
-
-fn state_and_doing(doing: &Doing, now: UnixMillis) -> (&'static str, Option<String>) {
-    match doing {
-        Doing::ClearingUp => ("working", Some("Ending its last session".to_owned())),
+    match &plume.doing {
+        Doing::ClearingUp => "Ending an earlier session".to_owned(),
         Doing::Starting { item } | Doing::Working { item } => {
-            ("working", Some(format!("Building {item}")))
+            format!("{}: being built", feature(item))
         }
-        Doing::Replying { thread } => ("working", Some(format!("Replying in {thread}"))),
+        Doing::Answering { .. } => "A reply in the design chat is being written".to_owned(),
         Doing::AwaitingCheck { item } | Doing::Checking { item, .. } => {
-            ("verifying", Some(format!("Checking {item}")))
+            format!("{}: being checked", feature(item))
         }
-        Doing::LookingForWork => ("idle", Some("Looking for work".to_owned())),
-        Doing::Idle => ("idle", None),
-        Doing::Held { until, .. } => (
-            "idle",
-            Some(format!("Next try in {}", age_label(*until, now))),
-        ),
-        Doing::Faulty { why } => ("waiting on you", Some(why.clone())),
+        Doing::LookingForWork => "Looking for work".to_owned(),
+        Doing::Idle => idle_line(&seen.waiting),
+        Doing::WaitingForUpdate => "An update is waiting to be installed".to_owned(),
+        Doing::Held { until, .. } => {
+            format!("Nothing started, next try in {}", age_label(*until, now))
+        }
+        Doing::Faulty { why } => format!("Stuck until you step in: {why}"),
         Doing::Paused {
             item: Some(item), ..
-        } => ("paused", Some(format!("Stopped mid {item}"))),
-        Doing::Paused { item: None, .. } => ("paused", None),
-        Doing::Removing { .. } => ("idle", Some("Being removed".to_owned())),
-        Doing::Stopped => ("idle", Some("Stopped".to_owned())),
+        } => format!("{}: paused mid-work", feature(item)),
+        Doing::Paused { item: None, .. } => "Paused, nothing in hand".to_owned(),
+        Doing::Removing { .. } => "Being removed".to_owned(),
+        Doing::Stopped => "Stopped".to_owned(),
+    }
+}
+
+fn idle_line(waiting: &[Title]) -> String {
+    if waiting.is_empty() {
+        "Nothing is being built: no work is ready".to_owned()
+    } else {
+        "Nothing is being built until you answer the waiting questions".to_owned()
     }
 }
 

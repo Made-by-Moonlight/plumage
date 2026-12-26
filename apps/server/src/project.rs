@@ -1,11 +1,16 @@
 use std::sync::Arc;
 
 use plumage_backend_app::{
-    BrainStore, ChatStore, Clock, ItemStore, ListProjects, OpenWork, ProjectOpen, ProjectView,
-    ReadProject, RemoveProject, RemoveWork, SayInProject, StartProject, ThreadStore,
+    AcceptChatProposal, AnswerInChat, ArchiveWork, Archived, BrainStore, ChatStore, Clock,
+    DiscardChatProposal, ItemStore, KeepChatReply, ListProjects, OpenWork, OtherWork,
+    PresenceStore, ProjectOpen, ProjectView, ReadProject, ReadWorkBrief, RemoveProject, RemoveWork,
+    RestoreWork, SayInProject, StartProject, TakeWork, WorkBrief,
 };
+use plumage_backend_domain::{Assignee, ChatProposed, DefaultChecks, Lease};
 use plumage_kernel::{
-    ChatMessage, PlumeName, Project, ProjectId, Prose, Title, Work, WorkId, WorkState,
+    ChatFiling, ChatMessage, ChatProposal, CheckCommand, DecisionId, DraftItem, IssueRef, ItemName,
+    Line, Outcome, PlumeName, Project, ProjectId, ProposalId, Prose, RepoName, SentItem, Tag,
+    Title, Work, WorkId, WorkIdeas, WorkState,
 };
 use plumage_protocol::project::v1 as pb;
 use plumage_protocol::project::v1::project_service_server::ProjectService;
@@ -18,14 +23,24 @@ pub struct ProjectHandler<S, C, B> {
     store: Arc<S>,
     clock: Arc<C>,
     brain: Arc<B>,
+    lease: Lease,
+    default_checks: DefaultChecks,
 }
 
 impl<S, C, B> ProjectHandler<S, C, B> {
-    pub fn new(store: Arc<S>, clock: Arc<C>, brain: Arc<B>) -> Self {
+    pub fn new(
+        store: Arc<S>,
+        clock: Arc<C>,
+        brain: Arc<B>,
+        lease: Lease,
+        default_checks: DefaultChecks,
+    ) -> Self {
         Self {
             store,
             clock,
             brain,
+            lease,
+            default_checks,
         }
     }
 }
@@ -49,6 +64,7 @@ fn work(work: &Work) -> pb::Work {
         }
         .into(),
         waiting: wire::text(work.waiting.as_ref()),
+        archived: work.archived,
     }
 }
 
@@ -65,6 +81,8 @@ fn open_work(open: &OpenWork) -> pb::OpenWork {
     pb::OpenWork {
         work: Some(work(&open.work)),
         asked: open.asked.as_ref().map(wire::asked),
+        replies: open.replies,
+        latest_reply: open.latest_reply.as_ref().map(message),
     }
 }
 
@@ -74,13 +92,124 @@ fn view(view: &ProjectView) -> pb::ReadProjectResponse {
         project: Some(project(&view.project)),
         open: view.open.iter().map(open_work).collect(),
         messages: view.messages.iter().map(message).collect(),
+        ideas: view.ideas.iter().map(ideas).collect(),
     }
+}
+
+fn chat_draft(draft: &DraftItem) -> pb::ChatDraft {
+    pb::ChatDraft {
+        name: draft.name.to_string(),
+        title: draft.title.as_str().to_owned(),
+        decision: draft.decision.to_string(),
+        tags: wire::texts(&draft.tags),
+        outcome: draft.outcome.to_string(),
+        why: wire::text(draft.why.as_ref()),
+        repo: wire::text(draft.repo.as_ref()),
+        checks: wire::texts(&draft.checks),
+        paths: wire::texts(&draft.paths),
+        out_of_scope: wire::texts(&draft.out_of_scope),
+        needs: wire::texts(&draft.needs),
+        reads: wire::texts(&draft.reads),
+        issues: wire::texts(&draft.issues),
+        priority: draft.priority,
+    }
+}
+
+fn sent_draft(sent: &SentItem) -> pb::SentDraft {
+    pb::SentDraft {
+        draft: Some(chat_draft(&sent.draft)),
+        by: sent.by.to_string(),
+        at_ms: sent.at.get(),
+    }
+}
+
+fn chat_proposal(proposal: &ChatProposal) -> pb::ChatProposal {
+    let handled = proposal.handled.as_ref();
+    pb::ChatProposal {
+        id: proposal.id.to_string(),
+        by: proposal.by.to_string(),
+        at_ms: proposal.at.get(),
+        ruling: proposal.ruling.as_ref().map(wire::ruling),
+        drafts: proposal.drafts.iter().map(chat_draft).collect(),
+        handled_by: handled.map_or_else(Default::default, |it| it.by.to_string()),
+        handled_at_ms: handled.map_or_else(Default::default, |it| it.at.get()),
+        accepted: handled.is_some_and(|it| it.accepted),
+    }
+}
+
+fn ideas(ideas: &WorkIdeas) -> pb::WorkIdeas {
+    pb::WorkIdeas {
+        work: ideas.work.to_string(),
+        decisions: ideas.decisions.iter().map(wire::decision).collect(),
+        proposals: ideas.proposals.iter().map(chat_proposal).collect(),
+        sent: ideas.sent.iter().map(sent_draft).collect(),
+    }
+}
+
+fn proposed_draft(
+    reader: &mut Reader,
+    raw: &pb::ChatDraft,
+    work: &WorkId,
+    has_ruling: bool,
+) -> Option<DraftItem> {
+    let name = reader.one("drafts.name", ItemName::parse(&raw.name));
+    let title = reader.one("drafts.title", Title::parse(&raw.title));
+    let decision = if has_ruling && raw.decision.is_empty() {
+        Some(DecisionId::of(work, 1))
+    } else {
+        reader.one("drafts.decision", DecisionId::parse(&raw.decision))
+    };
+    let tags = reader.many("drafts.tags", &raw.tags, Tag::parse);
+    let outcome = reader.one("drafts.outcome", Outcome::parse(&raw.outcome));
+    let why = reader.optional("drafts.why", &raw.why, Prose::parse);
+    let repo = reader.optional("drafts.repo", &raw.repo, RepoName::parse);
+    let checks = reader.many("drafts.checks", &raw.checks, CheckCommand::parse);
+    let paths = reader.many("drafts.paths", &raw.paths, Line::parse);
+    let out_of_scope = reader.many("drafts.out_of_scope", &raw.out_of_scope, Line::parse);
+    let needs = reader.many("drafts.needs", &raw.needs, ItemName::parse);
+    let reads = reader.many("drafts.reads", &raw.reads, RepoName::parse);
+    let issues = reader.many("drafts.issues", &raw.issues, IssueRef::parse);
+    Some(DraftItem {
+        name: name?,
+        title: title?,
+        decision: decision?,
+        tags,
+        outcome: outcome?,
+        why,
+        repo,
+        checks,
+        paths,
+        out_of_scope,
+        reads,
+        needs,
+        issues,
+        priority: raw.priority,
+    })
 }
 
 fn project_open(listed: &ProjectOpen) -> pb::ProjectOpen {
     pb::ProjectOpen {
         project: Some(project(&listed.project)),
         open: listed.open.iter().map(open_work).collect(),
+    }
+}
+
+fn other_work(other: &OtherWork) -> pb::OtherWork {
+    pb::OtherWork {
+        id: other.id.to_string(),
+        label: other.label.as_str().to_owned(),
+    }
+}
+
+fn brief(brief: &WorkBrief) -> pb::WorkBrief {
+    pb::WorkBrief {
+        project: Some(project(&brief.project)),
+        work: Some(work(&brief.work)),
+        decisions: brief.decisions.iter().map(wire::decision).collect(),
+        messages: brief.messages.iter().map(message).collect(),
+        items: brief.items.iter().map(crate::brain::feature_item).collect(),
+        questions: brief.questions.iter().map(wire::question).collect(),
+        others: brief.others.iter().map(other_work).collect(),
     }
 }
 
@@ -91,19 +220,19 @@ fn invalid(reader: &Reader) -> Status {
 #[tonic::async_trait]
 impl<S, C, B> ProjectService for ProjectHandler<S, C, B>
 where
-    S: ChatStore + ItemStore + ThreadStore + 'static,
+    S: ChatStore + ItemStore + PresenceStore + 'static,
     C: Clock + 'static,
     B: BrainStore + 'static,
 {
     async fn list_projects(
         &self,
-        _request: Request<pb::ListProjectsRequest>,
+        request: Request<pb::ListProjectsRequest>,
     ) -> Result<Response<pb::ListProjectsResponse>, Status> {
         let listed = ListProjects {
             store: &*self.store,
             clock: &*self.clock,
         }
-        .run()
+        .run(request.get_ref().archived)
         .await
         .map_err(|error| status::list_projects(&error))?;
         Ok(Response::new(pb::ListProjectsResponse {
@@ -154,7 +283,7 @@ where
             store: &*self.store,
             clock: &*self.clock,
         }
-        .run(&id, only.as_ref())
+        .run(&id, only.as_ref(), request.archived)
         .await
         .map_err(|error| status::read_project(&error))?;
         Ok(Response::new(view(&read)))
@@ -167,22 +296,83 @@ where
         let request = request.get_ref();
         let mut reader = Reader::default();
         let id = reader.one("project", ProjectId::parse(&request.project));
-        let on = reader.one("work", WorkId::parse(&request.work));
+        let on = reader.optional("work", &request.work, WorkId::parse);
         let by = reader.one("by", PlumeName::parse(&request.by));
         let said = reader.one("text", Prose::parse(&request.text));
-        let (Some(id), Some(on), Some(by), Some(said)) = (id, on, by, said) else {
+        let (Some(id), Some(by), Some(said)) = (id, by, said) else {
             return Err(invalid(&reader));
         };
+        if !reader.violations.is_empty() {
+            return Err(invalid(&reader));
+        }
         let filed = SayInProject {
             store: &*self.store,
             clock: &*self.clock,
         }
-        .run(&id, &on, &by, &said)
+        .run(&id, on.as_ref(), &by, &said)
         .await
         .map_err(|error| status::say_in_project(&error))?;
         Ok(Response::new(pb::SayInProjectResponse {
             message: Some(message(&filed)),
         }))
+    }
+
+    async fn archive_work(
+        &self,
+        request: Request<pb::ArchiveWorkRequest>,
+    ) -> Result<Response<pb::ArchiveWorkResponse>, Status> {
+        let request = request.get_ref();
+        let mut reader = Reader::default();
+        let id = reader.one("project", ProjectId::parse(&request.project));
+        let work: Vec<WorkId> = request
+            .work
+            .iter()
+            .filter_map(|raw| reader.one("work", WorkId::parse(raw)))
+            .collect();
+        let Some(id) = id else {
+            return Err(invalid(&reader));
+        };
+        if !reader.violations.is_empty() {
+            return Err(invalid(&reader));
+        }
+        let archived = ArchiveWork {
+            store: &*self.store,
+        }
+        .run(&id, &work, request.anyway)
+        .await
+        .map_err(|error| status::archive_work(&error))?;
+        let waiting = match archived {
+            Archived::Done => Vec::new(),
+            Archived::Waiting(waiting) => waiting.iter().map(ToString::to_string).collect(),
+        };
+        Ok(Response::new(pb::ArchiveWorkResponse { waiting }))
+    }
+
+    async fn restore_work(
+        &self,
+        request: Request<pb::RestoreWorkRequest>,
+    ) -> Result<Response<pb::RestoreWorkResponse>, Status> {
+        let request = request.get_ref();
+        let mut reader = Reader::default();
+        let id = reader.one("project", ProjectId::parse(&request.project));
+        let work: Vec<WorkId> = request
+            .work
+            .iter()
+            .filter_map(|raw| reader.one("work", WorkId::parse(raw)))
+            .collect();
+        let Some(id) = id else {
+            return Err(invalid(&reader));
+        };
+        if !reader.violations.is_empty() {
+            return Err(invalid(&reader));
+        }
+        RestoreWork {
+            store: &*self.store,
+        }
+        .run(&id, &work)
+        .await
+        .map_err(|error| status::restore_work(&error))?;
+        Ok(Response::new(pb::RestoreWorkResponse {}))
     }
 
     async fn remove_work(
@@ -199,7 +389,6 @@ where
         RemoveWork {
             store: &*self.store,
             brain: &*self.brain,
-            clock: &*self.clock,
         }
         .run(&id, &on)
         .await
@@ -220,11 +409,181 @@ where
         RemoveProject {
             store: &*self.store,
             brain: &*self.brain,
-            clock: &*self.clock,
         }
         .run(&id)
         .await
         .map_err(|error| status::remove_project(&error))?;
         Ok(Response::new(pb::RemoveProjectResponse {}))
+    }
+
+    async fn take_chat_reply(
+        &self,
+        request: Request<pb::TakeChatReplyRequest>,
+    ) -> Result<Response<pb::TakeChatReplyResponse>, Status> {
+        let request = request.get_ref();
+        let mut reader = Reader::default();
+        let plume = reader.one("plume", PlumeName::parse(&request.plume));
+        let repos = reader.many("repos", &request.repos, RepoName::parse);
+        let tags = reader.many("tags", &request.tags, Tag::parse);
+        let craft = reader.craft(request.craft.as_ref());
+        let Some(plume) = plume.filter(|_| reader.violations.is_empty()) else {
+            return Err(invalid(&reader));
+        };
+        let designer = Assignee {
+            plume,
+            repos,
+            tags,
+            explains_questions: false,
+            craft,
+        };
+        let taken = TakeWork {
+            store: &*self.store,
+            clock: &*self.clock,
+            lease: &self.lease,
+        }
+        .run(&designer)
+        .await
+        .map_err(|error| status::take_chat_reply(&error))?;
+        Ok(Response::new(pb::TakeChatReplyResponse {
+            brief: taken.as_ref().map(brief),
+        }))
+    }
+
+    async fn keep_chat_reply(
+        &self,
+        request: Request<pb::KeepChatReplyRequest>,
+    ) -> Result<Response<pb::KeepChatReplyResponse>, Status> {
+        let request = request.get_ref();
+        let mut reader = Reader::default();
+        let id = reader.one("project", ProjectId::parse(&request.project));
+        let on = reader.one("work", WorkId::parse(&request.work));
+        let plume = reader.one("plume", PlumeName::parse(&request.plume));
+        let (Some(id), Some(on), Some(plume)) = (id, on, plume) else {
+            return Err(invalid(&reader));
+        };
+        KeepChatReply {
+            store: &*self.store,
+            clock: &*self.clock,
+            lease: &self.lease,
+        }
+        .run(&plume, &id, &on, request.let_go)
+        .await
+        .map_err(|error| status::keep_chat_reply(&error))?;
+        Ok(Response::new(pb::KeepChatReplyResponse {}))
+    }
+
+    async fn answer_chat_reply(
+        &self,
+        request: Request<pb::AnswerChatReplyRequest>,
+    ) -> Result<Response<pb::AnswerChatReplyResponse>, Status> {
+        let request = request.get_ref();
+        let mut reader = Reader::default();
+        let id = reader.one("project", ProjectId::parse(&request.project));
+        let on = reader.one("work", WorkId::parse(&request.work));
+        let plume = reader.one("plume", PlumeName::parse(&request.plume));
+        let text = reader.one("text", Prose::parse(&request.text));
+        let filing = match &request.file_under {
+            Some(pb::answer_chat_reply_request::FileUnder::NewWork(label)) => reader
+                .one("new_work", Title::parse(label))
+                .map(ChatFiling::New),
+            None => None,
+        };
+        let ruling = request
+            .ruling
+            .as_ref()
+            .and_then(|raw| reader.ruling(Some(raw)));
+        let (Some(id), Some(on), Some(plume), Some(text)) = (id, on, plume, text) else {
+            return Err(invalid(&reader));
+        };
+        let has_ruling = request.ruling.is_some();
+        let drafts: Vec<DraftItem> = request
+            .drafts
+            .iter()
+            .filter_map(|raw| proposed_draft(&mut reader, raw, &on, has_ruling))
+            .collect();
+        if !reader.violations.is_empty() {
+            return Err(invalid(&reader));
+        }
+        let proposed = ChatProposed { ruling, drafts };
+        let filed = AnswerInChat {
+            store: &*self.store,
+            clock: &*self.clock,
+        }
+        .run(&plume, &id, &on, &text, filing.as_ref(), Some(&proposed))
+        .await
+        .map_err(|error| status::answer_chat_reply(&error))?;
+        Ok(Response::new(pb::AnswerChatReplyResponse {
+            message: Some(message(&filed)),
+        }))
+    }
+
+    async fn read_work_brief(
+        &self,
+        request: Request<pb::ReadWorkBriefRequest>,
+    ) -> Result<Response<pb::ReadWorkBriefResponse>, Status> {
+        let request = request.get_ref();
+        let mut reader = Reader::default();
+        let id = reader.one("project", ProjectId::parse(&request.project));
+        let on = reader.one("work", WorkId::parse(&request.work));
+        let (Some(id), Some(on)) = (id, on) else {
+            return Err(invalid(&reader));
+        };
+        let read = ReadWorkBrief {
+            store: &*self.store,
+        }
+        .run(&id, &on)
+        .await
+        .map_err(|error| status::read_work_brief(&error))?;
+        Ok(Response::new(pb::ReadWorkBriefResponse {
+            brief: Some(brief(&read)),
+        }))
+    }
+
+    async fn accept_chat_proposal(
+        &self,
+        request: Request<pb::AcceptChatProposalRequest>,
+    ) -> Result<Response<pb::AcceptChatProposalResponse>, Status> {
+        let request = request.get_ref();
+        let mut reader = Reader::default();
+        let project = reader.one("project", ProjectId::parse(&request.project));
+        let id = reader.one("id", ProposalId::parse(&request.id));
+        let by = reader.one("by", PlumeName::parse(&request.by));
+        let (Some(project), Some(id), Some(by)) = (project, id, by) else {
+            return Err(invalid(&reader));
+        };
+        let accepted = AcceptChatProposal {
+            store: &*self.store,
+            clock: &*self.clock,
+            default_checks: &self.default_checks,
+        }
+        .run(&project, &id, &by)
+        .await
+        .map_err(|error| status::accept_chat_proposal(&error))?;
+        Ok(Response::new(pb::AcceptChatProposalResponse {
+            decision: accepted.decision.as_ref().map(wire::decision),
+            items: wire::texts(&accepted.items),
+        }))
+    }
+
+    async fn discard_chat_proposal(
+        &self,
+        request: Request<pb::DiscardChatProposalRequest>,
+    ) -> Result<Response<pb::DiscardChatProposalResponse>, Status> {
+        let request = request.get_ref();
+        let mut reader = Reader::default();
+        let project = reader.one("project", ProjectId::parse(&request.project));
+        let id = reader.one("id", ProposalId::parse(&request.id));
+        let by = reader.one("by", PlumeName::parse(&request.by));
+        let (Some(project), Some(id), Some(by)) = (project, id, by) else {
+            return Err(invalid(&reader));
+        };
+        DiscardChatProposal {
+            store: &*self.store,
+            clock: &*self.clock,
+        }
+        .run(&project, &id, &by)
+        .await
+        .map_err(|error| status::discard_chat_proposal(&error))?;
+        Ok(Response::new(pb::DiscardChatProposalResponse {}))
     }
 }

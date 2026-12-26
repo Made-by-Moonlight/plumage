@@ -4,13 +4,14 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use plumage_kernel::{CheckCommand, ItemName, PlumeName, RepoName, UnixMillis};
 
 use super::ledger::Ledger;
-use super::signal::{Farewell, First, Rest, race};
+use super::signal::{Asks, Farewell, First, Rest, race};
 use super::trouble::Trouble;
 use crate::{ChosenIdentity, GitIdentity};
 use crate::{
     Clock as _, Doing, Harnesses as _, Keeper, LoadRecordError, PlumeRecord, PlumeRecords as _,
-    PlumeSetup, PlumeStatus, Removal, Removed, RepoSource, Role, RoostControlError, RoostPorts,
-    RoostStatus, Tally, Toolchain, Transcript, UnsavedWork, Workspaces as _, full_reason,
+    PlumeSetup, PlumeStatus, REMOTE_CUT_OFF, RemoteAddress, Removal, Removed, RepoSource, Role,
+    RoostControlError, RoostPorts, RoostStatus, Tally, Toolchain, Transcript, UnsavedWork, Watcher,
+    Workspaces as _, full_reason,
 };
 
 const DESIGNER: &str = "designer";
@@ -30,6 +31,7 @@ pub struct Known<P> {
     pub plumes: Plumes<P>,
     paused: Option<UnixMillis>,
     design_paused: bool,
+    intake_closed: bool,
     pub toolchain: Toolchain,
     /// What plumes without an identity of their own commit with, in place of the machine's.
     pub identity: Option<GitIdentity>,
@@ -37,6 +39,9 @@ pub struct Known<P> {
     pub machine: Option<GitIdentity>,
     /// Where plumes here may take work from, in the order they were added.
     pub repos: Vec<RepoSource>,
+    /// The remotes that could not be reached or refused the login when last tried, whichever
+    /// plume tried. Only the roost's watcher takes one off, once it answers again.
+    pub cut_off: Vec<RemoteAddress>,
     /// Harnesses at their account's usage limit, with when each is tried again and what it said.
     pub limited: BTreeMap<String, (UnixMillis, String)>,
     /// Harnesses that did not work when last tried.
@@ -47,9 +52,20 @@ pub struct Known<P> {
 pub struct Roost<P: RoostPorts> {
     ports: Arc<P>,
     known: Arc<Mutex<Known<P>>>,
+    watching: Arc<Asks>,
 }
 
 impl<P> Known<P> {
+    pub fn cut_off_from(&mut self, remote: RemoteAddress) {
+        if !self.cut_off.contains(&remote) {
+            self.cut_off.push(remote);
+        }
+    }
+
+    pub fn reached(&mut self, remote: &RemoteAddress) {
+        self.cut_off.retain(|one| one != remote);
+    }
+
     /// What a plume with this identity of its own commits with, if anything gives it one.
     pub fn identity_for(&self, own: Option<&GitIdentity>) -> Option<ChosenIdentity> {
         ChosenIdentity::choose(own, self.identity.as_ref(), self.machine.as_ref())
@@ -89,10 +105,12 @@ impl<P: RoostPorts> Roost<P> {
             plumes,
             paused,
             design_paused: false,
+            intake_closed: false,
             toolchain,
             identity,
             machine,
             repos,
+            cut_off: Vec::new(),
             limited: BTreeMap::new(),
             set_aside: BTreeMap::new(),
         }));
@@ -104,7 +122,14 @@ impl<P: RoostPorts> Roost<P> {
             .into_iter()
             .map(|ledger| Keeper::new(Arc::clone(&ports), ledger, Arc::clone(&known), true))
             .collect();
-        Ok((Self { ports, known }, keepers))
+        Ok((
+            Self {
+                ports,
+                known,
+                watching: Arc::new(Asks::default()),
+            },
+            keepers,
+        ))
     }
 
     fn apply_identities(ports: &P, known: &Known<P>) {
@@ -158,6 +183,7 @@ impl<P: RoostPorts> Roost<P> {
         if let Some(repo) = bringing {
             self.note_repo(&mut known.repos, repo)?;
         }
+        let intake_closed = known.intake_closed;
         let plumes = &mut known.plumes;
         let record = PlumeRecord::new(setup.clone());
         self.ports
@@ -168,6 +194,7 @@ impl<P: RoostPorts> Roost<P> {
         if paused {
             ledger.asks.pause();
         }
+        ledger.asks.set_intake_closed(intake_closed);
         plumes.insert(setup.plume.clone(), Arc::clone(&ledger));
         Ok(Keeper::new(
             Arc::clone(&self.ports),
@@ -225,6 +252,20 @@ impl<P: RoostPorts> Roost<P> {
         self.add(&setup, None).map(Some)
     }
 
+    /// Notes that a plume was refused by the remote, to be tried again by the watcher.
+    pub fn refused_by(&self, remote: &RemoteAddress) {
+        self.known().cut_off_from(remote.clone());
+    }
+
+    /// The one watcher of this roost. Run it beside the keepers; it ends when the roost is stopped.
+    pub fn watcher(&self) -> Watcher<P> {
+        Watcher::new(
+            Arc::clone(&self.ports),
+            Arc::clone(&self.known),
+            Arc::clone(&self.watching),
+        )
+    }
+
     pub fn status(&self) -> RoostStatus {
         let known = self.known();
         RoostStatus {
@@ -237,7 +278,11 @@ impl<P: RoostPorts> Roost<P> {
                     ..one.status()
                 })
                 .collect(),
-            advice: Vec::new(),
+            advice: if known.cut_off.is_empty() {
+                Vec::new()
+            } else {
+                vec![REMOTE_CUT_OFF.to_owned()]
+            },
             toolchain: known.toolchain.clone(),
             identity: known.identity.clone(),
             repos: known.repos.clone(),
@@ -411,7 +456,7 @@ impl<P: RoostPorts> Roost<P> {
 
     /// Writes down that the roost is paused before anything is stopped, so that a roost killed
     /// meanwhile comes back paused. The keepers of builders then end their sessions side by side.
-    /// Designers go on answering in design threads.
+    /// Designers go on answering in projects' chat.
     pub async fn pause(&self) -> Result<(), RoostControlError> {
         let ledgers: Vec<(PlumeName, Arc<Ledger<P>>)> = {
             let mut known = self.known();
@@ -479,6 +524,16 @@ impl<P: RoostPorts> Roost<P> {
             ledger.asks.resume();
         }
         Ok(())
+    }
+
+    /// Has every plume finish what it holds and take nothing new, or take work again. A person's
+    /// pause is not touched.
+    pub fn set_intake_closed(&self, closed: bool) {
+        let mut known = self.known();
+        known.intake_closed = closed;
+        for ledger in known.plumes.values() {
+            ledger.asks.set_intake_closed(closed);
+        }
     }
 
     fn set_paused(&self, since: Option<UnixMillis>) -> Result<(), RoostControlError> {
@@ -561,10 +616,11 @@ impl<P: RoostPorts> Roost<P> {
                     | Doing::Idle
                     | Doing::Starting { .. }
                     | Doing::Working { .. }
-                    | Doing::Replying { .. }
+                    | Doing::Answering { .. }
                     | Doing::AwaitingCheck { .. }
                     | Doing::Checking { .. }
                     | Doing::Paused { .. }
+                    | Doing::WaitingForUpdate
                     | Doing::Held { .. }
                     | Doing::Faulty { .. }
                     | Doing::Stopped => None,
@@ -576,6 +632,7 @@ impl<P: RoostPorts> Roost<P> {
 
     /// Asks every keeper to end its session and return. Claims and workspaces stay as they are.
     pub fn stop(&self) {
+        self.watching.stop();
         for ledger in self.known().plumes.values() {
             ledger.asks.stop();
         }

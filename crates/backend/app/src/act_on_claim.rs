@@ -70,12 +70,12 @@ impl<S: ItemStore, C: Clock> ActOnClaim<'_, S, C> {
             })?;
             let mut change = Change::to(changed.clone(), Some(stored.revision));
             if changed.needs_person && !stored.item.needs_person {
-                let givers: Vec<&PlumeName> = changed.given_up_by.keys().collect();
+                let givers = changed.given_up_by.len();
                 change.progress = Some(ProgressEntry {
                     by: plume.clone(),
                     at: now,
                     note: ProgressNote {
-                        done: Prose::given_up_by_several(&givers),
+                        done: Prose::given_up_by_several(givers),
                         learned: None,
                         left: None,
                         branch: None,

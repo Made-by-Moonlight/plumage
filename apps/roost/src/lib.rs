@@ -9,8 +9,8 @@ use std::sync::Arc;
 use plumage_client_acp::{AcpHarnesses, Confinement, Programs, Reach, ShellChecks};
 use plumage_client_api::{BadServerUrl, GrpcBoardApi};
 use plumage_client_app::{
-    Forge, HarnessDefinition, LoadRecordError, Pace, Roost, Sandbox, SandboxError, SandboxPolicy,
-    full_reason,
+    Forge, HarnessDefinition, LoadRecordError, Pace, PlumageCommand, Roost, Sandbox, SandboxError,
+    SandboxPolicy, full_reason,
 };
 use plumage_client_bubblewrap::Bubblewrap;
 use plumage_client_control::{SOCKET, run_folder, serve};
@@ -28,6 +28,7 @@ pub struct Options {
     pub server: String,
     pub home: PathBuf,
     pub relay: PathBuf,
+    pub plumage: Option<PathBuf>,
     pub packages: Option<PathBuf>,
     pub definitions: Vec<HarnessDefinition>,
     pub pace: Pace,
@@ -71,12 +72,32 @@ const HARNESS_LOGINS: [&str; 6] = [
     ".gemini",
 ];
 
-fn reach(home: &Path, relay: &Path, packages: Option<&Path>) -> Reach {
+fn confinement(
+    sandbox: Arc<dyn Sandbox>,
+    home: &Path,
+    relay: &Path,
+    (packages, plumage): (Option<&Path>, Option<&Path>),
+) -> Result<Confinement, RunError> {
+    let probe = SandboxPolicy {
+        workspace: home.join("workspaces"),
+        build_output: Vec::new(),
+        harness_login: Vec::new(),
+        tools: Vec::new(),
+    };
+    sandbox.confine(&probe).map_err(RunError::Sandbox)?;
+    Ok(Confinement::new(
+        sandbox,
+        reach(home, relay, packages, plumage),
+    ))
+}
+
+fn reach(home: &Path, relay: &Path, packages: Option<&Path>, plumage: Option<&Path>) -> Reach {
     let user = std::env::var_os("HOME").map(PathBuf::from);
     let tools = relay
         .parent()
         .into_iter()
         .chain(packages)
+        .chain(plumage)
         .map(Path::to_path_buf)
         .collect();
     let harness_login = user
@@ -108,11 +129,24 @@ pub async fn run<F: Forge + 'static>(
         server,
         home,
         relay,
+        plumage,
         packages,
         definitions,
         pace,
         sandbox,
     } = options;
+    let command = plumage
+        .as_deref()
+        .filter(|program| program.is_file())
+        .and_then(Path::parent)
+        .map(|folder| PlumageCommand {
+            folder: folder.to_owned(),
+            server: server.clone(),
+            home: home.clone(),
+        });
+    if command.is_none() {
+        eprintln!("plumage-roost: designers cannot run plumage: it is not beside this program");
+    }
     let board = GrpcBoardApi::new(&server).map_err(RunError::Server)?;
     let Some(program) = relay.to_str().filter(|_| relay.is_file()) else {
         return Err(RunError::NoRelay(relay));
@@ -133,14 +167,11 @@ pub async fn run<F: Forge + 'static>(
         Limits::default(),
     )
     .map_err(RunError::Workspaces)?;
-    let probe = SandboxPolicy {
-        workspace: home.join("workspaces"),
-        build_output: Vec::new(),
-        harness_login: Vec::new(),
-        tools: Vec::new(),
-    };
-    sandbox.confine(&probe).map_err(RunError::Sandbox)?;
-    let confinement = Confinement::new(sandbox, reach(&home, &relay, packages.as_deref()));
+    let folders = (
+        packages.as_deref(),
+        command.as_ref().map(|one| one.folder.as_path()),
+    );
+    let confinement = confinement(sandbox, &home, &relay, folders)?;
     let programs = Programs::new(packages);
     let surroundings = Surroundings {
         programs: programs.clone(),
@@ -165,6 +196,7 @@ pub async fn run<F: Forge + 'static>(
         clock: SystemClock,
         definitions,
         pace,
+        command,
     };
     let (roost, keepers) = Roost::open(outside).await.map_err(RunError::Records)?;
     let (_socket, listener) = folder.listen(SOCKET).map_err(no_folder)?;

@@ -118,7 +118,7 @@ pub fn corpus() -> Result<Vec<(EntryName, Entry)>, Breach> {
                 paths: vec![valid(Line::parse(path))?],
                 tags: vec![valid(Tag::parse(tag))?],
                 links: vec![],
-                confirmed_by: valid(CommitId::parse(&"a".repeat(40)))?,
+                confirmed_by: Some(valid(CommitId::parse(&"a".repeat(40)))?),
             }))?;
             Ok((valid(EntryName::parse(name))?, entry))
         })

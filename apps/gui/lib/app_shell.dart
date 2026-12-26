@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:core_bridge/core_bridge.dart';
 import 'package:design_system/design_system.dart';
 import 'package:material_ui/material_ui.dart';
@@ -7,13 +9,13 @@ import 'atlas_screen.dart';
 import 'board_screen.dart';
 import 'brain_desk.dart';
 import 'brain_screen.dart';
-import 'design_screen.dart';
 import 'failures.dart';
-import 'focus_view.dart';
 import 'item_sheet.dart';
 import 'plumes_screen.dart';
+import 'project_screen.dart';
 import 'rail.dart';
 import 'settings_screen.dart';
+import 'updates.dart';
 
 class AppShell extends StatefulWidget {
   const AppShell({
@@ -21,13 +23,14 @@ class AppShell extends StatefulWidget {
     required this.server,
     required this.board,
     required this.boardFailure,
-    required this.design,
+    required this.questions,
     required this.designFailure,
     required this.clusters,
     required this.atlasFailure,
     this.plumes,
     this.plumesFailure,
-    required this.desk,
+    required this.projectDesk,
+    this.revision = 0,
     required this.boardDesk,
     required this.atlasDesk,
     required this.pricesDesk,
@@ -35,18 +38,22 @@ class AppShell extends StatefulWidget {
     required this.offer,
     this.opensOnQuestions = false,
     this.brainRefresh,
+    this.projectRefresh,
+    this.updatesDesk,
+    this.updatesRefresh = const Duration(minutes: 5),
   });
 
   final String server;
   final BoardDto? board;
   final BoardFailure? boardFailure;
-  final DesignDto? design;
+  final QuestionsDto? questions;
   final BoardFailure? designFailure;
   final ClustersDto? clusters;
   final BoardFailure? atlasFailure;
   final PlumesDto? plumes;
   final BoardFailure? plumesFailure;
-  final DesignDesk desk;
+  final ProjectDesk projectDesk;
+  final int revision;
   final BoardDesk boardDesk;
   final AtlasDesk atlasDesk;
   final PricesDesk pricesDesk;
@@ -54,31 +61,23 @@ class AppShell extends StatefulWidget {
   final StartOffer offer;
   final bool opensOnQuestions;
   final Duration? brainRefresh;
+  final Duration? projectRefresh;
+  final UpdatesDesk? updatesDesk;
+  final Duration updatesRefresh;
 
   @override
   State<AppShell> createState() => _AppShellState();
 }
 
-String? threadAsking(DesignDto? design, String question) {
-  for (final thread in design?.threads ?? const <ThreadDto>[]) {
-    if (thread.entries.any((entry) => entry.question?.id == question)) {
-      return thread.id;
-    }
-  }
-  return null;
-}
-
 class _AppShellState extends State<AppShell> {
-  final DesignTexts texts = DesignTexts();
   Section section = Section.board;
   bool showsPlumes = false;
-  String? thread;
-  bool looksForQuestions = false;
   AtlasView atlasView = AtlasView.clusters;
   String? focusedArea;
-  String? discussTag;
   Set<String>? seenQuestions;
   List<QuestionDto> arrived = [];
+  String? restartWords;
+  Timer? updatesTimer;
 
   @override
   void initState() {
@@ -86,25 +85,47 @@ class _AppShellState extends State<AppShell> {
     noticeArrivals();
     if (widget.opensOnQuestions) {
       section = Section.design;
-      looksForQuestions = true;
-      openLongestWaiting();
     }
+    if (widget.updatesDesk != null) {
+      unawaited(lookForRestart());
+      updatesTimer = Timer.periodic(
+        widget.updatesRefresh,
+        (_) => unawaited(lookForRestart()),
+      );
+    }
+  }
+
+  @override
+  void dispose() {
+    updatesTimer?.cancel();
+    super.dispose();
+  }
+
+  Future<void> lookForRestart() async {
+    final desk = widget.updatesDesk;
+    if (desk == null) {
+      return;
+    }
+    final state = await desk.updates();
+    if (!mounted) {
+      return;
+    }
+    setState(() => restartWords = state.updates?.restart);
   }
 
   @override
   void didUpdateWidget(AppShell oldWidget) {
     super.didUpdateWidget(oldWidget);
-    openLongestWaiting();
     noticeArrivals();
   }
 
   void noticeArrivals() {
-    final design = widget.design;
-    if (design == null) {
+    final questions = widget.questions;
+    if (questions == null) {
       return;
     }
-    final fresh = newlyArrived(seenQuestions, design);
-    final waiting = waitingQuestionIds(design);
+    final fresh = newlyArrived(seenQuestions, questions);
+    final waiting = waitingQuestionIds(questions);
     seenQuestions = waiting;
     final kept = {
       for (final question in arrived)
@@ -118,53 +139,19 @@ class _AppShellState extends State<AppShell> {
     arrived = kept.values.toList();
   }
 
-  void openLongestWaiting() {
-    final waiting = widget.design?.longestWaiting;
-    if (!looksForQuestions || widget.design == null) {
-      return;
-    }
-    looksForQuestions = false;
-    if (waiting != null) {
-      thread = waiting;
-    }
-  }
-
-  @override
-  void dispose() {
-    texts.dispose();
-    super.dispose();
-  }
-
-  void discuss(String tag) {
-    final design = widget.design;
-    if (design == null) {
-      return;
-    }
-    final existing = threadFor(design, tag);
-    setState(() {
-      section = Section.design;
-      arrived = [];
-      if (existing == null) {
-        discussTag = tag;
-      } else {
-        discussTag = null;
-        thread = existing.id;
-      }
-    });
-  }
+  void discuss(String tag) => setState(() {
+    section = Section.design;
+    arrived = [];
+  });
 
   void openQuestion(String id) => setState(() {
     section = Section.design;
     arrived = [];
-    discussTag = null;
-    thread = threadAsking(widget.design, id) ?? thread;
   });
 
   void openDesign(String id) => setState(() {
     section = Section.design;
     arrived = [];
-    discussTag = null;
-    thread = id;
   });
 
   @override
@@ -177,7 +164,10 @@ class _AppShellState extends State<AppShell> {
         children: [
           Rail(
             selected: section,
-            designQuestions: widget.design?.waitingQuestions ?? 0,
+            designQuestions: switch (widget.questions) {
+              final questions? => waitingQuestionIds(questions).length,
+              null => 0,
+            },
             onSelect: (chosen) => setState(() {
               section = chosen;
               showsPlumes = false;
@@ -203,6 +193,8 @@ class _AppShellState extends State<AppShell> {
                     widget.clusters?.areas ?? const [],
                   ),
                 ),
+                if (restartWords case final words?)
+                  RestartLine(words: words, desk: widget.updatesDesk!),
                 if (section != Section.design && arrived.isNotEmpty)
                   NewQuestionLine(
                     arrived: arrived,
@@ -225,20 +217,14 @@ class _AppShellState extends State<AppShell> {
                       onShowItems: () =>
                           setState(() => section = Section.board),
                       desk: widget.atlasDesk,
-                      design: widget.design,
                       onOpenDesign: openDesign,
                       onOpenQuestion: openQuestion,
                     ),
-                    Section.design => DesignScreen(
-                      design: widget.design,
+                    Section.design => ProjectScreen(
+                      desk: widget.projectDesk,
+                      revision: widget.revision,
                       failure: widget.designFailure,
-                      offer: widget.offer,
-                      texts: texts,
-                      selected: thread,
-                      discussTag: discussTag,
-                      onDiscussStarted: () => setState(() => discussTag = null),
-                      onSelect: (id) => setState(() => thread = id),
-                      desk: widget.desk,
+                      refresh: widget.projectRefresh,
                     ),
                     Section.settings =>
                       showsPlumes
@@ -249,6 +235,7 @@ class _AppShellState extends State<AppShell> {
                             )
                           : SettingsScreen(
                               desk: widget.pricesDesk,
+                              updatesDesk: widget.updatesDesk,
                               onOpenPlumes: () =>
                                   setState(() => showsPlumes = true),
                             ),
@@ -412,9 +399,10 @@ class NewQuestionLine extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final colors = PlumageTheme.of(context);
+    final titles = arrived.map((one) => one.itemTitle).toSet().join(', ');
     final words = arrived.length == 1
-        ? 'New question: ${arrived.first.statement.question}'
-        : '${arrived.length} new questions are waiting';
+        ? '${arrived.first.itemTitle} waits for your answer: ${arrived.first.statement.question}'
+        : '${arrived.length} new questions wait for your answer, on: $titles';
     return Container(
       key: const Key('new-question-line'),
       padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 4),

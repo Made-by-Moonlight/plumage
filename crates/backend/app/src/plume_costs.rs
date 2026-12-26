@@ -10,7 +10,7 @@ pub enum ListPlumeCostsError {
 }
 
 /// What each plume spent since the given instant (typically local midnight on the caller's
-/// machine), summed over the runs of its sessions on items and in design threads that started at
+/// machine), summed over the runs of its sessions on items and in the chat of work that started at
 /// or after it, each priced from the price table as it stands now. When `since` is `None`, counts
 /// since midnight UTC of the server's clock. A plume with no run since then is not listed. Runs
 /// that reported nothing are counted, not priced.

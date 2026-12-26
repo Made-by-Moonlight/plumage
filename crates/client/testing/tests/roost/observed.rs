@@ -15,6 +15,90 @@ fn call(id: &str, title: &str, status: ToolStatus, output: &str) -> FakeStep {
     }))
 }
 
+fn renamed(id: &str, title: &str, status: ToolStatus) -> FakeStep {
+    FakeStep::Event(HarnessEvent::ToolUpdated(ToolCall {
+        id: id.to_owned(),
+        title: title.to_owned(),
+        kind: ToolKind::Execute,
+        status,
+        output: String::new(),
+    }))
+}
+
+fn terminal_calls(command: impl Fn(u32) -> String) -> Vec<FakeStep> {
+    (0..200)
+        .flat_map(|number| {
+            let id = number.to_string();
+            [
+                call(&id, "Terminal", ToolStatus::Running, ""),
+                renamed(&id, &command(number), ToolStatus::Running),
+                FakeStep::Wait(SECOND * 10),
+                renamed(&id, &command(number), ToolStatus::Succeeded),
+            ]
+        })
+        .collect()
+}
+
+#[test]
+fn different_commands_started_as_terminal_keep_renewing() {
+    let world = World::with_item("a");
+    let steps = terminal_calls(|number| format!("command {number}"));
+    world
+        .0
+        .harnesses
+        .every_agent(agent([WHOAMI].into_iter().chain(steps)));
+    world.during(MINUTE * 10, |_roost| {
+        let said = world.0.board.status_of(&name("a")).unwrap();
+        assert_ne!(said.phase, Phase::Stuck);
+    });
+    assert!(world.count("renew") > 10);
+    assert!(!world.0.board.is_lapsed(&name("a")));
+}
+
+#[test]
+fn one_command_started_as_terminal_again_and_again_is_not_renewed() {
+    let world = World::with_item("a");
+    let steps = terminal_calls(|_| "same command".to_owned());
+    world
+        .0
+        .harnesses
+        .every_agent(agent([WHOAMI].into_iter().chain(steps)));
+    world.0.clock.run(async {
+        let (roost, keepers) = Roost::open(world.0.clone()).await.unwrap();
+        let person = async {
+            world.0.clock.sleep(MINUTE * 10).await;
+            let said = world.0.board.status_of(&name("a")).unwrap();
+            assert_eq!(said.phase, Phase::Stuck);
+            let renewals = world.count("renew");
+            world.0.clock.sleep(MINUTE).await;
+            assert_eq!(world.count("renew"), renewals);
+            roost.stop();
+        };
+        both(keep(keepers), person).await;
+    });
+}
+
+#[test]
+fn failures_are_counted_by_the_final_command() {
+    let mixed = (0..10).flat_map(|number| {
+        let id = number.to_string();
+        let command = format!("command {number}");
+        [
+            call(&id, "Terminal", ToolStatus::Running, ""),
+            renamed(&id, &command, ToolStatus::Failed),
+            FakeStep::Wait(SECOND * 10),
+        ]
+    });
+    let world = World::with_item("a");
+    world
+        .0
+        .harnesses
+        .every_agent(agent([WHOAMI].into_iter().chain(mixed)));
+    world.doing_after(SECOND * 60);
+    let said = world.0.board.status_of(&name("a")).unwrap();
+    assert_ne!(said.phase, Phase::Stuck);
+}
+
 #[test]
 fn what_the_agent_does_is_sent_often_enough_but_not_too_often() {
     let world = World::with_item("a");
@@ -119,8 +203,7 @@ fn issue_after(steps: impl IntoIterator<Item = FakeStep>, wait: std::time::Durat
     world.doing_after(wait);
     let said = world.0.board.status_of(&name("a")).unwrap();
     said.issue
-        .map(|line| line.as_str().to_owned())
-        .unwrap_or_default()
+        .map_or_else(Default::default, |line| line.as_str().to_owned())
 }
 
 #[test]

@@ -7,24 +7,24 @@ use std::time::Duration;
 
 use plumage_client_domain::{CardState, ItemDetail};
 use plumage_kernel::{
-    BrainEntry, BranchName, CommitId, Craft, Decision, EntryName, ItemName, Line, PlumeName, Prose,
-    Question, QuestionId, ReleaseReason, Remark, RepoName, Settled, Stage as QuestionStage,
-    Statement, Tag, ThreadId, UnixMillis, Verdict,
+    BrainEntry, BranchName, ChatFiling, CommitId, Craft, Decision, EntryName, ItemName, Line,
+    PlumeName, Prose, Question, QuestionId, ReleaseReason, Remark, RepoName, Settled,
+    Stage as QuestionStage, Statement, Tag, UnixMillis, Verdict, WorkId,
 };
 
 use super::assignment::{Assignment, Beginning, Finished, Job, Parent, ReadCheckout};
-use super::reply::DesignJob;
+use super::chat::ChatJob;
 use super::wording;
 use crate::crossing;
 use crate::{
     ActOnClaimError, AddItemError, AskQuestionError, Asking, AssignItemError, Assignee,
     BoardActions, BoardApi, BrainApi, BrainApiError, BrainBriefQuery, BriefBrain, CheckoutError,
-    ClaimAction, Clock, DesignApiError, Draft, JudgeItemError, Judgement, Leftovers,
-    LoadBoardError, Needed, Opening, Place, PrepareError, Prepared, ProgressNote, ReachError,
-    ReadOrder, RepoSource, ReportStatusError, ResumeError, ReviewError, ReviewOrder, SaveError,
+    ClaimAction, Clock, Draft, Freshness, JudgeItemError, Judgement, Leftovers, LoadBoardError,
+    Needed, Opening, Place, PrepareError, Prepared, ProgressNote, Proposing, ReachError, ReadOrder,
+    RepoSource, ReportStatusError, ResumeError, ReviewError, ReviewOrder, SaveError,
     SaveProgressError, SavedKind, SavedWork, ShowItemError, SplitItemError, Splitting, StartFrom,
-    StatusSaid, Submission, SubmitItemError, WithdrawQuestionError, WorkOrder, Workspaces,
-    full_reason,
+    StatusSaid, Submission, SubmitItemError, WithdrawQuestionError, WorkBrief, WorkOrder,
+    Workspaces, full_reason,
 };
 
 /// The plume a session is for, the repo it works in, and every repo its roost has.
@@ -116,15 +116,17 @@ pub enum Standing {
     ClaimLost {
         item: ItemName,
     },
-    /// A designer's agent was given its thread and has not replied yet.
-    Designing {
-        thread: ThreadId,
-        /// Set when the server could not be used for the agent's last call.
-        unheard: Option<String>,
+    /// A designer's agent was given the work it answers in and has not answered yet.
+    Chatting {
+        work: WorkId,
     },
-    /// The designer replied, and its session's one job is done.
-    Replied {
-        thread: ThreadId,
+    /// The designer's answer is written down, for the roost to put in the work's chat.
+    Answered {
+        work: WorkId,
+        text: Prose,
+        /// Where a message written without naming work goes, before the answer is written there.
+        filing: Option<ChatFiling>,
+        proposing: Box<Proposing>,
     },
 }
 
@@ -208,8 +210,8 @@ pub enum Whoami {
     RemoteUnreachable(ItemName),
     /// The session's one item is behind it.
     Done,
-    /// The plume is the designer of a thread and writes one reply in it.
-    Design(Box<DesignJob>),
+    /// The plume is the designer of a piece of work and answers in its chat.
+    Chat(Box<ChatJob>),
 }
 
 /// `whoami` has no answer yet. Asking again is safe.
@@ -221,8 +223,6 @@ pub enum WhoamiError {
     Renewing(#[source] ActOnClaimError),
     #[error("your item could not be read")]
     Reading(#[source] ShowItemError),
-    #[error("your thread could not be read")]
-    Replying(#[source] DesignApiError),
     #[error("the brain could not be read")]
     Brain(#[source] BrainApiError),
 }
@@ -489,8 +489,10 @@ pub struct AgentSession<B, W> {
     folder: PathBuf,
     pub(super) stage: Stage,
     unrecorded: Vec<Leftovers>,
-    /// Set for a designer's session, which writes one reply in this thread and does nothing else.
-    pub(super) replying: Option<ThreadId>,
+    /// Set for a designer's session that answers in the chat of one piece of work.
+    pub(super) chatting: Option<Box<WorkBrief>>,
+    /// How current the folder a designer reads is.
+    pub(super) freshness: Freshness,
     pub(super) watch: Option<StatusWatch>,
     /// Brain entries shown to or written by this session, kept as bases for later edits.
     pub(super) seen_entries: BTreeMap<EntryName, BrainEntry>,
@@ -528,20 +530,21 @@ impl<B: BoardApi, W: Workspaces> AgentSession<B, W> {
             folder,
             stage: Stage::Waiting(Standing::NothingAsked),
             unrecorded: Vec::new(),
-            replying: None,
+            chatting: None,
+            freshness: Freshness::Latest,
             watch: None,
             seen_entries: BTreeMap::new(),
         })
     }
 
-    /// A designer's session, which writes the reply the plume holds in one thread. Its folder is
-    /// a fresh checkout to read, made beforehand, which nothing is kept from.
-    pub fn replying(
+    /// A designer's session, which answers in the chat of one piece of work. Its folder is a fresh
+    /// checkout to read, made beforehand, which nothing is kept from.
+    pub fn chatting(
         board: B,
         workspaces: W,
         seat: Seat,
         folder: PathBuf,
-        thread: ThreadId,
+        brief: WorkBrief,
     ) -> Self {
         Self {
             board,
@@ -550,10 +553,18 @@ impl<B: BoardApi, W: Workspaces> AgentSession<B, W> {
             folder,
             stage: Stage::Waiting(Standing::NothingAsked),
             unrecorded: Vec::new(),
-            replying: Some(thread),
+            chatting: Some(Box::new(brief)),
+            freshness: Freshness::Latest,
             watch: None,
             seen_entries: BTreeMap::new(),
         }
+    }
+
+    /// Tells a designer's session that its folder is not the latest default branch.
+    #[must_use]
+    pub fn reading(mut self, freshness: Freshness) -> Self {
+        self.freshness = freshness;
+        self
     }
 
     /// Has answers carry a reminder to call `status` once the last one is older than `limit`.
@@ -1242,6 +1253,7 @@ impl<B: BoardApi, W: Workspaces> AgentSession<B, W> {
         &mut self,
         summary: Prose,
         verdict: Option<Verdict>,
+        subject: Option<&Line>,
     ) -> Result<(), SubmitWorkError> {
         let assignment = self.assignment().map_err(|missing| match missing {
             NoItem::Yet => SubmitWorkError::NoItemYet,
@@ -1267,12 +1279,44 @@ impl<B: BoardApi, W: Workspaces> AgentSession<B, W> {
             }
             (Job::Verify { .. }, None) => Err(SubmitWorkError::VerdictMissing),
             (Job::Build { .. }, Some(_)) => Err(SubmitWorkError::VerdictNotYours),
-            (Job::Build { .. }, None) => self.hand_in(item, summary).await,
+            (Job::Build { .. }, None) => self.hand_in(item, summary, subject, None).await,
         }
     }
 
-    async fn hand_in(&mut self, item: ItemName, summary: Prose) -> Result<(), SubmitWorkError> {
-        let captured = self.workspaces.save_submitted(&self.place()).await;
+    /// Like [`submit`](Self::submit), and a builder may add the evidence that the default branch
+    /// already makes the item's outcome true. Work that changes nothing is handed in with it, as
+    /// the default branch's latest commit, and is checked and verified there like any other work.
+    /// Without it, work that changes nothing is refused.
+    pub async fn submit_or_deliver(
+        &mut self,
+        summary: Prose,
+        verdict: Option<Verdict>,
+        subject: Option<&Line>,
+        evidence: Option<Prose>,
+    ) -> Result<(), SubmitWorkError> {
+        let Some(evidence) = evidence else {
+            return self.submit(summary, verdict, subject).await;
+        };
+        let assignment = self.assignment().map_err(|missing| match missing {
+            NoItem::Yet => SubmitWorkError::NoItemYet,
+            NoItem::Anymore => SubmitWorkError::SessionOver,
+        })?;
+        let item = assignment.item.card.name.clone();
+        match (&assignment.job, verdict) {
+            (Job::Verify { .. }, verdict) => self.submit(summary, verdict, subject).await,
+            (Job::Build { .. }, Some(_)) => Err(SubmitWorkError::VerdictNotYours),
+            (Job::Build { .. }, None) => self.hand_in(item, summary, subject, Some(evidence)).await,
+        }
+    }
+
+    async fn hand_in(
+        &mut self,
+        item: ItemName,
+        summary: Prose,
+        subject: Option<&Line>,
+        evidence: Option<Prose>,
+    ) -> Result<(), SubmitWorkError> {
+        let captured = self.workspaces.save_submitted(&self.place(), subject).await;
         let captured = captured.map_err(SubmitWorkError::FilesNotSaved)?;
         if captured.merge_open {
             return Err(SubmitWorkError::MergeOpen);
@@ -1292,12 +1336,18 @@ impl<B: BoardApi, W: Workspaces> AgentSession<B, W> {
             }
             Some(_) | None => {}
         }
-        if reach.default.is_some() && reach.own.is_empty() {
-            return Err(SubmitWorkError::NothingChanged);
-        }
+        let (summary, final_commit) = match (reach.default, reach.own.is_empty(), evidence) {
+            (Some(default), true, Some(evidence)) => {
+                (Prose::delivered_by_main(&summary, &evidence), Some(default))
+            }
+            (Some(_), true, None) => return Err(SubmitWorkError::NothingChanged),
+            (Some(_) | None, false, Some(_) | None) | (None, true, Some(_) | None) => {
+                (summary, captured.commit)
+            }
+        };
         let submission = Submission {
             summary: summary.clone(),
-            final_commit: captured.commit,
+            final_commit,
         };
         let submitted = BoardActions { api: &self.board }
             .submit(&item, &self.seat.plume, &submission)

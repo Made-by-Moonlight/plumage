@@ -1,6 +1,6 @@
 use std::future::Future;
 
-use plumage_kernel::{CheckCommand, Fault, ItemName, PlumeName, RepoName, ThreadId, UnixMillis};
+use plumage_kernel::{CheckCommand, Fault, ItemName, PlumeName, RepoName, UnixMillis, WorkId};
 
 use crate::{
     ChosenIdentity, GitIdentity, HarnessMissing, PlumeSetup, RepoSource, Toolchain, Transcript,
@@ -21,9 +21,9 @@ pub enum Doing {
     Working {
         item: ItemName,
     },
-    /// A designer plume writes its reply in a design thread.
-    Replying {
-        thread: ThreadId,
+    /// A designer plume answers in the chat of one piece of work.
+    Answering {
+        work: WorkId,
     },
     /// Its work is submitted, and is made ready to be checked or reported on.
     AwaitingCheck {
@@ -44,6 +44,9 @@ pub enum Doing {
         /// Why the server does not know about the pause yet.
         untold: Option<String>,
     },
+    /// A new release waits to be installed. The plume finished what it held and takes nothing
+    /// new until that is done.
+    WaitingForUpdate,
     /// Something outside the plume is in the way. It tries again by itself.
     Held {
         why: String,
@@ -61,6 +64,12 @@ pub enum Doing {
     Stopped,
 }
 
+/// What the chat of every project says while work on this machine is held up because the remote
+/// cannot be reached or refuses the login.
+pub const REMOTE_CUT_OFF: &str = "GitHub can't be reached, so work is held up and the designer \
+     answers from the last copy it has, or from the board alone; unlocking your SSH keys may be \
+     needed.";
+
 impl Doing {
     /// For a person, in one line.
     pub fn words(&self, now: UnixMillis) -> String {
@@ -70,7 +79,7 @@ impl Doing {
             Self::Idle => "idle, nothing on the board is for it".to_owned(),
             Self::Starting { item } => format!("starting on {item}"),
             Self::Working { item } => format!("working on {item}"),
-            Self::Replying { thread } => format!("replying in design thread {thread}"),
+            Self::Answering { work } => format!("answering in the chat of {work}"),
             Self::AwaitingCheck { item } => format!("waiting for {item} to be checked"),
             Self::Checking {
                 item,
@@ -89,6 +98,7 @@ impl Doing {
                     untold.unwrap_or_default()
                 )
             }
+            Self::WaitingForUpdate => "waiting for an update to be installed".to_owned(),
             Self::Held { why, until } => {
                 format!("waiting, next try in {}: {why}", age_label(*until, now))
             }
@@ -119,8 +129,9 @@ impl Doing {
             | Self::LookingForWork
             | Self::Starting { .. }
             | Self::Working { .. }
-            | Self::Replying { .. }
+            | Self::Answering { .. }
             | Self::AwaitingCheck { .. }
+            | Self::WaitingForUpdate
             | Self::Removing { waiting: None }
             | Self::Stopped => self.words(now),
         }
@@ -131,13 +142,14 @@ impl Doing {
         match self {
             Self::Starting { .. }
             | Self::Working { .. }
-            | Self::Replying { .. }
+            | Self::Answering { .. }
             | Self::AwaitingCheck { .. }
             | Self::Checking { .. } => true,
             Self::ClearingUp
             | Self::LookingForWork
             | Self::Idle
             | Self::Paused { .. }
+            | Self::WaitingForUpdate
             | Self::Held { .. }
             | Self::Faulty { .. }
             | Self::Removing { .. }
@@ -154,10 +166,11 @@ impl Doing {
             | Self::Idle
             | Self::Starting { .. }
             | Self::Working { .. }
-            | Self::Replying { .. }
+            | Self::Answering { .. }
             | Self::AwaitingCheck { .. }
             | Self::Checking { .. }
             | Self::Paused { .. }
+            | Self::WaitingForUpdate
             | Self::Removing { waiting: None }
             | Self::Stopped => false,
         }
@@ -176,6 +189,26 @@ pub struct PlumeStatus {
     pub identity: Option<ChosenIdentity>,
     /// What a person should know, oldest first.
     pub notices: Vec<String>,
+}
+
+impl RoostStatus {
+    /// The line for the chat of a project, while a plume here is held up by the remote.
+    pub fn chat_notice(&self) -> Option<&'static str> {
+        self.advice
+            .iter()
+            .any(|line| line == REMOTE_CUT_OFF)
+            .then_some(REMOTE_CUT_OFF)
+    }
+}
+
+/// The line for a project's chat from this machine's roost, if there is one to ask. A roost that
+/// does not answer has no line: the chat does not depend on it.
+pub async fn chat_notice<R: RoostControl>(roost: Option<&R>) -> Option<&'static str> {
+    let roost = roost?;
+    match roost.status().await {
+        Ok(status) => status.chat_notice(),
+        Err(_unreachable) => None,
+    }
 }
 
 /// This machine's roost, for a person to look at.
@@ -299,8 +332,15 @@ pub trait RoostControl: Send + Sync {
 
     fn status(&self) -> impl Future<Output = Result<RoostStatus, RoostControlError>> + Send;
 
+    /// Has every plume finish what it holds and take nothing new, so that an update can be
+    /// installed, or take work again. A pause stays as it was. It is fine to ask twice.
+    fn set_intake_closed(
+        &self,
+        closed: bool,
+    ) -> impl Future<Output = Result<(), RoostControlError>> + Send;
+
     /// Ends every build, check and verification on this machine at once, and starts none until
-    /// [`resume`](Self::resume). Designers go on answering in design threads. Workspaces stay as
+    /// [`resume`](Self::resume). Designers go on answering in projects' chat. Workspaces stay as
     /// they are, and so do claims, up to the server's limit. Returns once none of them is running.
     /// It is fine if the roost was paused already.
     fn pause(&self) -> impl Future<Output = Result<(), RoostControlError>> + Send;

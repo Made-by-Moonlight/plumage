@@ -7,7 +7,7 @@ package plumage.board.v1;
 service BoardService {
   // Every item, with lapsed claims shown as open.
   rpc ListItems(ListItemsRequest) returns (ListItemsResponse);
-  // Says when the board, its questions or its design threads may have changed, so clients read them
+  // Says when the board, its questions or its projects' chat may have changed, so clients read them
   // again instead of asking on a timer. The first message comes at once, then one for each change
   // and one at least every half minute, which is how a lapsed claim shows up.
   rpc WatchBoard(WatchBoardRequest) returns (stream WatchBoardResponse);
@@ -87,7 +87,7 @@ service BoardService {
   // Every plume that asked for work, builders and designers alike, with what it last asked with.
   rpc ListPlumes(ListPlumesRequest) returns (ListPlumesResponse);
   // What each plume spent since the given instant (typically local midnight on the caller's
-  // machine), from the runs of its sessions on items and in design threads that started at or
+  // machine), from the runs of its sessions on items and in projects' work that started at or
   // after it, priced from the price table as it stands now. A plume with no run since then is not
   // listed.
   rpc ListPlumeCosts(ListPlumeCostsRequest) returns (ListPlumeCostsResponse);
@@ -99,13 +99,19 @@ service BoardService {
   // for the same commit and reason names the rework opened before and creates nothing, even once
   // that rework is done.
   rpc OpenRework(OpenReworkRequest) returns (OpenReworkResponse);
+  // Opens another verification of work that was verified but changed before it landed, at the
+  // commit given; its first progress note says why. Only work that passed its verification, was
+  // not reworked since and is not being verified now is accepted, and work is verified a few times
+  // at most. Asking again for the same commit and reason names the verification opened before and
+  // creates nothing, even once it is done.
+  rpc VerifyAgain(VerifyAgainRequest) returns (VerifyAgainResponse);
 
 
   // A roost says how many tokens one run of a session spent on an item. Saying it again for the
   // same run replaces the figure.
   rpc ReportUsage(ReportUsageRequest) returns (ReportUsageResponse);
-  // A roost says how many tokens one run of a designer's session spent in a design thread. Saying
-  // it again for the same run replaces the figure.
+  // A roost says how many tokens one run of a designer's session spent on a piece of a project's
+  // work. Saying it again for the same run replaces the figure.
   rpc ReportDesignUsage(ReportDesignUsageRequest) returns (ReportDesignUsageResponse);
   // What every model's tokens are priced at, ordered by model.
   rpc ListPrices(ListPricesRequest) returns (ListPricesResponse);
@@ -158,6 +164,9 @@ message Item {
   ItemLevel level = 21;
   // True when the item is taken before others, and its verification with it.
   bool priority = 22;
+  // When a plume first took the item, kept through giving it back and being taken over. Not set
+  // for work finished before the time was kept, unless a session of it was reported.
+  optional int64 picked_up_at_ms = 23;
 }
 
 enum ItemLevel {
@@ -304,8 +313,8 @@ message Links {
   string reworks = 3;
   // Where the decision behind this item is written down.
   string decision = 4;
-  // The decision of a design thread that this item carries out, such as `tokens-d1`. Only items sent
-  // from a thread have one; AddItem leaves it empty.
+  // The decision of a piece of work that this item carries out, such as `tokens-d1`. Only items sent
+  // from a project's chat have one; AddItem leaves it empty.
   string decided_in = 5;
   // Tracker issues the item is about, as GitHub, GitLab or Linear issue URLs. Stored and returned in
   // their canonical form; a URL that is none of those is refused as an invalid field.
@@ -328,9 +337,9 @@ message DecisionWording {
   Ruling ruling = 3;
 }
 
-// A decision of a design thread. An edit is added after the first wording and never takes it away.
+// A decision taken on a piece of a project's work. An edit is added after the first wording and never takes it away.
 message Decision {
-  // Such as `tokens-d1`: the thread's id, `-d` and its number.
+  // Such as `tokens-d1`: the work's id, `-d` and its number.
   string id = 1;
   // The question of a plume that it answered, if it came from one.
   string answers = 2;
@@ -402,24 +411,44 @@ message GetItemResponse {
   // it reads. Empty from servers older than roosts with many repos.
   repeated RepoWanted repos = 10;
   // Every run of a session that worked on the item, on the verifications and reworks that followed
-  // it, and in design threads that are its alone, oldest first.
+  // it, and on pieces of work that sent it alone, oldest first.
   repeated SessionCost sessions = 11;
   // What the sessions cost together, priced from the server's price table as it stands now.
   // Leaves out shared_design.
   ItemCost cost = 12;
-  // The design threads that sent this item together with others. Each is counted once, on the
-  // thread, and in none of the items.
+  // The pieces of work that sent this item together with others. Each is counted once, on the
+  // work, and in none of the items.
   repeated SharedDesign shared_design = 13;
   // Not set until the plume holding the item reports one.
   StatusReport status = 14;
   // What the roost running the plume sees it doing. Not set until a roost reports one.
   StatusReport observed = 15;
+  // How long the item took with its reworks and verifications. Not set until one was picked up
+  // with its time kept.
+  Taking taking = 16;
 }
 
-// A design thread that sent several items, and what its designers cost altogether.
+// Where the time of an item went, from the first pickup of it or what followed it.
+message Taking {
+  int64 started_at_ms = 1;
+  int64 total_ms = 2;
+  // Absent for work finished before the time of each stretch was kept.
+  TakingSplit split = 3;
+}
+
+// How the total of a Taking divides.
+message TakingSplit {
+  int64 building_ms = 1;
+  int64 checking_ms = 2;
+  int64 waiting_ms = 3;
+}
+
+// A piece of work that sent several items, and what its designers cost altogether.
 message SharedDesign {
-  string thread = 1;
-  // How many items the thread sent, this one among them.
+  reserved 1;
+  reserved "thread";
+  string work = 4;
+  // How many items the work sent, this one among them.
   uint32 items = 2;
   ItemCost cost = 3;
 }
@@ -444,8 +473,10 @@ message SessionCost {
   // The item the run was on. Differs from the item read when it is a verification or rework of it.
   // Not set for a designer's run.
   optional string item = 9;
-  // The design thread of a designer's run.
-  optional string thread = 10;
+  reserved 10;
+  reserved "thread";
+  // The piece of work of a designer's run.
+  optional string work = 11;
 }
 
 message Unpriced {}
@@ -879,7 +910,7 @@ enum PlumeRole {
   PLUME_ROLE_UNSPECIFIED = 0;
   // Works on items of the board; noted when AssignItem asks.
   PLUME_ROLE_BUILDER = 1;
-  // Writes replies in design threads; noted when TakeReply asks.
+  // Answers in projects' chat; noted when TakeChatReply asks.
   PLUME_ROLE_DESIGNER = 2;
 }
 
@@ -949,6 +980,27 @@ message OpenReworkResponse {
   string rework = 1;
 }
 
+enum VerifyAgainReason {
+  VERIFY_AGAIN_REASON_UNSPECIFIED = 0;
+  // The work's own diff changed after its verification passed.
+  VERIFY_AGAIN_REASON_DIFF_CHANGED = 1;
+}
+
+message VerifyAgainRequest {
+  // The verified work item.
+  string work = 1;
+  // The commit to verify.
+  string commit = 2;
+  VerifyAgainReason reason = 3;
+  // Who asks, for the progress log.
+  string by = 4;
+}
+
+message VerifyAgainResponse {
+  // The verification, opened now or before.
+  string verification = 1;
+}
+
 message ReportUsageRequest {
   string item = 1;
   string plume = 2;
@@ -965,7 +1017,10 @@ message ReportUsageRequest {
 message ReportUsageResponse {}
 
 message ReportDesignUsageRequest {
-  string thread = 1;
+  reserved 1;
+  reserved "thread";
+  // The piece of work the designer answered in.
+  string work = 8;
   string plume = 2;
   // The harness's own name for the session.
   string session = 3;

@@ -3,6 +3,7 @@ syntax = "proto3";
 package plumage.project.v1;
 
 import "plumage/board/v1/board.proto";
+import "plumage/brain/v1/brain.proto";
 
 // What people are building and the one chat each project has. Every message is filed under a piece
 // of work of the project.
@@ -14,8 +15,16 @@ service ProjectService {
   // A project's open work, each with the question of a plume that waits on a person for it, and its
   // chat, whole or of one piece of work.
   rpc ReadProject(ReadProjectRequest) returns (ReadProjectResponse);
-  // Says something in a project's chat, filed under one of its pieces of work.
+  // Says something in a project's chat. Said in a thread, it stays there. Said without naming a
+  // thread, it starts a new one that waits for the designer, who answers there and only gives it a
+  // title.
   rpc SayInProject(SayInProjectRequest) returns (SayInProjectResponse);
+  // Puts pieces of work away, all or none, keeping their messages and decisions. Nothing is put
+  // away, and the pieces a plume waits on a person for are named, unless the caller says to archive
+  // anyway.
+  rpc ArchiveWork(ArchiveWorkRequest) returns (ArchiveWorkResponse);
+  // Brings archived work back, all or none, as it was.
+  rpc RestoreWork(RestoreWorkRequest) returns (RestoreWorkResponse);
   // Removes a piece of work with its messages, after a summary of it is written to the brain. The
   // server chooses where and as whom: the first repo on the board, the commit of its latest merged
   // work, and the person as author. If the brain refuses, nothing is removed.
@@ -23,6 +32,26 @@ service ProjectService {
   // Removes a project with its work and chat, after its decisions and a summary of it are written to
   // the brain. If the brain refuses, nothing is removed.
   rpc RemoveProject(RemoveProjectRequest) returns (RemoveProjectResponse);
+  // Gives a designer plume the one piece of work it answers in now, held for it on a lease: the one
+  // it holds, or else the one that has waited longest for the designer, in any project. Not set if
+  // nothing waits.
+  rpc TakeChatReply(TakeChatReplyRequest) returns (TakeChatReplyResponse);
+  // Renews the designer's hold on the work it answers in, or lets go of it so that another designer
+  // may take it.
+  rpc KeepChatReply(KeepChatReplyRequest) returns (KeepChatReplyResponse);
+  // The designer that holds a piece of work answers in its chat, which clears the mark that the
+  // work waits for the designer. A thread without a title is first given the title named, in one
+  // step; a titled one is never moved.
+  // The answer may propose a decision and drafts, which count once a person accepts them.
+  rpc AnswerChatReply(AnswerChatReplyRequest) returns (AnswerChatReplyResponse);
+  // What a designer needs to answer in one piece of work, without taking it.
+  rpc ReadWorkBrief(ReadWorkBriefRequest) returns (ReadWorkBriefResponse);
+  // A person takes what a designer proposed in a piece of work, in one step: its decision is
+  // recorded as `<work>-dN` under their name and its drafts go on the board linked to it, all or
+  // none. Taking it again changes nothing.
+  rpc AcceptChatProposal(AcceptChatProposalRequest) returns (AcceptChatProposalResponse);
+  // A person puts aside what a designer proposed. Doing it again changes nothing.
+  rpc DiscardChatProposal(DiscardChatProposalRequest) returns (DiscardChatProposalResponse);
 }
 
 enum WorkState {
@@ -45,6 +74,8 @@ message Work {
   WorkState state = 4;
   // The id of the question of a plume that waits for a person's answer. Empty if none does.
   string waiting = 5;
+  // Put away; left out unless a read asks for archived work.
+  bool archived = 6;
 }
 
 message ChatMessage {
@@ -58,12 +89,18 @@ message OpenWork {
   Work work = 1;
   // Not set unless a plume waits on a person for this work.
   plumage.board.v1.AskedQuestion asked = 2;
+  // Messages of the thread after the one that started it.
+  uint32 replies = 3;
+  // The last of the replies. Not set while there are none.
+  ChatMessage latest_reply = 4;
 }
 
 message ReadProjectRequest {
   string project = 1;
   // Not set, the chat is whole. Work that is done can be filtered by too.
   optional string work = 2;
+  // Includes archived work and its messages.
+  bool archived = 3;
 }
 
 message ReadProjectResponse {
@@ -73,10 +110,71 @@ message ReadProjectResponse {
   repeated OpenWork open = 3;
   // Oldest first.
   repeated ChatMessage messages = 4;
+  // The decisions, proposals and sent items of the work shown, for each that has any.
+  repeated WorkIdeas ideas = 5;
+}
+
+// A work item a designer drafts in the chat of a piece of work. Empty strings and lists mean not
+// given.
+message ChatDraft {
+  // What it is called on the board.
+  string name = 1;
+  string title = 2;
+  // The decision of the work it carries out, such as `chat-store-d1`. Ignored in a proposal that
+  // has a ruling.
+  string decision = 3;
+  repeated string tags = 4;
+  string outcome = 5;
+  string why = 6;
+  // The one repo the item changes. A proposed draft must name it.
+  string repo = 7;
+  // Left empty, the repo's default checks apply.
+  repeated string checks = 8;
+  repeated string paths = 9;
+  repeated string out_of_scope = 10;
+  // Items on the board, or other drafts of the proposal, to finish first.
+  repeated string needs = 11;
+  // Other repos to read beside the item's own.
+  repeated string reads = 12;
+  // Tracker issues the work is about, as issue URLs.
+  repeated string issues = 13;
+  // True when the item is taken before others once it is sent.
+  bool priority = 14;
+}
+
+message SentDraft {
+  ChatDraft draft = 1;
+  string by = 2;
+  int64 at_ms = 3;
+}
+
+// What a designer suggests in a piece of work. None of it counts until a person accepts it.
+message ChatProposal {
+  // Such as `chat-store-p1`.
+  string id = 1;
+  string by = 2;
+  int64 at_ms = 3;
+  // A decision to record, which the drafts then carry out. Not set if it proposes none.
+  plumage.board.v1.Ruling ruling = 4;
+  repeated ChatDraft drafts = 5;
+  // Empty until a person accepts it or puts it aside.
+  string handled_by = 6;
+  int64 handled_at_ms = 7;
+  bool accepted = 8;
+}
+
+// What a piece of work has decided, proposed and sent to the board.
+message WorkIdeas {
+  string work = 1;
+  // In the order they were recorded.
+  repeated plumage.board.v1.Decision decisions = 2;
+  repeated ChatProposal proposals = 3;
+  repeated SentDraft sent = 4;
 }
 
 message SayInProjectRequest {
   string project = 1;
+  // Empty: the message starts a new thread.
   string work = 2;
   string by = 3;
   string text = 4;
@@ -85,6 +183,25 @@ message SayInProjectRequest {
 message SayInProjectResponse {
   ChatMessage message = 1;
 }
+
+message ArchiveWorkRequest {
+  string project = 1;
+  repeated string work = 2;
+  // Archives work even if a plume waits on a person for it.
+  bool anyway = 3;
+}
+
+message ArchiveWorkResponse {
+  // The work a plume waits on a person for, when anyway is not set; then none was archived.
+  repeated string waiting = 1;
+}
+
+message RestoreWorkRequest {
+  string project = 1;
+  repeated string work = 2;
+}
+
+message RestoreWorkResponse {}
 
 message RemoveWorkRequest {
   string project = 1;
@@ -109,7 +226,10 @@ message ProjectOpen {
   repeated OpenWork open = 2;
 }
 
-message ListProjectsRequest {}
+message ListProjectsRequest {
+  // Includes archived work.
+  bool archived = 1;
+}
 
 message ListProjectsResponse {
   int64 now_ms = 1;
@@ -124,3 +244,103 @@ message StartProjectRequest {
 message StartProjectResponse {
   Project project = 1;
 }
+
+message OtherWork {
+  string id = 1;
+  string label = 2;
+}
+
+// One piece of work with what a designer needs to answer in it, and a line for each other piece
+// of the project that is open.
+message WorkBrief {
+  Project project = 1;
+  Work work = 2;
+  // Those taken on the work, in the order they were recorded.
+  repeated plumage.board.v1.Decision decisions = 3;
+  // Oldest first.
+  repeated ChatMessage messages = 4;
+  // The board items sent from the work, with where each stands.
+  repeated plumage.brain.v1.FeatureItem items = 5;
+  // The questions about those items that are not settled, and the one the work waits on.
+  repeated plumage.board.v1.Question questions = 6;
+  // In the order the work was added, leaving out work that keeps a message not filed yet.
+  repeated OtherWork others = 7;
+}
+
+message TakeChatReplyRequest {
+  string plume = 1;
+  // Every repo the plume's roost has, noted with the ask so people can see it. May be left out.
+  repeated string repos = 2;
+  // What the plume is good at, noted with the ask. May be left out.
+  repeated string tags = 3;
+  // What the plume works with, shown beside it. Not set by older roosts.
+  plumage.board.v1.Craft craft = 4;
+}
+
+message TakeChatReplyResponse {
+  // Not set if no work waits for the designer.
+  optional WorkBrief brief = 1;
+}
+
+message KeepChatReplyRequest {
+  string project = 1;
+  string work = 2;
+  string plume = 3;
+  // Lets go of the work instead of renewing the hold on it.
+  bool let_go = 4;
+}
+
+message KeepChatReplyResponse {}
+
+message AnswerChatReplyRequest {
+  string project = 1;
+  string work = 2;
+  string plume = 3;
+  string text = 4;
+  reserved 5;
+  reserved "into";
+  // Only for a thread a person started in the main chat: the title it is given before the answer
+  // is written in it.
+  oneof file_under {
+    string new_work = 6;
+  }
+  // A decision to propose. Not set if it proposes none.
+  plumage.board.v1.Ruling ruling = 7;
+  // Drafts to propose. With a ruling they carry it out and their decision is ignored.
+  repeated ChatDraft drafts = 8;
+}
+
+message AnswerChatReplyResponse {
+  ChatMessage message = 1;
+}
+
+message ReadWorkBriefRequest {
+  string project = 1;
+  string work = 2;
+}
+
+message ReadWorkBriefResponse {
+  WorkBrief brief = 1;
+}
+
+message AcceptChatProposalRequest {
+  string project = 1;
+  // The proposal's id, such as `chat-store-p1`.
+  string id = 2;
+  string by = 3;
+}
+
+message AcceptChatProposalResponse {
+  // The decision it recorded. Not set if it proposed none or an earlier accept recorded it.
+  optional plumage.board.v1.Decision decision = 1;
+  // The items this put on the board; empty if an earlier accept already had.
+  repeated string items = 2;
+}
+
+message DiscardChatProposalRequest {
+  string project = 1;
+  string id = 2;
+  string by = 3;
+}
+
+message DiscardChatProposalResponse {}

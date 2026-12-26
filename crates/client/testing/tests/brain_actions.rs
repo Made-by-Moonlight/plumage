@@ -22,7 +22,7 @@ mod brain_actions {
             paths: vec![],
             tags: vec![Tag::parse(tag).unwrap()],
             links: vec![Line::parse("infra-deploys").unwrap()],
-            confirmed_by: CommitId::parse(&"b".repeat(40)).unwrap(),
+            confirmed_by: Some(CommitId::parse(&"b".repeat(40)).unwrap()),
             stale: false,
             over_limit: false,
             retired: false,

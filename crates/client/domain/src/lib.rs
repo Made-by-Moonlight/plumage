@@ -7,14 +7,14 @@ mod brain_graph;
 mod brain_layout;
 mod chain;
 mod cost;
-mod design;
 mod detail;
 mod guarded;
 mod lineage;
 mod overlap;
 mod question;
+mod semantic;
 
-pub use age::age_label;
+pub use age::{age_label, span_label};
 pub use atlas::{Area, AreaGraph, AreaLink, FOCUS_REACH, Focus, Neighbour, PLUME_PRESENT};
 pub use board::{AfterMerge, BoardView, Card, CardState, Column, ColumnKind, GaveUp, Pausing};
 pub use board_links::{CardLinks, DecisionGroup, Need, NeedState, TreeRow};
@@ -27,10 +27,9 @@ pub use chain::{Link, chain_for, first_usable};
 pub use cost::{
     MoneyError, date_label, dollars, parse_dollars, price_dollars, tokens_label, total_text,
 };
-pub use design::{DESIGNER_AROUND, DesignView, Designing, ThreadView};
 pub use detail::{
     Brief, CheckRun, Checked, ItemDetail, Links, ProgressEntry, ROOST_SILENT, RepoWanted, RunCost,
-    SharedDesign, ShownStatus, StatusRow, WorkResult,
+    SharedDesign, ShownStatus, Split, StatusRow, Taking, WorkResult,
 };
 pub use guarded::Guarded;
 pub use lineage::{
@@ -38,3 +37,4 @@ pub use lineage::{
 };
 pub use overlap::{Footprint, Overlap, Weight, overlap};
 pub use question::{AskedQuestion, QuestionsView};
+pub use semantic::{is_semantic, pull_title};

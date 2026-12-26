@@ -53,6 +53,7 @@ async fn main() -> ExitCode {
             name: "Test".to_owned(),
             email: "test@localhost".to_owned(),
         },
+        command: None,
     };
     let session = match AcpHarnesses::default().start(&launch, Arc::new(())).await {
         Ok(session) => session,

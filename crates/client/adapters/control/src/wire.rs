@@ -40,6 +40,8 @@ pub enum Request {
     Pause,
     PauseDesign,
     Resume,
+    CloseIntake,
+    OpenIntake,
     Retry {
         plume: String,
     },
@@ -223,7 +225,7 @@ enum State {
     Idle,
     Starting(String),
     Working(String),
-    Replying(String),
+    Answering(String),
     AwaitingCheck(String),
     Checking {
         item: String,
@@ -239,6 +241,7 @@ enum State {
         why: String,
         until: i64,
     },
+    WaitingForUpdate,
     Faulty(String),
     Removing {
         waiting: Option<String>,
@@ -550,7 +553,7 @@ impl Plume {
                 Doing::Idle => State::Idle,
                 Doing::Starting { item } => State::Starting(item.to_string()),
                 Doing::Working { item } => State::Working(item.to_string()),
-                Doing::Replying { thread } => State::Replying(thread.to_string()),
+                Doing::Answering { work } => State::Answering(work.to_string()),
                 Doing::AwaitingCheck { item } => State::AwaitingCheck(item.to_string()),
                 Doing::Checking {
                     item,
@@ -567,6 +570,7 @@ impl Plume {
                     item: item.map(|item| item.to_string()),
                     untold,
                 },
+                Doing::WaitingForUpdate => State::WaitingForUpdate,
                 Doing::Held { why, until } => State::Held {
                     why,
                     until: until.get(),
@@ -598,8 +602,8 @@ impl Plume {
                 State::Working(item) => Doing::Working {
                     item: parse("item", &item)?,
                 },
-                State::Replying(thread) => Doing::Replying {
-                    thread: parse("thread", &thread)?,
+                State::Answering(work) => Doing::Answering {
+                    work: parse("work", &work)?,
                 },
                 State::AwaitingCheck(item) => Doing::AwaitingCheck {
                     item: parse("item", &item)?,
@@ -622,6 +626,7 @@ impl Plume {
                     },
                     untold,
                 },
+                State::WaitingForUpdate => Doing::WaitingForUpdate,
                 State::Held { why, until } => Doing::Held {
                     why,
                     until: UnixMillis::new(until),
