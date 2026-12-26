@@ -469,6 +469,7 @@ mod chat_ideas {
             claimed_before: false,
             first_claimed_at: None,
             worked: Some(std::time::Duration::ZERO),
+            merge_wait: None,
         };
         block_on(store.insert(&taken)).unwrap();
         assert!(matches!(

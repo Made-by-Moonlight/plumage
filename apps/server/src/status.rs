@@ -8,8 +8,9 @@ use plumage_backend_app::{
     AssignItemError, ClaimItemError, DeleteItemsError, EditItemError, GetItemError, ListBoardError,
     ListPlumeCostsError, ListPlumesError, ListPricesError, ListQuestionsError, OfferAgainError,
     OpenReworkError, ReadLinkedIssuesError, ReportChecksError, ReportDesignUsageError,
-    ReportStatusError, ReportUsageError, RequestContextError, SaveProgressError, SetPriceError,
-    SplitItemError, SubmitItemError, VerifyAgainError, WithdrawItemError, WithdrawQuestionError,
+    ReportMergeError, ReportStatusError, ReportUsageError, RequestContextError, SaveProgressError,
+    SetPriceError, SplitItemError, SubmitItemError, VerifyAgainError, WithdrawItemError,
+    WithdrawQuestionError,
 };
 use plumage_backend_app::{BrainStoreError, BriefBrainError, SearchBrainError, WriteBrainError};
 use plumage_backend_domain::ProposeError;
@@ -188,6 +189,18 @@ pub fn verify_again(error: &VerifyAgainError) -> Status {
         ),
         VerifyAgainError::Contended => status(Code::Aborted, ErrorReason::Contended, message),
         VerifyAgainError::Unavailable(fault) => unavailable(fault),
+    }
+}
+
+pub fn report_merge(error: &ReportMergeError) -> Status {
+    let message = error.to_string();
+    match error {
+        ReportMergeError::NotFound => status(Code::NotFound, ErrorReason::ItemNotFound, message),
+        ReportMergeError::NotDoneWork => {
+            status(Code::FailedPrecondition, ErrorReason::NotVerified, message)
+        }
+        ReportMergeError::Contended => status(Code::Aborted, ErrorReason::Contended, message),
+        ReportMergeError::Unavailable(fault) => unavailable(fault),
     }
 }
 
@@ -951,9 +964,9 @@ mod tests {
         AssignItemError, ClaimItemError, DeleteItemsError, EditItemError, GetItemError,
         ListBoardError, ListPlumeCostsError, ListPlumesError, ListPricesError, ListQuestionsError,
         OfferAgainError, OpenReworkError, ReportChecksError, ReportDesignUsageError,
-        ReportStatusError, ReportUsageError, RequestContextError, SaveProgressError, SetPriceError,
-        SplitItemError, SubmitItemError, VerifyAgainError, WithdrawItemError,
-        WithdrawQuestionError,
+        ReportMergeError, ReportStatusError, ReportUsageError, RequestContextError,
+        SaveProgressError, SetPriceError, SplitItemError, SubmitItemError, VerifyAgainError,
+        WithdrawItemError, WithdrawQuestionError,
     };
     use plumage_backend_domain::LinkError;
     use plumage_kernel::{Fault, ItemName, PlumeName, QuestionId};
@@ -1217,6 +1230,28 @@ mod tests {
             (
                 "VerifyAgainError::Unavailable",
                 super::verify_again(&VerifyAgainError::Unavailable(fault())),
+            ),
+        ]));
+    }
+
+    #[test]
+    fn maps_report_merge_errors() {
+        insta::assert_snapshot!(table(&[
+            (
+                "ReportMergeError::NotFound",
+                super::report_merge(&ReportMergeError::NotFound),
+            ),
+            (
+                "ReportMergeError::NotDoneWork",
+                super::report_merge(&ReportMergeError::NotDoneWork),
+            ),
+            (
+                "ReportMergeError::Contended",
+                super::report_merge(&ReportMergeError::Contended),
+            ),
+            (
+                "ReportMergeError::Unavailable",
+                super::report_merge(&ReportMergeError::Unavailable(fault())),
             ),
         ]));
     }

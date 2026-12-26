@@ -14,11 +14,11 @@ use plumage_client_domain::{
 use plumage_kernel::{
     AnswerText, BranchName, CheckCommand, CheckOutput, Choice, Choices, ChoicesError, CommitId,
     CommitIdError, Craft, Decision, DecisionId, EntryName, FieldChange, IssueRef, IssueRefError,
-    ItemCost, ItemEdit, ItemField, ItemKind, ItemLevel, ItemName, Line, Micros, NameError, Opening,
-    Outcome, Phase, PlumeName, PlumePresence, PlumeRole, Prose, Question, QuestionId, QuestionText,
-    Recorded, ReleaseReason, Remark, RepoName, Ruling, SessionCost, Stage, Statement, StatusSource,
-    Step, Tag, TextError, Title, TitleError, TokenUsage, Turn, UnixMillis, Verdict,
-    VerifyAgainReason, VerifyWhen, Withdrawal, WorkId,
+    ItemCost, ItemEdit, ItemField, ItemKind, ItemLevel, ItemName, Line, MergeWait, Micros,
+    NameError, Opening, Outcome, Phase, PlumeName, PlumePresence, PlumeRole, Prose, Question,
+    QuestionId, QuestionText, Recorded, ReleaseReason, Remark, RepoName, Ruling, SessionCost,
+    Stage, Statement, StatusSource, Step, Tag, TextError, Title, TitleError, TokenUsage, Turn,
+    UnixMillis, Verdict, VerifyAgainReason, VerifyWhen, Withdrawal, WorkId,
 };
 use plumage_protocol::board::v1 as pb;
 
@@ -132,6 +132,20 @@ pub fn tag(field: &'static str, raw: &str) -> Result<Tag, WireError> {
 
 pub fn commit_id(field: &'static str, raw: &str) -> Result<CommitId, WireError> {
     CommitId::parse(raw).map_err(|source| WireError::BadCommit { field, source })
+}
+
+pub fn merge_wait(wait: &MergeWait) -> pb::MergeWait {
+    pb::MergeWait {
+        why: wait.why.to_string(),
+        pull_request: wait.pull_request.to_string(),
+    }
+}
+
+fn merge_wait_of(wait: &pb::MergeWait) -> Result<MergeWait, WireError> {
+    Ok(MergeWait {
+        why: text("merge_wait.why", Line::parse)(&wait.why)?,
+        pull_request: text("merge_wait.pull_request", Line::parse)(&wait.pull_request)?,
+    })
 }
 
 pub fn verify_again_reason(reason: VerifyAgainReason) -> pb::VerifyAgainReason {
@@ -387,6 +401,7 @@ pub fn card(item: pb::Item) -> Result<Card, WireError> {
         decision: given(&item.decision, text("decision", Line::parse))?,
         claimed_before: item.claimed_before,
         picked_up_at: item.picked_up_at_ms.map(UnixMillis::new),
+        merge_wait: item.merge_wait.as_ref().map(merge_wait_of).transpose()?,
         after_merge: given(
             &item.verify_after_merge,
             text("verify_after_merge", Line::parse),
@@ -1058,6 +1073,7 @@ mod tests {
             given_up: Vec::new(),
             level: pb::ItemLevel::Unspecified.into(),
             priority: false,
+            merge_wait: None,
         }
     }
 

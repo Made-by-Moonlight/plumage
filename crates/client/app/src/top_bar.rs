@@ -137,6 +137,7 @@ struct Seen {
     roost: Option<Result<RoostStatus, Absent>>,
     server: Option<Result<(), ServerTrouble>>,
     waiting: Vec<Title>,
+    unmerged: Vec<Title>,
     titles: BTreeMap<ItemName, Title>,
     window: Option<Window>,
     busy: Option<Busy>,
@@ -236,6 +237,14 @@ impl<R: RoostControl, B: BoardApi, C: Clock, S: ServiceManager> TopBar<R, B, C, 
                     .waiting
                     .cards
                     .iter()
+                    .filter(|card| card.merge_wait.is_none())
+                    .map(|card| card.title.clone())
+                    .collect();
+                seen.unmerged = board
+                    .waiting
+                    .cards
+                    .iter()
+                    .filter(|card| card.merge_wait.is_some())
                     .map(|card| card.title.clone())
                     .collect();
                 let everything = board
@@ -433,7 +442,7 @@ impl<R: RoostControl, B: BoardApi, C: Clock, S: ServiceManager> TopBar<R, B, C, 
         Panel {
             look,
             at_work,
-            questions: seen.waiting.len(),
+            questions: seen.waiting.len() + seen.unmerged.len(),
             headline,
             menu,
         }
@@ -465,6 +474,9 @@ impl<R: RoostControl, B: BoardApi, C: Clock, S: ServiceManager> TopBar<R, B, C, 
                     lines.push(text(
                         "Your plumes keep their claims and will pick up where they stopped.",
                     ));
+                }
+                if let Some(unmerged) = waiting_merges(&seen.unmerged) {
+                    lines.push(text(&unmerged));
                 }
                 if let Some(waiting) = waiting_questions(&seen.waiting) {
                     lines.push(match seen.window {
@@ -515,7 +527,7 @@ fn overview(seen: &Seen) -> (Look, usize, Mood) {
     } else {
         Mood::Busy
     };
-    let mood = if mood == Mood::Busy && !seen.waiting.is_empty() {
+    let mood = if mood == Mood::Busy && !(seen.waiting.is_empty() && seen.unmerged.is_empty()) {
         Mood::NeedsYou
     } else {
         mood
@@ -556,6 +568,19 @@ fn keeps_its_work(roost: &RoostStatus) -> Option<String> {
     } else {
         format!("Your {all} plumes keep their work and send it when the server is back.")
     })
+}
+
+fn waiting_merges(unmerged: &[Title]) -> Option<String> {
+    let names: Vec<&str> = unmerged.iter().map(Title::as_str).collect();
+    match names.as_slice() {
+        [] => None,
+        [one] => Some(format!("Waiting for you to merge: {one}")),
+        [first, second] => Some(format!("Waiting for you to merge: {first}, {second}")),
+        [first, second, rest @ ..] => Some(format!(
+            "Waiting for you to merge: {first}, {second} and {} more",
+            rest.len()
+        )),
+    }
 }
 
 fn waiting_questions(waiting: &[Title]) -> Option<String> {

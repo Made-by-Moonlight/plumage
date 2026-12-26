@@ -1678,6 +1678,7 @@ mod tests {
                 picked_up_at: None,
                 given_up: Vec::new(),
                 after_merge: None,
+                merge_wait: None,
                 level: plumage_kernel::ItemLevel::Standard,
                 priority: false,
             },
@@ -1795,6 +1796,30 @@ mod tests {
             vec![(
                 "needs a person".to_owned(),
                 "waits for an answer to token-rotation-q1: Hello or hi?".to_owned(),
+            )]
+        );
+    }
+
+    #[test]
+    fn item_detail_says_why_and_where_work_waits_for_a_person_to_merge_it() {
+        let mut unmerged = bare();
+        unmerged.card.state = CardState::Done {
+            plume: PlumeName::parse("wren").unwrap(),
+            at: UnixMillis::new(60_000),
+            verdict: None,
+            craft: None,
+        };
+        unmerged.card.merge_wait = Some(plumage_kernel::MergeWait {
+            why: plumage_kernel::Line::parse("it changes guarded files: Cargo.toml").unwrap(),
+            pull_request: plumage_kernel::Line::parse("https://forge.test/pull/7").unwrap(),
+        });
+        assert_eq!(
+            waiting_rows(&unmerged),
+            vec![(
+                "needs a person".to_owned(),
+                "waits for a person to merge its pull request, https://forge.test/pull/7: it \
+                 changes guarded files: Cargo.toml"
+                    .to_owned(),
             )]
         );
     }

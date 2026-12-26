@@ -1,0 +1,2 @@
+ALTER TABLE items ADD COLUMN merge_why TEXT;
+ALTER TABLE items ADD COLUMN merge_pull TEXT;
