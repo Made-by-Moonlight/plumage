@@ -261,21 +261,27 @@ const workSample = WorkDto(
   label: 'plume status',
   archived: false,
   replies: 0,
-  waiting: WaitingDto(
-    questionId: 'plume-status-q1',
-    statement: StatementDto(
-      question: 'Should a plume with no status yet show a blank line?',
-      whyItMatters: 'Every plume row shows it.',
-      facts: 'Both ways are used today.',
-      choices: [ChoiceDto(text: 'Blank line', leadsTo: 'The row stays quiet.')],
+  waiting: [
+    WaitingDto(
+      questionId: 'plume-status-q1',
+      itemTitle: 'Plume status',
+      statement: StatementDto(
+        question: 'Should a plume with no status yet show a blank line?',
+        whyItMatters: 'Every plume row shows it.',
+        facts: 'Both ways are used today.',
+        choices: [
+          ChoiceDto(text: 'Blank line', leadsTo: 'The row stays quiet.'),
+        ],
+      ),
     ),
-  ),
+  ],
 );
 
 const quietWork = WorkDto(
   id: 'tray-on-mac',
   label: 'tray on Mac',
   archived: false,
+  waiting: [],
   replies: 0,
 );
 
@@ -434,7 +440,13 @@ class FakeProjectDesk implements ProjectDesk {
       title: chat.title,
       open: [
         ...chat.open,
-        WorkDto(id: to, label: label, archived: false, replies: 0),
+        WorkDto(
+          id: to,
+          label: label,
+          archived: false,
+          waiting: const [],
+          replies: 0,
+        ),
       ],
       messages: [
         for (final message in chat.messages)
@@ -536,10 +548,11 @@ class FakeProjectDesk implements ProjectDesk {
     String project,
     String? work,
     String text,
-    List<ImageDto> images,
-  ) async {
+    List<ImageDto> images, {
+    String? question,
+  }) async {
     final refused = await did(
-      'say $project ${work ?? 'unnamed'} $text'
+      'say $project ${work ?? 'unnamed'} ${question == null ? '' : '[$question] '}$text'
       '${images.isEmpty ? '' : ' with ${images.map((image) => image.name).join(', ')}'}',
     );
     if (refused == null && work != null) {
@@ -579,7 +592,7 @@ class FakeProjectDesk implements ProjectDesk {
     }
     final waiting = [
       for (final open in chat.open)
-        if (work.contains(open.id) && open.waiting != null) open.id,
+        if (work.contains(open.id) && open.waiting.isNotEmpty) open.id,
     ];
     if (waiting.isNotEmpty && !anyway) {
       return (waiting: waiting, failure: null);

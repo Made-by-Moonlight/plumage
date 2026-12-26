@@ -139,6 +139,8 @@ void main() {
       PlumageApp(
         home: Scaffold(
           body: Messages(
+            waiting: const [],
+            focused: null,
             onWork: (_) {},
             isBusy: false,
             onAcceptProposal: (_) {},

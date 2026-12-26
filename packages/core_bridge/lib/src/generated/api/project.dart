@@ -281,12 +281,18 @@ class ProjectSummaryDto {
 
 class WaitingDto {
   final String questionId;
+  final String itemTitle;
   final StatementDto statement;
 
-  const WaitingDto({required this.questionId, required this.statement});
+  const WaitingDto({
+    required this.questionId,
+    required this.itemTitle,
+    required this.statement,
+  });
 
   @override
-  int get hashCode => questionId.hashCode ^ statement.hashCode;
+  int get hashCode =>
+      questionId.hashCode ^ itemTitle.hashCode ^ statement.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -294,6 +300,7 @@ class WaitingDto {
       other is WaitingDto &&
           runtimeType == other.runtimeType &&
           questionId == other.questionId &&
+          itemTitle == other.itemTitle &&
           statement == other.statement;
 }
 
@@ -301,7 +308,7 @@ class WorkDto {
   final String id;
   final String label;
   final bool archived;
-  final WaitingDto? waiting;
+  final List<WaitingDto> waiting;
   final int replies;
   final LatestReplyDto? latestReply;
   final String? designer;
@@ -310,7 +317,7 @@ class WorkDto {
     required this.id,
     required this.label,
     required this.archived,
-    this.waiting,
+    required this.waiting,
     required this.replies,
     this.latestReply,
     this.designer,

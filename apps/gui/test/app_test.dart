@@ -844,7 +844,7 @@ void main() {
       );
       expect(find.text('plume status · waits for your answer'), findsOneWidget);
       expect(find.text('Every plume row shows it.'), findsNothing);
-      await tester.tap(find.byKey(const Key('ask-more-plume-status')));
+      await tester.tap(find.byKey(const Key('ask-more-plume-status-q1')));
       await tester.pump();
       expect(find.text('Every plume row shows it.'), findsOneWidget);
       expect(find.text('Blank line → The row stays quiet.'), findsOneWidget);
@@ -1287,7 +1287,7 @@ void main() {
         expect(
           find.descendant(
             of: find.byKey(const Key('thread-pane')),
-            matching: find.byKey(const Key('ask-plume-status')),
+            matching: find.byKey(const Key('question-plume-status-q1')),
           ),
           findsOneWidget,
         );

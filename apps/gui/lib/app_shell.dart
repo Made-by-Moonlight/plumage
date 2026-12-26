@@ -82,6 +82,9 @@ class _AppShellState extends State<AppShell> {
   String? focusedArea;
   Set<String>? seenQuestions;
   List<QuestionDto> arrived = [];
+  String? openedQuestion;
+  int openings = 0;
+  bool awaitsQuestions = false;
   String? restartWords;
   Timer? updatesTimer;
 
@@ -91,6 +94,8 @@ class _AppShellState extends State<AppShell> {
     noticeArrivals();
     if (widget.opensOnQuestions) {
       section = Section.design;
+      awaitsQuestions = widget.questions == null;
+      showOldestQuestion();
     }
     if (widget.updatesDesk != null) {
       unawaited(lookForRestart());
@@ -123,6 +128,24 @@ class _AppShellState extends State<AppShell> {
   void didUpdateWidget(AppShell oldWidget) {
     super.didUpdateWidget(oldWidget);
     noticeArrivals();
+    if (awaitsQuestions && widget.questions != null) {
+      awaitsQuestions = false;
+      showOldestQuestion();
+    }
+  }
+
+  void showQuestion(String? id) {
+    openedQuestion = id;
+    if (id != null) {
+      openings++;
+    }
+  }
+
+  void showOldestQuestion() {
+    final questions = widget.questions;
+    showQuestion(
+      questions == null ? null : awaitingPerson(questions).firstOrNull?.id,
+    );
   }
 
   void noticeArrivals() {
@@ -147,16 +170,19 @@ class _AppShellState extends State<AppShell> {
 
   void discuss(String tag) => setState(() {
     section = Section.design;
+    openedQuestion = null;
     arrived = [];
   });
 
   void openQuestion(String id) => setState(() {
     section = Section.design;
+    showQuestion(id);
     arrived = [];
   });
 
   void openDesign(String id) => setState(() {
     section = Section.design;
+    openedQuestion = null;
     arrived = [];
   });
 
@@ -178,6 +204,7 @@ class _AppShellState extends State<AppShell> {
               section = chosen;
               showsPlumes = false;
               if (chosen == Section.design) {
+                showOldestQuestion();
                 arrived = [];
               }
             }),
@@ -227,11 +254,13 @@ class _AppShellState extends State<AppShell> {
                       onOpenQuestion: openQuestion,
                     ),
                     Section.design => ProjectScreen(
+                      key: ValueKey<int>(openings),
                       desk: widget.projectDesk,
                       imageSources: widget.imageSources,
                       revision: widget.revision,
                       failure: widget.designFailure,
                       refresh: widget.projectRefresh,
+                      question: openedQuestion,
                     ),
                     Section.settings =>
                       showsPlumes
