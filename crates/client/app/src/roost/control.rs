@@ -1,4 +1,5 @@
 use std::future::Future;
+use std::num::NonZeroU32;
 
 use plumage_kernel::{CheckCommand, Fault, ItemName, PlumeName, RepoName, UnixMillis, WorkId};
 
@@ -225,6 +226,8 @@ pub struct RoostStatus {
     pub identity: Option<GitIdentity>,
     /// Where plumes here take work from, in the order they were added.
     pub repos: Vec<RepoSource>,
+    /// How many builder plumes may hold work at once; `None` if there is no limit.
+    pub work_limit: Option<NonZeroU32>,
 }
 
 /// How far the removal of a plume got while the person waited.
@@ -366,6 +369,14 @@ pub trait RoostControl: Send + Sync {
         &self,
         plume: Option<&PlumeName>,
         identity: Option<&GitIdentity>,
+    ) -> impl Future<Output = Result<(), RoostControlError>> + Send;
+
+    /// Sets how many builder plumes may hold work at once; `None` takes the limit away. Plumes
+    /// that hold work keep it, so a lower limit ends nothing. Plumes without work take none until
+    /// fewer than the limit hold some.
+    fn set_work_limit(
+        &self,
+        limit: Option<NonZeroU32>,
     ) -> impl Future<Output = Result<(), RoostControlError>> + Send;
 
     /// What the plume's current session has done lately: what it said, its tool calls and what they

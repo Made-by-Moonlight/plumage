@@ -1,5 +1,6 @@
 use std::collections::BTreeMap;
 use std::io::Write as _;
+use std::num::NonZeroU32;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::time::Duration;
@@ -79,6 +80,12 @@ fn plumes_text(
     let mut lines: Vec<String> = paused.into_iter().collect();
     if !roost.toolchain.is_empty() {
         lines.push(roost.toolchain.words());
+    }
+    if let Some(limit) = roost.work_limit {
+        lines.push(format!(
+            "{}; change it with `plumage limit`",
+            limit_words(Some(limit))
+        ));
     }
     if let Some(identity) = &roost.identity {
         lines.push(format!(
@@ -352,6 +359,29 @@ async fn set_toolchain(
     ))
 }
 
+fn limit_words(limit: Option<NonZeroU32>) -> String {
+    match limit {
+        Some(limit) => format!("at most {limit} plumes are at work at once"),
+        None => "no limit on how many plumes are at work at once".to_owned(),
+    }
+}
+
+async fn set_limit(
+    roost: &impl RoostControl,
+    count: Option<NonZeroU32>,
+    none: bool,
+) -> Result<String, Refused> {
+    if count.is_none() && !none {
+        let status = roost.status().await.map_err(Refused::Roost)?;
+        return Ok(limit_words(status.work_limit) + "\n");
+    }
+    roost.set_work_limit(count).await.map_err(Refused::Roost)?;
+    Ok(format!(
+        "{}; plumes that are at work keep their items, and the others wait for a free place\n",
+        limit_words(count)
+    ))
+}
+
 async fn act(
     roost: &impl RoostControl,
     board: &impl BoardApi,
@@ -436,6 +466,7 @@ async fn act(
             email,
             clear,
         } => set_identity(roost, plume, name.zip(email), clear).await,
+        PlumeCommand::Limit { count, none } => set_limit(roost, count, none).await,
         PlumeCommand::Toolchain {
             paths,
             variables,
@@ -601,6 +632,7 @@ mod tests {
             plumes,
             advice: Vec::new(),
             toolchain: Toolchain::new(["/home/kit/.local/share/mise/shims".into()]).unwrap(),
+            work_limit: None,
             identity: Some(GitIdentity::parse("Roost", "roost@example.com").unwrap()),
             repos: repos(),
         };
@@ -616,6 +648,7 @@ mod tests {
             plumes: Vec::new(),
             advice: vec!["no harness is here".to_owned()],
             toolchain: Toolchain::default(),
+            work_limit: None,
             identity: None,
             repos: Vec::new(),
         };
@@ -675,6 +708,7 @@ mod tests {
             plumes: vec![idle("kite"), idle("wren")],
             advice: Vec::new(),
             toolchain: Toolchain::default(),
+            work_limit: None,
             identity: None,
             repos: repos(),
         };
@@ -701,6 +735,7 @@ mod tests {
             plumes,
             advice: Vec::new(),
             toolchain: Toolchain::default(),
+            work_limit: None,
             identity,
             repos: Vec::new(),
         };
@@ -737,6 +772,7 @@ mod tests {
             plumes,
             advice: Vec::new(),
             toolchain: Toolchain::default(),
+            work_limit: None,
             identity: None,
             repos: repos(),
         };
@@ -777,6 +813,7 @@ mod tests {
             plumes: vec![plume("finch"), plume("snowy"), plume("wren")],
             advice: Vec::new(),
             toolchain: Toolchain::default(),
+            work_limit: None,
             identity: None,
             repos: repos(),
         };
@@ -823,6 +860,7 @@ mod tests {
             plumes: vec![idle("kite"), idle("wren")],
             advice: Vec::new(),
             toolchain: Toolchain::default(),
+            work_limit: None,
             identity: None,
             repos: repos(),
         };

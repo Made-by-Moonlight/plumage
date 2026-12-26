@@ -1,4 +1,5 @@
 use std::io::ErrorKind;
+use std::num::NonZeroU32;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -115,6 +116,7 @@ impl RoostControl for RoostSocket {
                 toolchain,
                 identity,
                 repos,
+                work_limit,
             } => Ok(RoostStatus {
                 paused: paused.map(UnixMillis::new),
                 plumes: plumes
@@ -131,6 +133,7 @@ impl RoostControl for RoostSocket {
                     .into_iter()
                     .map(|repo| repo.parse().map_err(failed))
                     .collect::<Result<_, _>>()?,
+                work_limit: wire::work_limit(work_limit).map_err(failed)?,
             }),
             Reply::Done
             | Reply::Watching { .. }
@@ -164,6 +167,11 @@ impl RoostControl for RoostSocket {
     async fn set_toolchain(&self, toolchain: &Toolchain) -> Result<(), RoostControlError> {
         let stored = wire::StoredToolchain::of(toolchain);
         self.order(&Request::Toolchain(stored)).await
+    }
+
+    async fn set_work_limit(&self, limit: Option<NonZeroU32>) -> Result<(), RoostControlError> {
+        let limit = limit.map(NonZeroU32::get);
+        self.order(&Request::WorkLimit { limit }).await
     }
 
     async fn set_identity(
