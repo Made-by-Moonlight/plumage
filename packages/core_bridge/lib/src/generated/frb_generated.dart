@@ -3188,8 +3188,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   WorkDto dco_decode_work_dto(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 6)
-      throw Exception('unexpected arr length: expect 6 but see ${arr.length}');
+    if (arr.length != 7)
+      throw Exception('unexpected arr length: expect 7 but see ${arr.length}');
     return WorkDto(
       id: dco_decode_String(arr[0]),
       label: dco_decode_String(arr[1]),
@@ -3197,6 +3197,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       waiting: dco_decode_opt_box_autoadd_waiting_dto(arr[3]),
       replies: dco_decode_u_32(arr[4]),
       latestReply: dco_decode_opt_box_autoadd_latest_reply_dto(arr[5]),
+      designer: dco_decode_opt_String(arr[6]),
     );
   }
 
@@ -4920,6 +4921,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_latestReply = sse_decode_opt_box_autoadd_latest_reply_dto(
       deserializer,
     );
+    var var_designer = sse_decode_opt_String(deserializer);
     return WorkDto(
       id: var_id,
       label: var_label,
@@ -4927,6 +4929,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       waiting: var_waiting,
       replies: var_replies,
       latestReply: var_latestReply,
+      designer: var_designer,
     );
   }
 
@@ -6391,6 +6394,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_opt_box_autoadd_waiting_dto(self.waiting, serializer);
     sse_encode_u_32(self.replies, serializer);
     sse_encode_opt_box_autoadd_latest_reply_dto(self.latestReply, serializer);
+    sse_encode_opt_String(self.designer, serializer);
   }
 }
 

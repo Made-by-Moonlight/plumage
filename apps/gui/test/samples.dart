@@ -356,6 +356,7 @@ class FakeProjectDesk implements ProjectDesk {
       label: work.label,
       archived: archivedWork.contains(work.id),
       waiting: work.waiting,
+      designer: work.designer,
       replies: thread.isEmpty ? 0 : thread.length - 1,
       latestReply: latest == null
           ? null

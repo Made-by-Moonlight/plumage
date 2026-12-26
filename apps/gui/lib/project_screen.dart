@@ -1172,6 +1172,12 @@ class ThreadCard extends StatelessWidget {
                 ),
               ],
             ),
+            if (work?.designer case final designer?)
+              TypingIndicator(
+                key: Key('thread-typing-$id'),
+                designer: designer,
+                colors: colors,
+              ),
             if (!isFolded) ...[
               const SizedBox(height: 4),
               MarkdownText(
@@ -1233,6 +1239,29 @@ class ThreadCard extends StatelessWidget {
             ],
           ],
         ),
+      ),
+    );
+  }
+}
+
+class TypingIndicator extends StatelessWidget {
+  const TypingIndicator({
+    super.key,
+    required this.designer,
+    required this.colors,
+  });
+
+  final String designer;
+  final PlumageColors colors;
+
+  @override
+  Widget build(BuildContext context) {
+    return Text(
+      '$designer is typing…',
+      style: TextStyle(
+        color: colors.textMuted,
+        fontSize: 12,
+        fontStyle: FontStyle.italic,
       ),
     );
   }
@@ -1345,6 +1374,15 @@ class ThreadPane extends StatelessWidget {
             labels: {work.id: work.label},
             onArchiveAnyway: onArchiveAnyway,
             onKeep: onKeep,
+          ),
+        if (work.designer case final designer?)
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 4),
+            child: TypingIndicator(
+              key: const Key('thread-pane-typing'),
+              designer: designer,
+              colors: colors,
+            ),
           ),
         if (work.waiting != null && !work.archived) AskLine(work: work),
         if (refused case final problem?)

@@ -4,8 +4,8 @@ mod designer_chat {
 
     use futures_executor::block_on;
     use plumage_backend_app::{
-        AnswerInChat, AnswerInChatError, ChatStore, SayInProject, TakeWork, TakeWorkError,
-        WorkBrief,
+        AnswerInChat, AnswerInChatError, ChatStore, ReadProject, SayInProject, TakeWork,
+        TakeWorkError, WorkBrief,
     };
     use plumage_backend_domain::{Assignee, Lease};
     use plumage_backend_testing::{FixedClock, InMemoryItemStore};
@@ -198,6 +198,43 @@ mod designer_chat {
             answer(&store, 13, "wren", "store"),
             Err(AnswerInChatError::NotAwaited)
         ));
+    }
+
+    fn writing(store: &InMemoryItemStore, at: i64) -> Option<PlumeName> {
+        block_on(
+            ReadProject {
+                store,
+                clock: &FixedClock::at(UnixMillis::new(at)),
+            }
+            .run(&project(), None, false),
+        )
+        .unwrap()
+        .open
+        .into_iter()
+        .find(|open| open.work.id == work_id("store"))
+        .unwrap()
+        .designer
+    }
+
+    #[test]
+    fn a_designer_is_shown_writing_from_taking_the_work_until_answering() {
+        let store = stocked();
+        assert_eq!(writing(&store, 4), None);
+        say(&store, 5, "store", "hello");
+        assert_eq!(writing(&store, 6), None);
+        take(&store, 10, "wren").unwrap();
+        assert_eq!(writing(&store, 11), Some(plume("wren")));
+        answer(&store, 12, "wren", "store").unwrap();
+        assert_eq!(writing(&store, 13), None);
+    }
+
+    #[test]
+    fn a_designer_whose_hold_lapsed_is_no_longer_shown_writing() {
+        let store = stocked();
+        say(&store, 5, "store", "hello");
+        take(&store, 10, "wren").unwrap();
+        assert_eq!(writing(&store, 109), Some(plume("wren")));
+        assert_eq!(writing(&store, 110), None);
     }
 
     #[test]

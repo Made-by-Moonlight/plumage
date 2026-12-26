@@ -4004,6 +4004,7 @@ impl SseDecode for crate::api::project::WorkDto {
         let mut var_replies = <u32>::sse_decode(deserializer);
         let mut var_latestReply =
             <Option<crate::api::project::LatestReplyDto>>::sse_decode(deserializer);
+        let mut var_designer = <Option<String>>::sse_decode(deserializer);
         return crate::api::project::WorkDto {
             id: var_id,
             label: var_label,
@@ -4011,6 +4012,7 @@ impl SseDecode for crate::api::project::WorkDto {
             waiting: var_waiting,
             replies: var_replies,
             latest_reply: var_latestReply,
+            designer: var_designer,
         };
     }
 }
@@ -5706,6 +5708,7 @@ impl flutter_rust_bridge::IntoDart for crate::api::project::WorkDto {
             self.waiting.into_into_dart().into_dart(),
             self.replies.into_into_dart().into_dart(),
             self.latest_reply.into_into_dart().into_dart(),
+            self.designer.into_into_dart().into_dart(),
         ]
         .into_dart()
     }
@@ -7239,6 +7242,7 @@ impl SseEncode for crate::api::project::WorkDto {
         <Option<crate::api::project::WaitingDto>>::sse_encode(self.waiting, serializer);
         <u32>::sse_encode(self.replies, serializer);
         <Option<crate::api::project::LatestReplyDto>>::sse_encode(self.latest_reply, serializer);
+        <Option<String>>::sse_encode(self.designer, serializer);
     }
 }
 

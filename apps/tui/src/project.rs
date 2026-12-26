@@ -364,6 +364,7 @@ mod tests {
             asked,
             replies: 0,
             latest_reply: None,
+            designer: None,
         }
     }
 

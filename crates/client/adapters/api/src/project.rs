@@ -117,6 +117,7 @@ fn open_work(sent: &pb::OpenWork) -> Result<OpenWork, WireError> {
         asked: sent.asked.as_ref().map(wire::asked).transpose()?,
         replies: sent.replies,
         latest_reply: sent.latest_reply.as_ref().map(message).transpose()?,
+        designer: given(&sent.designer, |raw| plume("designer", raw))?,
     })
 }
 

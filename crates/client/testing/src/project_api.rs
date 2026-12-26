@@ -116,7 +116,12 @@ impl State {
         Ok((work, ideas, proposal))
     }
 
-    fn open_of(&self, project: &ProjectId, archived: bool) -> Vec<OpenWork> {
+    fn open_of(
+        &self,
+        project: &ProjectId,
+        archived: bool,
+        now: plumage_kernel::UnixMillis,
+    ) -> Vec<OpenWork> {
         self.work
             .iter()
             .filter(|work| {
@@ -137,6 +142,12 @@ impl State {
                     asked: None,
                     replies: u32::try_from(replies).unwrap_or(u32::MAX),
                     latest_reply: thread.last().filter(|_| replies > 0).copied().cloned(),
+                    designer: work
+                        .awaited
+                        .as_ref()
+                        .and_then(|awaited| awaited.hold.as_ref())
+                        .filter(|hold| now < hold.until)
+                        .map(|hold| hold.by.clone()),
                 }
             })
             .collect()
@@ -246,7 +257,7 @@ impl FakeProjectApi {
         let found = state.project(project)?.clone();
         if let Some(id) = only
             && state
-                .open_of(project, true)
+                .open_of(project, true, state.clock.now())
                 .iter()
                 .all(|open| &open.work.id != id)
         {
@@ -255,7 +266,7 @@ impl FakeProjectApi {
         Ok(ProjectView {
             now: state.clock.now(),
             project: found,
-            open: state.open_of(project, archived),
+            open: state.open_of(project, archived, state.clock.now()),
             messages: state
                 .messages
                 .iter()
@@ -328,7 +339,7 @@ impl FakeProjectApi {
             .iter()
             .map(|project| ProjectOpen {
                 project: project.clone(),
-                open: state.open_of(&project.id, archived),
+                open: state.open_of(&project.id, archived, state.clock.now()),
             })
             .collect();
         projects.sort_by(|a, b| a.project.id.cmp(&b.project.id));
