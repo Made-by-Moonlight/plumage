@@ -484,10 +484,10 @@ impl ChatStore for PgItemStore {
              SELECT project, $3, number + $5, by_name, at, decided, why, considered, handled_by, handled_at, accepted \
              FROM chat_proposals WHERE project = $1 AND work = $2",
             "INSERT INTO chat_drafts (project, work, proposal, name, position, title, decision, tags, outcome, \
-                 why, repo, checks, paths, out_of_scope, needs, reads, issues, priority, sent_by, sent_at, \
+                 why, repo, checks, paths, out_of_scope, needs, reads, issues, priority, judge, sent_by, sent_at, \
                  sent_position) \
              SELECT project, $3, proposal + $5, name, position, title, decision + $4, tags, outcome, why, repo, \
-                 checks, paths, out_of_scope, needs, reads, issues, priority, sent_by, sent_at, \
+                 checks, paths, out_of_scope, needs, reads, issues, priority, judge, sent_by, sent_at, \
                  CASE WHEN sent_position IS NULL THEN NULL ELSE sent_position + $6 END \
              FROM chat_drafts WHERE project = $1 AND work = $2",
             "DELETE FROM chat_drafts WHERE project = $1 AND work = $2",

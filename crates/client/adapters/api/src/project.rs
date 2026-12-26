@@ -135,6 +135,7 @@ fn chat_draft(raw: &pb::ChatDraft) -> Result<DraftItem, WireError> {
         checks: each(&raw.checks, text("draft.checks", CheckCommand::parse))?,
         paths: each(&raw.paths, text("draft.paths", Line::parse))?,
         out_of_scope: each(&raw.out_of_scope, text("draft.out_of_scope", Line::parse))?,
+        judge: each(&raw.judge, text("draft.judge", Line::parse))?,
         reads: each(&raw.reads, text("draft.reads", RepoName::parse))?
             .into_iter()
             .collect(),
@@ -162,6 +163,7 @@ fn chat_draft_request(draft: &DraftItem, carries_ruling: bool) -> pb::ChatDraft 
         checks: all_sent(&draft.checks),
         paths: all_sent(&draft.paths),
         out_of_scope: all_sent(&draft.out_of_scope),
+        judge: all_sent(&draft.judge),
         needs: draft.needs.iter().map(ToString::to_string).collect(),
         reads: draft.reads.iter().map(ToString::to_string).collect(),
         issues: draft.issues.iter().map(ToString::to_string).collect(),
