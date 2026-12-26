@@ -428,6 +428,7 @@ where
                         item,
                         board.waits_on_withdrawn.get(&item.name),
                         board.verified.contains(&item.name),
+                        &board.in_progress,
                     )
                 })
                 .collect(),

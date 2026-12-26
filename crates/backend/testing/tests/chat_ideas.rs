@@ -462,6 +462,7 @@ mod chat_ideas {
             added_at: UnixMillis::new(2),
             state: plumage_backend_domain::ItemState::Open,
             given_up_by: std::collections::BTreeMap::new(),
+            held_back_by: std::collections::BTreeMap::new(),
             built_by: BTreeSet::new(),
             needs_person: false,
             to_explain: None,

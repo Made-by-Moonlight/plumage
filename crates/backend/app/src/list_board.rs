@@ -15,6 +15,8 @@ pub struct Board {
     pub waits_on_withdrawn: BTreeMap<ItemName, Vec<ItemName>>,
     /// Every work item with a passing verification.
     pub verified: BTreeSet<ItemName>,
+    /// The work being done now, which held-back items wait to end.
+    pub in_progress: Vec<ItemName>,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -71,6 +73,7 @@ impl<S: ItemStore, C: Clock> ListBoard<'_, S, C> {
             items,
             waits_on_withdrawn,
             verified,
+            in_progress: backlog.in_progress(),
         })
     }
 }

@@ -882,6 +882,41 @@ mod board {
     }
 
     #[test]
+    fn an_item_held_back_by_every_plume_is_offered_again_once_the_other_work_ends() {
+        let world = World::new();
+        world.add_here("x", Task::Work);
+        world.add_here("other", Task::Work);
+        let overlapping = ClaimAction::Release(ReleaseReason::Overlapping);
+        for who in ["tawny", "snowy", "barn"] {
+            world.claim("x", who).unwrap();
+            world.act("x", who, overlapping).unwrap();
+        }
+        let held = world.get("x").unwrap();
+        assert!(!held.needs_person && held.given_up_by.is_empty());
+        assert_eq!(held.held_back_by.len(), 3);
+        world.claim("other", "owl").unwrap();
+        for who in ["tawny", "snowy", "barn"] {
+            assert_eq!(world.assign(who).unwrap(), None);
+        }
+
+        world.clock.advance(Duration::from_secs(1));
+        world.submit("other", "owl", "Done.").unwrap();
+        let report = world
+            .report("other", "owl", built_at("other"), &[])
+            .unwrap();
+        world
+            .claim(report.verification.unwrap().as_str(), "owl")
+            .unwrap();
+        for who in ["tawny", "snowy", "barn"] {
+            assert_eq!(world.assign(who).unwrap().as_deref(), Some("x"));
+            world
+                .act("x", who, ClaimAction::Release(ReleaseReason::Split))
+                .unwrap();
+        }
+        assert!(!world.get("x").unwrap().needs_person);
+    }
+
+    #[test]
     fn a_paused_plume_keeps_its_item_until_the_limit() {
         let world = World::new();
         world.add("x", Task::Work).unwrap();

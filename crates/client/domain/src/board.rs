@@ -43,6 +43,13 @@ pub struct GaveUp {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HeldBack {
+    pub plume: PlumeName,
+    pub until: UnixMillis,
+    pub behind: Vec<ItemName>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AfterMerge {
     pub reason: Line,
     pub verified: bool,
@@ -70,6 +77,7 @@ pub struct Card {
     pub claimed_before: bool,
     pub picked_up_at: Option<UnixMillis>,
     pub given_up: Vec<GaveUp>,
+    pub held_back: Vec<HeldBack>,
     pub after_merge: Option<AfterMerge>,
 }
 
@@ -360,6 +368,7 @@ mod tests {
     fn card(name: &str, added_at: i64, state: CardState) -> Card {
         Card {
             given_up: Vec::new(),
+            held_back: Vec::new(),
             after_merge: None,
             name: ItemName::parse(name).unwrap(),
             title: Title::parse("Rotate plume tokens daily").unwrap(),

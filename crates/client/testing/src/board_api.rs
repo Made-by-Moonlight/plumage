@@ -158,6 +158,7 @@ impl State {
             claimed_before: false,
             picked_up_at: None,
             given_up: Vec::new(),
+            held_back: Vec::new(),
             after_merge: draft
                 .brief
                 .verify
@@ -862,7 +863,8 @@ impl FakeBoardApi {
             ClaimAction::Pause => paused(now, state),
             ClaimAction::Release(_) => CardState::Open,
         })?;
-        if matches!(action, ClaimAction::Release(reason) if reason.is_giving_up()) {
+        if matches!(action, ClaimAction::Release(reason) if reason.is_giving_up() || reason.is_holding_back())
+        {
             self.state().given_up.push((name.clone(), plume.clone()));
         }
         Ok(card)
@@ -1182,9 +1184,10 @@ impl FakeBoardApi {
         state.called("offer_again")?;
         let mut offered = Vec::new();
         for item in &mut state.items {
-            let before = item.card.given_up.len();
+            let before = item.card.given_up.len() + item.card.held_back.len();
             item.card.given_up.retain(|gave_up| &gave_up.plume != plume);
-            if item.card.given_up.len() != before {
+            item.card.held_back.retain(|held| &held.plume != plume);
+            if item.card.given_up.len() + item.card.held_back.len() != before {
                 offered.push(item.card.name.clone());
             }
         }

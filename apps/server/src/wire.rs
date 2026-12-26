@@ -7,9 +7,9 @@ use plumage_backend_app::{
     SharedDesign, TrackerError,
 };
 use plumage_backend_domain::{
-    Brief, CheckRun, CheckRuns, DesignUsage, GIVING_UP_LASTS, Item, ItemChanges, ItemState, Links,
-    ModelPrice, Opening, ProgressEntry, Question, SessionUsage, Statement, StatusReport, Step,
-    Taking, Task, Term, WorkResult,
+    Brief, CheckRun, CheckRuns, DesignUsage, GIVING_UP_LASTS, HELD_BACK_LASTS, Item, ItemChanges,
+    ItemState, Links, ModelPrice, Opening, ProgressEntry, Question, SessionUsage, Statement,
+    StatusReport, Step, Taking, Task, Term, WorkResult,
 };
 use plumage_kernel::{
     CheckCommand, CheckOutput, Choice, Choices, CommitId, Craft, Decision, EffortLevel,
@@ -105,6 +105,16 @@ pub fn item(item: &Item) -> pb::Item {
             .collect(),
         level: item_level(item.level).into(),
         priority: item.priority,
+        held_back: item
+            .held_back_by
+            .iter()
+            .map(|(plume, at)| pb::HeldBack {
+                plume: plume.to_string(),
+                at_ms: at.get(),
+                until_ms: at.plus(HELD_BACK_LASTS).get(),
+                behind: Vec::new(),
+            })
+            .collect(),
     }
 }
 
@@ -116,11 +126,29 @@ fn item_level(level: ItemLevel) -> pb::ItemLevel {
     }
 }
 
-pub fn waiting(item: &Item, on: Option<&Vec<ItemName>>, verified: bool) -> pb::Item {
+pub fn waiting(
+    item: &Item,
+    on: Option<&Vec<ItemName>>,
+    verified: bool,
+    in_progress: &[ItemName],
+) -> pb::Item {
+    let shown = self::item(item);
+    let held_back = shown
+        .held_back
+        .iter()
+        .map(|held| pb::HeldBack {
+            behind: texts(in_progress)
+                .into_iter()
+                .filter(|work| *work != shown.name)
+                .collect(),
+            ..held.clone()
+        })
+        .collect();
     pb::Item {
         waits_on_withdrawn: on.map_or_else(Vec::new, texts),
         after_merge_verified: verified,
-        ..self::item(item)
+        held_back,
+        ..shown
     }
 }
 
@@ -348,6 +376,7 @@ pub fn item_view(view: &ItemView) -> pb::GetItemResponse {
             &detail.item,
             Some(&view.waits_on_withdrawn),
             view.verified,
+            &view.in_progress,
         )),
         brief: Some(brief(&detail.item.brief)),
         links: Some(links(&detail.item.links)),

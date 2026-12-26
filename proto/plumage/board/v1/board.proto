@@ -167,6 +167,9 @@ message Item {
   // When a plume first took the item, kept through giving it back and being taken over. Not set
   // for work finished before the time was kept, unless a session of it was reported.
   optional int64 picked_up_at_ms = 23;
+  // The plumes that put the item back because it changes the same files as work in progress, and
+  // are not offered it until that work ends or the wait lapses, ordered by name.
+  repeated HeldBack held_back = 24;
 }
 
 enum ItemLevel {
@@ -184,6 +187,14 @@ message GaveUp {
   string plume = 1;
   int64 at_ms = 2;
   int64 until_ms = 3;
+}
+
+message HeldBack {
+  string plume = 1;
+  int64 at_ms = 2;
+  int64 until_ms = 3;
+  // The work in progress it waits for. Only set where the server lists the board or one item.
+  repeated string behind = 4;
 }
 
 message Withdrawal {

@@ -348,6 +348,7 @@ mod tests {
     fn work_card(name: &str, state: CardState) -> Card {
         Card {
             given_up: Vec::new(),
+            held_back: Vec::new(),
             after_merge: None,
             name: item(name),
             title: Title::parse("Rotate tokens").unwrap(),
