@@ -2,8 +2,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::time::Duration;
 
 use plumage_kernel::{
-    CommitId, Craft, ItemName, PlumeName, Prose, RepoName, ReworkReason, Tag, Title, UnixMillis,
-    Verdict, VerifyAgainReason,
+    CommitId, Craft, ItemName, PlumeName, Prose, ROOST_SILENT, RepoName, ReworkReason, Tag, Title,
+    UnixMillis, Verdict, VerifyAgainReason,
 };
 
 use crate::{
@@ -16,6 +16,12 @@ pub const REWORKS_WITHOUT_NEWS: usize = 1;
 pub const MOST_VERIFICATIONS: usize = 3;
 
 pub const GIVING_UP_LASTS: Duration = Duration::from_hours(1);
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RepoGap {
+    NamesNone,
+    Unserved(Vec<RepoName>),
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Assignee {
@@ -296,6 +302,28 @@ impl<'a> Backlog<'a> {
             pending.extend(self.reworks_of(&item.name));
         }
         found
+    }
+
+    pub fn repo_gap(
+        &self,
+        item: &'a Item,
+        asked: &BTreeMap<RepoName, UnixMillis>,
+    ) -> Option<RepoGap> {
+        if item.state_at(self.now) != ItemState::Open || item.withdrawn.is_some() {
+            return None;
+        }
+        let Some(needed) = self.repos_needed(item) else {
+            return Some(RepoGap::NamesNone);
+        };
+        let silent: Vec<RepoName> = needed
+            .into_iter()
+            .filter(|repo| {
+                asked
+                    .get(repo)
+                    .is_none_or(|at| self.now.since(*at) > ROOST_SILENT)
+            })
+            .collect();
+        (!silent.is_empty()).then_some(RepoGap::Unserved(silent))
     }
 
     pub fn withdrawn_behind(&self, need: &ItemName) -> Vec<&'a ItemName> {

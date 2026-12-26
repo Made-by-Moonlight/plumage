@@ -1,6 +1,8 @@
+use std::collections::BTreeMap;
+
 use plumage_backend_domain::{
-    Backlog, DesignShare, DesignUsage, Item, SessionUsage, Taking, Task, design_cost, design_share,
-    item_cost, taking,
+    Backlog, DesignShare, DesignUsage, Item, RepoGap, SessionUsage, Taking, Task, design_cost,
+    design_share, item_cost, taking,
 };
 use plumage_kernel::{
     Decision, DecisionId, Fault, ItemCost, ItemName, RepoName, SessionCost, UnixMillis, WorkId,
@@ -21,6 +23,8 @@ pub struct ItemView {
     /// Every repo a roost needs to take the item: its own, or that of the work it verifies, and
     /// those it reads.
     pub repos: Vec<RepoWanted>,
+    /// What keeps an open item from being offered to any plume for want of a repo, if anything.
+    pub repo_gap: Option<RepoGap>,
     /// True once a verification of this item has passed.
     pub verified: bool,
     /// Every run of a session that worked on the item, oldest first, each priced from the price
@@ -124,6 +128,11 @@ impl<S: ItemStore + UsageStore + ChatStore, C: Clock> GetItem<'_, S, C> {
         let listed = self.store.list().await.map_err(unavailable)?;
         let backlog = Backlog::new(listed.iter().map(|stored| &stored.item), now);
         let verified = backlog.has_passed_verification(&detail.item.name);
+        let seen: BTreeMap<RepoName, UnixMillis> = asked
+            .iter()
+            .map(|seen| (seen.repo.clone(), seen.at))
+            .collect();
+        let repo_gap = backlog.repo_gap(&detail.item, &seen);
         let mut waits_on_withdrawn: Vec<ItemName> = detail
             .item
             .links
@@ -153,6 +162,7 @@ impl<S: ItemStore + UsageStore + ChatStore, C: Clock> GetItem<'_, S, C> {
             decision,
             waits_on_withdrawn,
             repos,
+            repo_gap,
             verified,
             detail: Detail {
                 item: Item {

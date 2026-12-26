@@ -2,8 +2,8 @@ use std::collections::BTreeSet;
 use std::time::Duration;
 
 use plumage_kernel::{
-    Craft, DecisionId, ItemKind, ItemLevel, ItemName, Line, MergeWait, PlumeName, Question, Stage,
-    Tag, Title, UnixMillis, Verdict, Withdrawal,
+    Craft, DecisionId, ItemKind, ItemLevel, ItemName, Line, MergeWait, PlumeName, Question,
+    RepoName, Stage, Tag, Title, UnixMillis, Verdict, Withdrawal,
 };
 
 use std::collections::BTreeMap;
@@ -49,6 +49,27 @@ pub struct AfterMerge {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RepoGap {
+    NamesNone,
+    Unserved(Vec<RepoName>),
+}
+
+impl RepoGap {
+    pub fn reason(&self) -> String {
+        match self {
+            Self::NamesNone => "Names no repo, so no plume can take it".to_owned(),
+            Self::Unserved(repos) => {
+                let names: Vec<&str> = repos.iter().map(RepoName::as_str).collect();
+                format!(
+                    "No roost has asked for work in {} lately, so no plume can take it",
+                    names.join(" or ")
+                )
+            }
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Card {
     pub name: ItemName,
     pub title: Title,
@@ -63,6 +84,7 @@ pub struct Card {
     pub to_explain: Option<Box<Question>>,
     pub withdrawn: Option<Withdrawal>,
     pub waits_on_withdrawn: Vec<ItemName>,
+    pub repo_gap: Option<RepoGap>,
     pub needs: Vec<ItemName>,
     pub reworks: Option<ItemName>,
     pub decided_in: Option<DecisionId>,
@@ -128,6 +150,9 @@ impl Card {
                 "Waits on withdrawn {}; a person decides what to do",
                 names.join(", ")
             );
+        }
+        if let Some(gap) = &self.repo_gap {
+            return gap.reason();
         }
         if let Some(question) = self.question() {
             return format!("Paused on: {}", in_one_line(question));
@@ -392,9 +417,9 @@ mod tests {
 
     use plumage_kernel::{Remark, Withdrawal};
 
-    use plumage_kernel::Line;
+    use plumage_kernel::{Line, RepoName};
 
-    use super::{AfterMerge, BoardView, Card, CardState, ColumnKind};
+    use super::{AfterMerge, BoardView, Card, CardState, ColumnKind, RepoGap};
 
     const HOUR: i64 = 3_600_000;
 
@@ -415,6 +440,7 @@ mod tests {
             to_explain: None,
             withdrawn: None,
             waits_on_withdrawn: Vec::new(),
+            repo_gap: None,
             needs: Vec::new(),
             reworks: None,
             decided_in: None,
@@ -480,6 +506,7 @@ mod tests {
         assert!(withdrawn.can_delete());
         let waiting = Card {
             waits_on_withdrawn: vec![ItemName::parse("first").unwrap()],
+            repo_gap: None,
             needs: Vec::new(),
             reworks: None,
             decided_in: None,
@@ -497,6 +524,29 @@ mod tests {
         );
         assert!(waiting.can_change());
         assert!(!waiting.can_delete());
+    }
+
+    #[test]
+    fn an_open_card_no_plume_can_take_says_which_repo_is_missing() {
+        let nameless = Card {
+            repo_gap: Some(RepoGap::NamesNone),
+            ..card("a", 0, CardState::Open)
+        };
+        assert_eq!(
+            nameless.subtitle(),
+            "Names no repo, so no plume can take it"
+        );
+        let unserved = Card {
+            repo_gap: Some(RepoGap::Unserved(vec![
+                RepoName::parse("docs").unwrap(),
+                RepoName::parse("design").unwrap(),
+            ])),
+            ..card("b", 0, CardState::Open)
+        };
+        assert_eq!(
+            unserved.subtitle(),
+            "No roost has asked for work in docs or design lately, so no plume can take it"
+        );
     }
 
     fn tawny() -> PlumeName {

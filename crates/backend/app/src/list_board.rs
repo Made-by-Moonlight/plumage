@@ -1,7 +1,7 @@
-use plumage_backend_domain::{Backlog, Item, ItemState};
+use plumage_backend_domain::{Backlog, Item, ItemState, RepoGap};
 use std::collections::{BTreeMap, BTreeSet};
 
-use plumage_kernel::{Fault, ItemName, UnixMillis};
+use plumage_kernel::{Fault, ItemName, RepoName, UnixMillis};
 
 use crate::{Clock, ItemStore, ItemStoreError};
 
@@ -16,6 +16,9 @@ pub struct Board {
     pub waits_on_withdrawn: BTreeMap<ItemName, Vec<ItemName>>,
     /// Every work item with a passing verification.
     pub verified: BTreeSet<ItemName>,
+    /// For each open item no plume can be offered for want of a repo, what is missing: it names no
+    /// repo, or no roost asked for work lately in some repo it needs.
+    pub repo_gaps: BTreeMap<ItemName, RepoGap>,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -35,6 +38,16 @@ impl<S: ItemStore, C: Clock> ListBoard<'_, S, C> {
         let stored = self.store.list().await.map_err(|error| match error {
             ItemStoreError::Unavailable(fault) => ListBoardError::Unavailable(fault),
         })?;
+        let asked: BTreeMap<RepoName, UnixMillis> = self
+            .store
+            .work_asked()
+            .await
+            .map_err(|error| match error {
+                ItemStoreError::Unavailable(fault) => ListBoardError::Unavailable(fault),
+            })?
+            .into_iter()
+            .map(|seen| (seen.repo, seen.at))
+            .collect();
         let backlog = Backlog::new(stored.iter().map(|stored| &stored.item), now);
         let items = stored
             .iter()
@@ -66,11 +79,16 @@ impl<S: ItemStore, C: Clock> ListBoard<'_, S, C> {
             .filter(|item| backlog.has_passed_verification(&item.name))
             .map(|item| item.name.clone())
             .collect();
+        let repo_gaps = items
+            .iter()
+            .filter_map(|item| Some((item.name.clone(), backlog.repo_gap(item, &asked)?)))
+            .collect();
         Ok(Board {
             now,
             items,
             waits_on_withdrawn,
             verified,
+            repo_gaps,
         })
     }
 }

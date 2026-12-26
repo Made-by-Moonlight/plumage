@@ -14,13 +14,11 @@ mod board {
         ReportMergeError, ReportStatus, ReportStatusError, RequestContext, RequestContextError,
         Revision, SaveProgress, SaveProgressError, SplitItem, Submission, SubmitItem,
         SubmitItemError, TakeError, UpdateError, VerifyAgain, VerifyAgainError, WithdrawItem,
-        WithdrawQuestion,
-
-        WithdrawQuestionError,
+        WithdrawQuestion, WithdrawQuestionError,
     };
     use plumage_backend_domain::{
         Asking, Assignee, Brief, CheckRun, CheckRuns, DefaultChecks, Item, ItemChanges, ItemState,
-        Lease, Links, PauseLimit, ProgressNote, Question, Stage, Statement, Task,
+        Lease, Links, PauseLimit, ProgressNote, Question, RepoGap, Stage, Statement, Task,
     };
     use plumage_backend_testing::{FixedClock, InMemoryItemStore, item_store_contract};
     use plumage_kernel::{
@@ -1403,6 +1401,48 @@ mod board {
         };
         let view = block_on(get.run(&name("on-x"))).unwrap();
         assert_eq!(view.waits_on_withdrawn, [rework]);
+    }
+
+    #[test]
+    fn an_open_item_that_no_roost_could_serve_is_listed_with_what_is_missing() {
+        let world = World::new();
+        world.add_new(new_item("nameless", Task::Work)).unwrap();
+        world
+            .add_new(NewItem {
+                brief: Brief {
+                    repo: Some(RepoName::parse("plumage").unwrap()),
+                    reads: [RepoName::parse("docs").unwrap()].into(),
+                    ..brief()
+                },
+                ..new_item("reading", Task::Work)
+            })
+            .unwrap();
+        world.add_here("served", Task::Work);
+        assert_eq!(world.assign("wren").unwrap().as_deref(), Some("served"));
+
+        let list = ListBoard {
+            store: &world.store,
+            clock: &world.clock,
+        };
+        let board = block_on(list.run()).unwrap();
+        let docs = RepoName::parse("docs").unwrap();
+        assert_eq!(
+            board.repo_gaps.get(&name("nameless")),
+            Some(&RepoGap::NamesNone)
+        );
+        assert_eq!(
+            board.repo_gaps.get(&name("reading")),
+            Some(&RepoGap::Unserved(vec![docs.clone()]))
+        );
+        assert_eq!(board.repo_gaps.len(), 2);
+        let get = GetItem {
+            store: &world.store,
+            clock: &world.clock,
+        };
+        let view = block_on(get.run(&name("nameless"))).unwrap();
+        assert_eq!(view.repo_gap, Some(RepoGap::NamesNone));
+        let view = block_on(get.run(&name("reading"))).unwrap();
+        assert_eq!(view.repo_gap, Some(RepoGap::Unserved(vec![docs])));
     }
 
     #[test]

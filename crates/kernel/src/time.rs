@@ -28,6 +28,9 @@ impl UnixMillis {
     }
 }
 
+/// How long a roost may go without asking for work in a repo before the repo counts as unserved.
+pub const ROOST_SILENT: Duration = Duration::from_mins(10);
+
 #[cfg(test)]
 mod tests {
     use super::UnixMillis;
