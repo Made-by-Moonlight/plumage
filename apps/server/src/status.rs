@@ -14,7 +14,7 @@ use plumage_backend_app::{
 };
 use plumage_backend_app::{BrainStoreError, BriefBrainError, SearchBrainError, WriteBrainError};
 use plumage_backend_domain::ProposeError;
-use plumage_kernel::{Fault, ItemName, PlumeName, QuestionId};
+use plumage_kernel::{Fault, ItemName, MOST_ANSWER, PlumeName, QuestionId};
 use plumage_protocol::errors::v1::ErrorReason;
 use tonic::{Code, Status};
 use tonic_types::{ErrorDetails, StatusExt};
@@ -769,6 +769,7 @@ pub fn say_in_project(error: &SayInProjectError) -> Status {
     match error {
         SayInProjectError::UnknownProject => no_project(message),
         SayInProjectError::UnknownWork | SayInProjectError::Archived => no_work(message),
+        SayInProjectError::TooLongToAnswer(_) => too_long(MOST_ANSWER, message),
         SayInProjectError::Unavailable(fault) => unavailable(fault),
     }
 }

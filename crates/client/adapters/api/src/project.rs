@@ -4,8 +4,8 @@ use plumage_client_app::{
 };
 use plumage_kernel::{
     ChatFiling, ChatImage, ChatMessage, ChatProposal, CheckCommand, DraftItem, Fault, FeatureItem,
-    Handled, Line, Outcome, PlumeName, Project, ProjectId, ProposalId, Prose, RepoName, SentItem,
-    Title, UnixMillis, Work, WorkId, WorkIdeas, WorkState,
+    Handled, Line, Outcome, PlumeName, Project, ProjectId, ProposalId, Prose, QuestionId, RepoName,
+    SentItem, Title, UnixMillis, Work, WorkId, WorkIdeas, WorkState,
 };
 use plumage_protocol::brain::v1::FeatureItem as BrainFeatureItem;
 use plumage_protocol::project::v1 as pb;
@@ -128,7 +128,11 @@ fn message(sent: &pb::ChatMessage) -> Result<ChatMessage, WireError> {
 fn open_work(sent: &pb::OpenWork) -> Result<OpenWork, WireError> {
     Ok(OpenWork {
         work: work(sent.work.as_ref().ok_or(WireError::MissingWork)?)?,
-        asked: sent.asked.as_ref().map(wire::asked).transpose()?,
+        asked: sent
+            .questions
+            .iter()
+            .map(wire::asked)
+            .collect::<Result<_, _>>()?,
         replies: sent.replies,
         latest_reply: sent.latest_reply.as_ref().map(message).transpose()?,
         designer: given(&sent.designer, |raw| plume("designer", raw))?,
@@ -304,25 +308,20 @@ impl ProjectApi for GrpcBoardApi {
         said: &Prose,
         images: &[ChatImage],
     ) -> Result<ChatMessage, ProjectApiError> {
-        let response = self
-            .project
-            .clone()
-            .say_in_project(pb::SayInProjectRequest {
-                project: project.to_string(),
-                work: work.map_or_else(Default::default, ToString::to_string),
-                by: by.to_string(),
-                text: said.to_string(),
-                images: images.iter().map(wire_image).collect(),
-            })
+        self.say(project, work, by, said, images, None).await
+    }
+
+    async fn reply_in_project(
+        &self,
+        project: &ProjectId,
+        work: &WorkId,
+        by: &PlumeName,
+        said: &Prose,
+        images: &[ChatImage],
+        question: Option<&QuestionId>,
+    ) -> Result<ChatMessage, ProjectApiError> {
+        self.say(project, Some(work), by, said, images, question)
             .await
-            .map_err(into_project_error)?
-            .into_inner();
-        response
-            .message
-            .as_ref()
-            .ok_or(WireError::MissingMessage)
-            .and_then(message)
-            .map_err(unreadable)
     }
 
     async fn list_projects(&self, archived: bool) -> Result<ProjectList, ProjectApiError> {
@@ -591,6 +590,39 @@ impl ProjectApi for GrpcBoardApi {
             .as_ref()
             .ok_or(WireError::MissingBrief)
             .and_then(brief)
+            .map_err(unreadable)
+    }
+}
+
+impl GrpcBoardApi {
+    async fn say(
+        &self,
+        project: &ProjectId,
+        work: Option<&WorkId>,
+        by: &PlumeName,
+        said: &Prose,
+        images: &[ChatImage],
+        question: Option<&QuestionId>,
+    ) -> Result<ChatMessage, ProjectApiError> {
+        let response = self
+            .project
+            .clone()
+            .say_in_project(pb::SayInProjectRequest {
+                project: project.to_string(),
+                work: work.map_or_else(Default::default, ToString::to_string),
+                by: by.to_string(),
+                text: said.to_string(),
+                images: images.iter().map(wire_image).collect(),
+                question: question.map_or_else(Default::default, ToString::to_string),
+            })
+            .await
+            .map_err(into_project_error)?
+            .into_inner();
+        response
+            .message
+            .as_ref()
+            .ok_or(WireError::MissingMessage)
+            .and_then(message)
             .map_err(unreadable)
     }
 }

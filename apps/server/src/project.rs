@@ -10,7 +10,8 @@ use plumage_backend_domain::{Assignee, ChatProposed, DefaultChecks, Lease};
 use plumage_kernel::{
     ChatFiling, ChatImage, ChatMessage, ChatProposal, CheckCommand, DecisionId, DraftItem,
     IssueRef, ItemName, Line, Outcome, PICTURES_ONLY, PlumeName, Project, ProjectId, ProposalId,
-    Prose, RepoName, SentItem, Tag, TextError, Title, Work, WorkId, WorkIdeas, WorkState,
+    Prose, QuestionId, RepoName, SentItem, Tag, TextError, Title, Work, WorkId, WorkIdeas,
+    WorkState,
 };
 use plumage_protocol::project::v1 as pb;
 use plumage_protocol::project::v1::project_service_server::ProjectService;
@@ -96,7 +97,7 @@ fn say(text: &str, pictures: usize) -> Result<Prose, TextError> {
 fn open_work(open: &OpenWork) -> pb::OpenWork {
     pb::OpenWork {
         work: Some(work(&open.work)),
-        asked: open.asked.as_ref().map(wire::asked),
+        questions: open.asked.iter().map(wire::asked).collect(),
         replies: open.replies,
         latest_reply: open.latest_reply.as_ref().map(message),
         designer: wire::text(open.designer.as_ref()),
@@ -330,6 +331,7 @@ where
             .collect();
         let images = reader.one("images", ChatImage::all(images));
         let said = reader.one("text", say(&request.text, request.images.len()));
+        let answering = reader.optional("question", &request.question, QuestionId::parse);
         let (Some(id), Some(by), Some(said), Some(images)) = (id, by, said, images) else {
             return Err(invalid(&reader));
         };
@@ -340,7 +342,7 @@ where
             store: &*self.store,
             clock: &*self.clock,
         }
-        .run(&id, on.as_ref(), &by, &said, images)
+        .run_answering(&id, on.as_ref(), &by, &said, images, answering.as_ref())
         .await
         .map_err(|error| status::say_in_project(&error))?;
         Ok(Response::new(pb::SayInProjectResponse {

@@ -339,11 +339,13 @@ class ClientProjectDesk implements ProjectDesk {
     String project,
     String? work,
     String text,
-    List<ImageDto> images,
-  ) => call(
+    List<ImageDto> images, {
+    String? question,
+  }) => call(
     (client) => client.sayInProject(
       project: project,
       work: work,
+      question: question,
       text: text,
       images: images,
     ),

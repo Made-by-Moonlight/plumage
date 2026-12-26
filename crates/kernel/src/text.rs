@@ -51,7 +51,7 @@ fn clean(raw: &str, shape: Shape, max: usize) -> Result<String, TextError> {
 }
 
 macro_rules! text_type {
-    ($(#[$meta:meta])* $name:ident, $shape:expr, $max:literal) => {
+    ($(#[$meta:meta])* $name:ident, $shape:expr, $max:expr) => {
         $(#[$meta])*
         #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
         pub struct $name(String);
@@ -149,6 +149,8 @@ pub const MOST_QUESTION: usize = 150;
 pub const MOST_FACTS: usize = 1_000;
 /// The most characters a designer's reply may have unless the person asked for detail.
 pub const MOST_REPLY: usize = 1_200;
+/// The most characters a person's answer to a question may have.
+pub const MOST_ANSWER: usize = 5_000;
 const MOST_STORED_QUESTION: usize = 2_000;
 const SHORTEST_HASH: usize = 7;
 const MOST_ITEM_WORDS: usize = 2;
@@ -224,7 +226,7 @@ text_type!(
     /// What a person answered, at most 5,000 characters.
     AnswerText,
     Shape::Prose,
-    5_000
+    MOST_ANSWER
 );
 text_type!(
     /// What somebody says about an open question without asking or answering it: what a person

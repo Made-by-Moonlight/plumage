@@ -4,7 +4,7 @@ use plumage_client_app::{
 };
 use plumage_kernel::{
     ChatImage, ChatMessage, ChatProposal, DraftItem, ImageError, PICTURES_ONLY, ProjectId,
-    ProposalId, Prose, SentItem, TextError, Title, UnixMillis, WorkId,
+    ProposalId, Prose, QuestionId, SentItem, TextError, Title, UnixMillis, WorkId,
 };
 
 use super::{BoardClient, StatementDto, ago, person, runtime, statement_dto};
@@ -75,7 +75,7 @@ pub struct WorkDto {
     pub id: String,
     pub label: String,
     pub archived: bool,
-    pub waiting: Option<WaitingDto>,
+    pub waiting: Vec<WaitingDto>,
     pub replies: u32,
     pub latest_reply: Option<LatestReplyDto>,
     pub designer: Option<String>,
@@ -90,6 +90,7 @@ pub struct LatestReplyDto {
 
 pub struct WaitingDto {
     pub question_id: String,
+    pub item_title: String,
     pub statement: StatementDto,
 }
 
@@ -149,10 +150,15 @@ fn work_dto(open: &OpenWork, now: UnixMillis) -> WorkDto {
         id: open.work.id.to_string(),
         label: open.work.label.as_str().to_owned(),
         archived: open.work.archived,
-        waiting: open.asked.as_ref().map(|asked| WaitingDto {
-            question_id: asked.question.id.to_string(),
-            statement: statement_dto(asked.question.statement()),
-        }),
+        waiting: open
+            .asked
+            .iter()
+            .map(|asked| WaitingDto {
+                question_id: asked.question.id.to_string(),
+                item_title: asked.title.as_str().to_owned(),
+                statement: statement_dto(asked.question.statement()),
+            })
+            .collect(),
         replies: open.replies,
         latest_reply: open.latest_reply.as_ref().map(|reply| LatestReplyDto {
             by: reply.by.to_string(),
@@ -341,11 +347,16 @@ impl BoardClient {
         &self,
         project: &str,
         work: Option<String>,
+        question: Option<String>,
         text: &str,
         images: Vec<ImageDto>,
     ) -> Result<(), ProjectFailure> {
         let project = project_id(project)?;
         let work = work.as_deref().map(work_id).transpose()?;
+        let question = question
+            .as_deref()
+            .map(|raw| QuestionId::parse(raw).map_err(|_bad| failed(ProjectProblem::BadInput)))
+            .transpose()?;
         let images = chat_images(images)?;
         let text = match Prose::parse(text) {
             Err(TextError::Blank) if !images.is_empty() => Prose::parse(PICTURES_ONLY),
@@ -354,13 +365,23 @@ impl BoardClient {
         .map_err(|_bad| failed(ProjectProblem::BadInput))?;
         let runtime =
             runtime().map_err(|_unstartable| failed(ProjectProblem::RuntimeUnavailable))?;
-        runtime
-            .block_on(
-                self.api
-                    .say_in_project(&project, work.as_ref(), &person(), &text, &images),
-            )
-            .map(|_said| ())
-            .map_err(|error| api_failure(&error))
+        let said = match &work {
+            Some(work) => runtime.block_on(self.api.reply_in_project(
+                &project,
+                work,
+                &person(),
+                &text,
+                &images,
+                question.as_ref(),
+            )),
+            None => {
+                runtime.block_on(
+                    self.api
+                        .say_in_project(&project, None, &person(), &text, &images),
+                )
+            }
+        };
+        said.map(|_said| ()).map_err(|error| api_failure(&error))
     }
 
     pub fn accept_chat_proposal(

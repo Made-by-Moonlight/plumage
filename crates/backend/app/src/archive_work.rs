@@ -25,7 +25,7 @@ pub enum Archived {
 /// Puts pieces of a project's work away, all or none. Their messages and decisions are kept; they
 /// are left out of the chat, the work list and the designer's brief until brought back or asked for.
 /// A plume's question that waits on a person for some of the work is said first and nothing is
-/// archived, unless the caller archives anyway.
+/// archived, unless the caller archives anyway. The work for other questions is never put away.
 pub struct ArchiveWork<'a, S> {
     pub store: &'a S,
 }
@@ -48,7 +48,10 @@ impl<S: ChatStore> ArchiveWork<'_, S> {
             .map_err(unavailable)?;
         let mut waiting = Vec::new();
         for id in work {
-            let Some(found) = stored.iter().find(|candidate| &candidate.id == id) else {
+            let Some(found) = stored
+                .iter()
+                .find(|candidate| &candidate.id == id && !candidate.id.is_other_questions())
+            else {
                 return Err(ArchiveWorkError::UnknownWork);
             };
             if found.waiting.is_some() && !found.archived {
