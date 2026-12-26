@@ -93,7 +93,7 @@ pub use roost::{
     SHIM_FOLDERS, SaveRecordError, ShimFolder, Tally, Toolchain, ToolchainError, ToolchainVariable,
     Transcript, shim_folders,
 };
-pub use sandbox::{Limit, Sandbox, SandboxError, SandboxPolicy};
+pub use sandbox::{Limit, Sandbox, SandboxError, SandboxPolicy, Wrapped};
 pub use top_bar::{Choice, Entry, Face, Look, Next, Panel, TopBar, Window};
 pub use workspace::{
     Changes, CheckoutError, CheckoutOrder, CleanError, DeleteBranchError, DiscardError, Leftovers,

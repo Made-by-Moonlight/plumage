@@ -1,4 +1,5 @@
 mod checks;
+mod confinement;
 mod connection;
 mod definitions;
 mod leash;
@@ -9,6 +10,7 @@ mod session;
 mod wire;
 
 pub use checks::{CheckLimits, ShellChecks};
+pub use confinement::{Confinement, Reach};
 pub use definitions::{BadDefinitions, parse_definitions, shipped_definitions};
 pub use lookup::Programs;
 pub use session::{AcpHarnesses, AcpSession, Limits};

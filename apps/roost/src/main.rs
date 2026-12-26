@@ -6,7 +6,7 @@ use plumage_client_acp::{BadDefinitions, shipped_definitions};
 use plumage_client_app::{Pace, full_reason};
 use plumage_client_control::default_home;
 use plumage_client_github::GithubForge;
-use plumage_roost::{Options, RunError, run};
+use plumage_roost::{Options, RunError, run, system_sandbox};
 use tokio::signal::unix::{Signal, SignalKind, signal};
 
 #[derive(Debug, Parser)]
@@ -85,6 +85,7 @@ fn start(args: Args) -> Result<(), StartError> {
             .map_err(StartError::Path)?,
         definitions: shipped_definitions().map_err(StartError::Definitions)?,
         pace: Pace::default(),
+        sandbox: system_sandbox().map_err(|error| StartError::Run(RunError::Sandbox(error)))?,
     };
     let runtime = tokio::runtime::Runtime::new().map_err(StartError::Runtime)?;
     runtime.block_on(async {

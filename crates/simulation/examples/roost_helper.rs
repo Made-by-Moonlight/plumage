@@ -3,12 +3,13 @@ use std::io::{self, BufRead, BufReader, Write};
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdout, Command, ExitCode, Stdio};
+use std::sync::Arc;
 use std::thread::sleep;
 use std::time::Duration;
 
 use plumage_client_app::{HarnessDefinition, InstructionChannel, Pace};
 use plumage_client_mcp::Relay;
-use plumage_client_testing::FakeForge;
+use plumage_client_testing::{FakeForge, FakeSandbox};
 use plumage_kernel::Fault;
 use plumage_roost::{Options, run};
 use serde_json::{Value, json};
@@ -38,6 +39,7 @@ fn main() -> ExitCode {
         ["careful", pids] => harness(Path::new(pids), be_careful).map_err(fault),
         ["uncommitted", pids] => harness(Path::new(pids), submit_uncommitted).map_err(fault),
         ["chosen", pids, behaviour] => chosen(pids, behaviour),
+        ["reader", credential] => reader(Path::new(credential)).map_err(fault),
         ["roost", server, home, pids] => roost(server, home, pids),
         unknown => Err(fault(io::Error::other(format!("{unknown:?}")))),
     };
@@ -104,6 +106,7 @@ fn roost(server: &str, home: &str, pids: &str) -> Result<(), Fault> {
         })
         .to_vec(),
         pace: Pace::default(),
+        sandbox: Arc::new(FakeSandbox::new()),
     };
     let runtime = tokio::runtime::Runtime::new().map_err(fault)?;
     runtime.block_on(async {
@@ -115,6 +118,30 @@ fn roost(server: &str, home: &str, pids: &str) -> Result<(), Fault> {
             .await
             .map_err(fault)
     })
+}
+
+fn reader(credential: &Path) -> io::Result<()> {
+    for line in io::stdin().lock().lines() {
+        let message: Value = serde_json::from_str(&line?)?;
+        let Some(id) = message.get("id") else {
+            continue;
+        };
+        let result = match message.get("method").and_then(Value::as_str) {
+            Some("initialize") => json!({ "protocolVersion": 1, "agentCapabilities": {} }),
+            Some("session/new") => {
+                let read = fs::read_to_string(credential);
+                let seen = read.as_deref().unwrap_or("denied");
+                fs::write("report", seen)?;
+                json!({ "sessionId": "one" })
+            }
+            Some(_) | None => json!({}),
+        };
+        send(
+            &mut io::stdout(),
+            &json!({ "jsonrpc": "2.0", "id": id, "result": result }),
+        )?;
+    }
+    Ok(())
 }
 
 fn linger(pid_file: &Path) -> io::Result<()> {

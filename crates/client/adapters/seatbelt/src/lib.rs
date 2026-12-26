@@ -2,7 +2,7 @@ use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use plumage_client_app::{Limit, Sandbox, SandboxError, SandboxPolicy};
+use plumage_client_app::{Limit, Sandbox, SandboxError, SandboxPolicy, Wrapped};
 
 const SANDBOX_EXEC: &str = "/usr/bin/sandbox-exec";
 const SYSTEM_READABLE: [&str; 11] = [
@@ -54,6 +54,19 @@ impl Seatbelt {
 }
 
 impl Sandbox for Seatbelt {
+    fn wrap(
+        &self,
+        policy: &SandboxPolicy,
+        program: &Path,
+        arguments: &[OsString],
+    ) -> Result<Wrapped, SandboxError> {
+        let command = self.command(policy, program, arguments)?;
+        Ok(Wrapped {
+            program: PathBuf::from(command.get_program()),
+            arguments: command.get_args().map(OsString::from).collect(),
+        })
+    }
+
     fn confine(&self, policy: &SandboxPolicy) -> Result<(), SandboxError> {
         let mut probe = self.command(policy, "/usr/bin/true", &[])?;
         let output = probe

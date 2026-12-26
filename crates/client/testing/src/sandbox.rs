@@ -1,7 +1,9 @@
 use std::collections::VecDeque;
+use std::ffi::OsString;
+use std::path::Path;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
-use plumage_client_app::{Sandbox, SandboxError, SandboxPolicy};
+use plumage_client_app::{Sandbox, SandboxError, SandboxPolicy, Wrapped};
 
 #[derive(Debug, Default)]
 struct World {
@@ -38,5 +40,18 @@ impl Sandbox for FakeSandbox {
         }
         world.confined.push(policy.clone());
         Ok(())
+    }
+
+    fn wrap(
+        &self,
+        policy: &SandboxPolicy,
+        program: &Path,
+        arguments: &[OsString],
+    ) -> Result<Wrapped, SandboxError> {
+        self.confine(policy)?;
+        Ok(Wrapped {
+            program: program.to_path_buf(),
+            arguments: arguments.to_vec(),
+        })
     }
 }

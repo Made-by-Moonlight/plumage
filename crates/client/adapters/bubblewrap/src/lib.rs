@@ -2,7 +2,7 @@ use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use plumage_client_app::{Limit, Sandbox, SandboxError, SandboxPolicy};
+use plumage_client_app::{Limit, Sandbox, SandboxError, SandboxPolicy, Wrapped};
 
 const SYSTEM_FOLDERS: [&str; 5] = ["/usr", "/bin", "/sbin", "/lib", "/lib64"];
 const SYSTEM_FILES: [&str; 5] = [
@@ -48,6 +48,19 @@ impl Bubblewrap {
 }
 
 impl Sandbox for Bubblewrap {
+    fn wrap(
+        &self,
+        policy: &SandboxPolicy,
+        program: &Path,
+        arguments: &[OsString],
+    ) -> Result<Wrapped, SandboxError> {
+        let command = self.command(policy, program, arguments)?;
+        Ok(Wrapped {
+            program: PathBuf::from(command.get_program()),
+            arguments: command.get_args().map(OsString::from).collect(),
+        })
+    }
+
     fn confine(&self, policy: &SandboxPolicy) -> Result<(), SandboxError> {
         let mut probe = self.command(policy, "/usr/bin/env", &[])?;
         let output = probe
@@ -89,8 +102,14 @@ fn flags(policy: &SandboxPolicy) -> Result<Vec<OsString>, SandboxError> {
         .map(OsString::from)
         .collect();
     for folder in SYSTEM_FOLDERS.into_iter().map(Path::new) {
-        if folder.exists() {
-            bind(&mut flags, "--ro-bind", folder);
+        match std::fs::read_link(folder) {
+            Ok(target) => {
+                flags.push("--symlink".into());
+                flags.push(target.into());
+                flags.push(folder.into());
+            }
+            Err(_) if folder.exists() => bind(&mut flags, "--ro-bind", folder),
+            Err(_) => {}
         }
     }
     for file in SYSTEM_FILES.into_iter().map(Path::new) {

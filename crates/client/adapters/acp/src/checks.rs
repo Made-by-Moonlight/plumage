@@ -1,5 +1,6 @@
 use std::env;
-use std::io;
+use std::ffi::OsString;
+use std::io::{self, PipeWriter};
 use std::os::fd::OwnedFd;
 use std::os::unix::process::ExitStatusExt;
 use std::path::Path;
@@ -8,7 +9,8 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use plumage_client_app::{
-    CheckEnd, CheckOrder, CheckOutcome, CheckRunner, RunCheckError, SaveRecordError, SessionWitness,
+    CheckEnd, CheckOrder, CheckOutcome, CheckRunner, RunCheckError, SandboxError, SaveRecordError,
+    SessionWitness,
 };
 use plumage_kernel::Fault;
 use tokio::net::unix::pipe::Receiver;
@@ -16,6 +18,7 @@ use tokio::process::Command;
 use tokio::task::JoinSet;
 use tokio::time::sleep;
 
+use crate::confinement::{Confinement, command_for};
 use crate::leash::{LaunchError, Leash, Tail, with_toolchain};
 
 const OWN_VARIABLES: &str = "PLUMAGE_";
@@ -39,6 +42,7 @@ impl Default for CheckLimits {
 #[derive(Debug, Clone, Default)]
 pub struct ShellChecks {
     limits: CheckLimits,
+    confinement: Option<Confinement>,
 }
 
 enum Happened {
@@ -64,7 +68,18 @@ fn end_of(status: ExitStatus) -> CheckEnd {
 
 impl ShellChecks {
     pub fn new(limits: CheckLimits) -> Self {
-        Self { limits }
+        Self {
+            limits,
+            confinement: None,
+        }
+    }
+
+    #[must_use]
+    pub fn confined_by(self, confinement: Confinement) -> Self {
+        Self {
+            confinement: Some(confinement),
+            ..self
+        }
     }
 
     fn look_for_space(&self, folder: &Path) -> Result<(), RunCheckError> {
@@ -77,24 +92,36 @@ impl ShellChecks {
     }
 }
 
-fn command_for(order: &CheckOrder) -> io::Result<(Command, Receiver)> {
-    let (output, input) = io::pipe()?;
-    let output = Receiver::from_owned_fd(OwnedFd::from(output))?;
-    let mut command = Command::new("sh");
-    command
-        .arg("-c")
-        .arg(order.command.as_str())
-        .current_dir(&order.folder)
-        .stdin(Stdio::null())
-        .stdout(input.try_clone()?)
-        .stderr(input);
+fn prepared(
+    order: &CheckOrder,
+    confinement: Option<&Confinement>,
+    (stdout, stderr): (PipeWriter, PipeWriter),
+    scratch: &Path,
+) -> Result<Command, SandboxError> {
+    let arguments = [OsString::from("-c"), OsString::from(order.command.as_str())];
+    let mut command = command_for(
+        confinement,
+        Path::new("sh"),
+        &arguments,
+        &order.folder,
+        &order.toolchain,
+        scratch,
+    )?;
+    command.stdin(Stdio::null()).stdout(stdout).stderr(stderr);
     with_toolchain(&mut command, &order.toolchain);
     for (name, _) in env::vars_os() {
         if name.to_string_lossy().starts_with(OWN_VARIABLES) {
             command.env_remove(name);
         }
     }
-    Ok((command, output))
+    Ok(command)
+}
+
+fn pipe() -> io::Result<(Receiver, (PipeWriter, PipeWriter))> {
+    let (output, input) = io::pipe()?;
+    let output = Receiver::from_owned_fd(OwnedFd::from(output))?;
+    let errors = input.try_clone()?;
+    Ok((output, (input, errors)))
 }
 
 impl CheckRunner for ShellChecks {
@@ -107,13 +134,16 @@ impl CheckRunner for ShellChecks {
             return Err(RunCheckError::BadFolder(order.folder.clone()));
         }
         self.look_for_space(&order.folder)?;
-        let (mut command, output) = command_for(order).map_err(cannot)?;
-        let (leash, mut child, lookout) =
-            Leash::launch(&mut command, witness).map_err(|error| match error {
-                LaunchError::Cannot(why) => RunCheckError::CannotLaunch(why),
-                LaunchError::NotRecorded(why) => RunCheckError::NotRecorded(why),
-            })?;
-        drop(command);
+        let (output, writers) = pipe().map_err(cannot)?;
+        let (leash, mut child, lookout) = Leash::launch(
+            |scratch| prepared(order, self.confinement.as_ref(), writers, scratch),
+            witness,
+        )
+        .map_err(|error| match error {
+            LaunchError::Cannot(why) => RunCheckError::CannotLaunch(why),
+            LaunchError::Unconfined(why) => cannot(why),
+            LaunchError::NotRecorded(why) => RunCheckError::NotRecorded(why),
+        })?;
         let printed = Arc::new(Tail::of(KEPT_BYTES));
         let mut reading = JoinSet::new();
         reading.spawn({
