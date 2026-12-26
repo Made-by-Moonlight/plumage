@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -12,7 +12,7 @@ use plumage_client_app::{
 };
 
 use crate::watching::Following;
-use plumage_kernel::{ItemCost, PlumeName, Title, UnixMillis};
+use plumage_kernel::{ItemCost, ItemName, PlumeName, Title, UnixMillis};
 
 use crate::{PlumeCommand, RepoCommand, SpawnArgs};
 
@@ -51,21 +51,61 @@ fn waiting_for_person(board: &BoardView) -> Vec<Title> {
         .collect()
 }
 
-fn given_back(board: &BoardView) -> BTreeMap<PlumeName, usize> {
+#[derive(Debug, Default)]
+struct Skipped {
+    gave_back: usize,
+    held_back: usize,
+    behind: BTreeSet<ItemName>,
+}
+
+fn given_back(board: &BoardView) -> BTreeMap<PlumeName, Skipped> {
     let columns = std::iter::once(&board.waiting).chain(&board.columns);
-    let mut counts = BTreeMap::new();
-    let gave_up = columns
-        .flat_map(|column| &column.cards)
-        .flat_map(|card| &card.given_up);
-    for gave_up in gave_up {
-        *counts.entry(gave_up.plume.clone()).or_insert(0) += 1;
+    let mut skipped: BTreeMap<PlumeName, Skipped> = BTreeMap::new();
+    for card in columns.flat_map(|column| &column.cards) {
+        for gave_up in &card.given_up {
+            skipped.entry(gave_up.plume.clone()).or_default().gave_back += 1;
+        }
+        for held in &card.held_back {
+            let entry = skipped.entry(held.plume.clone()).or_default();
+            entry.held_back += 1;
+            entry.behind.extend(held.behind.iter().cloned());
+        }
     }
-    counts
+    skipped
+}
+
+impl Skipped {
+    fn words(&self) -> String {
+        let items = |count: usize| if count == 1 { "item" } else { "items" };
+        let mut parts = Vec::new();
+        if self.gave_back > 0 {
+            parts.push(format!(
+                "skipping {} {} it gave back",
+                self.gave_back,
+                items(self.gave_back)
+            ));
+        }
+        if self.held_back > 0 {
+            let behind = self.behind.iter().map(ToString::to_string);
+            let behind: Vec<String> = behind.collect();
+            let work = if behind.is_empty() {
+                "work in progress".to_owned()
+            } else {
+                behind.join(", ")
+            };
+            parts.push(format!(
+                "waiting for {work} to end before {} {} that change the same files",
+                self.held_back,
+                items(self.held_back)
+            ));
+        }
+        format!("idle, {}", parts.join(", "))
+    }
 }
 
 fn plumes_text(
     roost: &RoostStatus,
-    given_back: &BTreeMap<PlumeName, usize>,
+    given_back: &BTreeMap<PlumeName, Skipped>,
     waiting: &[Title],
     today: Option<&BTreeMap<PlumeName, ItemCost>>,
     now: UnixMillis,
@@ -95,12 +135,12 @@ fn plumes_text(
     }
     for plume in &roost.plumes {
         let repo = plume.repo.as_ref().map_or("-", |repo| repo.as_str());
-        let skipping = given_back.get(&plume.plume).copied().unwrap_or(0);
-        let doing = if matches!(plume.doing, Doing::Idle) && skipping > 0 {
-            let items = if skipping == 1 { "item" } else { "items" };
-            format!("idle, skipping {skipping} {items} it gave back")
-        } else {
-            plume.doing.words(now)
+        let skipped = given_back
+            .get(&plume.plume)
+            .filter(|skipped| skipped.gave_back + skipped.held_back > 0);
+        let doing = match skipped {
+            Some(skipped) if matches!(plume.doing, Doing::Idle) => skipped.words(),
+            Some(_) | None => plume.doing.words(now),
         };
         lines.push(format!(
             "{:<14} {:<12} {:<16} {}",
@@ -492,8 +532,8 @@ pub async fn run(
 #[cfg(test)]
 mod tests {
     use plumage_client_app::{
-        BoardView, Card, CardState, ChosenIdentity, Doing, GaveUp, GitIdentity, IdentitySource,
-        PlumeStatus, RemoteAddress, Removed, RepoSource, RoostStatus, Toolchain,
+        BoardView, Card, CardState, ChosenIdentity, Doing, GaveUp, GitIdentity, HeldBack,
+        IdentitySource, PlumeStatus, RemoteAddress, Removed, RepoSource, RoostStatus, Toolchain,
     };
     use plumage_kernel::{ItemCost, ItemKind, ItemName, Micros, RepoName, Title, UnixMillis};
 
@@ -658,6 +698,11 @@ mod tests {
                 plume: "wren".parse().unwrap(),
                 until: UnixMillis::new(60_000),
             }],
+            held_back: vec![HeldBack {
+                plume: "kite".parse().unwrap(),
+                until: UnixMillis::new(200_000),
+                behind: vec!["other".parse().unwrap()],
+            }],
             after_merge: None,
             priority: false,
         };
@@ -679,7 +724,7 @@ mod tests {
             repos: repos(),
         };
         insta::assert_snapshot!(plumes_text(&roost, &given_back(&board), &[], None, now), @r"
-        kite           claude       -                idle, nothing on the board is for it
+        kite           claude       -                idle, waiting for other to end before 2 items that change the same files
             commits as: nobody yet; `plumage identity` says how to set one
         wren           claude       -                idle, skipping 2 items it gave back
             commits as: nobody yet; `plumage identity` says how to set one

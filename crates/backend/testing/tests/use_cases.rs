@@ -894,16 +894,19 @@ mod board {
         let held = world.get("x").unwrap();
         assert!(!held.needs_person && held.given_up_by.is_empty());
         assert_eq!(held.held_back_by.len(), 3);
+        world.claim("other", "owl").unwrap();
         for who in ["tawny", "snowy", "barn"] {
-            assert_eq!(world.assign(who).unwrap().as_deref(), Some("other"));
-            world
-                .act("other", who, ClaimAction::Release(ReleaseReason::Split))
-                .unwrap();
+            assert_eq!(world.assign(who).unwrap(), None);
         }
 
         world.clock.advance(Duration::from_secs(1));
-        let verification = world.build("other", "owl");
-        world.claim(verification.as_str(), "owl").unwrap();
+        world.submit("other", "owl", "Done.").unwrap();
+        let report = world
+            .report("other", "owl", built_at("other"), &[])
+            .unwrap();
+        world
+            .claim(report.verification.unwrap().as_str(), "owl")
+            .unwrap();
         for who in ["tawny", "snowy", "barn"] {
             assert_eq!(world.assign(who).unwrap().as_deref(), Some("x"));
             world

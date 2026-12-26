@@ -1251,6 +1251,41 @@ mod board {
     }
 
     #[tokio::test]
+    async fn an_item_held_back_for_overlap_says_which_work_it_waits_for() {
+        let world = World::start();
+        world.add_here("a").await;
+        world.add_here("b").await;
+        let first = world.assign("tawny").await.unwrap();
+        let second = world.assign("snowy").await.unwrap();
+        let release = ClaimAction::Release(ReleaseReason::Overlapping);
+        world.act(&first, "tawny", release).await.unwrap();
+
+        let held = BoardActions { api: &world.api }
+            .load()
+            .await
+            .unwrap()
+            .columns
+            .iter()
+            .flat_map(|column| &column.cards)
+            .find(|card| card.name.as_str() == first)
+            .unwrap()
+            .held_back
+            .clone();
+        assert_eq!(held.len(), 1);
+        assert_eq!(held[0].plume.as_str(), "tawny");
+        assert_eq!(held[0].behind, [second.parse::<ItemName>().unwrap()]);
+        assert!(held[0].until > world.clock.now());
+
+        let detail = world.api.detail(&first.parse().unwrap()).await.unwrap();
+        assert_eq!(detail.card.held_back, held);
+        assert_eq!(detail.held_back().len(), 1);
+
+        world.clock.advance(Duration::from_mins(6));
+        let detail = world.api.detail(&first.parse().unwrap()).await.unwrap();
+        assert_eq!(detail.card.held_back, Vec::new());
+    }
+
+    #[tokio::test]
     async fn a_paused_claim_is_kept_for_its_plume_until_the_limit() {
         let world = World::start();
         world.add_here("a").await;

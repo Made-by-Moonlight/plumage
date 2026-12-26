@@ -195,11 +195,23 @@ impl<'a> Backlog<'a> {
     }
 
     #[must_use]
+    pub fn in_progress(&self) -> Vec<ItemName> {
+        self.items
+            .values()
+            .filter(|item| matches!(item.state, ItemState::Claimed(_)))
+            .map(|item| item.name.clone())
+            .collect()
+    }
+
+    #[must_use]
     pub fn as_skipping(&self, item: &Item) -> Item {
         let mut given_up_by = item.given_up_by.clone();
         given_up_by.retain(|plume, _| self.skip_after_giving_up(item, plume).is_some());
+        let mut held_back_by = item.held_back_by.clone();
+        held_back_by.retain(|plume, _| self.skip_after_holding_back(item, plume).is_some());
         Item {
             given_up_by,
+            held_back_by,
             ..item.clone()
         }
     }
@@ -1233,8 +1245,18 @@ mod tests {
         assert_eq!(backlog.skips_until(&held_back, &plume("snowy")), None);
         assert_eq!(offered(&items, &assignee(&[])), Vec::<String>::new());
         assert_eq!(
+            backlog.as_skipping(&held_back).held_back_by,
+            [(plume("tawny"), held_at)].into()
+        );
+        assert_eq!(
             Backlog::new(&items, until).skips_until(&held_back, &plume("tawny")),
             None
+        );
+        assert!(
+            Backlog::new(&items, until)
+                .as_skipping(&held_back)
+                .held_back_by
+                .is_empty()
         );
 
         let ended = Item {
@@ -1247,6 +1269,12 @@ mod tests {
             ..work("other", 0)
         };
         let after = [held_back.clone(), ended];
+        assert!(
+            Backlog::new(&after, NOW)
+                .as_skipping(&held_back)
+                .held_back_by
+                .is_empty()
+        );
         assert_eq!(
             Backlog::new(&after, NOW).skips_until(&held_back, &plume("tawny")),
             None

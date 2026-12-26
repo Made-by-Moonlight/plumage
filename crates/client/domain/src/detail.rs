@@ -223,6 +223,30 @@ impl ItemDetail {
             .collect()
     }
 
+    pub fn held_back(&self) -> Vec<String> {
+        self.card
+            .held_back
+            .iter()
+            .map(|held| {
+                let behind = held
+                    .behind
+                    .iter()
+                    .map(ToString::to_string)
+                    .collect::<Vec<_>>();
+                let work = if behind.is_empty() {
+                    "work in progress".to_owned()
+                } else {
+                    behind.join(", ")
+                };
+                format!(
+                    "A plume put it back because it changes the same files as {work}; it is not \
+                     offered it until that work ends, or after {} more",
+                    age_label(held.until, self.now)
+                )
+            })
+            .collect()
+    }
+
     pub fn needs_person_reason(&self) -> Option<String> {
         if self.card.withdrawn.is_some() {
             return None;
@@ -268,7 +292,7 @@ mod tests {
         Brief, ItemDetail, Links, ProgressEntry, ROOST_SILENT, RepoWanted, ShownStatus, Split,
         Taking,
     };
-    use crate::{Card, CardState, GaveUp};
+    use crate::{Card, CardState, GaveUp, HeldBack};
 
     const MINUTE: i64 = 60_000;
 
@@ -304,6 +328,7 @@ mod tests {
             now: UnixMillis::new(60 * MINUTE),
             card: Card {
                 given_up: Vec::new(),
+                held_back: Vec::new(),
                 after_merge: None,
                 name: ItemName::parse("frame").unwrap(),
                 title: Title::parse("Frame the board").unwrap(),
@@ -431,6 +456,31 @@ mod tests {
             [
                 "A plume that gave it up is not offered it for 30 min more, unless it changes first",
                 "A plume that gave it up is not offered it for 15 min more, unless it changes first",
+            ]
+        );
+    }
+
+    #[test]
+    fn says_which_work_a_held_back_item_waits_for() {
+        let mut open = detail(CardState::Open, &[]);
+        assert_eq!(open.held_back(), Vec::<String>::new());
+        open.card.held_back = vec![
+            HeldBack {
+                plume: PlumeName::parse("snowy").unwrap(),
+                until: UnixMillis::new(60 * MINUTE + 4 * MINUTE),
+                behind: vec![ItemName::parse("a").unwrap(), ItemName::parse("b").unwrap()],
+            },
+            HeldBack {
+                plume: PlumeName::parse("tawny").unwrap(),
+                until: UnixMillis::new(60 * MINUTE + 2 * MINUTE),
+                behind: Vec::new(),
+            },
+        ];
+        assert_eq!(
+            open.held_back(),
+            [
+                "A plume put it back because it changes the same files as a, b; it is not offered it until that work ends, or after 4 min more",
+                "A plume put it back because it changes the same files as work in progress; it is not offered it until that work ends, or after 2 min more",
             ]
         );
     }

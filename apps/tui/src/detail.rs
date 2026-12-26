@@ -273,6 +273,7 @@ fn waiting_text(item: &ItemDetail) -> String {
             row("needs a person", person.as_ref()),
             row("why", waits.as_ref()),
             rows("given back", &item.given_back()),
+            rows("held back", &item.held_back()),
         ],
     )
 }
@@ -334,8 +335,8 @@ fn decision_text(decision: &Decision, now: UnixMillis) -> String {
 #[cfg(test)]
 mod tests {
     use plumage_client_app::{
-        Brief, Card, CardState, CheckRun, Checked, GaveUp, ItemDetail, Links, ProgressEntry,
-        RepoWanted, WorkResult,
+        Brief, Card, CardState, CheckRun, Checked, GaveUp, HeldBack, ItemDetail, Links,
+        ProgressEntry, RepoWanted, WorkResult,
     };
     use plumage_client_app::{RunCost, SharedDesign};
     use plumage_kernel::ItemCost;
@@ -360,6 +361,7 @@ mod tests {
             now: UnixMillis::new(120_000),
             card: Card {
                 given_up: Vec::new(),
+                held_back: Vec::new(),
                 after_merge: None,
                 name: ItemName::parse("token-rotation").unwrap(),
                 title: Title::parse("Rotate plume tokens daily").unwrap(),
@@ -546,6 +548,26 @@ mod tests {
 
         Waiting
           given back     A plume that gave it up is not offered it for 30 min more, unless it changes first
+
+        Scope
+          level          standard
+        ");
+    }
+
+    #[test]
+    fn says_which_work_a_held_back_item_waits_for() {
+        let mut item = bare();
+        item.card.held_back = vec![HeldBack {
+            plume: PlumeName::parse("wren").unwrap(),
+            until: UnixMillis::new(120_000 + 4 * 60_000),
+            behind: vec![ItemName::parse("other").unwrap()],
+        }];
+        insta::assert_snapshot!(item_text(&item), @r"
+        Rotate plume tokens daily (token-rotation)
+        unclaimed, added 2 min ago
+
+        Waiting
+          held back      A plume put it back because it changes the same files as other; it is not offered it until that work ends, or after 4 min more
 
         Scope
           level          standard

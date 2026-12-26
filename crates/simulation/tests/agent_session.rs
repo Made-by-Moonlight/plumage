@@ -465,8 +465,8 @@ mod agent_session {
             },
         };
         tawny.split(division).await.unwrap();
-        finish_piece(&world, "snowy", "barn", "greeting-word").await;
-        finish_piece(&world, "owl", "wren", "greeting-page").await;
+        Box::pin(finish_piece(&world, "snowy", "barn", "greeting-word")).await;
+        Box::pin(finish_piece(&world, "owl", "wren", "greeting-page")).await;
 
         let author = world.home.path().join("author");
         for part in ["greeting-word", "greeting-page"] {

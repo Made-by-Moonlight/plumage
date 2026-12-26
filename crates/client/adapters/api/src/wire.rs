@@ -7,9 +7,9 @@ use plumage_client_app::{
     Questions, RunReport, Splitting, StatusSaid,
 };
 use plumage_client_domain::{
-    AfterMerge, AskedQuestion, Brief, Card, CardState, CheckRun, Checked, GaveUp, ItemDetail,
-    Links, Pausing, ProgressEntry, RepoWanted, RunCost, SharedDesign, ShownStatus, Split, Taking,
-    WorkResult,
+    AfterMerge, AskedQuestion, Brief, Card, CardState, CheckRun, Checked, GaveUp, HeldBack,
+    ItemDetail, Links, Pausing, ProgressEntry, RepoWanted, RunCost, SharedDesign, ShownStatus,
+    Split, Taking, WorkResult,
 };
 use plumage_kernel::{
     AnswerText, BranchName, CheckCommand, CheckOutput, Choice, Choices, ChoicesError, CommitId,
@@ -402,6 +402,17 @@ pub fn card(item: pb::Item) -> Result<Card, WireError> {
                 Ok(GaveUp {
                     plume: plume("given_up.plume", &gave_up.plume)?,
                     until: UnixMillis::new(gave_up.until_ms),
+                })
+            })
+            .collect::<Result<_, WireError>>()?,
+        held_back: item
+            .held_back
+            .iter()
+            .map(|held| {
+                Ok(HeldBack {
+                    plume: plume("held_back.plume", &held.plume)?,
+                    until: UnixMillis::new(held.until_ms),
+                    behind: each(&held.behind, |raw| name("held_back.behind", raw))?,
                 })
             })
             .collect::<Result<_, WireError>>()?,
@@ -1056,6 +1067,7 @@ mod tests {
             verify_after_merge: String::new(),
             after_merge_verified: false,
             given_up: Vec::new(),
+            held_back: Vec::new(),
             level: pb::ItemLevel::Unspecified.into(),
             priority: false,
         }
@@ -1120,6 +1132,33 @@ mod tests {
             item: "x".to_owned(),
             turns: turns.collect(),
         }
+    }
+
+    #[test]
+    fn reads_who_holds_an_item_back_and_for_which_work() {
+        let read = card(pb::Item {
+            held_back: vec![pb::HeldBack {
+                plume: "wren".to_owned(),
+                at_ms: 10,
+                until_ms: 300_010,
+                behind: vec!["other".to_owned()],
+            }],
+            ..item(Some(pb::item::State::Open(pb::Open {})))
+        })
+        .unwrap();
+        assert_eq!(read.held_back.len(), 1);
+        assert_eq!(read.held_back[0].plume.as_str(), "wren");
+        assert_eq!(read.held_back[0].until, UnixMillis::new(300_010));
+        assert_eq!(read.held_back[0].behind[0].as_str(), "other");
+
+        let unnamed = pb::Item {
+            held_back: vec![pb::HeldBack {
+                plume: "Not A Plume".to_owned(),
+                ..pb::HeldBack::default()
+            }],
+            ..item(Some(pb::item::State::Open(pb::Open {})))
+        };
+        assert!(card(unnamed).is_err());
     }
 
     #[test]
