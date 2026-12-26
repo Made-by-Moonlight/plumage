@@ -10,6 +10,7 @@ mod theme;
 mod view;
 mod watching;
 
+use std::num::NonZeroU32;
 use std::path::PathBuf;
 use std::process::ExitCode;
 
@@ -310,6 +311,21 @@ enum PlumeCommand {
             help = "Take the identity set here away; plumes fall back to the next one"
         )]
         clear: bool,
+    },
+    #[command(
+        about = "Print or set how many plumes on this machine may work at once. Plumes that are at \
+                 work keep their items when it is lowered; the others wait for a free place. With \
+                 no options it prints the limit."
+    )]
+    Limit {
+        #[arg(help = "The most plumes at work at once, above zero")]
+        count: Option<NonZeroU32>,
+        #[arg(
+            long,
+            conflicts_with = "count",
+            help = "Take the limit away; every plume may work"
+        )]
+        none: bool,
     },
     #[command(
         subcommand,

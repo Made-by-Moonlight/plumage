@@ -176,6 +176,7 @@ mod tests {
             toolchain: Toolchain::default(),
             identity: None,
             repos: Vec::new(),
+            work_limit: None,
         }
     }
 
