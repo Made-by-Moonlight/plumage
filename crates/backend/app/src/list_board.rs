@@ -1,7 +1,7 @@
-use plumage_backend_domain::{Backlog, Item, ItemState};
+use plumage_backend_domain::{Backlog, Item, ItemState, RepoGap};
 use std::collections::{BTreeMap, BTreeSet};
 
-use plumage_kernel::{Fault, ItemName, UnixMillis};
+use plumage_kernel::{Fault, ItemName, RepoName, UnixMillis};
 
 use crate::{Clock, ItemStore, ItemStoreError};
 
@@ -11,10 +11,14 @@ use crate::{Clock, ItemStore, ItemStoreError};
 pub struct Board {
     pub now: UnixMillis,
     pub items: Vec<Item>,
-    /// For each item that needs withdrawn items, those. Such an item waits for good.
+    /// For each item that needs work that was withdrawn, or whose rework was, those withdrawn items.
+    /// Such an item waits until a person decides what to do.
     pub waits_on_withdrawn: BTreeMap<ItemName, Vec<ItemName>>,
     /// Every work item with a passing verification.
     pub verified: BTreeSet<ItemName>,
+    /// For each open item no plume can be offered for want of a repo, what is missing: it names no
+    /// repo, or no roost asked for work lately in some repo it needs.
+    pub repo_gaps: BTreeMap<ItemName, RepoGap>,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -34,6 +38,16 @@ impl<S: ItemStore, C: Clock> ListBoard<'_, S, C> {
         let stored = self.store.list().await.map_err(|error| match error {
             ItemStoreError::Unavailable(fault) => ListBoardError::Unavailable(fault),
         })?;
+        let asked: BTreeMap<RepoName, UnixMillis> = self
+            .store
+            .work_asked()
+            .await
+            .map_err(|error| match error {
+                ItemStoreError::Unavailable(fault) => ListBoardError::Unavailable(fault),
+            })?
+            .into_iter()
+            .map(|seen| (seen.repo, seen.at))
+            .collect();
         let backlog = Backlog::new(stored.iter().map(|stored| &stored.item), now);
         let items = stored
             .iter()
@@ -45,19 +59,18 @@ impl<S: ItemStore, C: Clock> ListBoard<'_, S, C> {
                 }
             })
             .collect::<Vec<Item>>();
-        let withdrawn: BTreeSet<&ItemName> = items
-            .iter()
-            .filter(|item| item.withdrawn.is_some())
-            .map(|item| &item.name)
-            .collect();
         let waits_on_withdrawn = items
             .iter()
             .filter_map(|item| {
-                let needs = item.links.needs.iter();
-                let gone: Vec<ItemName> = needs
-                    .filter(|need| withdrawn.contains(need))
+                let mut gone: Vec<ItemName> = item
+                    .links
+                    .needs
+                    .iter()
+                    .flat_map(|need| backlog.withdrawn_behind(need))
                     .cloned()
                     .collect();
+                gone.sort();
+                gone.dedup();
                 (!gone.is_empty()).then(|| (item.name.clone(), gone))
             })
             .collect();
@@ -66,11 +79,16 @@ impl<S: ItemStore, C: Clock> ListBoard<'_, S, C> {
             .filter(|item| backlog.has_passed_verification(&item.name))
             .map(|item| item.name.clone())
             .collect();
+        let repo_gaps = items
+            .iter()
+            .filter_map(|item| Some((item.name.clone(), backlog.repo_gap(item, &asked)?)))
+            .collect();
         Ok(Board {
             now,
             items,
             waits_on_withdrawn,
             verified,
+            repo_gaps,
         })
     }
 }

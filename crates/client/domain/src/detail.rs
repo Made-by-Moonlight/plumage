@@ -8,7 +8,7 @@ use plumage_kernel::{
     UnixMillis, VerifyWhen, WorkId,
 };
 
-use crate::{Card, CardState, age_label, span_label};
+use crate::{Card, CardState, RepoGap, age_label, span_label};
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Brief {
@@ -167,7 +167,7 @@ pub struct RepoWanted {
     pub asked_at: Option<UnixMillis>,
 }
 
-pub const ROOST_SILENT: Duration = Duration::from_mins(10);
+pub use plumage_kernel::ROOST_SILENT;
 
 impl ItemDetail {
     pub fn status_rows(&self) -> Vec<StatusRow> {
@@ -192,6 +192,13 @@ impl ItemDetail {
     }
 
     pub fn waits_for_repos(&self) -> Option<String> {
+        if self.card.repo_gap == Some(RepoGap::NamesNone) {
+            return Some(
+                "it names no repo, so no plume can take it; give it one with `plumage edit NAME \
+                 --repo REPO`"
+                    .to_owned(),
+            );
+        }
         let unserved = self.repos_unserved();
         if unserved.is_empty() {
             return None;
@@ -274,7 +281,7 @@ mod tests {
         Brief, ItemDetail, Links, ProgressEntry, ROOST_SILENT, RepoWanted, ShownStatus, Split,
         Taking,
     };
-    use crate::{Card, CardState, GaveUp};
+    use crate::{Card, CardState, GaveUp, RepoGap};
 
     const MINUTE: i64 = 60_000;
 
@@ -324,6 +331,7 @@ mod tests {
                 to_explain: None,
                 withdrawn: None,
                 waits_on_withdrawn: Vec::new(),
+                repo_gap: None,
                 needs: Vec::new(),
                 reworks: None,
                 decided_in: None,
@@ -416,6 +424,18 @@ mod tests {
             "it waits for a roost with every repo it needs; none asked for work lately in design \
              (last 10 min ago) or docs (never); add a repo to a roost with `plumage repo add NAME \
              REMOTE`"
+        );
+    }
+
+    #[test]
+    fn an_open_item_naming_no_repo_says_no_plume_can_take_it() {
+        let mut nameless = detail(CardState::Open, &[]);
+        assert_eq!(nameless.waits_for_repos(), None);
+        nameless.card.repo_gap = Some(RepoGap::NamesNone);
+        assert_eq!(
+            nameless.waits_for_repos().unwrap(),
+            "it names no repo, so no plume can take it; give it one with `plumage edit NAME \
+             --repo REPO`"
         );
     }
 

@@ -8,8 +8,8 @@ use plumage_client_app::{
 };
 use plumage_client_domain::{
     AfterMerge, AskedQuestion, Brief, Card, CardState, CheckRun, Checked, GaveUp, ItemDetail,
-    Links, Pausing, ProgressEntry, RepoWanted, RunCost, SharedDesign, ShownStatus, Split, Taking,
-    WorkResult,
+    Links, Pausing, ProgressEntry, RepoGap, RepoWanted, RunCost, SharedDesign, ShownStatus, Split,
+    Taking, WorkResult,
 };
 use plumage_kernel::{
     AnswerText, BranchName, CheckCommand, CheckOutput, Choice, Choices, ChoicesError, CommitId,
@@ -196,6 +196,14 @@ pub fn item_level(level: ItemLevel) -> pb::ItemLevel {
         ItemLevel::Standard => pb::ItemLevel::Standard,
         ItemLevel::Deep => pb::ItemLevel::Deep,
     }
+}
+
+fn repo_gap(names_no_repo: bool, unserved: &[String]) -> Result<Option<RepoGap>, WireError> {
+    if names_no_repo {
+        return Ok(Some(RepoGap::NamesNone));
+    }
+    let unserved = each(unserved, text("unserved_repos", RepoName::parse))?;
+    Ok((!unserved.is_empty()).then_some(RepoGap::Unserved(unserved)))
 }
 
 pub fn repo(field: &'static str, raw: &str) -> Result<RepoName, WireError> {
@@ -397,6 +405,7 @@ pub fn card(item: pb::Item) -> Result<Card, WireError> {
         waits_on_withdrawn: each(&item.waits_on_withdrawn, |raw| {
             name("waits_on_withdrawn", raw)
         })?,
+        repo_gap: repo_gap(item.names_no_repo, &item.unserved_repos)?,
         needs: each(&item.needs, |raw| name("needs", raw))?,
         reworks: given(&item.reworks, |raw| name("reworks", raw))?,
         decided_in: given(&item.decided_in, |raw| decision_id("decided_in", raw))?,
@@ -1042,7 +1051,7 @@ pub fn set_price_request(change: &PriceChange) -> pb::SetPriceRequest {
 mod tests {
     use std::collections::BTreeSet;
 
-    use plumage_client_domain::{Brief, CardState, Links, RepoWanted};
+    use plumage_client_domain::{Brief, CardState, Links, RepoGap, RepoWanted};
     use plumage_kernel::{
         Craft, ItemField, ItemKind, PlumePresence, PlumeRole, RepoName, Tag, UnixMillis,
     };
@@ -1064,6 +1073,8 @@ mod tests {
             question: None,
             withdrawn: None,
             waits_on_withdrawn: Vec::new(),
+            names_no_repo: false,
+            unserved_repos: Vec::new(),
             needs: Vec::new(),
             reworks: String::new(),
             decided_in: String::new(),
@@ -1077,6 +1088,27 @@ mod tests {
             priority: false,
             merge_wait: None,
         }
+    }
+
+    #[test]
+    fn reads_why_no_plume_can_take_an_open_item_for_want_of_a_repo() {
+        let open = Some(pb::item::State::Open(pb::Open {}));
+        let nameless = card(pb::Item {
+            names_no_repo: true,
+            ..item(open.clone())
+        })
+        .unwrap();
+        assert_eq!(nameless.repo_gap, Some(RepoGap::NamesNone));
+        let unserved = card(pb::Item {
+            unserved_repos: vec!["docs".to_owned()],
+            ..item(open.clone())
+        })
+        .unwrap();
+        assert_eq!(
+            unserved.repo_gap,
+            Some(RepoGap::Unserved(vec![RepoName::parse("docs").unwrap()]))
+        );
+        assert_eq!(card(item(open)).unwrap().repo_gap, None);
     }
 
     #[test]

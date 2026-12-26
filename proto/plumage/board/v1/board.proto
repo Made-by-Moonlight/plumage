@@ -173,6 +173,11 @@ message Item {
   optional int64 picked_up_at_ms = 23;
   // Set while verified work waits for a person to merge it, with why and where its pull request is.
   MergeWait merge_wait = 24;
+  // Set on an open item that names no repo, and no repo can be taken from the work it verifies, so
+  // no plume can ever be offered it.
+  bool names_no_repo = 25;
+  // The repos an open item needs that no roost asked for work in lately, so no plume is offered it.
+  repeated string unserved_repos = 26;
 }
 
 message MergeWait {

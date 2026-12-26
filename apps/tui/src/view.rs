@@ -230,6 +230,7 @@ mod tests {
             to_explain: None,
             withdrawn: None,
             waits_on_withdrawn: Vec::new(),
+            repo_gap: None,
             needs: Vec::new(),
             reworks: None,
             decided_in: None,
@@ -356,11 +357,30 @@ mod tests {
 
     #[test]
     fn prints_what_each_card_waits_on_and_holds_up() {
-        let text = crate::commands::board_text(&linked_board());
+        let text = crate::commands::board_text(&linked_board(), false);
 
         assert!(text.contains("      holds up budget\n"), "{text}");
         assert!(text.contains("      waits on adapter\n"), "{text}");
         assert!(text.contains("      verifies adapter\n"), "{text}");
+    }
+
+    #[test]
+    fn lists_withdrawn_items_only_when_asked() {
+        let gone = Card {
+            withdrawn: Some(plumage_kernel::Withdrawal {
+                by: plumage_kernel::PlumeName::parse("kit").unwrap(),
+                at: UnixMillis::new(60_000),
+                reason: plumage_kernel::Remark::parse("Not needed.").unwrap(),
+            }),
+            ..card("gone", ItemKind::Work, CardState::Open)
+        };
+        let board = BoardView::arrange(UnixMillis::new(120_000), vec![gone]);
+
+        let without = crate::commands::board_text(&board, false);
+        assert!(!without.contains("Withdrawn"), "{without}");
+        let with = crate::commands::board_text(&board, true);
+        assert!(with.contains("Withdrawn (1)\n"), "{with}");
+        assert!(with.contains("Withdrawn: Not needed."), "{with}");
     }
 
     #[test]
@@ -378,10 +398,10 @@ mod tests {
             }),
             ..card("budget", ItemKind::Work, done)
         };
-        let text = crate::commands::board_text(&BoardView::arrange(
-            UnixMillis::new(120_000),
-            vec![unmerged],
-        ));
+        let text = crate::commands::board_text(
+            &BoardView::arrange(UnixMillis::new(120_000), vec![unmerged]),
+            false,
+        );
 
         assert!(text.starts_with("Waiting for a person (1)\n"), "{text}");
         assert!(

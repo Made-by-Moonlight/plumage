@@ -8,8 +8,8 @@ use plumage_backend_app::{
 };
 use plumage_backend_domain::{
     Brief, CheckRun, CheckRuns, DesignUsage, GIVING_UP_LASTS, Item, ItemChanges, ItemState, Links,
-    ModelPrice, Opening, ProgressEntry, Question, SessionUsage, Statement, StatusReport, Step,
-    Taking, Task, Term, WorkResult,
+    ModelPrice, Opening, ProgressEntry, Question, RepoGap, SessionUsage, Statement, StatusReport,
+    Step, Taking, Task, Term, WorkResult,
 };
 use plumage_kernel::{
     CheckCommand, CheckOutput, Choice, Choices, CommitId, Craft, Decision, EffortLevel,
@@ -86,6 +86,8 @@ pub fn item(item: &Item) -> pb::Item {
         question: item.open_question().map(question),
         withdrawn: item.withdrawn.as_ref().map(withdrawal),
         waits_on_withdrawn: Vec::new(),
+        names_no_repo: false,
+        unserved_repos: Vec::new(),
         needs: texts(&item.links.needs),
         reworks: text(item.links.reworks.as_ref()),
         decided_in: text(item.links.decided_in.as_ref()),
@@ -124,9 +126,19 @@ fn item_level(level: ItemLevel) -> pb::ItemLevel {
     }
 }
 
-pub fn waiting(item: &Item, on: Option<&Vec<ItemName>>, verified: bool) -> pb::Item {
+pub fn waiting(
+    item: &Item,
+    on: Option<&Vec<ItemName>>,
+    verified: bool,
+    gap: Option<&RepoGap>,
+) -> pb::Item {
     pb::Item {
         waits_on_withdrawn: on.map_or_else(Vec::new, texts),
+        names_no_repo: matches!(gap, Some(RepoGap::NamesNone)),
+        unserved_repos: match gap {
+            Some(RepoGap::Unserved(repos)) => texts(repos),
+            Some(RepoGap::NamesNone) | None => Vec::new(),
+        },
         after_merge_verified: verified,
         ..self::item(item)
     }
@@ -356,6 +368,7 @@ pub fn item_view(view: &ItemView) -> pb::GetItemResponse {
             &detail.item,
             Some(&view.waits_on_withdrawn),
             view.verified,
+            view.repo_gap.as_ref(),
         )),
         brief: Some(brief(&detail.item.brief)),
         links: Some(links(&detail.item.links)),

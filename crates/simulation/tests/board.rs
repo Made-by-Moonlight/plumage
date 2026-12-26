@@ -26,7 +26,9 @@ mod board {
         EditItemError, ItemChanges, Judgement, ProjectApi, ProjectApiError, Proposing, RunReport,
         ShowItemError, SplitMade, Splitting, Submission, WithdrawItemError,
     };
-    use plumage_client_domain::{Brief, CardState, CheckRun, Checked, ColumnKind, Links, Pausing};
+    use plumage_client_domain::{
+        Brief, CardState, CheckRun, Checked, ColumnKind, Links, Pausing, RepoGap,
+    };
     use plumage_kernel::{
         ChatMessage, CheckCommand, Choice, Choices, CommitId, Craft, DecisionId, DraftItem,
         EntryDraft, EntryKind, EntryName, Fault, IssueRef, ItemField, ItemName, Line, Micros,
@@ -753,7 +755,9 @@ mod board {
         assert_eq!(view.columns[0].kind, ColumnKind::InProgress);
         assert_eq!(view.columns[0].cards[0].name.as_str(), "token-rotation");
         assert_eq!(view.columns[0].cards[0].when(view.now), "started 20 s ago");
-        assert_eq!(view.columns[1].cards[0].subtitle(), "Checks token-rotation");
+        let check = &view.columns[1].cards[0];
+        assert_eq!(check.verifies.as_ref().unwrap().as_str(), "token-rotation");
+        assert_eq!(check.subtitle(), "Names no repo, so no plume can take it");
 
         world
             .act("token-rotation", "tawny", ClaimAction::Renew)
@@ -1509,6 +1513,43 @@ mod board {
             .collect();
         assert_eq!(wanted, [("plumage", true), ("docs", false)]);
         assert!(detail.waits_for_repos().unwrap().contains("docs (never)"));
+    }
+
+    #[tokio::test]
+    async fn the_board_and_show_say_why_an_open_item_has_no_repo_a_plume_can_work_in() {
+        let world = World::start();
+        world.api.add(&draft("nameless", None)).await.unwrap();
+        let mut reading = draft("reading", None);
+        reading.brief.repo = Some(RepoName::parse("plumage").unwrap());
+        reading.brief.reads = vec![RepoName::parse("docs").unwrap()];
+        world.api.add(&reading).await.unwrap();
+        world.add_here("served").await;
+        assert_eq!(world.assign("wren").await.as_deref(), Some("served"));
+
+        let nameless = world.card("nameless").await;
+        assert_eq!(nameless.repo_gap, Some(RepoGap::NamesNone));
+        assert_eq!(
+            nameless.subtitle(),
+            "Names no repo, so no plume can take it"
+        );
+        let reading = world.card("reading").await;
+        assert_eq!(
+            reading.repo_gap,
+            Some(RepoGap::Unserved(vec![RepoName::parse("docs").unwrap()]))
+        );
+        assert_eq!(
+            reading.subtitle(),
+            "No roost has asked for work in docs lately, so no plume can take it"
+        );
+        assert_eq!(world.card("served").await.repo_gap, None);
+
+        let shown = world.api.detail(&item("nameless")).await.unwrap();
+        assert!(
+            shown
+                .waits_for_repos()
+                .unwrap()
+                .starts_with("it names no repo")
+        );
     }
 
     async fn fail_until_a_person_is_needed(world: &World) -> String {
@@ -2663,8 +2704,18 @@ mod board {
         );
         assert_eq!(edit.changes[0].was, ["just check", "just test"]);
         let board = actions.load().await.unwrap();
-        let open = &board.columns[1].cards;
-        let first = open.iter().find(|card| card.name == item("first")).unwrap();
+        assert!(
+            board.columns[1]
+                .cards
+                .iter()
+                .all(|card| card.name != item("first"))
+        );
+        let first = board
+            .withdrawn
+            .cards
+            .iter()
+            .find(|card| card.name == item("first"))
+            .unwrap();
         assert!(first.subtitle().starts_with("Withdrawn"));
 
         assert!(matches!(
