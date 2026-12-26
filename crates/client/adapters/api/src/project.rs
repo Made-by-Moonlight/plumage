@@ -4,8 +4,8 @@ use plumage_client_app::{
 };
 use plumage_kernel::{
     ChatFiling, ChatMessage, ChatProposal, CheckCommand, DraftItem, Fault, FeatureItem, Handled,
-    Line, Outcome, PlumeName, Project, ProjectId, ProposalId, Prose, RepoName, SentItem, Title,
-    UnixMillis, Work, WorkId, WorkIdeas, WorkState,
+    Line, Outcome, PlumeName, Project, ProjectId, ProposalId, Prose, QuestionId, RepoName,
+    SentItem, Title, UnixMillis, Work, WorkId, WorkIdeas, WorkState,
 };
 use plumage_protocol::brain::v1::FeatureItem as BrainFeatureItem;
 use plumage_protocol::project::v1 as pb;
@@ -291,24 +291,18 @@ impl ProjectApi for GrpcBoardApi {
         by: &PlumeName,
         said: &Prose,
     ) -> Result<ChatMessage, ProjectApiError> {
-        let response = self
-            .project
-            .clone()
-            .say_in_project(pb::SayInProjectRequest {
-                project: project.to_string(),
-                work: work.map_or_else(Default::default, ToString::to_string),
-                by: by.to_string(),
-                text: said.to_string(),
-            })
-            .await
-            .map_err(into_project_error)?
-            .into_inner();
-        response
-            .message
-            .as_ref()
-            .ok_or(WireError::MissingMessage)
-            .and_then(message)
-            .map_err(unreadable)
+        self.say(project, work, by, said, None).await
+    }
+
+    async fn reply_in_project(
+        &self,
+        project: &ProjectId,
+        work: &WorkId,
+        by: &PlumeName,
+        said: &Prose,
+        question: Option<&QuestionId>,
+    ) -> Result<ChatMessage, ProjectApiError> {
+        self.say(project, Some(work), by, said, question).await
     }
 
     async fn list_projects(&self, archived: bool) -> Result<ProjectList, ProjectApiError> {
@@ -577,6 +571,37 @@ impl ProjectApi for GrpcBoardApi {
             .as_ref()
             .ok_or(WireError::MissingBrief)
             .and_then(brief)
+            .map_err(unreadable)
+    }
+}
+
+impl GrpcBoardApi {
+    async fn say(
+        &self,
+        project: &ProjectId,
+        work: Option<&WorkId>,
+        by: &PlumeName,
+        said: &Prose,
+        question: Option<&QuestionId>,
+    ) -> Result<ChatMessage, ProjectApiError> {
+        let response = self
+            .project
+            .clone()
+            .say_in_project(pb::SayInProjectRequest {
+                project: project.to_string(),
+                work: work.map_or_else(Default::default, ToString::to_string),
+                by: by.to_string(),
+                text: said.to_string(),
+                question: question.map_or_else(Default::default, ToString::to_string),
+            })
+            .await
+            .map_err(into_project_error)?
+            .into_inner();
+        response
+            .message
+            .as_ref()
+            .ok_or(WireError::MissingMessage)
+            .and_then(message)
             .map_err(unreadable)
     }
 }

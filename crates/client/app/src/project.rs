@@ -5,7 +5,8 @@ use plumage_client_domain::AskedQuestion;
 use crate::Assignee;
 use plumage_kernel::{
     ChatFiling, ChatMessage, Decision, DraftItem, Fault, FeatureItem, ItemName, PlumeName, Project,
-    ProjectId, ProposalId, Prose, Question, Ruling, Title, UnixMillis, Work, WorkId, WorkIdeas,
+    ProjectId, ProposalId, Prose, Question, QuestionId, Ruling, Title, UnixMillis, Work, WorkId,
+    WorkIdeas,
 };
 
 /// A piece of work that is not done, with the question of a plume that waits on a person for it.
@@ -157,6 +158,20 @@ pub trait ProjectApi: Send + Sync {
         by: &PlumeName,
         text: &Prose,
     ) -> impl Future<Output = Result<ChatMessage, ProjectApiError>> + Send;
+
+    /// Says something in the thread of `work`, answering `question` when it still waits there and
+    /// the oldest question that waits there when none is named. Stores that cannot tell questions
+    /// apart say it as `say_in_project` does.
+    fn reply_in_project(
+        &self,
+        project: &ProjectId,
+        work: &WorkId,
+        by: &PlumeName,
+        text: &Prose,
+        _question: Option<&QuestionId>,
+    ) -> impl Future<Output = Result<ChatMessage, ProjectApiError>> + Send {
+        self.say_in_project(project, Some(work), by, text)
+    }
 
     /// Every project with its open work and the questions waiting on a person for it. Archived work
     /// is left out unless `archived` asks for it.

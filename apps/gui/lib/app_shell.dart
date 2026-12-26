@@ -79,6 +79,8 @@ class _AppShellState extends State<AppShell> {
   Set<String>? seenQuestions;
   List<QuestionDto> arrived = [];
   String? openedQuestion;
+  int openings = 0;
+  bool awaitsQuestions = false;
   String? restartWords;
   Timer? updatesTimer;
 
@@ -88,10 +90,8 @@ class _AppShellState extends State<AppShell> {
     noticeArrivals();
     if (widget.opensOnQuestions) {
       section = Section.design;
-      openedQuestion = switch (widget.questions) {
-        final questions? => awaitingPerson(questions).firstOrNull?.id,
-        null => null,
-      };
+      awaitsQuestions = widget.questions == null;
+      showOldestQuestion();
     }
     if (widget.updatesDesk != null) {
       unawaited(lookForRestart());
@@ -124,6 +124,24 @@ class _AppShellState extends State<AppShell> {
   void didUpdateWidget(AppShell oldWidget) {
     super.didUpdateWidget(oldWidget);
     noticeArrivals();
+    if (awaitsQuestions && widget.questions != null) {
+      awaitsQuestions = false;
+      showOldestQuestion();
+    }
+  }
+
+  void showQuestion(String? id) {
+    openedQuestion = id;
+    if (id != null) {
+      openings++;
+    }
+  }
+
+  void showOldestQuestion() {
+    final questions = widget.questions;
+    showQuestion(
+      questions == null ? null : awaitingPerson(questions).firstOrNull?.id,
+    );
   }
 
   void noticeArrivals() {
@@ -154,7 +172,7 @@ class _AppShellState extends State<AppShell> {
 
   void openQuestion(String id) => setState(() {
     section = Section.design;
-    openedQuestion = id;
+    showQuestion(id);
     arrived = [];
   });
 
@@ -182,10 +200,7 @@ class _AppShellState extends State<AppShell> {
               section = chosen;
               showsPlumes = false;
               if (chosen == Section.design) {
-                openedQuestion = switch (widget.questions) {
-                  final questions? => awaitingPerson(questions).firstOrNull?.id,
-                  null => null,
-                };
+                showOldestQuestion();
                 arrived = [];
               }
             }),
@@ -235,6 +250,7 @@ class _AppShellState extends State<AppShell> {
                       onOpenQuestion: openQuestion,
                     ),
                     Section.design => ProjectScreen(
+                      key: ValueKey<int>(openings),
                       desk: widget.projectDesk,
                       revision: widget.revision,
                       failure: widget.designFailure,

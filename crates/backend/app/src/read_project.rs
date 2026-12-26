@@ -132,7 +132,8 @@ pub(crate) async fn open_work<S: ChatStore + ItemStore>(
     archived: bool,
 ) -> Result<Vec<OpenWork>, ReadProjectError> {
     let mut open = Vec::new();
-    for work in all_work {
+    for mut work in all_work {
+        work.archived &= !work.id.is_other_questions();
         let asked = placed.in_work(project, &work.id).to_vec();
         let thread = store
             .chat_messages(project, Some(&work.id))

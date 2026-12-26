@@ -3,8 +3,8 @@ use plumage_client_app::{
     chat_notice,
 };
 use plumage_kernel::{
-    ChatMessage, ChatProposal, DraftItem, ProjectId, ProposalId, Prose, SentItem, Title,
-    UnixMillis, WorkId,
+    ChatMessage, ChatProposal, DraftItem, ProjectId, ProposalId, Prose, QuestionId, SentItem,
+    Title, UnixMillis, WorkId,
 };
 
 use super::{BoardClient, StatementDto, ago, person, runtime, statement_dto};
@@ -303,20 +303,29 @@ impl BoardClient {
         &self,
         project: &str,
         work: Option<String>,
+        question: Option<String>,
         text: &str,
     ) -> Result<(), ProjectFailure> {
         let project = project_id(project)?;
         let work = work.as_deref().map(work_id).transpose()?;
+        let question = question
+            .as_deref()
+            .map(|raw| QuestionId::parse(raw).map_err(|_bad| failed(ProjectProblem::BadInput)))
+            .transpose()?;
         let text = Prose::parse(text).map_err(|_bad| failed(ProjectProblem::BadInput))?;
         let runtime =
             runtime().map_err(|_unstartable| failed(ProjectProblem::RuntimeUnavailable))?;
-        runtime
-            .block_on(
-                self.api
-                    .say_in_project(&project, work.as_ref(), &person(), &text),
-            )
-            .map(|_said| ())
-            .map_err(|error| api_failure(&error))
+        let said = match &work {
+            Some(work) => runtime.block_on(self.api.reply_in_project(
+                &project,
+                work,
+                &person(),
+                &text,
+                question.as_ref(),
+            )),
+            None => runtime.block_on(self.api.say_in_project(&project, None, &person(), &text)),
+        };
+        said.map(|_said| ()).map_err(|error| api_failure(&error))
     }
 
     pub fn accept_chat_proposal(

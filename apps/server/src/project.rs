@@ -9,8 +9,8 @@ use plumage_backend_app::{
 use plumage_backend_domain::{Assignee, ChatProposed, DefaultChecks, Lease};
 use plumage_kernel::{
     ChatFiling, ChatMessage, ChatProposal, CheckCommand, DecisionId, DraftItem, IssueRef, ItemName,
-    Line, Outcome, PlumeName, Project, ProjectId, ProposalId, Prose, RepoName, SentItem, Tag,
-    Title, Work, WorkId, WorkIdeas, WorkState,
+    Line, Outcome, PlumeName, Project, ProjectId, ProposalId, Prose, QuestionId, RepoName,
+    SentItem, Tag, Title, Work, WorkId, WorkIdeas, WorkState,
 };
 use plumage_protocol::project::v1 as pb;
 use plumage_protocol::project::v1::project_service_server::ProjectService;
@@ -300,6 +300,7 @@ where
         let on = reader.optional("work", &request.work, WorkId::parse);
         let by = reader.one("by", PlumeName::parse(&request.by));
         let said = reader.one("text", Prose::parse(&request.text));
+        let answering = reader.optional("question", &request.question, QuestionId::parse);
         let (Some(id), Some(by), Some(said)) = (id, by, said) else {
             return Err(invalid(&reader));
         };
@@ -310,7 +311,7 @@ where
             store: &*self.store,
             clock: &*self.clock,
         }
-        .run(&id, on.as_ref(), &by, &said)
+        .run_answering(&id, on.as_ref(), &by, &said, answering.as_ref())
         .await
         .map_err(|error| status::say_in_project(&error))?;
         Ok(Response::new(pb::SayInProjectResponse {

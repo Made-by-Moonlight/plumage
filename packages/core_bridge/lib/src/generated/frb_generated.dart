@@ -223,6 +223,7 @@ abstract class RustLibApi extends BaseApi {
     required BoardClient that,
     required String project,
     String? work,
+    String? question,
     required String text,
   });
 
@@ -1344,6 +1345,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     required BoardClient that,
     required String project,
     String? work,
+    String? question,
     required String text,
   }) {
     return handler.executeNormal(
@@ -1356,6 +1358,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           );
           sse_encode_String(project, serializer);
           sse_encode_opt_String(work, serializer);
+          sse_encode_opt_String(question, serializer);
           sse_encode_String(text, serializer);
           pdeCallFfi(
             generalizedFrbRustBinding,
@@ -1369,7 +1372,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           decodeErrorData: sse_decode_project_failure,
         ),
         constMeta: kCrateApiBoardClientSayInProjectConstMeta,
-        argValues: [that, project, work, text],
+        argValues: [that, project, work, question, text],
         apiImpl: this,
       ),
     );
@@ -1378,7 +1381,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   TaskConstMeta get kCrateApiBoardClientSayInProjectConstMeta =>
       const TaskConstMeta(
         debugName: "BoardClient_say_in_project",
-        argNames: ["that", "project", "work", "text"],
+        argNames: ["that", "project", "work", "question", "text"],
       );
 
   @override
@@ -6650,11 +6653,13 @@ class BoardClientImpl extends RustOpaque implements BoardClient {
   Future<void> sayInProject({
     required String project,
     String? work,
+    String? question,
     required String text,
   }) => RustLib.instance.api.crateApiBoardClientSayInProject(
     that: this,
     project: project,
     work: work,
+    question: question,
     text: text,
   );
 

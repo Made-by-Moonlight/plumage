@@ -335,11 +335,19 @@ class ClientProjectDesk implements ProjectDesk {
   }
 
   @override
-  Future<ProjectFailure?> say(String project, String? work, String text) =>
-      call(
-        (client) =>
-            client.sayInProject(project: project, work: work, text: text),
-      );
+  Future<ProjectFailure?> say(
+    String project,
+    String? work,
+    String text, {
+    String? question,
+  }) => call(
+    (client) => client.sayInProject(
+      project: project,
+      work: work,
+      question: question,
+      text: text,
+    ),
+  );
 
   @override
   Future<ProjectArchived> archive(

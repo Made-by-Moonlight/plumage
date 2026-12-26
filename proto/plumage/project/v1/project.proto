@@ -186,6 +186,9 @@ message SayInProjectRequest {
   string work = 2;
   string by = 3;
   string text = 4;
+  // Empty: the message answers the oldest question that waits in the thread. Otherwise the one
+  // question it answers, if that still waits there.
+  string question = 5;
 }
 
 message SayInProjectResponse {

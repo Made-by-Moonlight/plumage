@@ -33,7 +33,12 @@ abstract interface class ProjectDesk {
   });
   Future<ProjectFailure?> restore(String project, List<String> work);
   Future<ProjectStarted> start(String title);
-  Future<ProjectFailure?> say(String project, String? work, String text);
+  Future<ProjectFailure?> say(
+    String project,
+    String? work,
+    String text, {
+    String? question,
+  });
   Future<ProjectFailure?> removeWork(String project, String work);
   Future<ProjectFailure?> acceptProposal(String project, String proposal);
   Future<ProjectFailure?> discardProposal(String project, String proposal);
@@ -71,6 +76,8 @@ String projectFailureMessage(ProjectFailure failure) =>
     };
 
 const double threadBesideChat = 900;
+
+const String otherQuestionsWork = 'other-questions';
 
 class ProjectScreen extends StatefulWidget {
   const ProjectScreen({
@@ -363,6 +370,7 @@ class _ProjectScreenState extends State<ProjectScreen> {
       projectId = project;
       thread = work;
       openedAs = work;
+      focusedQuestion = null;
       seen = sameProject ? seen : null;
       isStarting = false;
       chat = null;
@@ -432,6 +440,7 @@ class _ProjectScreenState extends State<ProjectScreen> {
     setState(() {
       thread = work;
       openedAs = work;
+      focusedQuestion = null;
       refused = null;
       asking = const [];
       seen = {...?seen, work: openReplies(work)};
@@ -446,6 +455,7 @@ class _ProjectScreenState extends State<ProjectScreen> {
   void closeThread() => setState(() {
     thread = null;
     openedAs = null;
+    focusedQuestion = null;
     refused = null;
     asking = const [];
   });
@@ -495,7 +505,16 @@ class _ProjectScreenState extends State<ProjectScreen> {
     if (text.isEmpty || isBusy) {
       return;
     }
-    await run(() => widget.desk.say(current.id, work.id, text));
+    await run(
+      () => widget.desk.say(
+        current.id,
+        work.id,
+        text,
+        question: work.waiting.any((q) => q.questionId == focusedQuestion)
+            ? focusedQuestion
+            : null,
+      ),
+    );
     if (refused == null && mounted) {
       draft.clear();
     }
@@ -795,7 +814,10 @@ class ProjectsList extends StatelessWidget {
               InkWell(
                 key: Key('work-${work.id}'),
                 borderRadius: BorderRadius.circular(8),
-                onTap: () => isPicking && project.id == selected
+                onTap: () =>
+                    isPicking &&
+                        project.id == selected &&
+                        work.id != otherQuestionsWork
                     ? onPick(work.id)
                     : onChoose(project.id, work: work.id),
                 child: Container(
@@ -808,7 +830,9 @@ class ProjectsList extends StatelessWidget {
                   ),
                   child: Row(
                     children: [
-                      if (isPicking && project.id == selected)
+                      if (isPicking &&
+                          project.id == selected &&
+                          work.id != otherQuestionsWork)
                         Padding(
                           padding: const EdgeInsets.only(right: 6),
                           child: Icon(
@@ -1371,7 +1395,9 @@ class ThreadPane extends StatelessWidget {
               ),
               Wrap(
                 children: [
-                  if (work.archived)
+                  if (work.id == otherQuestionsWork)
+                    const SizedBox.shrink()
+                  else if (work.archived)
                     TextButton(
                       key: const Key('restore-work'),
                       onPressed: onRestore,
@@ -1383,7 +1409,11 @@ class ThreadPane extends StatelessWidget {
                       onPressed: onArchive,
                       child: const Text('Archive'),
                     ),
-                  TextButton(onPressed: onRemove, child: const Text('Remove')),
+                  if (work.id != otherQuestionsWork)
+                    TextButton(
+                      onPressed: onRemove,
+                      child: const Text('Remove'),
+                    ),
                 ],
               ),
             ],

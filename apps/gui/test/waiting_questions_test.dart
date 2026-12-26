@@ -270,4 +270,116 @@ void main() {
     expectInFull(stray);
     expect(find.text('Reply to answer the question'), findsOneWidget);
   });
+
+  testWidgets('the count on Design leads to a question while Design is open', (
+    tester,
+  ) async {
+    await sized(tester);
+    await tester.pumpWidget(
+      app(
+        projectDesk: desk(),
+        opensOnQuestions: true,
+        questions: waitingOn([
+          asked('footer-q1', 'Is a footer wanted?'),
+          asked('greeting-q1', 'Hello or hi?'),
+        ]),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('thread-back')));
+    await tester.pumpAndSettle();
+    expect(shownQuestion('footer-q1'), findsNothing);
+
+    await tester.tap(rail(Section.design));
+    await tester.pumpAndSettle();
+
+    expectInFull(footer);
+  });
+
+  testWidgets('questions that load after Design opened are still shown', (
+    tester,
+  ) async {
+    await sized(tester);
+    await tester.pumpWidget(app(projectDesk: desk(), opensOnQuestions: true));
+    await tester.pumpWidget(
+      app(
+        projectDesk: desk(),
+        opensOnQuestions: true,
+        questions: waitingOn([asked('greeting-q1', 'Hello or hi?')]),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expectInFull(greeting);
+  });
+
+  testWidgets('a reply answers the question that was clicked', (tester) async {
+    await sized(tester);
+    final shared = threadOn('other-questions', 'Other questions', [
+      stray,
+      footer,
+    ]);
+    final sharing = FakeProjectDesk(
+      projects: [
+        ProjectSummaryDto(id: 'plumage', title: 'Plumage', open: [shared]),
+      ],
+      chat: ProjectDto(
+        id: 'plumage',
+        title: 'Plumage',
+        open: [shared],
+        messages: const [],
+      ),
+    );
+    final board = BoardDto(
+      decisions: const [],
+      waiting: ColumnDto(
+        id: ColumnId.waiting,
+        heading: 'Waiting on a design decision',
+        cards: [waitingCard('footer', 'Is a footer wanted?', 'footer-q1')],
+      ),
+      columns: const [],
+    );
+    await tester.pumpWidget(
+      app(
+        projectDesk: sharing,
+        board: board,
+        questions: waitingOn([
+          asked('stray-q1', 'Which branch holds the fix?'),
+          asked('footer-q1', 'Is a footer wanted?'),
+        ]),
+      ),
+    );
+    await tester.tap(find.text('Is a footer wanted?').first);
+    await tester.pumpAndSettle();
+    expectInFull(footer);
+
+    await tester.enterText(find.byKey(const Key('thread-message')), 'Yes.');
+    await tester.tap(find.byKey(const Key('thread-send')));
+    await tester.pumpAndSettle();
+
+    expect(
+      sharing.calls,
+      contains('say plumage other-questions [footer-q1] Yes.'),
+    );
+  });
+
+  testWidgets('the thread for other questions cannot be archived', (
+    tester,
+  ) async {
+    await sized(tester);
+    await tester.pumpWidget(
+      app(
+        projectDesk: desk(),
+        opensOnQuestions: true,
+        questions: waitingOn([
+          asked('stray-q1', 'Which branch holds the fix?'),
+        ]),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expectInFull(stray);
+    expect(find.byKey(const Key('archive-work')), findsNothing);
+    expect(find.text('Remove'), findsNothing);
+  });
 }

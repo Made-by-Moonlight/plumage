@@ -48,6 +48,19 @@ impl<S: ChatStore + ItemStore, C: Clock> SayInProject<'_, S, C> {
         by: &PlumeName,
         text: &Prose,
     ) -> Result<ChatMessage, SayInProjectError> {
+        self.run_answering(project, work, by, text, None).await
+    }
+
+    /// Like `run`, but the message answers `question` when that one still waits in the thread, and
+    /// no question when it does not. Without `question`, it answers the oldest that waits there.
+    pub async fn run_answering(
+        &self,
+        project: &ProjectId,
+        work: Option<&WorkId>,
+        by: &PlumeName,
+        text: &Prose,
+        question: Option<&QuestionId>,
+    ) -> Result<ChatMessage, SayInProjectError> {
         let at = self.clock.now();
         let projects = self.store.projects().await.map_err(|error| match error {
             ItemStoreError::Unavailable(fault) => SayInProjectError::Unavailable(fault),
@@ -64,10 +77,9 @@ impl<S: ChatStore + ItemStore, C: Clock> SayInProject<'_, S, C> {
             })?;
         let work = match work {
             Some(work) => {
-                if stored
-                    .iter()
-                    .any(|found| &found.id == work && found.archived)
-                {
+                if stored.iter().any(|found| {
+                    &found.id == work && found.archived && !found.id.is_other_questions()
+                }) {
                     return Err(SayInProjectError::Archived);
                 }
                 work.clone()
@@ -81,7 +93,8 @@ impl<S: ChatStore + ItemStore, C: Clock> SayInProject<'_, S, C> {
                 ItemStoreError::Unavailable(fault) => SayInProjectError::Unavailable(fault),
             })?
             .in_work(project, work)
-            .first()
+            .iter()
+            .find(|asked| question.is_none_or(|chosen| chosen == &asked.question.id))
             .map(|asked| asked.question.id.clone());
         let answer = match waiting {
             Some(_) => {

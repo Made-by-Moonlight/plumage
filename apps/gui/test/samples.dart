@@ -528,8 +528,15 @@ class FakeProjectDesk implements ProjectDesk {
   }
 
   @override
-  Future<ProjectFailure?> say(String project, String? work, String text) async {
-    final refused = await did('say $project ${work ?? 'unnamed'} $text');
+  Future<ProjectFailure?> say(
+    String project,
+    String? work,
+    String text, {
+    String? question,
+  }) async {
+    final refused = await did(
+      'say $project ${work ?? 'unnamed'} ${question == null ? '' : '[$question] '}$text',
+    );
     if (refused == null && work != null) {
       chat = ProjectDto(
         id: chat.id,

@@ -6,8 +6,8 @@ mod waiting_questions {
     use futures_executor::block_on;
 
     use plumage_backend_app::{
-        AddItem, AskQuestion, ChatStore, ClaimItem, IdeasWrite, ListProjects, NewItem, OpenWork,
-        ReadProject, SayInProject, SayInProjectError,
+        AddItem, ArchiveWork, ArchiveWorkError, AskQuestion, ChatStore, ClaimItem, IdeasWrite,
+        ListProjects, NewItem, OpenWork, ReadProject, SayInProject, SayInProjectError,
     };
     use plumage_backend_domain::{Asking, Brief, DefaultChecks, Lease, Links, Task};
     use plumage_backend_testing::{FixedClock, InMemoryItemStore};
@@ -337,6 +337,103 @@ mod waiting_questions {
             "Is a footer wanted?"
         );
         assert_eq!(waiting_in_all(&store), 1);
+    }
+
+    #[test]
+    fn a_reply_that_names_a_question_answers_that_one_and_not_the_oldest() {
+        let store = stocked();
+        asked_about(&store, "stray", "Which branch holds the fix?", 10);
+        asked_about(&store, "loose", "Is a footer wanted?", 20);
+        let newer = thread(&store, "other-questions").asked[1]
+            .question
+            .id
+            .clone();
+
+        block_on(
+            SayInProject {
+                store: &store,
+                clock: &clock(),
+            }
+            .run_answering(
+                &project(),
+                Some(&work("other-questions")),
+                &plume("ana"),
+                &Prose::parse("Yes.").unwrap(),
+                Some(&newer),
+            ),
+        )
+        .unwrap();
+
+        let left = thread(&store, "other-questions");
+        assert_eq!(left.asked.len(), 1);
+        assert_eq!(
+            left.asked[0].question.statement().question.as_str(),
+            "Which branch holds the fix?"
+        );
+    }
+
+    #[test]
+    fn a_reply_naming_a_question_that_no_longer_waits_answers_nothing() {
+        let store = stocked();
+        asked_about(&store, "stray", "Which branch holds the fix?", 10);
+        let gone = thread(&store, "other-questions").asked[0]
+            .question
+            .id
+            .clone();
+        reply(&store, "other-questions", "The release branch.").unwrap();
+        asked_about(&store, "loose", "Is a footer wanted?", 20);
+
+        block_on(
+            SayInProject {
+                store: &store,
+                clock: &clock(),
+            }
+            .run_answering(
+                &project(),
+                Some(&work("other-questions")),
+                &plume("ana"),
+                &Prose::parse("Late.").unwrap(),
+                Some(&gone),
+            ),
+        )
+        .unwrap();
+
+        assert_eq!(thread(&store, "other-questions").asked.len(), 1);
+    }
+
+    #[test]
+    fn questions_are_found_even_when_no_project_was_started() {
+        let store = InMemoryItemStore::new();
+        asked_about(&store, "stray", "Which branch holds the fix?", 10);
+
+        let listed = block_on(
+            ListProjects {
+                store: &store,
+                clock: &clock(),
+            }
+            .run(false),
+        )
+        .unwrap();
+
+        assert_eq!(listed.projects.len(), 1);
+        assert_eq!(listed.projects[0].open.len(), 1);
+        assert_eq!(listed.projects[0].open[0].asked.len(), 1);
+    }
+
+    #[test]
+    fn the_work_for_other_questions_cannot_be_archived() {
+        let store = stocked();
+        asked_about(&store, "stray", "Which branch holds the fix?", 10);
+        thread(&store, "other-questions");
+
+        let archived = block_on(ArchiveWork { store: &store }.run(
+            &project(),
+            &[work("other-questions")],
+            true,
+        ));
+
+        assert!(matches!(archived, Err(ArchiveWorkError::UnknownWork)));
+        assert!(!thread(&store, "other-questions").work.archived);
     }
 
     #[test]
