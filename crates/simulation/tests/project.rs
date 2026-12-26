@@ -20,6 +20,8 @@ mod project {
         QuestionText, RepoName, Ruling, SentItem, Statement, Title, UnixMillis, Work, WorkId,
         WorkState,
     };
+    use plumage_protocol::project::v1 as pb;
+    use plumage_protocol::project::v1::project_service_client::ProjectServiceClient;
     use tonic::transport::server::TcpIncoming;
 
     fn project() -> ProjectId {
@@ -90,8 +92,12 @@ mod project {
     }
 
     fn serve(store: InMemoryItemStore) -> GrpcBoardApi {
+        GrpcBoardApi::new(&serve_url(store)).unwrap()
+    }
+
+    fn serve_url(store: InMemoryItemStore) -> String {
         let incoming = TcpIncoming::bind("127.0.0.1:0".parse().unwrap()).unwrap();
-        let api = GrpcBoardApi::new(&format!("http://{}", incoming.local_addr().unwrap())).unwrap();
+        let url = format!("http://{}", incoming.local_addr().unwrap());
         tokio::spawn(plumage_server::serve(
             incoming,
             store,
@@ -105,7 +111,7 @@ mod project {
             },
             DefaultChecks::default(),
         ));
-        api
+        url
     }
 
     async fn served() -> GrpcBoardApi {
@@ -638,5 +644,132 @@ mod project {
 
         assert_eq!(waiting_for_a_person(&api).await, 1);
         assert_eq!(found_in_threads(&api).await, 1);
+    }
+
+    async fn designer_chat() -> (
+        ProjectServiceClient<tonic::transport::Channel>,
+        GrpcBoardApi,
+    ) {
+        let store = InMemoryItemStore::new();
+        store
+            .add_project(&Project {
+                id: project(),
+                title: Title::parse("Plumage").unwrap(),
+                created_at: UnixMillis::new(1),
+            })
+            .await
+            .unwrap();
+        store
+            .add_work(&Work {
+                id: work("login"),
+                project: project(),
+                label: Title::parse("Login").unwrap(),
+                state: WorkState::Open,
+                waiting: None,
+                archived: false,
+                awaited: None,
+            })
+            .await
+            .unwrap();
+        let url = serve_url(store);
+        let api = GrpcBoardApi::new(&url).unwrap();
+        let chat = ProjectServiceClient::connect(url).await.unwrap();
+        (chat, api)
+    }
+
+    async fn wait_for_the_designer(
+        chat: &mut ProjectServiceClient<tonic::transport::Channel>,
+        api: &GrpcBoardApi,
+    ) {
+        api.say_in_project(
+            &project(),
+            Some(&work("login")),
+            &PlumeName::parse("sam").unwrap(),
+            &prose("draw the login"),
+            &[],
+        )
+        .await
+        .unwrap();
+        chat.take_chat_reply(pb::TakeChatReplyRequest {
+            plume: "wren".to_owned(),
+            repos: Vec::new(),
+            tags: Vec::new(),
+            craft: None,
+        })
+        .await
+        .unwrap();
+    }
+
+    fn reply(designs: Vec<pb::Design>) -> pb::AnswerChatReplyRequest {
+        pb::AnswerChatReplyRequest {
+            project: "plumage".to_owned(),
+            work: "login".to_owned(),
+            plume: "wren".to_owned(),
+            text: "here".to_owned(),
+            file_under: None,
+            ruling: None,
+            drafts: Vec::new(),
+            designs,
+        }
+    }
+
+    fn design(name: &str, html: &str) -> pb::Design {
+        pb::Design {
+            name: name.to_owned(),
+            html: html.to_owned(),
+        }
+    }
+
+    #[tokio::test]
+    async fn designs_are_kept_by_version_and_unsafe_pages_are_refused_with_a_reason() {
+        let (mut chat, api) = designer_chat().await;
+        wait_for_the_designer(&mut chat, &api).await;
+
+        let refused = chat
+            .answer_chat_reply(reply(vec![
+                design("login", "<p>fine</p>"),
+                design("bad", "<p onclick=\"go()\">x</p>"),
+            ]))
+            .await
+            .unwrap_err();
+        let fields = plumage_client_api::status_to_project_error(refused);
+        assert!(matches!(fields, ProjectApiError::InvalidFields(fields) if fields == ["designs"]));
+        let none = chat
+            .list_designs(pb::ListDesignsRequest {
+                project: "plumage".to_owned(),
+            })
+            .await
+            .unwrap()
+            .into_inner();
+        assert_eq!(none.designs.len(), 0);
+
+        let first = chat
+            .answer_chat_reply(reply(vec![design("login", "<p>one</p>")]))
+            .await
+            .unwrap()
+            .into_inner();
+        assert_eq!(first.designs[0].version, 1);
+        wait_for_the_designer(&mut chat, &api).await;
+        let second = chat
+            .answer_chat_reply(reply(vec![design("login", "<p>two</p>")]))
+            .await
+            .unwrap()
+            .into_inner();
+        assert_eq!(second.designs[0].version, 2);
+
+        let read = |version| pb::ReadDesignRequest {
+            project: "plumage".to_owned(),
+            name: "login".to_owned(),
+            version,
+        };
+        assert_eq!(
+            chat.read_design(read(1)).await.unwrap().into_inner().html,
+            "<p>one</p>"
+        );
+        assert_eq!(
+            chat.read_design(read(0)).await.unwrap().into_inner().html,
+            "<p>two</p>"
+        );
+        assert!(chat.read_design(read(3)).await.is_err());
     }
 }

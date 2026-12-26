@@ -3,9 +3,9 @@ use std::collections::BTreeSet;
 use plumage_backend_app::{ChatStore, ChatWriteError, IdeasWrite, ItemStore};
 use plumage_backend_domain::Task;
 use plumage_kernel::{
-    Awaited, ChatImage, ChatMessage, ChatProposal, Decision, DecisionId, DraftItem, Handled,
-    ItemName, Line, Outcome, PlumeName, Project, ProjectId, Prose, QuestionId, Recorded, ReplyHold,
-    RepoName, Ruling, SentItem, Title, UnixMillis, Work, WorkId, WorkIdeas, WorkState,
+    Awaited, ChatImage, ChatMessage, ChatProposal, Decision, DecisionId, Design, DraftItem,
+    Handled, ItemName, Line, Outcome, PlumeName, Project, ProjectId, Prose, QuestionId, Recorded,
+    ReplyHold, RepoName, Ruling, SentItem, Title, UnixMillis, Work, WorkId, WorkIdeas, WorkState,
 };
 
 pub use crate::item_store_contract::Breach;
@@ -231,6 +231,85 @@ async fn keeps_pictures_with_their_message<S: ChatStore>(store: &S) -> Result<()
     let gone = must(store.chat_messages(&plumage, None).await, check)?;
     ensure(gone.iter().all(|m| m.images.is_empty()), check, &gone)?;
     must(store.remove_project(&plumage).await, check)
+}
+
+async fn keeps_every_version_of_a_design<S: ChatStore>(store: &S) -> Result<(), Breach> {
+    let check =
+        "keeps each version of a design unchanged, per project, and drops them with the project";
+    let sketchy = project_id("sketchy")?;
+    must(store.add_project(&project("sketchy", 1)?).await, check)?;
+    must(store.add_project(&project("clean", 1)?).await, check)?;
+    must(store.add_work(&work("sketchy", "draw")?).await, check)?;
+    let login = valid(Line::parse("login"))?;
+    let page = |html: &str| valid(Design::parse(&login, html));
+    let (one, two) = (page("<p>one</p>")?, page("<p>two</p>")?);
+    let other = valid(Design::parse(&valid(Line::parse("home"))?, "<p>home</p>"))?;
+
+    let first = must(
+        store
+            .file_designed_message(&sketchy, &said("draw", 2, "a")?, &[one.clone(), other])
+            .await,
+        check,
+    )?;
+    let second = must(
+        store
+            .file_designed_message(&sketchy, &said("draw", 3, "b")?, std::slice::from_ref(&two))
+            .await,
+        check,
+    )?;
+    ensure(
+        first.iter().map(|made| made.version).collect::<Vec<_>>() == [1, 1]
+            && second.iter().map(|made| made.version).collect::<Vec<_>>() == [2],
+        check,
+        (&first, &second),
+    )?;
+
+    let latest = must(store.design(&sketchy, &login, None).await, check)?;
+    ensure(
+        latest
+            .as_ref()
+            .map(|kept| (kept.version.version, kept.html.as_str()))
+            == Some((2, "<p>two</p>")),
+        check,
+        &latest,
+    )?;
+    let earlier = must(store.design(&sketchy, &login, Some(1)).await, check)?;
+    ensure(
+        earlier.as_ref().map(|kept| kept.html.as_str()) == Some("<p>one</p>"),
+        check,
+        &earlier,
+    )?;
+    let missing = must(store.design(&sketchy, &login, Some(3)).await, check)?;
+    ensure(missing.is_none(), check, &missing)?;
+    let listed = must(store.designs(&sketchy).await, check)?;
+    let names: Vec<_> = listed
+        .iter()
+        .map(|made| (made.name.as_str(), made.version))
+        .collect();
+    ensure(
+        names == [("home", 1), ("login", 1), ("login", 2)]
+            && listed.iter().all(|made| made.by.as_str() == "heron"),
+        check,
+        &listed,
+    )?;
+    let elsewhere = must(store.designs(&project_id("clean")?).await, check)?;
+    ensure(elsewhere.is_empty(), check, &elsewhere)?;
+
+    let lost = store
+        .file_designed_message(&sketchy, &said("nowhere", 4, "c")?, &[one])
+        .await;
+    ensure(
+        matches!(lost, Err(ChatWriteError::UnknownWork)),
+        check,
+        &lost,
+    )?;
+    let still = must(store.designs(&sketchy).await, check)?;
+    ensure(still.len() == 3, check, &still)?;
+
+    must(store.remove_project(&sketchy).await, check)?;
+    let gone = must(store.designs(&sketchy).await, check)?;
+    ensure(gone.is_empty(), check, &gone)?;
+    must(store.remove_project(&project_id("clean")?).await, check)
 }
 
 async fn archives_work_and_brings_it_back<S: ChatStore>(store: &S) -> Result<(), Breach> {
@@ -886,6 +965,7 @@ pub async fn run<S: ChatStore + ItemStore>(store: &S) -> Result<(), Breach> {
     keeps_work_in_the_order_it_was_added(store).await?;
     files_messages_under_work(store).await?;
     keeps_pictures_with_their_message(store).await?;
+    keeps_every_version_of_a_design(store).await?;
     archives_work_and_brings_it_back(store).await?;
     removes_work_with_its_messages(store).await?;
     removes_a_project_with_all_of_it(store).await?;

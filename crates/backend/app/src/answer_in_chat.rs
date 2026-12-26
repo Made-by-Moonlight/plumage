@@ -3,7 +3,8 @@ use plumage_backend_domain::{
     propose,
 };
 use plumage_kernel::{
-    ChatFiling, ChatMessage, Fault, PlumeName, ProjectId, Prose, Work, WorkId, WorkIdeas,
+    ChatFiling, ChatMessage, Design, DesignVersion, Fault, PlumeName, ProjectId, Prose, Work,
+    WorkId, WorkIdeas,
 };
 
 use crate::chat_ideas::on_board;
@@ -44,6 +45,23 @@ pub struct AnswerInChat<'a, S, C> {
     pub clock: &'a C,
 }
 
+/// What a designer says in one answer.
+pub struct Reply<'a> {
+    pub text: &'a Prose,
+    pub filing: Option<&'a ChatFiling>,
+    pub proposed: Option<&'a ChatProposed>,
+    /// Pages the answer attaches. Each is kept unchanged as the next version of the design of its
+    /// name, with the answer, or none of them and no answer is kept.
+    pub designs: Vec<Design>,
+}
+
+/// An answer that was kept, and the design versions it made.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Answered {
+    pub message: ChatMessage,
+    pub designs: Vec<DesignVersion>,
+}
+
 impl<S: ChatStore + ItemStore, C: Clock> AnswerInChat<'_, S, C> {
     pub async fn run(
         &self,
@@ -54,6 +72,30 @@ impl<S: ChatStore + ItemStore, C: Clock> AnswerInChat<'_, S, C> {
         filing: Option<&ChatFiling>,
         proposed: Option<&ChatProposed>,
     ) -> Result<ChatMessage, AnswerInChatError> {
+        let reply = Reply {
+            text,
+            filing,
+            proposed,
+            designs: Vec::new(),
+        };
+        self.run_reply(plume, project, work, &reply)
+            .await
+            .map(|answered| answered.message)
+    }
+
+    pub async fn run_reply(
+        &self,
+        plume: &PlumeName,
+        project: &ProjectId,
+        work: &WorkId,
+        reply: &Reply<'_>,
+    ) -> Result<Answered, AnswerInChatError> {
+        let (text, filing, proposed, designs) = (
+            reply.text,
+            reply.filing,
+            reply.proposed,
+            reply.designs.as_slice(),
+        );
         let stored = self.find(project, work).await?;
         own_hold(&stored, plume).map_err(answer_refused)?;
         if let (Some(_), Some(proposed)) = (filing, proposed) {
@@ -73,8 +115,9 @@ impl<S: ChatStore + ItemStore, C: Clock> AnswerInChat<'_, S, C> {
             text: text.clone(),
             images: Vec::new(),
         };
-        self.store
-            .file_message(project, &message)
+        let made = self
+            .store
+            .file_designed_message(project, &message, designs)
             .await
             .map_err(written)?;
         for _ in 0..MAX_ATTEMPTS {
@@ -89,7 +132,12 @@ impl<S: ChatStore + ItemStore, C: Clock> AnswerInChat<'_, S, C> {
                 .swap_awaited(project, work, current.awaited.as_ref(), next.as_ref())
                 .await
             {
-                Ok(()) => return Ok(message),
+                Ok(()) => {
+                    return Ok(Answered {
+                        message,
+                        designs: made,
+                    });
+                }
                 Err(ChatWriteError::Changed) => {}
                 Err(error) => return Err(written(error)),
             }

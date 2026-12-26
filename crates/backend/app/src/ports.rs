@@ -6,9 +6,9 @@ use plumage_backend_domain::{
 };
 use plumage_kernel::ItemEdit;
 use plumage_kernel::{
-    Awaited, ChatMessage, ChatProposal, Decision, Fault, Handled, IssueRef, ItemName, PlumeName,
-    PlumePresence, Project, ProjectId, ProposalId, QuestionId, RepoName, SentItem, UnixMillis,
-    Work, WorkId, WorkIdeas,
+    Awaited, ChatMessage, ChatProposal, Decision, Design, DesignVersion, Fault, Handled, IssueRef,
+    ItemName, KeptDesign, Line, PlumeName, PlumePresence, Project, ProjectId, ProposalId,
+    QuestionId, RepoName, SentItem, UnixMillis, Work, WorkId, WorkIdeas,
 };
 
 /// The time now. Comes in through a port so tests and simulations control it.
@@ -331,6 +331,31 @@ pub trait ChatStore: Send + Sync {
         project: &ProjectId,
         message: &ChatMessage,
     ) -> impl Future<Output = Result<(), ChatWriteError>> + Send;
+
+    /// Adds a message as `file_message` does, and keeps each design with it as the next version
+    /// of the design of its name, in one transaction. Returns the versions made, in order.
+    fn file_designed_message(
+        &self,
+        project: &ProjectId,
+        message: &ChatMessage,
+        designs: &[Design],
+    ) -> impl Future<Output = Result<Vec<DesignVersion>, ChatWriteError>> + Send;
+
+    /// Every version of every design of the project, ordered by name and then version; none for a
+    /// project the store lacks.
+    fn designs(
+        &self,
+        project: &ProjectId,
+    ) -> impl Future<Output = Result<Vec<DesignVersion>, ItemStoreError>> + Send;
+
+    /// One version of the design called `name`, or its latest if `version` is not given. None if
+    /// there is no such design or version.
+    fn design(
+        &self,
+        project: &ProjectId,
+        name: &Line,
+        version: Option<u32>,
+    ) -> impl Future<Output = Result<Option<KeptDesign>, ItemStoreError>> + Send;
 
     /// Files every message of the work `from` under the new work `into` and deletes `from`, in
     /// one transaction. Fails with `Changed` and stores nothing if the project already has work

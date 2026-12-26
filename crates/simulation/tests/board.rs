@@ -181,6 +181,30 @@ mod board {
         ) -> Result<(), ChatWriteError> {
             self.store.file_message(project, message).await
         }
+        async fn file_designed_message(
+            &self,
+            project: &ProjectId,
+            message: &ChatMessage,
+            designs: &[plumage_kernel::Design],
+        ) -> Result<Vec<plumage_kernel::DesignVersion>, ChatWriteError> {
+            self.store
+                .file_designed_message(project, message, designs)
+                .await
+        }
+        async fn designs(
+            &self,
+            project: &ProjectId,
+        ) -> Result<Vec<plumage_kernel::DesignVersion>, ItemStoreError> {
+            self.store.designs(project).await
+        }
+        async fn design(
+            &self,
+            project: &ProjectId,
+            name: &plumage_kernel::Line,
+            version: Option<u32>,
+        ) -> Result<Option<plumage_kernel::KeptDesign>, ItemStoreError> {
+            self.store.design(project, name, version).await
+        }
         async fn refile_work(
             &self,
             project: &ProjectId,

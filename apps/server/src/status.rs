@@ -1,7 +1,8 @@
 use plumage_backend_app::{
     AcceptChatProposalError, AnswerInChatError, ArchiveWorkError, DiscardChatProposalError,
-    JoinWorkError, KeepChatReplyError, ListProjectsError, ReadProjectError, ReadWorkBriefError,
-    RemoveProjectError, RestoreWorkError, SayInProjectError, StartProjectError, TakeWorkError,
+    JoinWorkError, KeepChatReplyError, ListDesignsError, ListProjectsError, ReadDesignError,
+    ReadProjectError, ReadWorkBriefError, RemoveProjectError, RestoreWorkError, SayInProjectError,
+    StartProjectError, TakeWorkError,
 };
 use plumage_backend_app::{
     ActOnClaimError, AddItemError, AllowItemError, AnswerQuestionError, AskQuestionError,
@@ -854,6 +855,26 @@ pub fn discard_chat_proposal(error: &DiscardChatProposalError) -> Status {
         }
         DiscardChatProposalError::Contended => contended(message),
         DiscardChatProposalError::Unavailable(fault) => unavailable(fault),
+    }
+}
+
+pub fn list_designs(error: &ListDesignsError) -> Status {
+    let message = error.to_string();
+    match error {
+        ListDesignsError::UnknownProject => no_project(message),
+        ListDesignsError::Unavailable(fault) => unavailable(fault),
+    }
+}
+
+pub fn read_design(error: &ReadDesignError) -> Status {
+    let message = error.to_string();
+    match error {
+        ReadDesignError::UnknownProject => no_project(message),
+        ReadDesignError::UnknownDesign => invalid(&[FieldViolation {
+            field: "name",
+            problem: message,
+        }]),
+        ReadDesignError::Unavailable(fault) => unavailable(fault),
     }
 }
 
