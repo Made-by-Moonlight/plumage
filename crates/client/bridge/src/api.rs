@@ -82,6 +82,7 @@ pub enum ColumnId {
     InProgress,
     Open,
     DoneRecently,
+    Withdrawn,
 }
 
 pub struct CardDto {
@@ -515,6 +516,7 @@ fn board_dto(view: &BoardView) -> BoardDto {
         columns: view
             .columns
             .iter()
+            .chain(std::iter::once(&view.withdrawn))
             .map(|column| column_dto(column, view))
             .collect(),
         decisions: view
@@ -555,6 +557,7 @@ fn column_dto(column: &Column, view: &BoardView) -> ColumnDto {
             ColumnKind::InProgress => ColumnId::InProgress,
             ColumnKind::Open => ColumnId::Open,
             ColumnKind::DoneRecently => ColumnId::DoneRecently,
+            ColumnKind::Withdrawn => ColumnId::Withdrawn,
         },
         heading: column.kind.heading().to_owned(),
         cards: column
@@ -1713,6 +1716,7 @@ mod tests {
                 to_explain: None,
                 withdrawn: None,
                 waits_on_withdrawn: Vec::new(),
+                repo_gap: None,
                 needs: Vec::new(),
                 reworks: None,
                 decided_in: None,

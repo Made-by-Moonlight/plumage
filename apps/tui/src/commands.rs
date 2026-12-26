@@ -108,11 +108,13 @@ pub fn prices_text(prices: &[ModelPrice]) -> String {
     format!("{}\n", lines.join("\n"))
 }
 
-pub fn board_text(view: &BoardView) -> String {
+pub fn board_text(view: &BoardView, with_withdrawn: bool) -> String {
     let waiting = (!view.waiting.cards.is_empty()).then_some(&view.waiting);
+    let withdrawn = with_withdrawn.then_some(&view.withdrawn);
     waiting
         .into_iter()
         .chain(&view.columns)
+        .chain(withdrawn)
         .flat_map(|column| {
             let heading = format!("{} ({})\n", column.kind.heading(), column.cards.len());
             let cards = column.cards.iter().map(|card| {
@@ -233,7 +235,12 @@ async fn judge<A: BoardApi>(
 pub async fn run<A: BoardApi>(api: &A, command: BoardCommand) -> ExitCode {
     let actions = BoardActions { api };
     match command {
-        BoardCommand::Board => print(actions.load().await.map(|view| board_text(&view))),
+        BoardCommand::Board { withdrawn } => print(
+            actions
+                .load()
+                .await
+                .map(|view| board_text(&view, withdrawn)),
+        ),
         BoardCommand::Show { name } => {
             print(actions.show(&name).await.map(|item| item_text(&item)))
         }

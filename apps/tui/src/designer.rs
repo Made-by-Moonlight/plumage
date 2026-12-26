@@ -67,7 +67,7 @@ impl Designer {
                 BoardCommand::Answer { person, .. } | BoardCommand::MoreContext { person, .. } => {
                     fill(person)
                 }
-                BoardCommand::Board
+                BoardCommand::Board { .. }
                 | BoardCommand::Show { .. }
                 | BoardCommand::Questions
                 | BoardCommand::Allow { .. }

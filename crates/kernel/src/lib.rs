@@ -56,7 +56,7 @@ pub use text::{
     HarnessName, Line, MOST_ANSWER, MOST_CHOICES, MOST_FACTS, MOST_QUESTION, MOST_REPLY, ModelName,
     Outcome, Prose, QuestionText, Remark, RepoName, TextError,
 };
-pub use time::UnixMillis;
+pub use time::{ROOST_SILENT, UnixMillis};
 pub use title::{Title, TitleError};
 pub use usage::{ItemCost, Micros, SessionCost, TokenUsage};
 pub use verdict::Verdict;
