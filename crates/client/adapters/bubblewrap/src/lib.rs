@@ -113,8 +113,18 @@ fn flags(policy: &SandboxPolicy) -> Result<Vec<OsString>, SandboxError> {
         }
     }
     for file in SYSTEM_FILES.into_iter().map(Path::new) {
-        if file.exists() {
+        let Ok(real) = file.canonicalize() else {
+            continue;
+        };
+        if real == file {
             bind(&mut flags, "--ro-bind", file);
+            continue;
+        }
+        if let Ok(target) = std::fs::read_link(file) {
+            bind(&mut flags, "--ro-bind", &real);
+            flags.push("--symlink".into());
+            flags.push(target.into());
+            flags.push(file.into());
         }
     }
     for argument in ["--proc", "/proc", "--dev", "/dev", "--tmpfs", "/tmp"] {
