@@ -2,8 +2,9 @@ use std::collections::HashMap;
 
 use plumage_backend_app::{Change, ChatStore, ChatWriteError, IdeasWrite, ItemStoreError};
 use plumage_kernel::{
-    Awaited, ChatImage, ChatMessage, PlumeName, Project, ProjectId, Prose, QuestionId, ReplyHold,
-    Title, UnixMillis, Work, WorkId, WorkIdeas, WorkState,
+    Awaited, ChatImage, ChatMessage, Design, DesignVersion, Fault, KeptDesign, Line, PlumeName,
+    Project, ProjectId, Prose, QuestionId, ReplyHold, Title, UnixMillis, Work, WorkId, WorkIdeas,
+    WorkState,
 };
 use sqlx::SqliteConnection;
 
@@ -37,6 +38,23 @@ struct ImageRow {
     number: i64,
     name: String,
     data: Vec<u8>,
+}
+
+#[derive(Debug, sqlx::FromRow)]
+struct DesignRow {
+    name: String,
+    version: i64,
+    by_name: String,
+    at: i64,
+}
+
+#[derive(Debug, sqlx::FromRow)]
+struct KeptDesignRow {
+    name: String,
+    version: i64,
+    by_name: String,
+    at: i64,
+    html: String,
 }
 
 #[derive(Debug, sqlx::FromRow)]
@@ -117,6 +135,26 @@ impl WorkRow {
     }
 }
 
+fn design_version(
+    project: &ProjectId,
+    name: &str,
+    version: i64,
+    by_name: &str,
+    at: i64,
+) -> Result<DesignVersion, CorruptRow> {
+    let row = format!("{project}/{name}");
+    Ok(DesignVersion {
+        name: Line::parse(name).map_err(bad_text(&row, "name"))?,
+        version: u32::try_from(version).map_err(|source| CorruptRow::Count {
+            row: row.clone(),
+            column: "version",
+            source,
+        })?,
+        by: PlumeName::parse(by_name).map_err(bad_name(&row, "by_name"))?,
+        at: UnixMillis::new(at),
+    })
+}
+
 impl MessageRow {
     fn into_message(self, images: Vec<ChatImage>) -> Result<ChatMessage, CorruptRow> {
         let row = format!("{}/{}", self.project, self.work);
@@ -128,6 +166,81 @@ impl MessageRow {
             images,
         })
     }
+}
+
+async fn insert_message(
+    connection: &mut SqliteConnection,
+    project: &ProjectId,
+    message: &ChatMessage,
+) -> Result<(), ChatWriteError> {
+    if !has_work(connection, project, &message.work).await? {
+        return Err(ChatWriteError::UnknownWork);
+    }
+    let number: i64 = sqlx::query_scalar(
+        "INSERT INTO chat_messages (project, number, work, by_name, at, body) \
+         VALUES (?1, (SELECT COALESCE(MAX(number), 0) + 1 FROM chat_messages WHERE project = ?1), \
+             ?2, ?3, ?4, ?5) RETURNING number",
+    )
+    .bind(project.as_str())
+    .bind(message.work.as_str())
+    .bind(message.by.as_str())
+    .bind(message.at.get())
+    .bind(message.text.as_str())
+    .fetch_one(&mut *connection)
+    .await
+    .map_err(unwritable_chat)?;
+    for (position, image) in (0_i64..).zip(&message.images) {
+        sqlx::query(
+            "INSERT INTO chat_images (project, number, position, name, media_type, data) \
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+        )
+        .bind(project.as_str())
+        .bind(number)
+        .bind(position)
+        .bind(image.name.as_str())
+        .bind(image.kind.media_type())
+        .bind(image.bytes.as_slice())
+        .execute(&mut *connection)
+        .await
+        .map_err(unwritable_chat)?;
+    }
+    Ok(())
+}
+
+async fn insert_designs(
+    connection: &mut SqliteConnection,
+    project: &ProjectId,
+    message: &ChatMessage,
+    designs: &[Design],
+) -> Result<Vec<DesignVersion>, ChatWriteError> {
+    let mut kept = Vec::with_capacity(designs.len());
+    for design in designs {
+        let version: i64 = sqlx::query_scalar(
+            "INSERT INTO chat_designs (project, name, version, by_name, at, html) \
+             VALUES (?1, ?2, \
+                 (SELECT COALESCE(MAX(version), 0) + 1 FROM chat_designs \
+                     WHERE project = ?1 AND name = ?2), \
+                 ?3, ?4, ?5) RETURNING version",
+        )
+        .bind(project.as_str())
+        .bind(design.name.as_str())
+        .bind(message.by.as_str())
+        .bind(message.at.get())
+        .bind(design.html.as_str())
+        .fetch_one(&mut *connection)
+        .await
+        .map_err(unwritable_chat)?;
+        let version = design_version(
+            project,
+            design.name.as_str(),
+            version,
+            message.by.as_str(),
+            message.at.get(),
+        )
+        .map_err(corrupt_chat)?;
+        kept.push(version);
+    }
+    Ok(kept)
 }
 
 async fn has_project(
@@ -232,6 +345,10 @@ async fn swap_awaited_on(
 
 fn held(work: &Work) -> Option<&ReplyHold> {
     work.awaited.as_ref()?.hold.as_ref()
+}
+
+fn corrupt_chat(error: CorruptRow) -> ChatWriteError {
+    ChatWriteError::Unavailable(Fault::new(error))
 }
 
 pub(crate) fn unwritable_chat(error: sqlx::Error) -> ChatWriteError {
@@ -406,38 +523,67 @@ impl ChatStore for SqliteItemStore {
             .begin_with("BEGIN IMMEDIATE")
             .await
             .map_err(unwritable_chat)?;
-        if !has_work(&mut transaction, project, &message.work).await? {
-            return Err(ChatWriteError::UnknownWork);
-        }
-        let number: i64 = sqlx::query_scalar(
-            "INSERT INTO chat_messages (project, number, work, by_name, at, body) \
-             VALUES (?1, (SELECT COALESCE(MAX(number), 0) + 1 FROM chat_messages WHERE project = ?1), \
-                 ?2, ?3, ?4, ?5) RETURNING number",
-        )
-        .bind(project.as_str())
-        .bind(message.work.as_str())
-        .bind(message.by.as_str())
-        .bind(message.at.get())
-        .bind(message.text.as_str())
-        .fetch_one(&mut *transaction)
-        .await
-        .map_err(unwritable_chat)?;
-        for (position, image) in (0_i64..).zip(&message.images) {
-            sqlx::query(
-                "INSERT INTO chat_images (project, number, position, name, media_type, data) \
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
-            )
-            .bind(project.as_str())
-            .bind(number)
-            .bind(position)
-            .bind(image.name.as_str())
-            .bind(image.kind.media_type())
-            .bind(image.bytes.as_slice())
-            .execute(&mut *transaction)
+        insert_message(&mut transaction, project, message).await?;
+        transaction.commit().await.map_err(unwritable_chat)
+    }
+
+    async fn file_designed_message(
+        &self,
+        project: &ProjectId,
+        message: &ChatMessage,
+        designs: &[Design],
+    ) -> Result<Vec<DesignVersion>, ChatWriteError> {
+        let mut transaction = self
+            .pool
+            .begin_with("BEGIN IMMEDIATE")
             .await
             .map_err(unwritable_chat)?;
-        }
-        transaction.commit().await.map_err(unwritable_chat)
+        insert_message(&mut transaction, project, message).await?;
+        let kept = insert_designs(&mut transaction, project, message, designs).await?;
+        transaction.commit().await.map_err(unwritable_chat)?;
+        Ok(kept)
+    }
+
+    async fn designs(&self, project: &ProjectId) -> Result<Vec<DesignVersion>, ItemStoreError> {
+        let rows: Vec<DesignRow> = sqlx::query_as(
+            "SELECT name, version, by_name, at FROM chat_designs \
+             WHERE project = ?1 ORDER BY name, version",
+        )
+        .bind(project.as_str())
+        .fetch_all(&self.pool)
+        .await
+        .map_err(unreadable)?;
+        rows.into_iter()
+            .map(|row| design_version(project, &row.name, row.version, &row.by_name, row.at))
+            .collect::<Result<_, _>>()
+            .map_err(corrupt)
+    }
+
+    async fn design(
+        &self,
+        project: &ProjectId,
+        name: &Line,
+        version: Option<u32>,
+    ) -> Result<Option<KeptDesign>, ItemStoreError> {
+        let row: Option<KeptDesignRow> = sqlx::query_as(
+            "SELECT name, version, by_name, at, html FROM chat_designs \
+             WHERE project = ?1 AND name = ?2 AND (?3 IS NULL OR version = ?3) \
+             ORDER BY version DESC LIMIT 1",
+        )
+        .bind(project.as_str())
+        .bind(name.as_str())
+        .bind(version.map(i64::from))
+        .fetch_optional(&self.pool)
+        .await
+        .map_err(unreadable)?;
+        row.map(|row| {
+            Ok(KeptDesign {
+                version: design_version(project, &row.name, row.version, &row.by_name, row.at)?,
+                html: row.html,
+            })
+        })
+        .transpose()
+        .map_err(corrupt)
     }
 
     async fn refile_work(
@@ -636,6 +782,11 @@ impl ChatStore for SqliteItemStore {
             .await
             .map_err(unwritable_chat)?;
         sqlx::query("DELETE FROM chat_work WHERE project = ?1")
+            .bind(project.as_str())
+            .execute(&mut *transaction)
+            .await
+            .map_err(unwritable_chat)?;
+        sqlx::query("DELETE FROM chat_designs WHERE project = ?1")
             .bind(project.as_str())
             .execute(&mut *transaction)
             .await
