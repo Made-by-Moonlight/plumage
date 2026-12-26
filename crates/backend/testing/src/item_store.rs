@@ -14,8 +14,8 @@ use plumage_backend_domain::{
 };
 use plumage_kernel::ItemEdit;
 use plumage_kernel::{
-    Awaited, ChatMessage, Fault, ItemName, PlumeName, PlumePresence, Project, ProjectId,
-    QuestionId, RepoName, UnixMillis, Work, WorkId, WorkIdeas,
+    Awaited, ChatMessage, DecisionId, Fault, ItemName, PlumeName, PlumePresence, Project,
+    ProjectId, QuestionId, RepoName, UnixMillis, Work, WorkId, WorkIdeas,
 };
 
 use crate::InjectedFault;
@@ -565,6 +565,68 @@ impl ChatStore for InMemoryItemStore {
             chats
                 .work
                 .retain(|stored| !(&stored.project == project && &stored.id == from));
+            Ok(())
+        }))
+    }
+
+    fn join_work(
+        &self,
+        project: &ProjectId,
+        from: &WorkId,
+        into: &WorkId,
+    ) -> impl Future<Output = Result<(), ChatWriteError>> {
+        ready(self.chat_write(|chats| {
+            if !chats.has_work(project, from) || !chats.has_work(project, into) {
+                return Err(ChatWriteError::UnknownWork);
+            }
+            let gone = chats
+                .work
+                .iter()
+                .find(|stored| &stored.project == project && &stored.id == from)
+                .cloned()
+                .ok_or(ChatWriteError::UnknownWork)?;
+            if let Some(kept) = chats
+                .work
+                .iter_mut()
+                .find(|stored| &stored.project == project && &stored.id == into)
+            {
+                kept.waiting = kept.waiting.take().or(gone.waiting);
+                kept.awaited = kept.awaited.take().or(gone.awaited);
+            }
+            chats
+                .work
+                .retain(|stored| !(&stored.project == project && &stored.id == from));
+            for (of, message) in &mut chats.messages {
+                if of == project && &message.work == from {
+                    message.work = into.clone();
+                }
+            }
+            let moved = chats.ideas.remove(&(project.clone(), from.clone()));
+            let kept = chats
+                .ideas
+                .remove(&(project.clone(), into.clone()))
+                .unwrap_or_else(|| WorkIdeas::none(into));
+            let decisions = u32::try_from(kept.decisions.len()).unwrap_or(u32::MAX);
+            let joined = match moved {
+                Some(moved) => kept.joined(moved),
+                None => kept,
+            };
+            if !joined.decisions.is_empty() || !joined.proposals.is_empty() {
+                chats.ideas.insert((project.clone(), into.clone()), joined);
+            }
+            for entry in self.items().values_mut() {
+                let moved = entry
+                    .item
+                    .links
+                    .decided_in
+                    .as_ref()
+                    .filter(|id| id.work() == from)
+                    .map(|id| DecisionId::of(into, id.number().saturating_add(decisions)));
+                if moved.is_some() {
+                    entry.item.links.decided_in = moved;
+                    entry.revision = entry.revision.next();
+                }
+            }
             Ok(())
         }))
     }

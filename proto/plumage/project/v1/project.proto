@@ -25,6 +25,10 @@ service ProjectService {
   rpc ArchiveWork(ArchiveWorkRequest) returns (ArchiveWorkResponse);
   // Brings archived work back, all or none, as it was.
   rpc RestoreWork(RestoreWorkRequest) returns (RestoreWorkResponse);
+  // Joins two threads that are really one: every message, decision, proposal and sent item of
+  // `from` moves into `into` in time order, the items on the board keep their link to their
+  // decision, and `from` is gone. Refused if a plume waits on a person in both.
+  rpc JoinWork(JoinWorkRequest) returns (JoinWorkResponse);
   // Removes a piece of work with its messages, after a summary of it is written to the brain. The
   // server chooses where and as whom: the first repo on the board, the commit of its latest merged
   // work, and the person as author. If the brain refuses, nothing is removed.
@@ -204,6 +208,16 @@ message RestoreWorkRequest {
 }
 
 message RestoreWorkResponse {}
+
+message JoinWorkRequest {
+  string project = 1;
+  // The thread that goes away.
+  string from = 2;
+  // The thread that keeps everything.
+  string into = 3;
+}
+
+message JoinWorkResponse {}
 
 message RemoveWorkRequest {
   string project = 1;

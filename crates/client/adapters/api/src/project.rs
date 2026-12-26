@@ -365,6 +365,24 @@ impl ProjectApi for GrpcBoardApi {
             .map_err(unreadable)
     }
 
+    async fn join_work(
+        &self,
+        project: &ProjectId,
+        from: &WorkId,
+        into: &WorkId,
+    ) -> Result<(), ProjectApiError> {
+        self.project
+            .clone()
+            .join_work(pb::JoinWorkRequest {
+                project: project.to_string(),
+                from: from.to_string(),
+                into: into.to_string(),
+            })
+            .await
+            .map_err(into_project_error)?;
+        Ok(())
+    }
+
     async fn restore_work(
         &self,
         project: &ProjectId,
