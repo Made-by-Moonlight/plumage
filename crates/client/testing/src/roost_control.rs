@@ -1,5 +1,6 @@
 use std::collections::VecDeque;
 use std::future::{Ready, ready};
+use std::num::NonZeroU32;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use plumage_client_app::{
@@ -41,6 +42,7 @@ struct State {
     toolchain: Toolchain,
     identity: Option<GitIdentity>,
     repos: Vec<RepoSource>,
+    work_limit: Option<NonZeroU32>,
     refusals: VecDeque<RoostControlError>,
     orders: Vec<&'static str>,
     transcripts: Vec<(PlumeName, Transcript)>,
@@ -135,6 +137,7 @@ impl FakeRoostControl {
             toolchain: state.toolchain.clone(),
             identity: state.identity.clone(),
             repos: state.repos.clone(),
+            work_limit: state.work_limit,
         })
     }
 
@@ -312,6 +315,16 @@ impl RoostControl for FakeRoostControl {
                 Some(plume) => known(state, plume).map(|_| ())?,
                 None => state.identity = identity.cloned(),
             }
+            Ok(())
+        })
+    }
+
+    fn set_work_limit(
+        &self,
+        limit: Option<NonZeroU32>,
+    ) -> impl Future<Output = Result<(), RoostControlError>> {
+        self.order("work_limit", |state| {
+            state.work_limit = limit;
             Ok(())
         })
     }

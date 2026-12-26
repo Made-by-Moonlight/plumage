@@ -1,3 +1,4 @@
+use std::num::NonZeroU32;
 use std::path::PathBuf;
 
 use plumage_kernel::{Craft, Fault, ItemName, PlumeName, RepoName, Tag, UnixMillis};
@@ -221,6 +222,11 @@ pub trait PlumeRecords: Send + Sync {
     fn toolchain(&self) -> Result<Toolchain, LoadRecordError>;
 
     fn set_toolchain(&self, toolchain: &Toolchain) -> Result<(), SaveRecordError>;
+
+    /// How many builder plumes may hold work at once; `None` if no limit was ever set.
+    fn work_limit(&self) -> Result<Option<NonZeroU32>, LoadRecordError>;
+
+    fn set_work_limit(&self, limit: Option<NonZeroU32>) -> Result<(), SaveRecordError>;
 
     /// The identity commits carry in every plume that has none of its own; `None` if none was ever
     /// set.

@@ -1,4 +1,5 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
+use std::num::NonZeroU32;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use plumage_kernel::{CheckCommand, ItemName, PlumeName, RepoName, UnixMillis};
@@ -40,6 +41,10 @@ pub struct Known<P> {
     pub machine: Option<GitIdentity>,
     /// Where plumes here may take work from, in the order they were added.
     pub repos: Vec<RepoSource>,
+    /// How many builder plumes may hold work at once; `None` if there is no limit.
+    pub work_limit: Option<NonZeroU32>,
+    /// Plumes that are asking the board for work right now, so that two cannot take the last slot.
+    pub asking: BTreeSet<PlumeName>,
     /// The remotes that could not be reached or refused the login when last tried, whichever
     /// plume tried. Only the roost's watcher takes one off, once it answers again.
     pub cut_off: Vec<RemoteAddress>,
@@ -56,7 +61,28 @@ pub struct Roost<P: RoostPorts> {
     watching: Arc<Asks>,
 }
 
-impl<P> Known<P> {
+impl<P: RoostPorts> Known<P> {
+    /// Reserves a place for the plume to take work in, unless as many plumes hold work or are
+    /// taking it as the limit allows, which is returned.
+    pub fn take_slot(&mut self, plume: &PlumeName) -> Result<(), NonZeroU32> {
+        let Some(limit) = self.work_limit else {
+            return Ok(());
+        };
+        let busy = self
+            .plumes
+            .iter()
+            .filter(|(name, _)| *name != plume)
+            .filter(|(name, ledger)| {
+                self.asking.contains(*name) || ledger.record().duty.holding().is_some()
+            })
+            .count();
+        if busy >= usize::try_from(limit.get()).unwrap_or(usize::MAX) {
+            return Err(limit);
+        }
+        self.asking.insert(plume.clone());
+        Ok(())
+    }
+
     pub fn cut_off_from(&mut self, remote: RemoteAddress) {
         if !self.cut_off.contains(&remote) {
             self.cut_off.push(remote);
@@ -85,6 +111,7 @@ impl<P: RoostPorts> Roost<P> {
         let machine = ports.workspaces().machine_identity().await;
         let records = ports.records().load()?;
         let repos = ports.records().repos()?;
+        let work_limit = ports.records().work_limit()?;
         let mut plumes = BTreeMap::new();
         for record in records {
             let name = record.setup.plume.clone();
@@ -112,6 +139,8 @@ impl<P: RoostPorts> Roost<P> {
             identity,
             machine,
             repos,
+            work_limit,
+            asking: BTreeSet::new(),
             cut_off: Vec::new(),
             limited: BTreeMap::new(),
             set_aside: BTreeMap::new(),
@@ -290,6 +319,7 @@ impl<P: RoostPorts> Roost<P> {
             toolchain: known.toolchain.clone(),
             identity: known.identity.clone(),
             repos: known.repos.clone(),
+            work_limit: known.work_limit,
         }
     }
 
@@ -426,6 +456,21 @@ impl<P: RoostPorts> Roost<P> {
             .set_toolchain(toolchain)
             .map_err(|error| RoostControlError::NotRecorded(full_reason(&error)))?;
         known.toolchain = toolchain.clone();
+        Ok(())
+    }
+
+    /// Writes the limit down first, so that it holds after a restart. Plumes that hold work keep
+    /// it. The others look again at once.
+    pub fn set_work_limit(&self, limit: Option<NonZeroU32>) -> Result<(), RoostControlError> {
+        let mut known = self.known();
+        self.ports
+            .records()
+            .set_work_limit(limit)
+            .map_err(|error| RoostControlError::NotRecorded(full_reason(&error)))?;
+        known.work_limit = limit;
+        for ledger in known.plumes.values() {
+            ledger.asks.try_again();
+        }
         Ok(())
     }
 

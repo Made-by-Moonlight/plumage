@@ -6,6 +6,7 @@ use plumage_client_testing::{
     FakeBoardApi, FakeBoardBackup, FakePackages, FakeRoostControl, FakeServices, FakeUpdateNotes,
 };
 use std::future::{Future, ready};
+use std::num::NonZeroU32;
 
 use plumage_kernel::{CheckCommand, Project, ProjectId, UnixMillis, Work, WorkId, WorkState};
 
@@ -153,6 +154,13 @@ impl RoostControl for InThisRoost<'_> {
     }
 
     fn resume(&self) -> impl Future<Output = Result<(), RoostControlError>> {
+        ready(Err(unreachable_here()))
+    }
+
+    fn set_work_limit(
+        &self,
+        _: Option<NonZeroU32>,
+    ) -> impl Future<Output = Result<(), RoostControlError>> {
         ready(Err(unreachable_here()))
     }
 

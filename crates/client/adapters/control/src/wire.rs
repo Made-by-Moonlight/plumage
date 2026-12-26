@@ -1,5 +1,6 @@
 use std::fmt::Display;
 use std::io;
+use std::num::NonZeroU32;
 use std::path::PathBuf;
 use std::str::FromStr;
 
@@ -67,6 +68,10 @@ pub enum Request {
         name: String,
         checks: Vec<String>,
     },
+    WorkLimit {
+        #[serde(default)]
+        limit: Option<u32>,
+    },
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -125,6 +130,8 @@ pub enum Reply {
         identity: Option<WireIdentity>,
         #[serde(default)]
         repos: Vec<WireRepo>,
+        #[serde(default)]
+        work_limit: Option<u32>,
     },
     Watching {
         moments: Vec<WireMoment>,
@@ -274,6 +281,17 @@ pub enum Refusal {
 #[derive(Debug, thiserror::Error)]
 #[error("{0}")]
 struct Said(String);
+
+pub fn work_limit(limit: Option<u32>) -> Result<Option<NonZeroU32>, WireError> {
+    limit
+        .map(|count| {
+            NonZeroU32::new(count).ok_or_else(|| WireError::Field {
+                field: "work_limit",
+                why: "it is not above zero".to_owned(),
+            })
+        })
+        .transpose()
+}
 
 pub fn parse<T>(field: &'static str, text: &str) -> Result<T, WireError>
 where
