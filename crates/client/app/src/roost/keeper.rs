@@ -1,4 +1,5 @@
 use std::collections::{BTreeMap, BTreeSet};
+use std::num::NonZeroU32;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
@@ -10,7 +11,7 @@ use plumage_kernel::{
 
 use super::ledger::{Ledger, Scribe};
 use super::pace::Backoff;
-use super::roster::{Known, SetAside};
+use super::roster::{Known, SetAside, Slot};
 use super::session::{Ending, PROMPT, PROMPT_AGAIN, permissions};
 use super::signal::{First, Order, race};
 use super::trouble::Trouble;
@@ -47,6 +48,8 @@ enum Found<P: RoostPorts> {
     Changed,
     /// A release waits to be installed, so nothing new is taken.
     Closed,
+    /// This many plumes hold work, which is as many as the roost allows.
+    Full(NonZeroU32),
     ToCheck(Box<ItemDetail>),
     /// The item it was given overlaps work in progress too much, and was given back.
     HeldBack(Box<ItemDetail>, Box<Crossing>),
@@ -106,6 +109,7 @@ pub struct Keeper<P: RoostPorts> {
     pub(super) updated: Option<CommitId>,
     /// The commit whose merge the forge refuses with both methods, and since when.
     pub(super) refused_since: Option<(CommitId, UnixMillis)>,
+    pub(super) merges_looked_at: Option<UnixMillis>,
     /// What the next session of the plume has to hear about its pull request.
     pub(super) pull_news: Option<String>,
     /// When a plume that gave back too many items tries another. A restart starts the wait anew.
@@ -144,6 +148,7 @@ impl<P: RoostPorts> Keeper<P> {
             titled: None,
             updated: None,
             refused_since: None,
+            merges_looked_at: None,
             pull_news: None,
             next_trial: None,
         }
@@ -248,6 +253,7 @@ impl<P: RoostPorts> Keeper<P> {
         let ledger = Arc::clone(&self.ledger);
         loop {
             let order = ledger.asks.order();
+            let held = ledger.record().duty.holding().is_some();
             let stepped = match order {
                 Order::Stop => break,
                 Order::Leave => Ok(self.leave().await),
@@ -261,6 +267,10 @@ impl<P: RoostPorts> Keeper<P> {
                 Ok(rest) => rest,
                 Err(trouble) => self.hold_off(&trouble),
             };
+            if held && ledger.record().duty.holding().is_none() {
+                self.known()
+                    .wake_others_waiting_for_place(&ledger.record().setup.plume);
+            }
             if order == Order::Run {
                 ledger.asks.unless_halted(self.send_usage()).await;
             }
@@ -370,6 +380,7 @@ impl<P: RoostPorts> Keeper<P> {
             return merged;
         }
         self.sweep().await?;
+        self.settle_merge_waits().await?;
         let Some(found) = ledger.asks.unless_halted(self.find_work()).await else {
             return Ok(Rest::No);
         };
@@ -393,6 +404,12 @@ impl<P: RoostPorts> Keeper<P> {
                 Ok(Rest::For(wait))
             }
             Found::Changed => Ok(Rest::No),
+            Found::Full(limit) => {
+                self.retry.reset();
+                let wait = self.ask.step();
+                ledger.show(Doing::WaitingForPlace { limit });
+                Ok(Rest::For(wait))
+            }
             Found::Closed => {
                 self.retry.reset();
                 ledger.show(Doing::WaitingForUpdate);
@@ -704,38 +721,48 @@ impl<P: RoostPorts> Keeper<P> {
             Duty::Merging { .. } => Ok(Found::Changed),
             Duty::Free if self.ledger.asks.intake_closed() => Ok(Found::Closed),
             Duty::Free => {
-                let remote_answers = match self.remote_failed.clone() {
-                    Some(failed) => Some((failed.name.clone(), self.open(&failed.name).await?)),
-                    None => None,
-                };
-                let repos: Vec<RepoName> = self.repos().into_iter().map(|one| one.name).collect();
-                if repos.is_empty() {
-                    return Ok(Found::NoRepos);
+                let plume = self.ledger.record().setup.plume;
+                let taken = self.known().take_slot(&plume);
+                let _slot = Slot::new(Arc::clone(&self.known), plume);
+                if let Err(limit) = taken {
+                    return Ok(Found::Full(limit));
                 }
-                let setup = self.ledger.record().setup;
-                let assignee = setup.assignee(repos);
-                self.may_hold = true;
-                let offered = self.board().assign_item(&assignee).await;
-                let Some(card) = offered.map_err(|error| Trouble::server(&error))? else {
-                    self.may_hold = false;
-                    return Ok(Found::Nothing);
-                };
-                let repo = self.begin(&card.name).await?;
-                self.may_hold = false;
-                if let Some((detail, crossing)) = self.heavy_crossing(&card.name, &repo).await? {
-                    return Ok(Found::HeldBack(Box::new(detail), Box::new(crossing)));
-                }
-                let session = match remote_answers {
-                    Some((tried, session)) if tried == repo => session,
-                    Some(_) | None => self.open(&repo).await?,
-                };
-                Ok(Found::Work {
-                    item: card.name,
-                    session: Box::new(session),
-                    news: None,
-                })
+                self.take_new_work().await
             }
         }
+    }
+
+    async fn take_new_work(&mut self) -> Result<Found<P>, Trouble> {
+        let remote_answers = match self.remote_failed.clone() {
+            Some(failed) => Some((failed.name.clone(), self.open(&failed.name).await?)),
+            None => None,
+        };
+        let repos: Vec<RepoName> = self.repos().into_iter().map(|one| one.name).collect();
+        if repos.is_empty() {
+            return Ok(Found::NoRepos);
+        }
+        let setup = self.ledger.record().setup;
+        let assignee = setup.assignee(repos);
+        self.may_hold = true;
+        let offered = self.board().assign_item(&assignee).await;
+        let Some(card) = offered.map_err(|error| Trouble::server(&error))? else {
+            self.may_hold = false;
+            return Ok(Found::Nothing);
+        };
+        let repo = self.begin(&card.name).await?;
+        self.may_hold = false;
+        if let Some((detail, crossing)) = self.heavy_crossing(&card.name, &repo).await? {
+            return Ok(Found::HeldBack(Box::new(detail), Box::new(crossing)));
+        }
+        let session = match remote_answers {
+            Some((tried, session)) if tried == repo => session,
+            Some(_) | None => self.open(&repo).await?,
+        };
+        Ok(Found::Work {
+            item: card.name,
+            session: Box::new(session),
+            news: None,
+        })
     }
 
     /// Work in progress of another plume that changes most of the files the item names.

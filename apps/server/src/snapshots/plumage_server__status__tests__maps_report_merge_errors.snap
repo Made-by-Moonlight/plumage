@@ -1,0 +1,8 @@
+---
+source: apps/server/src/status.rs
+expression: "table(&[(\"ReportMergeError::NotFound\",\nsuper::report_merge(&ReportMergeError::NotFound),),\n(\"ReportMergeError::NotDoneWork\",\nsuper::report_merge(&ReportMergeError::NotDoneWork),),\n(\"ReportMergeError::Contended\",\nsuper::report_merge(&ReportMergeError::Contended),),\n(\"ReportMergeError::Unavailable\",\nsuper::report_merge(&ReportMergeError::Unavailable(fault())),),])"
+---
+ReportMergeError::NotFound             NotFound             ERROR_REASON_ITEM_NOT_FOUND            []
+ReportMergeError::NotDoneWork          FailedPrecondition   ERROR_REASON_NOT_VERIFIED              []
+ReportMergeError::Contended            Aborted              ERROR_REASON_CONTENDED                 []
+ReportMergeError::Unavailable          Unavailable          ERROR_REASON_BOARD_UNAVAILABLE         []

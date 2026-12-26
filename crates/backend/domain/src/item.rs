@@ -2,8 +2,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::time::Duration;
 
 use plumage_kernel::{
-    Craft, ItemKind, ItemLevel, ItemName, Line, Phase, PlumeName, QuestionId, ReleaseReason, Tag,
-    Title, UnixMillis, Verdict,
+    Craft, ItemKind, ItemLevel, ItemName, Line, MergeWait, Phase, PlumeName, QuestionId,
+    ReleaseReason, Tag, Title, UnixMillis, Verdict,
 };
 
 use crate::{Brief, Links, ProgressEntry, ProgressNote, Question, StatusReport};
@@ -135,6 +135,7 @@ pub struct Item {
     pub claimed_before: bool,
     pub first_claimed_at: Option<UnixMillis>,
     pub worked: Option<Duration>,
+    pub merge_wait: Option<Box<MergeWait>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -155,6 +156,12 @@ pub enum ClaimError {
     AwaitsAnswer { question: QuestionId },
     #[error("{by} withdrew this item")]
     Withdrawn { by: PlumeName },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum MergeWaitError {
+    #[error("only work that is done can wait to be merged")]
+    NotDoneWork,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -202,6 +209,7 @@ impl Item {
             claimed_before: false,
             first_claimed_at: None,
             worked: Some(Duration::ZERO),
+            merge_wait: None,
         })
     }
 
@@ -237,6 +245,25 @@ impl Item {
         Item {
             needs_person: false,
             given_up_by: BTreeMap::new(),
+            ..self.clone()
+        }
+    }
+
+    pub fn waiting_to_merge(&self, wait: MergeWait) -> Result<Item, MergeWaitError> {
+        match (&self.task, &self.state) {
+            (Task::Work, ItemState::Done(_)) => Ok(Item {
+                merge_wait: Some(Box::new(wait)),
+                ..self.clone()
+            }),
+            (Task::Work, ItemState::Open | ItemState::Waiting(_) | ItemState::Claimed(_))
+            | (Task::Verify(_), _) => Err(MergeWaitError::NotDoneWork),
+        }
+    }
+
+    #[must_use]
+    pub fn merge_settled(&self) -> Item {
+        Item {
+            merge_wait: None,
             ..self.clone()
         }
     }
@@ -446,13 +473,13 @@ mod tests {
     use std::time::Duration;
 
     use plumage_kernel::{
-        BranchName, ItemKind, ItemName, Line, Outcome, Phase, PlumeName, Prose, ReleaseReason,
-        Title, UnixMillis,
+        BranchName, ItemKind, ItemName, Line, MergeWait, Outcome, Phase, PlumeName, Prose,
+        ReleaseReason, Title, UnixMillis,
     };
 
     use super::{
-        Claim, ClaimError, Completion, HoldError, Item, ItemState, Lease, NewItemError, PauseLimit,
-        Task, Term,
+        Claim, ClaimError, Completion, HoldError, Item, ItemState, Lease, MergeWaitError,
+        NewItemError, PauseLimit, Task, Term,
     };
     use crate::{Brief, Links, ProgressNote};
 
@@ -606,6 +633,37 @@ mod tests {
             at: at(20),
             verdict: None,
         }))
+    }
+
+    fn merge_wait() -> MergeWait {
+        MergeWait {
+            why: Line::parse("it changes guarded files").unwrap(),
+            pull_request: Line::parse("https://example.test/pull/7").unwrap(),
+        }
+    }
+
+    #[test]
+    fn done_work_waits_to_be_merged_until_the_merge_is_settled() {
+        let waiting = done().waiting_to_merge(merge_wait()).unwrap();
+
+        assert_eq!(waiting.merge_wait, Some(Box::new(merge_wait())));
+        assert_eq!(waiting.merge_settled().merge_wait, None);
+    }
+
+    #[test]
+    fn only_done_work_waits_to_be_merged() {
+        assert_eq!(
+            work().waiting_to_merge(merge_wait()),
+            Err(MergeWaitError::NotDoneWork)
+        );
+        let verification = Item {
+            task: Task::Verify(ItemName::parse("x").unwrap()),
+            ..done()
+        };
+        assert_eq!(
+            verification.waiting_to_merge(merge_wait()),
+            Err(MergeWaitError::NotDoneWork)
+        );
     }
 
     #[test]

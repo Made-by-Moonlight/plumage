@@ -269,25 +269,39 @@ where
 
     /// Whether no session and no check runs on this machine, so that nothing is cut off.
     pub async fn is_quiet(&self) -> bool {
+        self.is_quiet_but(|_| false).await
+    }
+
+    /// Whether nothing runs except what `leaves` says may go on.
+    async fn is_quiet_but(&self, leaves: impl Fn(&Doing) -> bool + Send) -> bool {
         match self.machine.roost.status().await {
-            Ok(status) => status
-                .plumes
-                .iter()
-                .all(|plume| !plume.doing.is_at_work() && plume.doing != Doing::ClearingUp),
+            Ok(status) => status.plumes.iter().all(|plume| {
+                leaves(&plume.doing)
+                    || (!plume.doing.is_at_work() && plume.doing != Doing::ClearingUp)
+            }),
             Err(_) => !self.machine.answers(Program::Roost).await,
         }
     }
 
-    /// Has plumes finish what they hold and take nothing new, waits until no session or check runs,
-    /// installs the release, and lets plumes take work again whatever came of it. `None` if
-    /// updates were turned off while it waited, in which case nothing was installed. A person's
-    /// pause is left as it was.
+    /// Has builders finish what they hold and take nothing new, and waits until none of them
+    /// runs. Designers go on answering meanwhile. Then has designers finish the answer they are
+    /// writing and start none, waits until nothing runs, installs the release, and lets plumes
+    /// take work and answer again whatever came of it. A message that came in while it was being
+    /// installed is answered then. `None` if updates were turned off while it waited, in which
+    /// case nothing was installed. A person's pause is left as it was.
     pub async fn install_in_turn(
         &self,
         release: &Release,
     ) -> Option<Result<(), InstallUpdateError>> {
         let roost = &self.machine.roost;
         drop(roost.set_intake_closed(true).await);
+        while !self
+            .is_quiet_but(|doing| matches!(doing, Doing::Answering { .. }))
+            .await
+        {
+            self.clock.sleep(BETWEEN_WAITS).await;
+        }
+        drop(roost.set_design_closed(true).await);
         while !self.is_quiet().await {
             self.clock.sleep(BETWEEN_WAITS).await;
         }
@@ -297,6 +311,7 @@ where
         } else {
             None
         };
+        drop(roost.set_design_closed(false).await);
         drop(roost.set_intake_closed(false).await);
         installed
     }

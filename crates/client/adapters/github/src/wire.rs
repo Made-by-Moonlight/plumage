@@ -20,6 +20,8 @@ pub struct PullRequestSummary {
     pub mergeable: Option<bool>,
     #[serde(default)]
     pub mergeable_state: Option<String>,
+    #[serde(default)]
+    pub html_url: Option<String>,
     pub head: PullRequestRef,
 }
 
@@ -82,6 +84,7 @@ impl PullRequestSummary {
             head,
             merged,
             merge_commit,
+            url: self.html_url.unwrap_or_default(),
         })
     }
 }

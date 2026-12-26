@@ -10,9 +10,9 @@ mod board_actions {
         ClaimItemError, DeleteItemsError, Draft, EditItemError, ItemChanges, JudgeItemError,
         Judgement, ListPlumesError, ListPricesError, ListQuestionsError, LoadBoardError,
         OfferAgainError, PriceChange, PriceTextError, ProgressNote, ReportChecksError,
-        ReportStatusError, RequestContextError, SaveProgressError, SetPriceError, ShowItemError,
-        SplitItemError, Splitting, StatusSaid, Submission, SubmitItemError, VerifyAgainError,
-        WithdrawItemError, WithdrawQuestionError,
+        ReportMergeError, ReportStatusError, RequestContextError, SaveProgressError, SetPriceError,
+        ShowItemError, SplitItemError, Splitting, StatusSaid, Submission, SubmitItemError,
+        VerifyAgainError, WithdrawItemError, WithdrawQuestionError,
     };
     use plumage_client_domain::{Brief, CardState, ColumnKind, Links};
     use plumage_client_testing::{FakeBoardApi, FakeClock, InjectedFault};
@@ -219,6 +219,42 @@ mod board_actions {
             [
                 "not verified",
                 "too often",
+                "not found",
+                "contended",
+                "invalid",
+                "unavailable",
+                "unreachable",
+                "bad response"
+            ]
+        );
+    }
+
+    #[test]
+    fn reporting_a_merge_wait_maps_every_api_error() {
+        let api = FakeBoardApi::new(UnixMillis::new(0));
+        let actions = BoardActions { api: &api };
+        let mut placed = Vec::new();
+        for error in [BoardApiError::NotVerified]
+            .into_iter()
+            .chain(all_api_errors())
+        {
+            api.fail_next(error);
+            match block_on(actions.report_merge(&name("x"), None)) {
+                Err(ReportMergeError::NotFound) => placed.push("not found"),
+                Err(ReportMergeError::NotDoneWork) => placed.push("not done"),
+                Err(ReportMergeError::Contended) => placed.push("contended"),
+                Err(ReportMergeError::InvalidFields(_)) => placed.push("invalid"),
+                Err(ReportMergeError::BoardUnavailable) => placed.push("unavailable"),
+                Err(ReportMergeError::ServerUnreachable(_)) => placed.push("unreachable"),
+                Err(ReportMergeError::ServerMisbehaved(Some(_))) => placed.push("bad response"),
+                Err(ReportMergeError::ServerMisbehaved(None)) => {}
+                Ok(()) => placed.push("ok"),
+            }
+        }
+        assert_eq!(
+            placed,
+            [
+                "not done",
                 "not found",
                 "contended",
                 "invalid",

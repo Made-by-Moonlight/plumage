@@ -10,10 +10,11 @@ mod board {
         AssignItemError, Change, CheckReport, ClaimAction, ClaimItem, ClaimItemError, EditItem,
         GetItem, GetItemError, InsertError, ItemStore, ItemStoreError, ListBoard, ListBoardError,
         ListQuestions, ListQuestionsError, NewItem, OfferAgain, OfferAgainError, OpenRework,
-        OpenReworkError, RepoWanted, ReportChecks, ReportChecksError, ReportStatus,
-        ReportStatusError, RequestContext, RequestContextError, Revision, SaveProgress,
-        SaveProgressError, SplitItem, Submission, SubmitItem, SubmitItemError, TakeError,
-        UpdateError, VerifyAgain, VerifyAgainError, WithdrawQuestion, WithdrawQuestionError,
+        OpenReworkError, RepoWanted, ReportChecks, ReportChecksError, ReportMerge,
+        ReportMergeError, ReportStatus, ReportStatusError, RequestContext, RequestContextError,
+        Revision, SaveProgress, SaveProgressError, SplitItem, Submission, SubmitItem,
+        SubmitItemError, TakeError, UpdateError, VerifyAgain, VerifyAgainError, WithdrawQuestion,
+        WithdrawQuestionError,
     };
     use plumage_backend_domain::{
         Asking, Assignee, Brief, CheckRun, CheckRuns, DefaultChecks, Item, ItemChanges, ItemState,
@@ -21,9 +22,9 @@ mod board {
     };
     use plumage_backend_testing::{FixedClock, InMemoryItemStore, item_store_contract};
     use plumage_kernel::{
-        CheckCommand, Choices, CommitId, DecisionId, ItemName, Line, Outcome, Phase, PlumeName,
-        Prose, QuestionId, QuestionText, ReleaseReason, RepoName, ReworkReason, StatusSource,
-        Title, UnixMillis, Verdict, VerifyAgainReason, VerifyWhen, WorkId,
+        CheckCommand, Choices, CommitId, DecisionId, ItemName, Line, MergeWait, Outcome, Phase,
+        PlumeName, Prose, QuestionId, QuestionText, ReleaseReason, RepoName, ReworkReason,
+        StatusSource, Title, UnixMillis, Verdict, VerifyAgainReason, VerifyWhen, WorkId,
     };
 
     const LEASE: Lease = Lease {
@@ -344,6 +345,10 @@ mod board {
                 });
                 asked.collect()
             })
+        }
+
+        fn report_merge(&self, raw: &str, wait: Option<MergeWait>) -> Result<(), ReportMergeError> {
+            block_on(ReportMerge { store: &self.store }.run(&name(raw), wait))
         }
 
         fn allow(&self, raw: &str) -> Result<Item, AllowItemError> {
@@ -1101,6 +1106,56 @@ mod board {
         assert!(matches!(
             world.save_progress("x", "tawny"),
             Err(SaveProgressError::AlreadyDone)
+        ));
+    }
+
+    fn merge_wait() -> MergeWait {
+        MergeWait {
+            why: Line::parse("it changes guarded files: Cargo.toml").unwrap(),
+            pull_request: Line::parse("https://example.test/pull/7").unwrap(),
+        }
+    }
+
+    #[test]
+    fn done_work_waits_for_a_person_to_merge_it_until_it_is_merged() {
+        let world = World::new();
+        world.add("x", Task::Work).unwrap();
+        world.build("x", "tawny");
+
+        world.report_merge("x", Some(merge_wait())).unwrap();
+        world.report_merge("x", Some(merge_wait())).unwrap();
+        assert_eq!(
+            world.get("x").unwrap().merge_wait,
+            Some(Box::new(merge_wait()))
+        );
+
+        world.report_merge("x", None).unwrap();
+        world.report_merge("x", None).unwrap();
+        assert_eq!(world.get("x").unwrap().merge_wait, None);
+    }
+
+    #[test]
+    fn a_merge_wait_is_refused_for_work_that_is_not_done_and_reports_every_failure() {
+        let world = World::new();
+        assert!(matches!(
+            world.report_merge("x", None),
+            Err(ReportMergeError::NotFound)
+        ));
+        world.add("x", Task::Work).unwrap();
+        assert!(matches!(
+            world.report_merge("x", Some(merge_wait())),
+            Err(ReportMergeError::NotDoneWork)
+        ));
+        world.build("x", "tawny");
+        world.store.lose_next_updates(3);
+        assert!(matches!(
+            world.report_merge("x", Some(merge_wait())),
+            Err(ReportMergeError::Contended)
+        ));
+        world.store.set_unavailable(true);
+        assert!(matches!(
+            world.report_merge("x", Some(merge_wait())),
+            Err(ReportMergeError::Unavailable(_))
         ));
     }
 

@@ -118,6 +118,8 @@ abstract class BoardClient implements RustOpaqueInterface {
 
   Future<ServerHere> serverHere();
 
+  Future<void> setPlumeLimit({int? limit});
+
   Future<PriceDto> setPrice({required PriceInput input});
 
   Future<void> startPlumage();
@@ -296,6 +298,8 @@ class CardDto {
   final String when;
   final List<String> tags;
   final String? questionId;
+  final String? mergeWhy;
+  final String? mergePullRequest;
   final bool withdrawn;
   final List<String> linkLines;
   final String? waitsSummary;
@@ -314,6 +318,8 @@ class CardDto {
     required this.when,
     required this.tags,
     this.questionId,
+    this.mergeWhy,
+    this.mergePullRequest,
     required this.withdrawn,
     required this.linkLines,
     this.waitsSummary,
@@ -334,6 +340,8 @@ class CardDto {
       when.hashCode ^
       tags.hashCode ^
       questionId.hashCode ^
+      mergeWhy.hashCode ^
+      mergePullRequest.hashCode ^
       withdrawn.hashCode ^
       linkLines.hashCode ^
       waitsSummary.hashCode ^
@@ -356,6 +364,8 @@ class CardDto {
           when == other.when &&
           tags == other.tags &&
           questionId == other.questionId &&
+          mergeWhy == other.mergeWhy &&
+          mergePullRequest == other.mergePullRequest &&
           withdrawn == other.withdrawn &&
           linkLines == other.linkLines &&
           waitsSummary == other.waitsSummary &&
@@ -622,6 +632,22 @@ class ItemDto {
           tags == other.tags;
 }
 
+class LimitFailure implements FrbException {
+  final String reason;
+
+  const LimitFailure({required this.reason});
+
+  @override
+  int get hashCode => reason.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is LimitFailure &&
+          runtimeType == other.runtimeType &&
+          reason == other.reason;
+}
+
 class LineageDecisionDto {
   final String id;
   final String? decided;
@@ -880,11 +906,19 @@ class PlumeRowDto {
 class PlumesDto {
   final String? paused;
   final List<PlumeRowDto> plumes;
+  final bool here;
+  final int? limit;
 
-  const PlumesDto({this.paused, required this.plumes});
+  const PlumesDto({
+    this.paused,
+    required this.plumes,
+    required this.here,
+    this.limit,
+  });
 
   @override
-  int get hashCode => paused.hashCode ^ plumes.hashCode;
+  int get hashCode =>
+      paused.hashCode ^ plumes.hashCode ^ here.hashCode ^ limit.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -892,7 +926,9 @@ class PlumesDto {
       other is PlumesDto &&
           runtimeType == other.runtimeType &&
           paused == other.paused &&
-          plumes == other.plumes;
+          plumes == other.plumes &&
+          here == other.here &&
+          limit == other.limit;
 }
 
 class PriceDto {

@@ -54,8 +54,8 @@ pub use ideas::{
     accept as accept_ideas, discard as discard_ideas, propose,
 };
 pub use item::{
-    Claim, ClaimError, ClaimLimits, Completion, HoldError, Item, ItemState, Lease, NewItemError,
-    PauseLimit, Task, Term,
+    Claim, ClaimError, ClaimLimits, Completion, HoldError, Item, ItemState, Lease, MergeWaitError,
+    NewItemError, PauseLimit, Task, Term,
 };
 pub use links::{
     LinkError, MAX_SPLIT_DEPTH, MAX_SPLIT_WIDTH, check_links, flag_splits, split_depth, split_width,

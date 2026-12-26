@@ -478,7 +478,9 @@ class _ProjectScreenState extends State<ProjectScreen> {
 
   Future<void> send() async {
     final text = typed.text.trim();
-    final toSend = isStarting ? const <ImageDto>[] : picturesIn(inThread: false);
+    final toSend = isStarting
+        ? const <ImageDto>[]
+        : picturesIn(inThread: false);
     if ((text.isEmpty && toSend.isEmpty) || isBusy) {
       return;
     }

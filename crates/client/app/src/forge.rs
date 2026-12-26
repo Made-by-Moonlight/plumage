@@ -14,6 +14,8 @@ pub struct PullRequest {
     pub merged: bool,
     /// The commit the merge put on the default branch, once the pull request is merged.
     pub merge_commit: Option<CommitId>,
+    /// Where a person sees the pull request, such as its page on the forge.
+    pub url: String,
 }
 
 /// What the forge's checks say about one exact commit.
@@ -112,6 +114,13 @@ pub trait Forge: Send + Sync {
         branch: &BranchName,
         title: &str,
     ) -> impl Future<Output = Result<PullRequest, OpenPullRequestError>> + Send;
+
+    /// Whether the branch has a pull request that is still open: not merged and not closed.
+    fn has_open_pull(
+        &self,
+        repo: &RepoSource,
+        branch: &BranchName,
+    ) -> impl Future<Output = Result<bool, OpenPullRequestError>> + Send;
 
     /// What the checks say about exactly this commit, whatever else the branch holds.
     fn ci_at(

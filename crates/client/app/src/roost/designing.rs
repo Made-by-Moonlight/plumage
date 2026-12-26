@@ -22,7 +22,7 @@ impl<P: RoostPorts> Keeper<P> {
         let setup = self.ledger.record().setup;
         let ledger = Arc::clone(&self.ledger);
         let repos = self.repos();
-        if ledger.asks.intake_closed() {
+        if ledger.asks.design_closed() {
             ledger.show(Doing::WaitingForUpdate);
             return Ok(Rest::UntilAsked);
         }

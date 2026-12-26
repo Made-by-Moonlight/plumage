@@ -105,6 +105,10 @@ service BoardService {
   // at most. Asking again for the same commit and reason names the verification opened before and
   // creates nothing, even once it is done.
   rpc VerifyAgain(VerifyAgainRequest) returns (VerifyAgainResponse);
+  // A roost says that work a verifier passed waits for a person to merge it, or, with no wait given,
+  // that its pull request is merged or closed. Saying the same again changes nothing. Only work that
+  // is done waits to be merged.
+  rpc ReportMerge(ReportMergeRequest) returns (ReportMergeResponse);
 
 
   // A roost says how many tokens one run of a session spent on an item. Saying it again for the
@@ -167,6 +171,15 @@ message Item {
   // When a plume first took the item, kept through giving it back and being taken over. Not set
   // for work finished before the time was kept, unless a session of it was reported.
   optional int64 picked_up_at_ms = 23;
+  // Set while verified work waits for a person to merge it, with why and where its pull request is.
+  MergeWait merge_wait = 24;
+}
+
+message MergeWait {
+  // Why a roost did not merge the work, such as that it changes files its repo guards.
+  string why = 1;
+  // The address of the work's pull request.
+  string pull_request = 2;
 }
 
 enum ItemLevel {
@@ -1000,6 +1013,14 @@ message VerifyAgainResponse {
   // The verification, opened now or before.
   string verification = 1;
 }
+
+message ReportMergeRequest {
+  string item = 1;
+  // Unset once the pull request is merged or closed.
+  MergeWait wait = 2;
+}
+
+message ReportMergeResponse {}
 
 message ReportUsageRequest {
   string item = 1;

@@ -6,9 +6,9 @@ use plumage_client_domain::{
 };
 use plumage_kernel::{
     AnswerText, BranchName, ChatFiling, CommitId, Craft, DraftItem, Fault, ItemCost, ItemLevel,
-    ItemName, Micros, Phase, PlumeName, PlumePresence, Prose, Question, QuestionId, ReleaseReason,
-    Remark, RepoName, Ruling, Statement, StatusSource, Tag, Title, TokenUsage, UnixMillis, Verdict,
-    VerifyAgainReason, WorkId,
+    ItemName, MergeWait, Micros, Phase, PlumeName, PlumePresence, Prose, Question, QuestionId,
+    ReleaseReason, Remark, RepoName, Ruling, Statement, StatusSource, Tag, Title, TokenUsage,
+    UnixMillis, Verdict, VerifyAgainReason, WorkId,
 };
 use plumage_kernel::{CheckCommand, ItemEdit, Line, Outcome};
 
@@ -446,6 +446,15 @@ pub trait BoardApi: Send + Sync {
         reason: VerifyAgainReason,
         by: &PlumeName,
     ) -> impl Future<Output = Result<ItemName, BoardApiError>> + Send;
+
+    /// Says that verified work waits for a person to merge it, with why and where its pull request
+    /// is, or, with `None`, that its pull request is merged or closed. Saying the same again is
+    /// safe.
+    fn report_merge(
+        &self,
+        work: &ItemName,
+        wait: Option<&MergeWait>,
+    ) -> impl Future<Output = Result<(), BoardApiError>> + Send;
 
     /// Says how the checks of submitted work went, one run for each check the item names.
     /// `commit` must be the one submitted last. When the work is verified after merge,
