@@ -2255,10 +2255,12 @@ impl SseDecode for crate::api::BoardDto {
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
         let mut var_waiting = <crate::api::ColumnDto>::sse_decode(deserializer);
         let mut var_columns = <Vec<crate::api::ColumnDto>>::sse_decode(deserializer);
+        let mut var_withdrawn = <crate::api::ColumnDto>::sse_decode(deserializer);
         let mut var_decisions = <Vec<crate::api::DecisionGroupDto>>::sse_decode(deserializer);
         return crate::api::BoardDto {
             waiting: var_waiting,
             columns: var_columns,
+            withdrawn: var_withdrawn,
             decisions: var_decisions,
         };
     }
@@ -2494,6 +2496,7 @@ impl SseDecode for crate::api::CardDto {
         let mut var_tags = <Vec<String>>::sse_decode(deserializer);
         let mut var_questionId = <Option<String>>::sse_decode(deserializer);
         let mut var_withdrawn = <bool>::sse_decode(deserializer);
+        let mut var_canDelete = <bool>::sse_decode(deserializer);
         let mut var_linkLines = <Vec<String>>::sse_decode(deserializer);
         let mut var_waitsSummary = <Option<String>>::sse_decode(deserializer);
         let mut var_chain = <Vec<String>>::sse_decode(deserializer);
@@ -2511,6 +2514,7 @@ impl SseDecode for crate::api::CardDto {
             tags: var_tags,
             question_id: var_questionId,
             withdrawn: var_withdrawn,
+            can_delete: var_canDelete,
             link_lines: var_linkLines,
             waits_summary: var_waitsSummary,
             chain: var_chain,
@@ -2673,6 +2677,7 @@ impl SseDecode for crate::api::ColumnId {
             1 => crate::api::ColumnId::InProgress,
             2 => crate::api::ColumnId::Open,
             3 => crate::api::ColumnId::DoneRecently,
+            4 => crate::api::ColumnId::Withdrawn,
             _ => unreachable!("Invalid variant for ColumnId: {}", inner),
         };
     }
@@ -4234,6 +4239,7 @@ impl flutter_rust_bridge::IntoDart for crate::api::BoardDto {
         [
             self.waiting.into_into_dart().into_dart(),
             self.columns.into_into_dart().into_dart(),
+            self.withdrawn.into_into_dart().into_dart(),
             self.decisions.into_into_dart().into_dart(),
         ]
         .into_dart()
@@ -4548,6 +4554,7 @@ impl flutter_rust_bridge::IntoDart for crate::api::CardDto {
             self.tags.into_into_dart().into_dart(),
             self.question_id.into_into_dart().into_dart(),
             self.withdrawn.into_into_dart().into_dart(),
+            self.can_delete.into_into_dart().into_dart(),
             self.link_lines.into_into_dart().into_dart(),
             self.waits_summary.into_into_dart().into_dart(),
             self.chain.into_into_dart().into_dart(),
@@ -4763,6 +4770,7 @@ impl flutter_rust_bridge::IntoDart for crate::api::ColumnId {
             Self::InProgress => 1.into_dart(),
             Self::Open => 2.into_dart(),
             Self::DoneRecently => 3.into_dart(),
+            Self::Withdrawn => 4.into_dart(),
             _ => unreachable!(),
         }
     }
@@ -5846,6 +5854,7 @@ impl SseEncode for crate::api::BoardDto {
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
         <crate::api::ColumnDto>::sse_encode(self.waiting, serializer);
         <Vec<crate::api::ColumnDto>>::sse_encode(self.columns, serializer);
+        <crate::api::ColumnDto>::sse_encode(self.withdrawn, serializer);
         <Vec<crate::api::DecisionGroupDto>>::sse_encode(self.decisions, serializer);
     }
 }
@@ -6049,6 +6058,7 @@ impl SseEncode for crate::api::CardDto {
         <Vec<String>>::sse_encode(self.tags, serializer);
         <Option<String>>::sse_encode(self.question_id, serializer);
         <bool>::sse_encode(self.withdrawn, serializer);
+        <bool>::sse_encode(self.can_delete, serializer);
         <Vec<String>>::sse_encode(self.link_lines, serializer);
         <Option<String>>::sse_encode(self.waits_summary, serializer);
         <Vec<String>>::sse_encode(self.chain, serializer);
@@ -6182,6 +6192,7 @@ impl SseEncode for crate::api::ColumnId {
                 crate::api::ColumnId::InProgress => 1,
                 crate::api::ColumnId::Open => 2,
                 crate::api::ColumnId::DoneRecently => 3,
+                crate::api::ColumnId::Withdrawn => 4,
                 _ => {
                     unimplemented!("");
                 }
