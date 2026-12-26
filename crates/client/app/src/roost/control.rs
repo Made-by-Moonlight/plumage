@@ -332,9 +332,17 @@ pub trait RoostControl: Send + Sync {
 
     fn status(&self) -> impl Future<Output = Result<RoostStatus, RoostControlError>> + Send;
 
-    /// Has every plume finish what it holds and take nothing new, so that an update can be
-    /// installed, or take work again. A pause stays as it was. It is fine to ask twice.
+    /// Has every builder finish what it holds and take nothing new, so that an update can be
+    /// installed, or take work again. Designers go on answering. A pause stays as it was. It is
+    /// fine to ask twice.
     fn set_intake_closed(
+        &self,
+        closed: bool,
+    ) -> impl Future<Output = Result<(), RoostControlError>> + Send;
+
+    /// Has every designer finish the answer it writes and start no other, or answer again, those
+    /// that came in meanwhile first. A pause stays as it was. It is fine to ask twice.
+    fn set_design_closed(
         &self,
         closed: bool,
     ) -> impl Future<Output = Result<(), RoostControlError>> + Send;

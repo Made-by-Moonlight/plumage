@@ -183,6 +183,13 @@ mod socket {
             ready(self.answer(format!("intake closed {closed}"), ()))
         }
 
+        fn set_design_closed(
+            &self,
+            closed: bool,
+        ) -> impl Future<Output = Result<(), RoostControlError>> {
+            ready(self.answer(format!("design closed {closed}"), ()))
+        }
+
         fn watch(
             &self,
             plume: &PlumeName,
@@ -297,6 +304,8 @@ mod socket {
         socket.resume().await.unwrap();
         socket.set_intake_closed(true).await.unwrap();
         socket.set_intake_closed(false).await.unwrap();
+        socket.set_design_closed(true).await.unwrap();
+        socket.set_design_closed(false).await.unwrap();
         socket.retry(&tawny).await.unwrap();
         assert_eq!(socket.watch(&tawny).await.unwrap(), heard());
         socket.set_toolchain(&toolchain()).await.unwrap();
@@ -326,6 +335,8 @@ mod socket {
                 "resume".to_owned(),
                 "intake closed true".to_owned(),
                 "intake closed false".to_owned(),
+                "design closed true".to_owned(),
+                "design closed false".to_owned(),
                 "retry tawny".to_owned(),
                 "watch tawny".to_owned(),
                 format!("toolchain {:?}", toolchain().folders()),

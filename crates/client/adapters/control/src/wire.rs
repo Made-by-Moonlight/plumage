@@ -42,6 +42,8 @@ pub enum Request {
     Resume,
     CloseIntake,
     OpenIntake,
+    CloseDesign,
+    OpenDesign,
     Retry {
         plume: String,
     },
