@@ -3,8 +3,8 @@ use plumage_client_app::{
     chat_notice,
 };
 use plumage_kernel::{
-    ChatMessage, ChatProposal, DraftItem, ProjectId, ProposalId, Prose, SentItem, Title,
-    UnixMillis, WorkId,
+    ChatImage, ChatMessage, ChatProposal, DraftItem, ImageError, PICTURES_ONLY, ProjectId,
+    ProposalId, Prose, SentItem, TextError, Title, UnixMillis, WorkId,
 };
 
 use super::{BoardClient, StatementDto, ago, person, runtime, statement_dto};
@@ -12,6 +12,10 @@ use super::{BoardClient, StatementDto, ago, person, runtime, statement_dto};
 pub enum ProjectProblem {
     RuntimeUnavailable,
     BadInput,
+    NotAnImage,
+    EmptyImage,
+    ImageTooLarge,
+    TooManyImages,
     UnknownProject,
     UnknownWork,
     BrainRefused,
@@ -23,12 +27,30 @@ pub enum ProjectProblem {
     ProposalRefused,
 }
 
+fn chat_images(sent: Vec<ImageDto>) -> Result<Vec<ChatImage>, ProjectFailure> {
+    let images = sent
+        .into_iter()
+        .map(|image| ChatImage::parse(&image.name, image.bytes))
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|error| image_failure(&error))?;
+    ChatImage::all(images).map_err(|error| image_failure(&error))
+}
+
 pub struct ProjectFailure {
     pub problem: ProjectProblem,
 }
 
 fn failed(problem: ProjectProblem) -> ProjectFailure {
     ProjectFailure { problem }
+}
+
+fn image_failure(error: &ImageError) -> ProjectFailure {
+    failed(match error {
+        ImageError::NotAnImage => ProjectProblem::NotAnImage,
+        ImageError::Empty => ProjectProblem::EmptyImage,
+        ImageError::TooLarge { .. } => ProjectProblem::ImageTooLarge,
+        ImageError::TooMany { .. } => ProjectProblem::TooManyImages,
+    })
 }
 
 fn api_failure(error: &ProjectApiError) -> ProjectFailure {
@@ -71,12 +93,18 @@ pub struct WaitingDto {
     pub statement: StatementDto,
 }
 
+pub struct ImageDto {
+    pub name: String,
+    pub bytes: Vec<u8>,
+}
+
 pub struct ChatMessageDto {
     pub work: String,
     pub by: String,
     pub is_me: bool,
     pub ago: String,
     pub text: String,
+    pub images: Vec<ImageDto>,
     pub proposals: Vec<ChatProposalDto>,
     pub sent: Vec<ChatSentDto>,
 }
@@ -201,6 +229,14 @@ fn message_dto(index: usize, message: &ChatMessage, view: &ProjectView) -> ChatM
         is_me: message.by == person(),
         ago: ago(view.now, message.at),
         text: message.text.to_string(),
+        images: message
+            .images
+            .iter()
+            .map(|image| ImageDto {
+                name: image.name.as_str().to_owned(),
+                bytes: image.bytes.clone(),
+            })
+            .collect(),
         proposals,
         sent,
     }
@@ -293,21 +329,33 @@ impl BoardClient {
         Ok(project_dto(&view, notice))
     }
 
+    pub fn check_chat_image(&self, image: ImageDto) -> Result<(), ProjectFailure> {
+        ChatImage::parse(&image.name, image.bytes)
+            .map(|_image| ())
+            .map_err(|error| image_failure(&error))
+    }
+
     pub fn say_in_project(
         &self,
         project: &str,
         work: Option<String>,
         text: &str,
+        images: Vec<ImageDto>,
     ) -> Result<(), ProjectFailure> {
         let project = project_id(project)?;
         let work = work.as_deref().map(work_id).transpose()?;
-        let text = Prose::parse(text).map_err(|_bad| failed(ProjectProblem::BadInput))?;
+        let images = chat_images(images)?;
+        let text = match Prose::parse(text) {
+            Err(TextError::Blank) if !images.is_empty() => Prose::parse(PICTURES_ONLY),
+            said => said,
+        }
+        .map_err(|_bad| failed(ProjectProblem::BadInput))?;
         let runtime =
             runtime().map_err(|_unstartable| failed(ProjectProblem::RuntimeUnavailable))?;
         runtime
             .block_on(
                 self.api
-                    .say_in_project(&project, work.as_ref(), &person(), &text),
+                    .say_in_project(&project, work.as_ref(), &person(), &text, &images),
             )
             .map(|_said| ())
             .map_err(|error| api_failure(&error))

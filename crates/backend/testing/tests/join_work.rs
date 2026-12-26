@@ -46,6 +46,7 @@ mod join_work {
                     by: PlumeName::parse("heron").unwrap(),
                     at: UnixMillis::new(at),
                     text: Prose::parse("hello").unwrap(),
+                    images: Vec::new(),
                 },
             ))
             .unwrap();

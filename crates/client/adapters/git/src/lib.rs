@@ -21,11 +21,11 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use plumage_client_app::{
     Changes, CheckoutError, CheckoutOrder, CleanError, DeleteBranchError, DiscardError, Freshness,
-    GitIdentity, Leftovers, Mergeability, MergeabilityError, Opening, Place, PrepareError,
-    Prepared, PublishError, Published, Reach, ReachError, ReadOrder, Reading, ReadingOrder,
-    RemoteAddress, ReplayError, ReplayOrder, Replayed, RepoSource, ResumeError, Resumed, Review,
-    ReviewError, ReviewOrder, SaveError, Saved, SharedCopy, StartFrom, Submitted, Trimmed,
-    UnsavedWork, WorkOrder, Workspaces,
+    GitIdentity, Leftovers, Mergeability, MergeabilityError, Opening, PICTURES_FOLDER, Picture,
+    Place, PrepareError, Prepared, PublishError, Published, Reach, ReachError, ReadOrder, Reading,
+    ReadingOrder, RemoteAddress, ReplayError, ReplayOrder, Replayed, RepoSource, ResumeError,
+    Resumed, Review, ReviewError, ReviewOrder, SaveError, Saved, SharedCopy, StartFrom, Submitted,
+    Trimmed, UnsavedWork, WorkOrder, Workspaces,
 };
 use plumage_kernel::{BranchName, CommitId, Craft, ItemName, Line, PlumeName, RepoName};
 
@@ -1060,7 +1060,21 @@ impl GitWorkspaces {
             keep_ignored: false,
         };
         let path = self.open_checkout(&checkout).await?;
+        Self::put_pictures(&path, &order.pictures)?;
         Ok(Reading { path, freshness })
+    }
+
+    fn put_pictures(tree: &Path, pictures: &[Picture]) -> Result<(), Trouble> {
+        if pictures.is_empty() {
+            return Ok(());
+        }
+        let folder = tree.join(PICTURES_FOLDER);
+        at(&folder, std::fs::create_dir_all(&folder))?;
+        for picture in pictures {
+            let file = folder.join(&picture.file);
+            at(&file, std::fs::write(&file, &picture.bytes))?;
+        }
+        Ok(())
     }
 
     async fn open_empty_reading(&self, order: &ReadingOrder) -> Result<PathBuf, Trouble> {
@@ -1068,6 +1082,7 @@ impl GitWorkspaces {
         self.remove_tree(&desk).await?;
         at(&desk.tree, std::fs::create_dir_all(&desk.tree))?;
         self.tidy(&desk).await?;
+        Self::put_pictures(&desk.tree, &order.pictures)?;
         Ok(desk.tree)
     }
 

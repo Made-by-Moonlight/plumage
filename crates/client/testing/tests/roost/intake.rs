@@ -295,6 +295,7 @@ fn say_in_chat(world: &World) {
         Some(&work),
         &plume("sam"),
         &prose("What now?"),
+        &[],
     ))
     .unwrap();
 }

@@ -82,6 +82,7 @@ mod project_api {
             Some(&work("beta")),
             &plume("sam"),
             &prose("first"),
+            &[],
         ))
         .unwrap();
         clock.set(UnixMillis::new(2_000));
@@ -90,6 +91,7 @@ mod project_api {
             Some(&work("alpha")),
             &plume("sam"),
             &prose("second"),
+            &[],
         ))
         .unwrap();
         let brief = block_on(api.take_chat_reply(&designer("designer")))
@@ -109,6 +111,7 @@ mod project_api {
             Some(&work("alpha")),
             &plume("sam"),
             &prose("hi"),
+            &[],
         ))
         .unwrap();
         block_on(api.take_chat_reply(&designer("one")))
@@ -134,6 +137,7 @@ mod project_api {
             Some(&work("alpha")),
             &plume("sam"),
             &prose("hi"),
+            &[],
         ))
         .unwrap();
         block_on(api.take_chat_reply(&designer("one")))
@@ -165,6 +169,7 @@ mod project_api {
             Some(&work("alpha")),
             &plume("sam"),
             &prose("hi"),
+            &[],
         ))
         .unwrap();
         block_on(api.take_chat_reply(&designer("one")))
@@ -199,6 +204,7 @@ mod project_api {
             Some(&work("alpha")),
             &plume("sam"),
             &prose("hi"),
+            &[],
         ))
         .unwrap();
         let kept = block_on(api.keep_chat_reply(&project(), &work("alpha"), &plume("one"), false));
@@ -228,6 +234,7 @@ mod project_api {
             Some(&work("alpha")),
             &plume("sam"),
             &prose("hi"),
+            &[],
         ))
         .unwrap();
         let brief = block_on(api.read_work_brief(&project(), &work("alpha"))).unwrap();
@@ -282,6 +289,7 @@ mod project_api {
             Some(&work("alpha")),
             &plume("sam"),
             &prose("hi"),
+            &[],
         ))
         .unwrap();
         block_on(api.take_chat_reply(&designer("one")))

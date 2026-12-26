@@ -3,9 +3,9 @@ use plumage_client_app::{
     ProjectOpen, ProjectView, Proposing, WorkBrief,
 };
 use plumage_kernel::{
-    ChatFiling, ChatMessage, ChatProposal, CheckCommand, DraftItem, Fault, FeatureItem, Handled,
-    Line, Outcome, PlumeName, Project, ProjectId, ProposalId, Prose, RepoName, SentItem, Title,
-    UnixMillis, Work, WorkId, WorkIdeas, WorkState,
+    ChatFiling, ChatImage, ChatMessage, ChatProposal, CheckCommand, DraftItem, Fault, FeatureItem,
+    Handled, Line, Outcome, PlumeName, Project, ProjectId, ProposalId, Prose, RepoName, SentItem,
+    Title, UnixMillis, Work, WorkId, WorkIdeas, WorkState,
 };
 use plumage_protocol::brain::v1::FeatureItem as BrainFeatureItem;
 use plumage_protocol::project::v1 as pb;
@@ -102,12 +102,26 @@ fn brief(sent: &pb::WorkBrief) -> Result<WorkBrief, WireError> {
     })
 }
 
+fn wire_image(image: &ChatImage) -> pb::ChatImage {
+    pb::ChatImage {
+        name: image.name.as_str().to_owned(),
+        media_type: image.kind.media_type().to_owned(),
+        data: image.bytes.clone(),
+    }
+}
+
 fn message(sent: &pb::ChatMessage) -> Result<ChatMessage, WireError> {
     Ok(ChatMessage {
         work: work_id("message.work", &sent.work)?,
         by: plume("message.by", &sent.by)?,
         at: UnixMillis::new(sent.at_ms),
         text: prose("message.text", &sent.text)?,
+        images: sent
+            .images
+            .iter()
+            .map(|picture| ChatImage::parse(&picture.name, picture.data.clone()))
+            .collect::<Result<_, _>>()
+            .map_err(WireError::Image)?,
     })
 }
 
@@ -286,6 +300,7 @@ impl ProjectApi for GrpcBoardApi {
         work: Option<&WorkId>,
         by: &PlumeName,
         said: &Prose,
+        images: &[ChatImage],
     ) -> Result<ChatMessage, ProjectApiError> {
         let response = self
             .project
@@ -295,6 +310,7 @@ impl ProjectApi for GrpcBoardApi {
                 work: work.map_or_else(Default::default, ToString::to_string),
                 by: by.to_string(),
                 text: said.to_string(),
+                images: images.iter().map(wire_image).collect(),
             })
             .await
             .map_err(into_project_error)?
