@@ -361,6 +361,7 @@ mod tests {
             card: Card {
                 given_up: Vec::new(),
                 after_merge: None,
+                merge_wait: None,
                 name: ItemName::parse("token-rotation").unwrap(),
                 title: Title::parse("Rotate plume tokens daily").unwrap(),
                 kind: ItemKind::Work,

@@ -41,6 +41,7 @@ struct World {
     reruns: Vec<CommitId>,
     rerun_ends_as: Option<CiState>,
     opens_anything: bool,
+    closed: HashSet<BranchName>,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -100,6 +101,10 @@ impl FakeForge {
             }
         }
         world.ci.entry(head.clone()).or_insert(CiState::Pending);
+    }
+
+    pub fn close_pull(&self, branch: &BranchName) {
+        self.world().closed.insert(branch.clone());
     }
 
     pub fn report_ci(&self, commit: &CommitId, state: CiState) {
@@ -195,6 +200,7 @@ impl FakeForge {
             head,
             merged: false,
             merge_commit: None,
+            url: format!("https://forge.test/pull/{}", world.pulls.len() + 1),
         };
         world.pulls.push(pull.clone());
         world.titles.push(title.to_owned());
@@ -313,6 +319,20 @@ impl Forge for FakeForge {
         title: &str,
     ) -> impl Future<Output = Result<PullRequest, OpenPullRequestError>> + Send {
         ready(self.opened(branch, title))
+    }
+
+    fn has_open_pull(
+        &self,
+        _repo: &RepoSource,
+        branch: &BranchName,
+    ) -> impl Future<Output = Result<bool, OpenPullRequestError>> + Send {
+        let world = self.world();
+        let open = !world.closed.contains(branch)
+            && world
+                .pulls
+                .iter()
+                .any(|pull| pull.branch == *branch && !pull.merged);
+        ready(Ok(open))
     }
 
     fn ci_at(

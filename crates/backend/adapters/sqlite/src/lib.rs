@@ -56,7 +56,7 @@ macro_rules! select {
              judge, parent, needs, reworks, decision, added_at, state, plume, claimed_at, renewed_at, \
              expires_at, done_at, revision, given_up_by, paused_at, built_by, \
              needs_person, failed_tries, verdict, decided_in, withdrawn_by, withdrawn_at, \
-             withdrawn_reason, claimed_before, reads, harness, model, effort, issues, verify_after_merge, level, priority, first_claimed_at, worked_ms FROM items ",
+             withdrawn_reason, claimed_before, reads, harness, model, effort, issues, verify_after_merge, level, priority, first_claimed_at, worked_ms, merge_why, merge_pull FROM items ",
             $rest
         )
     };
@@ -174,6 +174,8 @@ fn bind<'q>(
         .bind(c.priority)
         .bind(c.first_claimed_at)
         .bind(c.worked_ms)
+        .bind(c.merge_why)
+        .bind(c.merge_pull)
 }
 
 fn replace(item: &Item, expected: Revision) -> Query<'_, Sqlite, SqliteArguments> {
@@ -185,7 +187,7 @@ fn replace(item: &Item, expected: Revision) -> Query<'_, Sqlite, SqliteArguments
                  renewed_at = ?21, expires_at = ?22, done_at = ?23, given_up_by = ?25, paused_at = ?26, \
                  built_by = ?27, needs_person = ?28, failed_tries = ?29, verdict = ?30, decided_in = ?31, \
                  withdrawn_by = ?32, withdrawn_at = ?33, withdrawn_reason = ?34, claimed_before = ?35, reads = ?36, harness = ?37, model = ?38, effort = ?39, issues = ?40, verify_after_merge = ?41, \
-                 level = ?42, priority = ?43, first_claimed_at = ?44, worked_ms = ?45, revision = revision + 1 \
+                 level = ?42, priority = ?43, first_claimed_at = ?44, worked_ms = ?45, merge_why = ?46, merge_pull = ?47, revision = revision + 1 \
                  WHERE name = ?1 AND revision = ?24",
         ),
         item,
@@ -200,9 +202,9 @@ fn add(item: &Item) -> Query<'_, Sqlite, SqliteArguments> {
                  judge, parent, needs, reworks, decision, added_at, state, plume, claimed_at, renewed_at, \
                  expires_at, done_at, revision, given_up_by, paused_at, \
                  built_by, needs_person, failed_tries, verdict, decided_in, withdrawn_by, withdrawn_at, \
-                 withdrawn_reason, claimed_before, reads, harness, model, effort, issues, verify_after_merge, level, priority, first_claimed_at, worked_ms) \
+                 withdrawn_reason, claimed_before, reads, harness, model, effort, issues, verify_after_merge, level, priority, first_claimed_at, worked_ms, merge_why, merge_pull) \
                  VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, \
-                 ?21, ?22, ?23, ?24, ?25, ?26, ?27, ?28, ?29, ?30, ?31, ?32, ?33, ?34, ?35, ?36, ?37, ?38, ?39, ?40, ?41, ?42, ?43, ?44, ?45)",
+                 ?21, ?22, ?23, ?24, ?25, ?26, ?27, ?28, ?29, ?30, ?31, ?32, ?33, ?34, ?35, ?36, ?37, ?38, ?39, ?40, ?41, ?42, ?43, ?44, ?45, ?46, ?47)",
         ),
         item,
         Revision::FIRST,

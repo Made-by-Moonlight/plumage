@@ -1,6 +1,8 @@
 use plumage_client_app::{CiState, MergeError, MergeMethod};
-use plumage_client_domain::AfterMerge;
-use plumage_kernel::{BranchName, CommitId, Line, Prose, Verdict, VerifyAgainReason, VerifyWhen};
+use plumage_client_domain::{AfterMerge, BoardView};
+use plumage_kernel::{
+    BranchName, CommitId, Line, Prose, UnixMillis, Verdict, VerifyAgainReason, VerifyWhen,
+};
 
 use super::*;
 
@@ -348,6 +350,79 @@ fn files_the_repo_guards_are_left_for_a_person_to_merge() {
         "{:?}",
         world.record().notices
     );
+}
+
+#[test]
+fn work_left_for_a_person_to_merge_waits_on_the_board_with_why_and_its_link_until_it_is_merged() {
+    let world = World::with_item("a");
+    let commit = world.built_by_someone_else();
+    world
+        .0
+        .workspaces
+        .change_in_every_commit(&["tools/rules.toml"], Some(GUARDED_RULES));
+
+    world.verify_with(Verdict::Pass);
+
+    let wait = world.item("a").card.merge_wait.expect("it waits");
+    assert!(
+        wait.why.as_str().contains("guarded files")
+            && wait.why.as_str().contains("tools/rules.toml"),
+        "{wait:?}"
+    );
+    assert_eq!(wait.pull_request.as_str(), "https://forge.test/pull/1");
+    let view = BoardView::arrange(UnixMillis::new(0), vec![world.item("a").card]);
+    assert_eq!(view.waiting.cards.len(), 1);
+
+    let status = world.doing_after(HOUR);
+    assert_eq!(status.doing, Doing::Idle);
+    assert!(
+        world.item("a").card.merge_wait.is_some(),
+        "still not merged"
+    );
+
+    let pull = world.0.forge.pulls()[0].clone();
+    block_on(plumage_client_app::Forge::merge(
+        &world.0.forge,
+        &source(),
+        pull.number,
+        &commit,
+        MergeMethod::Rebase,
+    ))
+    .unwrap();
+
+    world.doing_after(HOUR);
+
+    assert_eq!(world.item("a").card.merge_wait, None);
+}
+
+#[test]
+fn work_left_for_a_person_to_merge_stops_waiting_once_its_pull_request_is_closed() {
+    let world = World::with_item("a");
+    world.built_by_someone_else();
+    world
+        .0
+        .workspaces
+        .change_in_every_commit(&["tools/rules.toml"], Some(GUARDED_RULES));
+    world.verify_with(Verdict::Pass);
+    assert!(world.item("a").card.merge_wait.is_some());
+
+    world.0.forge.close_pull(&branch());
+    world.doing_after(HOUR);
+
+    assert_eq!(world.item("a").card.merge_wait, None);
+}
+
+#[test]
+fn work_that_cannot_be_merged_for_another_reason_waits_for_a_person_too() {
+    let world = World::with_item("a");
+    let commit = world.built_by_someone_else();
+    world.0.forge.report_ci(&commit, CiState::Failed);
+
+    world.verify_with(Verdict::Pass);
+
+    let wait = world.item("a").card.merge_wait.expect("it waits");
+    assert!(wait.why.as_str().contains("checks"), "{wait:?}");
+    assert_eq!(wait.pull_request.as_str(), "https://forge.test/pull/1");
 }
 
 #[test]
