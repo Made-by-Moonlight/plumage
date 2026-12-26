@@ -173,8 +173,7 @@ class _ProjectScreenState extends State<ProjectScreen> {
   Set<String> picked = {};
   List<String> asking = const [];
   bool isStarting = false;
-  List<ImageDto> attached = const [];
-  List<ImageDto> threadAttached = const [];
+  final Map<(String, String), List<ImageDto>> pictures = {};
   bool isBusy = false;
   ProjectFailure? refused;
   Timer? polling;
@@ -205,6 +204,21 @@ class _ProjectScreenState extends State<ProjectScreen> {
       draft.dispose();
     }
     super.dispose();
+  }
+
+  (String, String) pictureKey({required bool inThread}) =>
+      (shown?.id ?? '', inThread ? openWork?.id ?? '' : '');
+
+  List<ImageDto> picturesIn({required bool inThread}) =>
+      pictures[pictureKey(inThread: inThread)] ?? const [];
+
+  void keepPictures(List<ImageDto> kept, {required bool inThread}) {
+    final key = pictureKey(inThread: inThread);
+    if (kept.isEmpty) {
+      pictures.remove(key);
+    } else {
+      pictures[key] = kept;
+    }
   }
 
   TextEditingController draftFor(String work) =>
@@ -243,6 +257,10 @@ class _ProjectScreenState extends State<ProjectScreen> {
       }
       claimed.add(renamed);
       openings.remove(entry.key);
+      final carried = pictures.remove(entry.key);
+      if (carried != null) {
+        pictures[(project, renamed)] = carried;
+      }
       final draft = drafts.remove(entry.key);
       if (draft != null) {
         drafts[(project, renamed)]?.dispose();
@@ -460,8 +478,8 @@ class _ProjectScreenState extends State<ProjectScreen> {
 
   Future<void> send() async {
     final text = typed.text.trim();
-    final pictures = isStarting ? const <ImageDto>[] : attached;
-    if ((text.isEmpty && pictures.isEmpty) || isBusy) {
+    final toSend = isStarting ? const <ImageDto>[] : picturesIn(inThread: false);
+    if ((text.isEmpty && toSend.isEmpty) || isBusy) {
       return;
     }
     if (isStarting) {
@@ -487,10 +505,10 @@ class _ProjectScreenState extends State<ProjectScreen> {
     if (current == null) {
       return;
     }
-    await run(() => widget.desk.say(current.id, null, text, pictures));
+    await run(() => widget.desk.say(current.id, null, text, toSend));
     if (refused == null && mounted) {
       typed.clear();
-      setState(() => attached = const []);
+      setState(() => keepPictures(const [], inThread: false));
     }
   }
 
@@ -503,7 +521,7 @@ class _ProjectScreenState extends State<ProjectScreen> {
       return;
     }
     ProjectFailure? failure;
-    final kept = [...(inThread ? threadAttached : attached)];
+    final kept = [...picturesIn(inThread: inThread)];
     for (final image in found) {
       failure = await widget.desk.checkImage(image);
       if (failure != null) {
@@ -519,31 +537,23 @@ class _ProjectScreenState extends State<ProjectScreen> {
       return;
     }
     setState(() {
-      if (inThread) {
-        threadAttached = kept;
-      } else {
-        attached = kept;
-      }
+      keepPictures(kept, inThread: inThread);
       refused = failure;
     });
   }
 
   void detach(int index, {required bool inThread}) => setState(() {
-    final from = inThread ? threadAttached : attached;
+    final from = picturesIn(inThread: inThread);
     final kept = [
       for (var i = 0; i < from.length; i++)
         if (i != index) from[i],
     ];
-    if (inThread) {
-      threadAttached = kept;
-    } else {
-      attached = kept;
-    }
+    keepPictures(kept, inThread: inThread);
     refused = null;
   });
 
   Attachments attachments({required bool inThread}) => Attachments(
-    images: inThread ? threadAttached : attached,
+    images: picturesIn(inThread: inThread),
     onAttach: () =>
         unawaited(attach(widget.imageSources.pick, inThread: inThread)),
     onPaste: () =>
@@ -559,14 +569,14 @@ class _ProjectScreenState extends State<ProjectScreen> {
     }
     final draft = draftFor(work.id);
     final text = draft.text.trim();
-    final pictures = threadAttached;
-    if ((text.isEmpty && pictures.isEmpty) || isBusy) {
+    final toSend = picturesIn(inThread: true);
+    if ((text.isEmpty && toSend.isEmpty) || isBusy) {
       return;
     }
-    await run(() => widget.desk.say(current.id, work.id, text, pictures));
+    await run(() => widget.desk.say(current.id, work.id, text, toSend));
     if (refused == null && mounted) {
       draft.clear();
-      setState(() => threadAttached = const []);
+      setState(() => keepPictures(const [], inThread: true));
     }
   }
 
