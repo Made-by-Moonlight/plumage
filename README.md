@@ -4,7 +4,7 @@
 
 Plumage is a swarm orchestrator, a sibling to [ninox](https://github.com/Made-by-Moonlight/ninox). Agents, called plumes, share one board of work and verification items; every verification starts from nothing in a new session, and nothing pushes or merges it yet.
 
-**Agents are not sandboxed.** They can reach whatever your account can, so only give them work you trust. The server trusts whatever name a plume gives, so keep it on your own machine.
+**Agents and checks run sandboxed.** On Linux they run under bubblewrap and on macOS under Seatbelt: they can read and write only their workspace, build output and harness login, and cannot see your credential files. The network stays open. The server trusts whatever name a plume gives, so keep it on your own machine.
 
 ## How it works
 

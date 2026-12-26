@@ -1,4 +1,5 @@
-use std::path::PathBuf;
+use std::ffi::OsString;
+use std::path::{Path, PathBuf};
 
 /// Which limit of a [`SandboxPolicy`] is meant.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -33,9 +34,26 @@ pub enum SandboxError {
     Unsupported,
 }
 
+/// A program and its arguments, to start in place of the one that was asked for.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Wrapped {
+    pub program: PathBuf,
+    pub arguments: Vec<OsString>,
+}
+
 /// Confines what a session or check may touch. Implemented with bubblewrap on Linux and Seatbelt
 /// on macOS.
-pub trait Sandbox: Send + Sync {
+pub trait Sandbox: std::fmt::Debug + Send + Sync {
     /// Applies every limit of the policy, or none.
     fn confine(&self, policy: &SandboxPolicy) -> Result<(), SandboxError>;
+
+    /// The program and arguments that run `program` with `arguments` under every limit of the
+    /// policy. Start these instead of `program`; the caller sets the environment and the working
+    /// directory.
+    fn wrap(
+        &self,
+        policy: &SandboxPolicy,
+        program: &Path,
+        arguments: &[OsString],
+    ) -> Result<Wrapped, SandboxError>;
 }

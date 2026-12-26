@@ -2902,6 +2902,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "plumage-client-seatbelt"
+version = "0.0.0"
+dependencies = [
+ "plumage-client-app",
+ "tempfile",
+]
+
+[[package]]
 name = "plumage-client-systemd"
 version = "0.0.0"
 dependencies = [
@@ -2962,11 +2970,13 @@ dependencies = [
  "plumage-client-acp",
  "plumage-client-api",
  "plumage-client-app",
+ "plumage-client-bubblewrap",
  "plumage-client-control",
  "plumage-client-git",
  "plumage-client-github",
  "plumage-client-mcp",
  "plumage-client-records",
+ "plumage-client-seatbelt",
  "plumage-kernel",
  "tempfile",
  "thiserror 2.0.21",
@@ -3009,10 +3019,12 @@ dependencies = [
  "plumage-client-acp",
  "plumage-client-api",
  "plumage-client-app",
+ "plumage-client-bubblewrap",
  "plumage-client-control",
  "plumage-client-domain",
  "plumage-client-git",
  "plumage-client-mcp",
+ "plumage-client-seatbelt",
  "plumage-client-testing",
  "plumage-kernel",
  "plumage-protocol",

@@ -93,7 +93,7 @@ pub use roost::{
     RoostStatus, SHIM_FOLDERS, SaveRecordError, ShimFolder, Tally, Toolchain, ToolchainError,
     ToolchainVariable, Transcript, Watcher, chat_notice, shim_folders,
 };
-pub use sandbox::{Limit, Sandbox, SandboxError, SandboxPolicy};
+pub use sandbox::{Limit, Sandbox, SandboxError, SandboxPolicy, Wrapped};
 pub use top_bar::{Choice, Entry, Face, Look, Next, Panel, TopBar, Window};
 pub use update::{
     Backup, BoardBackup, BoardBackupError, COMING_UP, FAILED_LOOKS_BEFORE_SAYING,

@@ -2,19 +2,23 @@ mod ports;
 mod running;
 mod surroundings;
 
+use std::ffi::OsString;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use plumage_client_acp::{AcpHarnesses, Programs, ShellChecks};
+use plumage_client_acp::{AcpHarnesses, Confinement, Programs, Reach, ShellChecks};
 use plumage_client_api::{BadServerUrl, GrpcBoardApi};
 use plumage_client_app::{
-    Forge, HarnessDefinition, LoadRecordError, Pace, PlumageCommand, Roost, full_reason,
+    Forge, HarnessDefinition, LoadRecordError, Pace, PlumageCommand, Roost, Sandbox, SandboxError,
+    SandboxPolicy, Wrapped, full_reason,
 };
+use plumage_client_bubblewrap::Bubblewrap;
 use plumage_client_control::{SOCKET, run_folder, serve};
 use plumage_client_git::{GitWorkspaces, Identity, Limits};
 use plumage_client_mcp::{Door, OpenDoorError, PrivateFolder};
 use plumage_client_records::RecordFiles;
+use plumage_client_seatbelt::Seatbelt;
 
 use ports::{Outside, SystemClock};
 use running::Running;
@@ -29,6 +33,7 @@ pub struct Options {
     pub packages: Option<PathBuf>,
     pub definitions: Vec<HarnessDefinition>,
     pub pace: Pace,
+    pub sandbox: Arc<dyn Sandbox>,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -47,6 +52,86 @@ pub enum RunError {
     Workspaces(#[source] io::Error),
     #[error("did not start, so that nothing is lost")]
     Records(#[source] LoadRecordError),
+}
+
+#[derive(Debug)]
+pub struct Unavailable;
+
+impl Sandbox for Unavailable {
+    fn confine(&self, _policy: &SandboxPolicy) -> Result<(), SandboxError> {
+        Err(SandboxError::Unsupported)
+    }
+
+    fn wrap(
+        &self,
+        _policy: &SandboxPolicy,
+        _program: &Path,
+        _arguments: &[OsString],
+    ) -> Result<Wrapped, SandboxError> {
+        Err(SandboxError::Unsupported)
+    }
+}
+
+pub fn sandbox_or_refusal() -> Arc<dyn Sandbox> {
+    system_sandbox().unwrap_or_else(|_| Arc::new(Unavailable))
+}
+
+pub fn system_sandbox() -> Result<Arc<dyn Sandbox>, SandboxError> {
+    if cfg!(target_os = "macos") {
+        Ok(Arc::new(Seatbelt::found()?))
+    } else {
+        Ok(Arc::new(Bubblewrap::found()?))
+    }
+}
+
+const HARNESS_LOGINS: [&str; 6] = [
+    ".claude",
+    ".claude.json",
+    ".codex",
+    ".config/opencode",
+    ".local/share/opencode",
+    ".gemini",
+];
+
+fn confinement(
+    sandbox: Arc<dyn Sandbox>,
+    home: &Path,
+    relay: &Path,
+    (packages, plumage): (Option<&Path>, Option<&Path>),
+) -> Confinement {
+    let probe = SandboxPolicy {
+        workspace: home.join("workspaces"),
+        build_output: Vec::new(),
+        harness_login: Vec::new(),
+        tools: Vec::new(),
+    };
+    if let Err(error) = sandbox.confine(&probe) {
+        eprintln!(
+            "plumage-roost: agents and checks cannot be sandboxed, so none will start: {}",
+            full_reason(&error)
+        );
+    }
+    Confinement::new(sandbox, reach(home, relay, packages, plumage))
+}
+
+fn reach(home: &Path, relay: &Path, packages: Option<&Path>, plumage: Option<&Path>) -> Reach {
+    let user = std::env::var_os("HOME").map(PathBuf::from);
+    let tools = relay
+        .parent()
+        .into_iter()
+        .chain(packages)
+        .chain(plumage)
+        .map(Path::to_path_buf)
+        .collect();
+    let harness_login = user
+        .iter()
+        .flat_map(|user| HARNESS_LOGINS.map(|login| user.join(login)))
+        .collect();
+    Reach {
+        tools,
+        harness_login,
+        build_output: vec![run_folder(home), home.join("cache")],
+    }
 }
 
 fn shared_cache(mut pace: Pace, home: &Path) -> Pace {
@@ -71,6 +156,7 @@ pub async fn run<F: Forge + 'static>(
         packages,
         definitions,
         pace,
+        sandbox,
     } = options;
     let command = plumage
         .as_deref()
@@ -104,6 +190,11 @@ pub async fn run<F: Forge + 'static>(
         Limits::default(),
     )
     .map_err(RunError::Workspaces)?;
+    let folders = (
+        packages.as_deref(),
+        command.as_ref().map(|one| one.folder.as_path()),
+    );
+    let confinement = confinement(sandbox, &home, &relay, folders);
     let programs = Programs::new(packages);
     let surroundings = Surroundings {
         programs: programs.clone(),
@@ -118,8 +209,10 @@ pub async fn run<F: Forge + 'static>(
     let outside = Outside {
         board,
         workspaces,
-        harnesses: AcpHarnesses::default().with_programs(programs),
-        checks: ShellChecks::default(),
+        harnesses: AcpHarnesses::default()
+            .with_programs(programs)
+            .confined_by(confinement.clone()),
+        checks: ShellChecks::default().confined_by(confinement),
         forge,
         records: RecordFiles::new(home.join("records")),
         door,
