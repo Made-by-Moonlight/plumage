@@ -139,6 +139,8 @@ void main() {
       PlumageApp(
         home: Scaffold(
           body: Messages(
+            waiting: const [],
+            focused: null,
             onWork: (_) {},
             isBusy: false,
             onAcceptProposal: (_) {},
@@ -154,6 +156,7 @@ void main() {
                   isMe: false,
                   ago: 'just now',
                   text: '**Folding #158 in.** Keep `token.rs`.',
+                  images: [],
                   proposals: [],
                   sent: [],
                 ),

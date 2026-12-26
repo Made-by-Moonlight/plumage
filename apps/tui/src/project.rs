@@ -53,7 +53,7 @@ fn open_text(open: &OpenWork, now: UnixMillis, more: bool) -> String {
         open.work.id.as_str(),
         open.work.label.as_str()
     );
-    if let Some(asked) = &open.asked {
+    for asked in &open.asked {
         text.push_str(&asked_text(asked, now, more));
     }
     text
@@ -290,7 +290,7 @@ pub async fn run<A: ProjectApi, R: RoostControl>(
             person,
         } => {
             let said = api
-                .say_in_project(&project, Some(&work), &named(person), &text)
+                .say_in_project(&project, Some(&work), &named(person), &text, &[])
                 .await;
             say(said.map(|_| format!("said in {project} under {work}")))
         }
@@ -300,7 +300,7 @@ pub async fn run<A: ProjectApi, R: RoostControl>(
             person,
         } => {
             let said = api
-                .say_in_project(&project, None, &named(person), &text)
+                .say_in_project(&project, None, &named(person), &text, &[])
                 .await;
             say(said
                 .map(|_| format!("said in {project}, in a new thread; the designer answers there")))
@@ -362,19 +362,22 @@ mod tests {
     use crate::questions::tests::question;
 
     fn work(id: &str, label: &str, waiting: bool) -> OpenWork {
-        let asked = waiting.then(|| AskedQuestion {
-            question: question("token-rotation", 1),
-            title: Title::parse("Rotate tokens").unwrap(),
-            outcome: None,
-            explainer: None,
-        });
+        let asked: Vec<AskedQuestion> = waiting
+            .then(|| AskedQuestion {
+                question: question("token-rotation", 1),
+                title: Title::parse("Rotate tokens").unwrap(),
+                outcome: None,
+                explainer: None,
+            })
+            .into_iter()
+            .collect();
         OpenWork {
             work: Work {
                 id: id.parse().unwrap(),
                 project: "plumage".parse().unwrap(),
                 label: Title::parse(label).unwrap(),
                 state: WorkState::Open,
-                waiting: asked.as_ref().map(|asked| asked.question.id.clone()),
+                waiting: asked.first().map(|asked| asked.question.id.clone()),
                 archived: false,
                 awaited: None,
             },
@@ -391,6 +394,7 @@ mod tests {
             by: by.parse().unwrap(),
             at: UnixMillis::new(90_000),
             text: text.parse().unwrap(),
+            images: Vec::new(),
         }
     }
 

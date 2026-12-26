@@ -1,5 +1,6 @@
 use std::fmt::Display;
 use std::io;
+use std::num::NonZeroU32;
 use std::path::PathBuf;
 use std::str::FromStr;
 
@@ -42,6 +43,8 @@ pub enum Request {
     Resume,
     CloseIntake,
     OpenIntake,
+    CloseDesign,
+    OpenDesign,
     Retry {
         plume: String,
     },
@@ -64,6 +67,10 @@ pub enum Request {
     RepoChecks {
         name: String,
         checks: Vec<String>,
+    },
+    WorkLimit {
+        #[serde(default)]
+        limit: Option<u32>,
     },
 }
 
@@ -123,6 +130,8 @@ pub enum Reply {
         identity: Option<WireIdentity>,
         #[serde(default)]
         repos: Vec<WireRepo>,
+        #[serde(default)]
+        work_limit: Option<u32>,
     },
     Watching {
         moments: Vec<WireMoment>,
@@ -242,6 +251,7 @@ enum State {
         until: i64,
     },
     WaitingForUpdate,
+    WaitingForPlace(u32),
     Faulty(String),
     Removing {
         waiting: Option<String>,
@@ -272,6 +282,17 @@ pub enum Refusal {
 #[derive(Debug, thiserror::Error)]
 #[error("{0}")]
 struct Said(String);
+
+pub fn work_limit(limit: Option<u32>) -> Result<Option<NonZeroU32>, WireError> {
+    limit
+        .map(|count| {
+            NonZeroU32::new(count).ok_or_else(|| WireError::Field {
+                field: "work_limit",
+                why: "it is not above zero".to_owned(),
+            })
+        })
+        .transpose()
+}
 
 pub fn parse<T>(field: &'static str, text: &str) -> Result<T, WireError>
 where
@@ -571,6 +592,7 @@ impl Plume {
                     untold,
                 },
                 Doing::WaitingForUpdate => State::WaitingForUpdate,
+                Doing::WaitingForPlace { limit } => State::WaitingForPlace(limit.get()),
                 Doing::Held { why, until } => State::Held {
                     why,
                     until: until.get(),
@@ -627,6 +649,12 @@ impl Plume {
                     untold,
                 },
                 State::WaitingForUpdate => Doing::WaitingForUpdate,
+                State::WaitingForPlace(count) => Doing::WaitingForPlace {
+                    limit: NonZeroU32::new(count).ok_or_else(|| WireError::Field {
+                        field: "work_limit",
+                        why: "it is not above zero".to_owned(),
+                    })?,
+                },
                 State::Held { why, until } => Doing::Held {
                     why,
                     until: UnixMillis::new(until),

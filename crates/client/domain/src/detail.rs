@@ -243,7 +243,13 @@ impl ItemDetail {
                 }
                 Some("No plume may take this item until a person allows it.".to_owned())
             }
-            CardState::Open | CardState::Claimed { .. } | CardState::Done { .. } => None,
+            CardState::Done { .. } => self.card.merge_wait.as_ref().map(|wait| {
+                format!(
+                    "waits for a person to merge its pull request, {}: {}",
+                    wait.pull_request, wait.why
+                )
+            }),
+            CardState::Open | CardState::Claimed { .. } => None,
         }
     }
 }
@@ -305,6 +311,7 @@ mod tests {
             card: Card {
                 given_up: Vec::new(),
                 after_merge: None,
+                merge_wait: None,
                 name: ItemName::parse("frame").unwrap(),
                 title: Title::parse("Frame the board").unwrap(),
                 kind: ItemKind::Work,
@@ -426,6 +433,27 @@ mod tests {
                 until: UnixMillis::new(60 * MINUTE + 15 * MINUTE),
             },
         ];
+        let mut unmerged = detail(
+            CardState::Done {
+                plume: PlumeName::parse("tawny").unwrap(),
+                at: UnixMillis::new(MINUTE),
+                verdict: None,
+                craft: None,
+            },
+            &[],
+        );
+        assert_eq!(unmerged.needs_person_reason(), None);
+        unmerged.card.merge_wait = Some(plumage_kernel::MergeWait {
+            why: Line::parse("it changes guarded files: Cargo.toml").unwrap(),
+            pull_request: Line::parse("https://forge.test/pull/7").unwrap(),
+        });
+        assert_eq!(
+            unmerged.needs_person_reason().as_deref(),
+            Some(
+                "waits for a person to merge its pull request, https://forge.test/pull/7: it \
+                 changes guarded files: Cargo.toml"
+            )
+        );
         assert_eq!(
             open.given_back(),
             [

@@ -7,6 +7,7 @@ import 'package:material_ui/material_ui.dart';
 
 import 'failures.dart';
 import 'item_sheet.dart';
+import 'markdown_text.dart';
 
 class BoardScreen extends StatefulWidget {
   const BoardScreen({
@@ -126,6 +127,8 @@ class _BoardScreenState extends State<BoardScreen> {
                         waiting: shown.waiting,
                         chain: marked,
                         onOpenQuestion: widget.onOpenQuestion,
+                        onOpen: (name) =>
+                            unawaited(showItem(context, desk, name)),
                       ),
                     ),
                     const SizedBox(height: 20),
@@ -326,11 +329,13 @@ class WaitingSection extends StatelessWidget {
     required this.waiting,
     required this.chain,
     required this.onOpenQuestion,
+    required this.onOpen,
   });
 
   final ColumnDto waiting;
   final Set<String>? chain;
   final ValueChanged<String> onOpenQuestion;
+  final ValueChanged<String> onOpen;
 
   @override
   Widget build(BuildContext context) {
@@ -355,7 +360,7 @@ class WaitingSection extends StatelessWidget {
                 child: WaitingRow(
                   card: card,
                   onTap: question == null
-                      ? null
+                      ? () => onOpen(card.name)
                       : () => onOpenQuestion(question),
                 ),
               );
@@ -376,6 +381,7 @@ class WaitingRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final colors = PlumageTheme.of(context);
+    final pullRequest = card.mergePullRequest;
     return Semantics(
       button: true,
       child: Material(
@@ -392,7 +398,10 @@ class WaitingRow extends StatelessWidget {
             padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
             child: Row(
               children: [
-                const QuestionMark(label: 'Open question'),
+                if (pullRequest == null)
+                  const QuestionMark(label: 'Open question')
+                else
+                  Icon(Icons.call_merge, color: colors.attention, size: 20),
                 const SizedBox(width: 12),
                 Expanded(
                   child: Column(
@@ -407,12 +416,20 @@ class WaitingRow extends StatelessWidget {
                         ),
                       ),
                       const SizedBox(height: 2),
-                      Text(
-                        card.subtitle,
-                        maxLines: 2,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(color: colors.attention),
-                      ),
+                      if (pullRequest == null)
+                        Text(
+                          card.subtitle,
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(color: colors.attention),
+                        )
+                      else ...[
+                        Text(
+                          'Needs a person to merge it: ${card.mergeWhy}',
+                          style: TextStyle(color: colors.attention),
+                        ),
+                        PullRequestLink(url: pullRequest),
+                      ],
                       LinkLines(lines: card.linkLines),
                     ],
                   ),
@@ -425,6 +442,28 @@ class WaitingRow extends StatelessWidget {
               ],
             ),
           ),
+        ),
+      ),
+    );
+  }
+}
+
+class PullRequestLink extends StatelessWidget {
+  const PullRequestLink({super.key, required this.url});
+
+  final String url;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = PlumageTheme.of(context);
+    final open = LinkOpener.maybeOf(context);
+    return InkWell(
+      onTap: open == null ? null : () => unawaited(open(url)),
+      child: Text(
+        url,
+        style: TextStyle(
+          color: colors.accent,
+          decoration: TextDecoration.underline,
         ),
       ),
     );

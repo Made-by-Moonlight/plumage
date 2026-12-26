@@ -5,17 +5,20 @@ mod project {
     use std::collections::BTreeSet;
 
     use plumage_backend_app::{
-        AddItem, ChatStore, ClaimItem, NewItem, ReportChecks, Submission, SubmitItem,
+        AddItem, AskQuestion, ChatStore, ClaimItem, IdeasWrite, NewItem, ReportChecks, Submission,
+        SubmitItem,
     };
     use plumage_backend_domain::{
-        Brief, CheckRuns, ClaimLimits, DefaultChecks, Lease, Links, PauseLimit, Task,
+        Asking, Brief, CheckRuns, ClaimLimits, DefaultChecks, Lease, Links, PauseLimit, Stage, Task,
     };
     use plumage_backend_testing::{FixedClock, InMemoryItemStore};
     use plumage_client_api::GrpcBoardApi;
-    use plumage_client_app::{Archival, ProjectApi, ProjectApiError};
+    use plumage_client_app::{Archival, BoardApi, ProjectApi, ProjectApiError};
     use plumage_kernel::{
-        CommitId, ItemLevel, ItemName, Outcome, PlumeName, Project, ProjectId, Prose, RepoName,
-        Title, UnixMillis, Work, WorkId, WorkState,
+        ChatImage, ChatProposal, Choice, Choices, CommitId, DecisionId, DraftItem, Handled,
+        ItemLevel, ItemName, Line, Outcome, PlumeName, Project, ProjectId, ProposalId, Prose,
+        QuestionText, RepoName, Ruling, SentItem, Statement, Title, UnixMillis, Work, WorkId,
+        WorkState,
     };
     use tonic::transport::server::TcpIncoming;
 
@@ -140,11 +143,17 @@ mod project {
     #[tokio::test]
     async fn saying_files_a_message_that_reading_returns_whole_or_by_work() {
         let api = served().await;
-        api.say_in_project(&project(), Some(&work("store")), &wren(), &prose("one"))
-            .await
-            .unwrap();
+        api.say_in_project(
+            &project(),
+            Some(&work("store")),
+            &wren(),
+            &prose("one"),
+            &[],
+        )
+        .await
+        .unwrap();
         let said = api
-            .say_in_project(&project(), Some(&work("tui")), &wren(), &prose("two"))
+            .say_in_project(&project(), Some(&work("tui")), &wren(), &prose("two"), &[])
             .await
             .unwrap();
         assert_eq!(said.at, UnixMillis::new(1_000_000));
@@ -164,6 +173,48 @@ mod project {
     }
 
     #[tokio::test]
+    async fn a_picture_said_with_a_message_is_read_back_whole() {
+        let api = served().await;
+        let picture = ChatImage::parse("mockup.png", b"\x89PNG\r\n\x1a\n pixels".to_vec()).unwrap();
+        let said = api
+            .say_in_project(
+                &project(),
+                Some(&work("store")),
+                &wren(),
+                &prose("like this?"),
+                std::slice::from_ref(&picture),
+            )
+            .await
+            .unwrap();
+        assert_eq!(said.images, vec![picture.clone()]);
+
+        let read = api.read_project(&project(), None, false).await.unwrap();
+        assert_eq!(read.messages[0].images, vec![picture]);
+    }
+
+    #[tokio::test]
+    async fn pictures_past_four_mebibytes_travel_whole() {
+        let api = served().await;
+        let mut bytes = b"\x89PNG\r\n\x1a\n".to_vec();
+        bytes.resize(ChatImage::MAX_BYTES, 7);
+        let pictures: Vec<ChatImage> = (0..2)
+            .map(|n| ChatImage::parse(&format!("big{n}.png"), bytes.clone()).unwrap())
+            .collect();
+        api.say_in_project(
+            &project(),
+            Some(&work("store")),
+            &wren(),
+            &prose("big ones"),
+            &pictures,
+        )
+        .await
+        .unwrap();
+
+        let read = api.read_project(&project(), None, false).await.unwrap();
+        assert_eq!(read.messages[0].images, pictures);
+    }
+
+    #[tokio::test]
     async fn unknown_projects_and_work_are_named() {
         let api = served().await;
         let other = ProjectId::parse("other").unwrap();
@@ -177,8 +228,14 @@ mod project {
             Err(ProjectApiError::UnknownWork)
         ));
         assert!(matches!(
-            api.say_in_project(&project(), Some(&work("nothing")), &wren(), &prose("x"))
-                .await,
+            api.say_in_project(
+                &project(),
+                Some(&work("nothing")),
+                &wren(),
+                &prose("x"),
+                &[]
+            )
+            .await,
             Err(ProjectApiError::UnknownWork)
         ));
     }
@@ -186,9 +243,15 @@ mod project {
     #[tokio::test]
     async fn removing_work_and_then_the_project_deletes_them() {
         let api = served().await;
-        api.say_in_project(&project(), Some(&work("store")), &wren(), &prose("one"))
-            .await
-            .unwrap();
+        api.say_in_project(
+            &project(),
+            Some(&work("store")),
+            &wren(),
+            &prose("one"),
+            &[],
+        )
+        .await
+        .unwrap();
         api.remove_work(&project(), &work("store")).await.unwrap();
         let view = api.read_project(&project(), None, false).await.unwrap();
         assert_eq!(view.open.len(), 0);
@@ -204,9 +267,15 @@ mod project {
     #[tokio::test]
     async fn archiving_work_over_the_wire_hides_it_and_restoring_brings_it_back() {
         let api = served().await;
-        api.say_in_project(&project(), Some(&work("store")), &wren(), &prose("one"))
-            .await
-            .unwrap();
+        api.say_in_project(
+            &project(),
+            Some(&work("store")),
+            &wren(),
+            &prose("one"),
+            &[],
+        )
+        .await
+        .unwrap();
 
         let archived = api.archive_work(&project(), &[work("store")], false).await;
         assert_eq!(archived.unwrap(), Archival::Done);
@@ -230,8 +299,14 @@ mod project {
             1
         );
         assert!(matches!(
-            api.say_in_project(&project(), Some(&work("store")), &wren(), &prose("two"))
-                .await,
+            api.say_in_project(
+                &project(),
+                Some(&work("store")),
+                &wren(),
+                &prose("two"),
+                &[]
+            )
+            .await,
             Err(ProjectApiError::UnknownWork)
         ));
         assert!(matches!(
@@ -289,5 +364,279 @@ mod project {
             Err(ProjectApiError::BrainRefused)
         ));
         assert_eq!(api.list_projects(false).await.unwrap().projects.len(), 1);
+    }
+
+    async fn asked(store: &InMemoryItemStore, raw: &str, text: &str) {
+        let clock = FixedClock::at(UnixMillis::new(6));
+        let item = ItemName::parse(raw).unwrap();
+        AddItem {
+            store,
+            clock: &clock,
+            default_checks: &DefaultChecks::default(),
+        }
+        .run(NewItem {
+            name: item.clone(),
+            title: Title::parse("Rotate tokens").unwrap(),
+            task: Task::Work,
+            level: ItemLevel::Standard,
+            tags: BTreeSet::new(),
+            brief: Brief {
+                outcome: Some(Outcome::parse("It works.").unwrap()),
+                repo: Some(RepoName::parse("made-by-moonlight/plumage").unwrap()),
+                ..Brief::default()
+            },
+            links: Links::default(),
+        })
+        .await
+        .unwrap();
+        ClaimItem {
+            store,
+            clock: &clock,
+            lease: Lease {
+                ttl: Duration::from_secs(60),
+            },
+        }
+        .run(&item, &wren())
+        .await
+        .unwrap();
+        AskQuestion {
+            store,
+            clock: &clock,
+        }
+        .run(
+            &item,
+            &wren(),
+            &Asking {
+                statement: Statement {
+                    question: QuestionText::parse(text).unwrap(),
+                    why_it_matters: prose("Every token needs it."),
+                    facts: prose("Both are used today."),
+                    choices: Choices::new(vec![Choice {
+                        text: Line::parse("Daily").unwrap(),
+                        leads_to: Line::parse("Tokens rotate every day.").unwrap(),
+                    }])
+                    .unwrap(),
+                },
+                so_far: None,
+                branch: None,
+                commit: None,
+            },
+            None,
+        )
+        .await
+        .unwrap();
+    }
+
+    async fn sent(store: &InMemoryItemStore, from: &str, raw: &str) {
+        let proposal = ProposalId::of(&work(from), 1);
+        store
+            .write_ideas(
+                &project(),
+                &work(from),
+                &IdeasWrite::Propose(ChatProposal {
+                    id: proposal.clone(),
+                    by: wren(),
+                    at: UnixMillis::new(2),
+                    ruling: Some(Ruling {
+                        decided: Line::parse("Tokens rotate daily").unwrap(),
+                        why: prose("Simplicity."),
+                        considered: Vec::new(),
+                    }),
+                    drafts: Vec::new(),
+                    handled: None,
+                }),
+                &[],
+            )
+            .await
+            .unwrap();
+        store
+            .write_ideas(
+                &project(),
+                &work(from),
+                &IdeasWrite::Accept {
+                    proposal,
+                    decision: None,
+                    sent: vec![SentItem {
+                        draft: DraftItem {
+                            name: ItemName::parse(raw).unwrap(),
+                            title: Title::parse("Rotate tokens").unwrap(),
+                            decision: DecisionId::of(&work(from), 1),
+                            tags: BTreeSet::new(),
+                            outcome: Outcome::parse("It works.").unwrap(),
+                            why: None,
+                            repo: Some(RepoName::parse("made-by-moonlight/plumage").unwrap()),
+                            checks: Vec::new(),
+                            paths: Vec::new(),
+                            out_of_scope: Vec::new(),
+                            reads: BTreeSet::new(),
+                            needs: BTreeSet::new(),
+                            issues: BTreeSet::new(),
+                            priority: false,
+                        },
+                        by: wren(),
+                        at: UnixMillis::new(3),
+                    }],
+                    handled: Handled {
+                        by: PlumeName::parse("ana").unwrap(),
+                        at: UnixMillis::new(4),
+                        accepted: true,
+                    },
+                },
+                &[],
+            )
+            .await
+            .unwrap();
+    }
+
+    async fn waiting_for_a_person(api: &GrpcBoardApi) -> usize {
+        api.questions()
+            .await
+            .unwrap()
+            .asked
+            .iter()
+            .filter(|asked| matches!(asked.question.stage(), Stage::AwaitsPerson))
+            .count()
+    }
+
+    async fn found_in_threads(api: &GrpcBoardApi) -> usize {
+        api.list_projects(false)
+            .await
+            .unwrap()
+            .projects
+            .iter()
+            .flat_map(|listed| &listed.open)
+            .map(|open| open.asked.len())
+            .sum()
+    }
+
+    #[tokio::test]
+    async fn every_waiting_question_is_found_in_a_thread_and_a_reply_there_answers_it() {
+        let store = InMemoryItemStore::new();
+        store
+            .add_project(&Project {
+                id: project(),
+                title: Title::parse("Plumage").unwrap(),
+                created_at: UnixMillis::new(1),
+            })
+            .await
+            .unwrap();
+        store
+            .add_work(&Work {
+                id: work("store"),
+                project: project(),
+                label: Title::parse("store").unwrap(),
+                state: WorkState::Open,
+                waiting: None,
+                archived: false,
+                awaited: None,
+            })
+            .await
+            .unwrap();
+        sent(&store, "store", "rotate").await;
+        asked(&store, "rotate", "Daily or hourly?").await;
+        asked(&store, "stray", "Which branch holds the fix?").await;
+        let api = serve(store);
+
+        assert_eq!(waiting_for_a_person(&api).await, 2);
+        assert_eq!(found_in_threads(&api).await, 2);
+        let view = api.read_project(&project(), None, false).await.unwrap();
+        let asked_in = |id: &str| {
+            view.open
+                .iter()
+                .find(|open| open.work.id == work(id))
+                .map(|open| open.asked.clone())
+                .unwrap_or_default()
+        };
+        let sent_question = asked_in("store");
+        assert_eq!(sent_question.len(), 1);
+        let statement = sent_question[0].question.statement();
+        assert_eq!(statement.question.as_str(), "Daily or hourly?");
+        assert_eq!(statement.facts.as_str(), "Both are used today.");
+        assert_eq!(statement.choices.as_slice().len(), 1);
+        assert_eq!(asked_in("other-questions").len(), 1);
+
+        api.say_in_project(
+            &project(),
+            Some(&work("store")),
+            &wren(),
+            &prose("Daily."),
+            &[],
+        )
+        .await
+        .unwrap();
+        assert_eq!(waiting_for_a_person(&api).await, 1);
+        assert_eq!(found_in_threads(&api).await, 1);
+        api.claim(
+            &ItemName::parse("rotate").unwrap(),
+            &PlumeName::parse("tern").unwrap(),
+        )
+        .await
+        .unwrap();
+
+        api.say_in_project(
+            &project(),
+            Some(&work("other-questions")),
+            &wren(),
+            &prose("The release branch."),
+            &[],
+        )
+        .await
+        .unwrap();
+        assert_eq!(waiting_for_a_person(&api).await, 0);
+        assert_eq!(found_in_threads(&api).await, 0);
+    }
+
+    #[tokio::test]
+    async fn a_reply_naming_a_question_answers_that_one_against_the_real_server() {
+        let store = InMemoryItemStore::new();
+        store
+            .add_project(&Project {
+                id: project(),
+                title: Title::parse("Plumage").unwrap(),
+                created_at: UnixMillis::new(1),
+            })
+            .await
+            .unwrap();
+        asked(&store, "stray", "Which branch holds the fix?").await;
+        asked(&store, "loose", "Is a footer wanted?").await;
+        let api = serve(store);
+        let view = api.read_project(&project(), None, false).await.unwrap();
+        let chosen = view.open[0]
+            .asked
+            .iter()
+            .find(|asked| asked.question.statement().question.as_str() == "Is a footer wanted?")
+            .unwrap()
+            .question
+            .id
+            .clone();
+
+        api.reply_in_project(
+            &project(),
+            &work("other-questions"),
+            &wren(),
+            &prose("Yes."),
+            &[],
+            Some(&chosen),
+        )
+        .await
+        .unwrap();
+
+        assert_eq!(waiting_for_a_person(&api).await, 1);
+        assert_eq!(found_in_threads(&api).await, 1);
+        let left = api.read_project(&project(), None, false).await.unwrap();
+        assert_eq!(
+            left.open[0].asked[0].question.statement().question.as_str(),
+            "Which branch holds the fix?"
+        );
+    }
+
+    #[tokio::test]
+    async fn questions_are_found_in_a_thread_even_before_any_project_was_started() {
+        let store = InMemoryItemStore::new();
+        asked(&store, "stray", "Which branch holds the fix?").await;
+        let api = serve(store);
+
+        assert_eq!(waiting_for_a_person(&api).await, 1);
+        assert_eq!(found_in_threads(&api).await, 1);
     }
 }

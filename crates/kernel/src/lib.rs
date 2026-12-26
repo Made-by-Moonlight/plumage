@@ -7,6 +7,7 @@ mod fault;
 mod issue_ref;
 mod item_kind;
 mod item_level;
+mod merge_wait;
 mod name;
 mod phase;
 mod presence;
@@ -34,20 +35,24 @@ pub use fault::Fault;
 pub use issue_ref::{IssueRef, IssueRefError, Tracker};
 pub use item_kind::ItemKind;
 pub use item_level::ItemLevel;
+pub use merge_wait::MergeWait;
 pub use name::{
     DecisionId, EntryName, ItemName, NameError, PlumeName, ProjectId, ProposalId, QuestionId, Tag,
     WorkId,
 };
 pub use phase::{Phase, StatusSource};
 pub use presence::{PlumePresence, PlumeRole};
-pub use project::{ChatFiling, ChatMessage, ChatProposal, Project, Work, WorkIdeas, WorkState};
+pub use project::{
+    ChatFiling, ChatImage, ChatMessage, ChatProposal, ImageError, ImageKind, PICTURES_ONLY,
+    Project, Work, WorkIdeas, WorkState,
+};
 pub use question::{Opening, Question, Settled, Stage, Statement, Step, Turn};
 pub use release_reason::ReleaseReason;
 pub use rework_reason::ReworkReason;
 pub use text::{
     AnswerText, BranchName, CheckCommand, CheckOutput, Choice, Choices, ChoicesError, EffortLevel,
-    HarnessName, Line, MOST_CHOICES, MOST_FACTS, MOST_QUESTION, MOST_REPLY, ModelName, Outcome,
-    Prose, QuestionText, Remark, RepoName, TextError,
+    HarnessName, Line, MOST_ANSWER, MOST_CHOICES, MOST_FACTS, MOST_QUESTION, MOST_REPLY, ModelName,
+    Outcome, Prose, QuestionText, Remark, RepoName, TextError,
 };
 pub use time::UnixMillis;
 pub use title::{Title, TitleError};

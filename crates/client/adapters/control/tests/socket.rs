@@ -1,6 +1,7 @@
 #[cfg(test)]
 mod socket {
     use std::future::{Future, ready};
+    use std::num::NonZeroU32;
     use std::sync::{Arc, Mutex};
 
     use plumage_client_app::{
@@ -95,6 +96,7 @@ mod socket {
             plumes,
             advice: vec!["install one".to_owned()],
             toolchain: toolchain(),
+            work_limit: NonZeroU32::new(2),
             identity: Some(GitIdentity::parse("Roost", "roost@example.com").unwrap()),
             repos: vec![
                 RepoSource {
@@ -183,6 +185,13 @@ mod socket {
             ready(self.answer(format!("intake closed {closed}"), ()))
         }
 
+        fn set_design_closed(
+            &self,
+            closed: bool,
+        ) -> impl Future<Output = Result<(), RoostControlError>> {
+            ready(self.answer(format!("design closed {closed}"), ()))
+        }
+
         fn watch(
             &self,
             plume: &PlumeName,
@@ -201,6 +210,13 @@ mod socket {
         ) -> impl Future<Output = Result<(), RoostControlError>> {
             let said = format!("identity {plume:?} {identity:?}");
             ready(self.answer(said, ()))
+        }
+
+        fn set_work_limit(
+            &self,
+            limit: Option<NonZeroU32>,
+        ) -> impl Future<Output = Result<(), RoostControlError>> {
+            ready(self.answer(format!("work_limit {limit:?}"), ()))
         }
 
         fn set_toolchain(
@@ -297,8 +313,12 @@ mod socket {
         socket.resume().await.unwrap();
         socket.set_intake_closed(true).await.unwrap();
         socket.set_intake_closed(false).await.unwrap();
+        socket.set_design_closed(true).await.unwrap();
+        socket.set_design_closed(false).await.unwrap();
         socket.retry(&tawny).await.unwrap();
         assert_eq!(socket.watch(&tawny).await.unwrap(), heard());
+        socket.set_work_limit(NonZeroU32::new(3)).await.unwrap();
+        socket.set_work_limit(None).await.unwrap();
         socket.set_toolchain(&toolchain()).await.unwrap();
         socket.set_toolchain(&Toolchain::default()).await.unwrap();
         let kit = GitIdentity::parse("Kit", "kit@example.com").unwrap();
@@ -326,8 +346,12 @@ mod socket {
                 "resume".to_owned(),
                 "intake closed true".to_owned(),
                 "intake closed false".to_owned(),
+                "design closed true".to_owned(),
+                "design closed false".to_owned(),
                 "retry tawny".to_owned(),
                 "watch tawny".to_owned(),
+                "work_limit Some(3)".to_owned(),
+                "work_limit None".to_owned(),
                 format!("toolchain {:?}", toolchain().folders()),
                 "toolchain []".to_owned(),
                 format!("identity None Some({kit:?})"),

@@ -1,4 +1,5 @@
 use std::fmt::Display;
+use std::num::NonZeroU32;
 use std::path::PathBuf;
 use std::str::FromStr;
 
@@ -325,6 +326,33 @@ impl StoredToolchain {
             .map_err(nonsense("variables"))?;
         let toolchain = Toolchain::new(self.folders).map_err(nonsense("folders"))?;
         Ok(toolchain.with_variables(variables))
+    }
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct StoredWorkLimit {
+    version: u32,
+    plumes_at_work: u32,
+}
+
+impl StoredWorkLimit {
+    pub fn of(limit: NonZeroU32) -> Self {
+        Self {
+            version: VERSION,
+            plumes_at_work: limit.get(),
+        }
+    }
+
+    pub fn parse(&self) -> Result<NonZeroU32, Nonsense> {
+        if !(OLDEST..=VERSION).contains(&self.version) {
+            return Err(Nonsense::Version(self.version));
+        }
+        NonZeroU32::new(self.plumes_at_work).ok_or_else(|| Nonsense::Field {
+            field: "plumes_at_work",
+            text: self.plumes_at_work.to_string(),
+            why: "it is not above zero".to_owned(),
+        })
     }
 }
 

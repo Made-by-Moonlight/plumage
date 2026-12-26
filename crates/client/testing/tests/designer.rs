@@ -9,7 +9,7 @@ mod designer {
     use futures_executor::block_on;
     use plumage_client_app::{
         AgentAnswer, AgentCall, AgentSession, Assignee, BrainCallError, CheckoutError, Clock as _,
-        CommandAccess, Freshness, Keeper, PlumageCommand, PlumeSetup, ProjectApi as _,
+        CommandAccess, Freshness, Keeper, Place, PlumageCommand, PlumeSetup, ProjectApi as _,
         REMOTE_CUT_OFF, ReadRepoError, ReadingOrder, RemoteAddress, Reply, RepoSource, Role, Roost,
         Seat, Standing, Workspaces, WriteReplyError,
     };
@@ -18,8 +18,8 @@ mod designer {
         FakeAgent, FakeBoardApi, FakeClock, FakeEnding, FakeRoostPorts, FakeStep, FakeWorkspaces,
     };
     use plumage_kernel::{
-        ChatFiling, DecisionId, DraftItem, ItemName, PlumeName, Project, ProjectId, Prose,
-        RepoName, Ruling, Title, TokenUsage, UnixMillis, Work, WorkId, WorkState,
+        ChatFiling, ChatImage, DecisionId, DraftItem, ItemName, PlumeName, Project, ProjectId,
+        Prose, RepoName, Ruling, Title, TokenUsage, UnixMillis, Work, WorkId, WorkState,
     };
 
     const HOUR: Duration = Duration::from_hours(1);
@@ -224,6 +224,7 @@ mod designer {
             Some(&WorkId::parse(raw).unwrap()),
             &sam(),
             &Prose::parse("What now?").unwrap(),
+            &[],
         ))
         .unwrap();
     }
@@ -254,6 +255,69 @@ mod designer {
         assert_eq!(
             (last.by.clone(), last.text.as_str()),
             (owl(), "Start with the store.")
+        );
+    }
+
+    const PNG: &[u8] = b"\x89PNG\r\n\x1a\n pixels";
+
+    #[test]
+    fn a_designer_is_given_the_pictures_of_the_chat_as_files_and_told_where_they_are() {
+        let ports = chat_ports();
+        block_on(ports.projects.say_in_project(
+            &project(),
+            Some(&WorkId::parse("store").unwrap()),
+            &sam(),
+            &Prose::parse("Like this?").unwrap(),
+            &[ChatImage::parse("mockup.png", PNG.to_vec()).unwrap()],
+        ))
+        .unwrap();
+        ports.harnesses.every_agent(agent([
+            WHOAMI,
+            FakeStep::Call(AgentCall::Reply(chat_reply("Yes."))),
+        ]));
+
+        run_roost(&ports);
+
+        let given = ports.workspaces.pictures(&Place {
+            plume: owl(),
+            repo: repo(),
+        });
+        assert_eq!(given.len(), 1);
+        assert_eq!(given[0].file, "1-1-mockup.png");
+        assert_eq!(given[0].bytes, PNG);
+    }
+
+    #[test]
+    fn a_chat_designer_is_told_which_file_holds_each_picture() {
+        let ports = chat_ports();
+        block_on(ports.projects.say_in_project(
+            &project(),
+            Some(&WorkId::parse("store").unwrap()),
+            &sam(),
+            &Prose::parse("Like this?").unwrap(),
+            &[ChatImage::parse("mockup.png", PNG.to_vec()).unwrap()],
+        ))
+        .unwrap();
+        let brief = block_on(ports.projects.take_chat_reply(&designer()))
+            .unwrap()
+            .unwrap();
+        let mut session = AgentSession::chatting(
+            ports.board.clone(),
+            FakeWorkspaces::new(),
+            seat(),
+            "/checks/owl/plumage".into(),
+            brief,
+        );
+        let AgentAnswer {
+            failed: false,
+            text,
+        } = block_on(session.answer(AgentCall::Whoami))
+        else {
+            panic!("whoami answers");
+        };
+        assert!(
+            text.contains("/checks/owl/plumage/.plumage-pictures/1-1-mockup.png"),
+            "{text}"
         );
     }
 
@@ -528,6 +592,7 @@ mod designer {
             None,
             &sam(),
             &Prose::parse("Plumes could wear hats.").unwrap(),
+            &[],
         ))
         .unwrap();
         ports.harnesses.every_agent(agent([
@@ -562,6 +627,7 @@ mod designer {
             None,
             &sam(),
             &Prose::parse("And the tui?").unwrap(),
+            &[],
         ))
         .unwrap();
         let brief = block_on(ports.projects.take_chat_reply(&designer()))
@@ -931,6 +997,7 @@ mod designer {
         let order = ReadingOrder {
             plume: owl(),
             repo: source(),
+            pictures: Vec::new(),
         };
 
         world.fail_next_checkout(refused_login());
@@ -959,6 +1026,7 @@ mod designer {
         let order = ReadingOrder {
             plume: owl(),
             repo: source(),
+            pictures: Vec::new(),
         };
 
         let missing = block_on(Workspaces::open_reading(&world, &order)).unwrap();

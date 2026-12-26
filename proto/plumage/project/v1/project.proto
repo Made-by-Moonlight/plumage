@@ -82,23 +82,36 @@ message Work {
   bool archived = 6;
 }
 
+// A picture attached to a chat message. Only PNG, JPEG, GIF and WebP are kept, found from the
+// bytes and not from the name.
+message ChatImage {
+  // What people see it called, such as `screenshot.png`.
+  string name = 1;
+  // Set by the server when it answers; ignored in a request.
+  string media_type = 2;
+  bytes data = 3;
+}
+
 message ChatMessage {
   string work = 1;
   string by = 2;
   int64 at_ms = 3;
   string text = 4;
+  repeated ChatImage images = 5;
 }
 
 message OpenWork {
   Work work = 1;
-  // Not set unless a plume waits on a person for this work.
-  plumage.board.v1.AskedQuestion asked = 2;
+  reserved 2;
+  reserved "asked";
   // Messages of the thread after the one that started it.
   uint32 replies = 3;
   // The last of the replies. Not set while there are none.
   ChatMessage latest_reply = 4;
   // The designer holding this work to write a reply now. Empty if none does.
   string designer = 5;
+  // The questions of plumes that wait on a person for this work, oldest first.
+  repeated plumage.board.v1.AskedQuestion questions = 6;
 }
 
 message ReadProjectRequest {
@@ -183,7 +196,13 @@ message SayInProjectRequest {
   // Empty: the message starts a new thread.
   string work = 2;
   string by = 3;
+  // May be blank when the message holds pictures.
   string text = 4;
+  // At most four, each at most 5 MiB.
+  repeated ChatImage images = 5;
+  // Empty: the message answers the oldest question that waits in the thread. Otherwise the one
+  // question it answers, if that still waits there.
+  string question = 6;
 }
 
 message SayInProjectResponse {

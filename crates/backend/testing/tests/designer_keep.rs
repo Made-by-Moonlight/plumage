@@ -72,6 +72,7 @@ mod designer_keep {
                 Some(&work_id(work)),
                 &plume("sam"),
                 &Prose::parse("hello").unwrap(),
+                Vec::new(),
             ),
         )
         .unwrap();

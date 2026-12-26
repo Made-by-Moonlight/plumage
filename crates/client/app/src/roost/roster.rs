@@ -1,4 +1,5 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
+use std::num::NonZeroU32;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use plumage_kernel::{CheckCommand, ItemName, PlumeName, RepoName, UnixMillis};
@@ -32,6 +33,7 @@ pub struct Known<P> {
     paused: Option<UnixMillis>,
     design_paused: bool,
     intake_closed: bool,
+    design_closed: bool,
     pub toolchain: Toolchain,
     /// What plumes without an identity of their own commit with, in place of the machine's.
     pub identity: Option<GitIdentity>,
@@ -39,6 +41,10 @@ pub struct Known<P> {
     pub machine: Option<GitIdentity>,
     /// Where plumes here may take work from, in the order they were added.
     pub repos: Vec<RepoSource>,
+    /// How many builder plumes may hold work at once; `None` if there is no limit.
+    pub work_limit: Option<NonZeroU32>,
+    /// Plumes that are asking the board for work right now, so that two cannot take the last slot.
+    pub asking: BTreeSet<PlumeName>,
     /// The remotes that could not be reached or refused the login when last tried, whichever
     /// plume tried. Only the roost's watcher takes one off, once it answers again.
     pub cut_off: Vec<RemoteAddress>,
@@ -48,6 +54,26 @@ pub struct Known<P> {
     pub set_aside: BTreeMap<String, SetAside>,
 }
 
+/// A plume's place among those taking work. It is given up when this is dropped, whether the plume
+/// found work or not, or was halted on the way.
+pub struct Slot<P> {
+    known: Arc<Mutex<Known<P>>>,
+    plume: PlumeName,
+}
+
+impl<P> Slot<P> {
+    pub fn new(known: Arc<Mutex<Known<P>>>, plume: PlumeName) -> Self {
+        Self { known, plume }
+    }
+}
+
+impl<P> Drop for Slot<P> {
+    fn drop(&mut self) {
+        let mut known = self.known.lock().unwrap_or_else(PoisonError::into_inner);
+        known.asking.remove(&self.plume);
+    }
+}
+
 /// The plumes of this machine.
 pub struct Roost<P: RoostPorts> {
     ports: Arc<P>,
@@ -55,7 +81,42 @@ pub struct Roost<P: RoostPorts> {
     watching: Arc<Asks>,
 }
 
-impl<P> Known<P> {
+impl<P: RoostPorts> Known<P> {
+    /// Notes that the plume is taking work, so a limit set meanwhile counts it. Unless as many
+    /// plumes hold work or are taking it as the limit allows, which is returned.
+    pub fn take_slot(&mut self, plume: &PlumeName) -> Result<(), NonZeroU32> {
+        let Some(limit) = self.work_limit else {
+            self.asking.insert(plume.clone());
+            return Ok(());
+        };
+        let busy = self
+            .plumes
+            .iter()
+            .filter(|(name, _)| *name != plume)
+            .filter(|(name, ledger)| {
+                self.asking.contains(*name) || ledger.record().duty.holding().is_some()
+            })
+            .count();
+        if busy >= usize::try_from(limit.get()).unwrap_or(usize::MAX) {
+            return Err(limit);
+        }
+        self.asking.insert(plume.clone());
+        Ok(())
+    }
+
+    /// Lets plumes that wait for a free place look again, because the plume that held work let go
+    /// of it.
+    pub fn wake_others_waiting_for_place(&self, plume: &PlumeName) {
+        if self.work_limit.is_none() {
+            return;
+        }
+        for (name, ledger) in &self.plumes {
+            if name != plume {
+                ledger.asks.try_again();
+            }
+        }
+    }
+
     pub fn cut_off_from(&mut self, remote: RemoteAddress) {
         if !self.cut_off.contains(&remote) {
             self.cut_off.push(remote);
@@ -84,6 +145,7 @@ impl<P: RoostPorts> Roost<P> {
         let machine = ports.workspaces().machine_identity().await;
         let records = ports.records().load()?;
         let repos = ports.records().repos()?;
+        let work_limit = ports.records().work_limit()?;
         let mut plumes = BTreeMap::new();
         for record in records {
             let name = record.setup.plume.clone();
@@ -106,10 +168,13 @@ impl<P: RoostPorts> Roost<P> {
             paused,
             design_paused: false,
             intake_closed: false,
+            design_closed: false,
             toolchain,
             identity,
             machine,
             repos,
+            work_limit,
+            asking: BTreeSet::new(),
             cut_off: Vec::new(),
             limited: BTreeMap::new(),
             set_aside: BTreeMap::new(),
@@ -184,6 +249,7 @@ impl<P: RoostPorts> Roost<P> {
             self.note_repo(&mut known.repos, repo)?;
         }
         let intake_closed = known.intake_closed;
+        let design_closed = known.design_closed;
         let plumes = &mut known.plumes;
         let record = PlumeRecord::new(setup.clone());
         self.ports
@@ -195,6 +261,7 @@ impl<P: RoostPorts> Roost<P> {
             ledger.asks.pause();
         }
         ledger.asks.set_intake_closed(intake_closed);
+        ledger.asks.set_design_closed(design_closed);
         plumes.insert(setup.plume.clone(), Arc::clone(&ledger));
         Ok(Keeper::new(
             Arc::clone(&self.ports),
@@ -286,6 +353,7 @@ impl<P: RoostPorts> Roost<P> {
             toolchain: known.toolchain.clone(),
             identity: known.identity.clone(),
             repos: known.repos.clone(),
+            work_limit: known.work_limit,
         }
     }
 
@@ -425,6 +493,21 @@ impl<P: RoostPorts> Roost<P> {
         Ok(())
     }
 
+    /// Writes the limit down first, so that it holds after a restart. Plumes that hold work keep
+    /// it. The others look again at once.
+    pub fn set_work_limit(&self, limit: Option<NonZeroU32>) -> Result<(), RoostControlError> {
+        let mut known = self.known();
+        self.ports
+            .records()
+            .set_work_limit(limit)
+            .map_err(|error| RoostControlError::NotRecorded(full_reason(&error)))?;
+        known.work_limit = limit;
+        for ledger in known.plumes.values() {
+            ledger.asks.try_again();
+        }
+        Ok(())
+    }
+
     /// Writes the identity down first, so that it holds after a restart. Without a plume it is the
     /// roost's, for every plume without one of its own. Work started from now on carries it.
     pub fn set_identity(
@@ -536,6 +619,16 @@ impl<P: RoostPorts> Roost<P> {
         }
     }
 
+    /// Has every designer finish the answer it writes and start no other, or answer again. A
+    /// person's pause is not touched.
+    pub fn set_design_closed(&self, closed: bool) {
+        let mut known = self.known();
+        known.design_closed = closed;
+        for ledger in known.plumes.values() {
+            ledger.asks.set_design_closed(closed);
+        }
+    }
+
     fn set_paused(&self, since: Option<UnixMillis>) -> Result<(), RoostControlError> {
         let set = self.ports.records().set_paused(since);
         set.map_err(|error| RoostControlError::NotRecorded(full_reason(&error)))
@@ -621,6 +714,7 @@ impl<P: RoostPorts> Roost<P> {
                     | Doing::Checking { .. }
                     | Doing::Paused { .. }
                     | Doing::WaitingForUpdate
+                    | Doing::WaitingForPlace { .. }
                     | Doing::Held { .. }
                     | Doing::Faulty { .. }
                     | Doing::Stopped => None,

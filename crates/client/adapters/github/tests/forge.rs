@@ -149,7 +149,7 @@ mod forge {
             None => "null".to_owned(),
         };
         format!(
-            r#"{{"number":{number},"state":"{state}","merged_at":{merged_at_json},"head":{{"ref":"plumage/token-rotation","sha":"{head_sha}"}}}}"#
+            r#"{{"number":{number},"html_url":"https://github.test/o/r/pull/{number}","state":"{state}","merged_at":{merged_at_json},"head":{{"ref":"plumage/token-rotation","sha":"{head_sha}"}}}}"#
         )
     }
 
@@ -194,6 +194,7 @@ mod forge {
                 head: commit("a"),
                 merged: false,
                 merge_commit: None,
+                url: "https://github.test/o/r/pull/17".to_owned(),
             }
         );
         assert_eq!(
@@ -276,9 +277,33 @@ mod forge {
                 head: commit("a"),
                 merged: true,
                 merge_commit: None,
+                url: "https://github.test/o/r/pull/12".to_owned(),
             }
         );
         assert_eq!(fake.calls().len(), 1);
+    }
+
+    #[tokio::test]
+    async fn a_pull_request_is_open_only_while_it_is_neither_merged_nor_closed() {
+        let open = format!("[{}]", pr_json(17, "open", None, &sha("a")));
+        let merged = format!(
+            "[{}]",
+            pr_json(12, "closed", Some("2026-12-19T22:00:00Z"), &sha("a"))
+        );
+        let closed = format!("[{}]", pr_json(13, "closed", None, &sha("a")));
+
+        for (reply, expected) in [
+            (open, true),
+            (merged, false),
+            (closed, false),
+            ("[]".to_owned(), false),
+        ] {
+            let fake = FakeGh::replaying(&[RecordedReply::ok(&reply)]);
+
+            let found = fake.forge.has_open_pull(&repo(), &branch()).await.unwrap();
+
+            assert_eq!(found, expected, "{reply}");
+        }
     }
 
     #[tokio::test]

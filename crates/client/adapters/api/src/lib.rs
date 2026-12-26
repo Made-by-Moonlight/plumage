@@ -14,7 +14,7 @@ use plumage_client_app::{
 };
 use plumage_client_domain::{Card, CheckRun, ItemDetail};
 use plumage_kernel::{
-    AnswerText, CommitId, Fault, ItemCost, ItemName, PlumeName, PlumePresence, Question,
+    AnswerText, CommitId, Fault, ItemCost, ItemName, MergeWait, PlumeName, PlumePresence, Question,
     QuestionId, Remark, UnixMillis, VerifyAgainReason, WorkId,
 };
 use plumage_protocol::board::v1 as pb;
@@ -33,6 +33,7 @@ pub use wire::WireError;
 
 const TO_CONNECT: Duration = Duration::from_secs(5);
 const TO_ANSWER: Duration = Duration::from_secs(10);
+const MAX_MESSAGE_BYTES: usize = 128 * 1024 * 1024;
 const BEFORE_RECONNECTING: Duration = Duration::from_secs(1);
 
 #[derive(Debug, thiserror::Error)]
@@ -72,7 +73,8 @@ impl GrpcBoardApi {
         Ok(Self {
             client: BoardServiceClient::new(channel.clone()),
             brain: BrainServiceClient::new(channel.clone()),
-            project: ProjectServiceClient::new(channel),
+            project: ProjectServiceClient::new(channel)
+                .max_decoding_message_size(MAX_MESSAGE_BYTES),
         })
     }
 }
@@ -373,6 +375,22 @@ impl BoardApi for GrpcBoardApi {
             .await
             .map_err(status::into_api_error)?;
         wire::name("verification", &response.into_inner().verification).map_err(unreadable)
+    }
+
+    async fn report_merge(
+        &self,
+        work: &ItemName,
+        wait: Option<&MergeWait>,
+    ) -> Result<(), BoardApiError> {
+        self.client
+            .clone()
+            .report_merge(pb::ReportMergeRequest {
+                item: work.to_string(),
+                wait: wait.map(wire::merge_wait),
+            })
+            .await
+            .map_err(status::into_api_error)?;
+        Ok(())
     }
 
     async fn report_checks(

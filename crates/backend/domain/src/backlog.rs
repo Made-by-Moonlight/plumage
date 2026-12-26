@@ -375,6 +375,7 @@ impl<'a> Backlog<'a> {
             claimed_before: false,
             first_claimed_at: None,
             worked: Some(Duration::ZERO),
+            merge_wait: None,
         }
     }
 
@@ -463,6 +464,7 @@ impl<'a> Backlog<'a> {
             claimed_before: false,
             first_claimed_at: None,
             worked: Some(Duration::ZERO),
+            merge_wait: None,
         };
         (rework, reworks_so_far)
     }

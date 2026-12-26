@@ -7,10 +7,13 @@ import 'package:design_system/design_system.dart';
 import 'package:plumage_gui/app_shell.dart';
 import 'package:plumage_gui/atlas_screen.dart';
 import 'package:plumage_gui/brain_desk.dart';
+import 'package:plumage_gui/image_sources.dart';
 import 'package:plumage_gui/project_screen.dart';
 import 'package:plumage_gui/failures.dart';
 import 'package:plumage_gui/item_sheet.dart';
 import 'package:plumage_gui/main.dart';
+import 'package:plumage_gui/markdown_text.dart';
+import 'package:plumage_gui/plumes_screen.dart';
 import 'package:plumage_gui/settings_screen.dart';
 import 'package:plumage_gui/updates.dart';
 
@@ -25,6 +28,23 @@ const waitingCard = CardDto(
   when: 'waits for your answer, asked 3 min ago',
   tags: [],
   questionId: 'greeting-q1',
+  withdrawn: false,
+  linkLines: [],
+  chain: [],
+);
+
+const mergeCard = CardDto(
+  name: 'token-rotation',
+  title: 'Rotate plume tokens daily',
+  subtitle: 'unused',
+  kind: CardKind.work,
+  level: CardLevel.standard,
+  priority: false,
+  status: CardStatus.done,
+  when: 'verified 1 min ago',
+  tags: [],
+  mergeWhy: 'It changes tools/rules.toml.',
+  mergePullRequest: 'https://forge.test/pull/1',
   withdrawn: false,
   linkLines: [],
   chain: [],
@@ -184,6 +204,7 @@ PlumageApp app({
   BoardDesk? boardDesk,
   AtlasDesk? atlasDesk,
   PricesDesk? pricesDesk,
+  PlumeLimitDesk? limitDesk,
   BrainDesk? brainDesk,
   UpdatesDesk? updatesDesk,
   PlumageColors colors = PlumageColors.night,
@@ -193,9 +214,12 @@ PlumageApp app({
   void Function()? onStart,
   bool opensOnQuestions = false,
   Duration? projectRefresh,
+  ImageSources? imageSources,
   int revision = 0,
+  OpenLink? linkOpener,
 }) => PlumageApp(
   colors: colors,
+  linkOpener: linkOpener ?? (_) async {},
   home: AppShell(
     revision: revision,
     server: 'http://127.0.0.1:7457',
@@ -211,6 +235,7 @@ PlumageApp app({
     boardDesk: boardDesk ?? FakeBoardDesk(),
     atlasDesk: atlasDesk ?? FakeAtlasDesk(),
     pricesDesk: pricesDesk ?? FakePricesDesk(),
+    limitDesk: limitDesk ?? FakePlumeLimitDesk(),
     brainDesk: brainDesk ?? FakeBrainDesk(),
     updatesDesk: updatesDesk,
     offer: StartOffer(
@@ -221,6 +246,7 @@ PlumageApp app({
     ),
     opensOnQuestions: opensOnQuestions,
     projectRefresh: projectRefresh,
+    imageSources: imageSources ?? FakeImageSources(),
   ),
 );
 
@@ -235,21 +261,27 @@ const workSample = WorkDto(
   label: 'plume status',
   archived: false,
   replies: 0,
-  waiting: WaitingDto(
-    questionId: 'plume-status-q1',
-    statement: StatementDto(
-      question: 'Should a plume with no status yet show a blank line?',
-      whyItMatters: 'Every plume row shows it.',
-      facts: 'Both ways are used today.',
-      choices: [ChoiceDto(text: 'Blank line', leadsTo: 'The row stays quiet.')],
+  waiting: [
+    WaitingDto(
+      questionId: 'plume-status-q1',
+      itemTitle: 'Plume status',
+      statement: StatementDto(
+        question: 'Should a plume with no status yet show a blank line?',
+        whyItMatters: 'Every plume row shows it.',
+        facts: 'Both ways are used today.',
+        choices: [
+          ChoiceDto(text: 'Blank line', leadsTo: 'The row stays quiet.'),
+        ],
+      ),
     ),
-  ),
+  ],
 );
 
 const quietWork = WorkDto(
   id: 'tray-on-mac',
   label: 'tray on Mac',
   archived: false,
+  waiting: [],
   replies: 0,
 );
 
@@ -270,6 +302,7 @@ const chatSample = ProjectDto(
       isMe: true,
       ago: '3 h ago',
       text: 'What should a plume with no status show?',
+      images: [],
       proposals: [],
       sent: [],
     ),
@@ -279,6 +312,7 @@ const chatSample = ProjectDto(
       isMe: true,
       ago: '2 h ago',
       text: 'The tray needs to work on a Mac.',
+      images: [],
       proposals: [],
       sent: [],
     ),
@@ -288,6 +322,7 @@ const chatSample = ProjectDto(
       isMe: false,
       ago: '1 h ago',
       text: 'Decided: keep two status lines per item.',
+      images: [],
       proposals: [
         ChatProposalDto(
           id: 'plume-status-p1',
@@ -382,6 +417,7 @@ class FakeProjectDesk implements ProjectDesk {
           isMe: false,
           ago: 'just now',
           text: text,
+          images: const [],
           proposals: [
             if (proposing)
               const ChatProposalDto(
@@ -404,7 +440,13 @@ class FakeProjectDesk implements ProjectDesk {
       title: chat.title,
       open: [
         ...chat.open,
-        WorkDto(id: to, label: label, archived: false, replies: 0),
+        WorkDto(
+          id: to,
+          label: label,
+          archived: false,
+          waiting: const [],
+          replies: 0,
+        ),
       ],
       messages: [
         for (final message in chat.messages)
@@ -415,6 +457,7 @@ class FakeProjectDesk implements ProjectDesk {
                   isMe: message.isMe,
                   ago: message.ago,
                   text: message.text,
+                  images: message.images,
                   proposals: message.proposals,
                   sent: message.sent,
                 )
@@ -493,8 +536,25 @@ class FakeProjectDesk implements ProjectDesk {
   }
 
   @override
-  Future<ProjectFailure?> say(String project, String? work, String text) async {
-    final refused = await did('say $project ${work ?? 'unnamed'} $text');
+  Future<ProjectFailure?> checkImage(ImageDto image) async {
+    calls.add('check ${image.name}');
+    return image.name.endsWith('.txt')
+        ? const ProjectFailure(problem: ProjectProblem.notAnImage)
+        : null;
+  }
+
+  @override
+  Future<ProjectFailure?> say(
+    String project,
+    String? work,
+    String text,
+    List<ImageDto> images, {
+    String? question,
+  }) async {
+    final refused = await did(
+      'say $project ${work ?? 'unnamed'} ${question == null ? '' : '[$question] '}$text'
+      '${images.isEmpty ? '' : ' with ${images.map((image) => image.name).join(', ')}'}',
+    );
     if (refused == null && work != null) {
       chat = ProjectDto(
         id: chat.id,
@@ -508,6 +568,7 @@ class FakeProjectDesk implements ProjectDesk {
             isMe: true,
             ago: 'just now',
             text: text,
+            images: images,
             proposals: const [],
             sent: const [],
           ),
@@ -531,7 +592,7 @@ class FakeProjectDesk implements ProjectDesk {
     }
     final waiting = [
       for (final open in chat.open)
-        if (work.contains(open.id) && open.waiting != null) open.id,
+        if (work.contains(open.id) && open.waiting.isNotEmpty) open.id,
     ];
     if (waiting.isNotEmpty && !anyway) {
       return (waiting: waiting, failure: null);
@@ -1026,6 +1087,19 @@ const boardFocus = FocusDto(
   neighbours: [],
   links: [],
 );
+
+class FakePlumeLimitDesk implements PlumeLimitDesk {
+  FakePlumeLimitDesk({this.failure});
+
+  final LimitFailure? failure;
+  final List<int?> sent = [];
+
+  @override
+  Future<LimitFailure?> setLimit(int? limit) async {
+    sent.add(limit);
+    return failure;
+  }
+}
 
 class FakePricesDesk implements PricesDesk {
   FakePricesDesk({List<PriceDto>? prices, this.failure})
@@ -1807,4 +1881,90 @@ class FakeUpdatesDesk implements UpdatesDesk {
     restarts += 1;
     return refusal;
   }
+}
+
+final pixel = Uint8List.fromList(const [
+  0x89,
+  0x50,
+  0x4e,
+  0x47,
+  0x0d,
+  0x0a,
+  0x1a,
+  0x0a,
+  0x00,
+  0x00,
+  0x00,
+  0x0d,
+  0x49,
+  0x48,
+  0x44,
+  0x52,
+  0x00,
+  0x00,
+  0x00,
+  0x01,
+  0x00,
+  0x00,
+  0x00,
+  0x01,
+  0x08,
+  0x06,
+  0x00,
+  0x00,
+  0x00,
+  0x1f,
+  0x15,
+  0xc4,
+  0x89,
+  0x00,
+  0x00,
+  0x00,
+  0x0d,
+  0x49,
+  0x44,
+  0x41,
+  0x54,
+  0x78,
+  0x9c,
+  0x63,
+  0xf8,
+  0xcf,
+  0xc0,
+  0xf0,
+  0x1f,
+  0x00,
+  0x05,
+  0x00,
+  0x01,
+  0xff,
+  0x89,
+  0x99,
+  0x3d,
+  0x1d,
+  0x00,
+  0x00,
+  0x00,
+  0x00,
+  0x49,
+  0x45,
+  0x4e,
+  0x44,
+  0xae,
+  0x42,
+  0x60,
+  0x82,
+]);
+
+class FakeImageSources implements ImageSources {
+  FakeImageSources({this.picked = const [], this.pasted = const []});
+
+  List<ImageDto> picked;
+  List<ImageDto> pasted;
+
+  @override
+  Future<List<ImageDto>> pick() async => picked;
+
+  @override
+  Future<List<ImageDto>> paste() async => pasted;
 }

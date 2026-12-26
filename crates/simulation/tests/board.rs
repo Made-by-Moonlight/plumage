@@ -526,7 +526,7 @@ mod board {
                 .unwrap();
             let asked = prose("How long should a token live?");
             self.api
-                .say_in_project(&chat_project(), Some(&chat_work()), &person(), &asked)
+                .say_in_project(&chat_project(), Some(&chat_work()), &person(), &asked, &[])
                 .await
                 .unwrap();
             let repo = RepoName::parse("plumage").unwrap();

@@ -15,8 +15,8 @@ use plumage_backend_domain::{
 };
 use plumage_kernel::{
     AnswerText, BranchName, CheckCommand, CheckOutput, Choice, Choices, CommitId, DecisionId,
-    ItemName, Line, Outcome, Phase, PlumeName, Prose, QuestionId, QuestionText, Remark, RepoName,
-    Tag, TextError, Title, UnixMillis, Verdict, VerifyWhen,
+    ItemName, Line, MergeWait, Outcome, Phase, PlumeName, Prose, QuestionId, QuestionText, Remark,
+    RepoName, Tag, TextError, Title, UnixMillis, Verdict, VerifyWhen,
 };
 use plumage_kernel::{Craft, FieldChange, IssueRef, ItemEdit, ItemField};
 
@@ -923,6 +923,27 @@ async fn notes_where_work_was_asked_for<S: ItemStore>(store: &S) -> Result<(), B
     )
 }
 
+async fn keeps_merge_waits<S: ItemStore>(store: &S) -> Result<(), Breach> {
+    let check = "keeps what work waits for a person to merge";
+    let plain = item("unmerged", Task::Work, UnixMillis::new(5))?;
+    must(store.insert(&plain).await, check)?;
+    let waiting = Item {
+        merge_wait: Some(Box::new(MergeWait {
+            why: text(Line::parse("it changes guarded files: Cargo.toml"))?,
+            pull_request: text(Line::parse("https://example.test/pull/7"))?,
+        })),
+        ..plain
+    };
+    must(store.update(&waiting, Revision::FIRST).await, check)?;
+    let stored = read_back(store, &waiting, check).await?;
+    let settled = Item {
+        merge_wait: None,
+        ..waiting
+    };
+    must(store.update(&settled, stored.revision).await, check)?;
+    read_back(store, &settled, check).await.map(|_| ())
+}
+
 pub async fn run<S: ItemStore>(store: &S) -> Result<(), Breach> {
     notes_where_work_was_asked_for(store).await?;
     let missing = must(store.get(&name("missing")?).await, "starts empty")?;
@@ -988,6 +1009,7 @@ pub async fn run<S: ItemStore>(store: &S) -> Result<(), Breach> {
     )?;
 
     keeps_verdicts(store).await?;
+    keeps_merge_waits(store).await?;
     keeps_history(store).await?;
     Box::pin(applies_all_or_nothing(store)).await?;
     takes_one_item_per_plume(store).await?;
@@ -1007,6 +1029,7 @@ pub async fn run<S: ItemStore>(store: &S) -> Result<(), Breach> {
                 "gamma",
                 "race-one",
                 "race-two",
+                "unmerged",
                 "verify-beta",
                 "verify-built",
             ],

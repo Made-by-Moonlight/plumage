@@ -1,10 +1,12 @@
 import 'dart:async';
 
+import 'package:flutter/services.dart';
 import 'package:core_bridge/core_bridge.dart';
 import 'package:design_system/design_system.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'failures.dart';
+import 'image_sources.dart';
 import 'markdown_text.dart';
 
 typedef ProjectList = ({
@@ -33,7 +35,14 @@ abstract interface class ProjectDesk {
   });
   Future<ProjectFailure?> restore(String project, List<String> work);
   Future<ProjectStarted> start(String title);
-  Future<ProjectFailure?> say(String project, String? work, String text);
+  Future<ProjectFailure?> say(
+    String project,
+    String? work,
+    String text,
+    List<ImageDto> images, {
+    String? question,
+  });
+  Future<ProjectFailure?> checkImage(ImageDto image);
   Future<ProjectFailure?> removeWork(String project, String work);
   Future<ProjectFailure?> acceptProposal(String project, String proposal);
   Future<ProjectFailure?> discardProposal(String project, String proposal);
@@ -49,6 +58,12 @@ String projectFailureMessage(ProjectFailure failure) =>
       ProjectProblem.badInput =>
         'Not sent: the text is empty, too long or holds characters that '
             'cannot be kept.',
+      ProjectProblem.notAnImage =>
+        'Only PNG, JPEG, GIF and WebP pictures can be attached.',
+      ProjectProblem.emptyImage => 'That picture file is empty.',
+      ProjectProblem.imageTooLarge =>
+        'That picture is too large: attach one of at most 5 MB.',
+      ProjectProblem.tooManyImages => 'A message holds at most 4 pictures.',
       ProjectProblem.unknownProject => 'The server does not know this project.',
       ProjectProblem.unknownWork =>
         'The server does not know this piece of work.',
@@ -71,6 +86,24 @@ String projectFailureMessage(ProjectFailure failure) =>
     };
 
 const double threadBesideChat = 900;
+const maxPictures = 4;
+const picturesOnly = '(attached pictures)';
+
+class Attachments {
+  const Attachments({
+    required this.images,
+    required this.onAttach,
+    required this.onPaste,
+    required this.onDetach,
+  });
+
+  final List<ImageDto> images;
+  final VoidCallback onAttach;
+  final VoidCallback onPaste;
+  final void Function(int index) onDetach;
+}
+
+const String otherQuestionsWork = 'other-questions';
 
 class ProjectScreen extends StatefulWidget {
   const ProjectScreen({
@@ -79,9 +112,13 @@ class ProjectScreen extends StatefulWidget {
     required this.revision,
     required this.failure,
     this.refresh,
+    this.question,
+    this.imageSources = const SystemImageSources(),
   });
 
+  final ImageSources imageSources;
   final Duration? refresh;
+  final String? question;
   final ProjectDesk desk;
   final int revision;
   final BoardFailure? failure;
@@ -112,6 +149,7 @@ WorkDto? threadOf(ProjectDto chat, String id) {
     id: id,
     label: id,
     archived: false,
+    waiting: const [],
     replies: said.length - 1,
     latestReply: said.length > 1
         ? LatestReplyDto(
@@ -141,13 +179,17 @@ class _ProjectScreenState extends State<ProjectScreen> {
   Set<String> picked = {};
   List<String> asking = const [];
   bool isStarting = false;
+  final Map<(String, String), List<ImageDto>> pictures = {};
   bool isBusy = false;
   ProjectFailure? refused;
   Timer? polling;
+  String? seeking;
+  String? focusedQuestion;
 
   @override
   void initState() {
     super.initState();
+    seeking = widget.question;
     unawaited(refresh());
     final every = widget.refresh;
     if (every != null) {
@@ -171,6 +213,21 @@ class _ProjectScreenState extends State<ProjectScreen> {
       draft.dispose();
     }
     super.dispose();
+  }
+
+  (String, String) pictureKey({required bool inThread}) =>
+      (shown?.id ?? '', inThread ? openWork?.id ?? '' : '');
+
+  List<ImageDto> picturesIn({required bool inThread}) =>
+      pictures[pictureKey(inThread: inThread)] ?? const [];
+
+  void keepPictures(List<ImageDto> kept, {required bool inThread}) {
+    final key = pictureKey(inThread: inThread);
+    if (kept.isEmpty) {
+      pictures.remove(key);
+    } else {
+      pictures[key] = kept;
+    }
   }
 
   TextEditingController draftFor(String work) =>
@@ -209,6 +266,10 @@ class _ProjectScreenState extends State<ProjectScreen> {
       }
       claimed.add(renamed);
       openings.remove(entry.key);
+      final carried = pictures.remove(entry.key);
+      if (carried != null) {
+        pictures[(project, renamed)] = carried;
+      }
       final draft = drafts.remove(entry.key);
       if (draft != null) {
         drafts[(project, renamed)]?.dispose();
@@ -251,6 +312,11 @@ class _ProjectScreenState extends State<ProjectScreen> {
     setState(() {
       projects = all;
       refused = listed.failure;
+      final target = seeking;
+      seeking = null;
+      if (target != null) {
+        gotoQuestion(all, target);
+      }
     });
     final current = shown;
     if (current == null) {
@@ -271,6 +337,21 @@ class _ProjectScreenState extends State<ProjectScreen> {
         }
         noteSeen(read.project);
       });
+    }
+  }
+
+  void gotoQuestion(List<ProjectSummaryDto> all, String question) {
+    for (final project in all) {
+      for (final work in project.open) {
+        if (work.waiting.any((waiting) => waiting.questionId == question)) {
+          projectId = project.id;
+          thread = work.id;
+          openedAs = work.id;
+          focusedQuestion = question;
+          isStarting = false;
+          return;
+        }
+      }
     }
   }
 
@@ -337,6 +418,7 @@ class _ProjectScreenState extends State<ProjectScreen> {
       projectId = project;
       thread = work;
       openedAs = work;
+      focusedQuestion = null;
       seen = sameProject ? seen : null;
       isStarting = false;
       chat = null;
@@ -406,6 +488,7 @@ class _ProjectScreenState extends State<ProjectScreen> {
     setState(() {
       thread = work;
       openedAs = work;
+      focusedQuestion = null;
       refused = null;
       asking = const [];
       seen = {...?seen, work: openReplies(work)};
@@ -420,13 +503,17 @@ class _ProjectScreenState extends State<ProjectScreen> {
   void closeThread() => setState(() {
     thread = null;
     openedAs = null;
+    focusedQuestion = null;
     refused = null;
     asking = const [];
   });
 
   Future<void> send() async {
     final text = typed.text.trim();
-    if (text.isEmpty || isBusy) {
+    final toSend = isStarting
+        ? const <ImageDto>[]
+        : picturesIn(inThread: false);
+    if ((text.isEmpty && toSend.isEmpty) || isBusy) {
       return;
     }
     if (isStarting) {
@@ -452,11 +539,61 @@ class _ProjectScreenState extends State<ProjectScreen> {
     if (current == null) {
       return;
     }
-    await run(() => widget.desk.say(current.id, null, text));
+    await run(() => widget.desk.say(current.id, null, text, toSend));
     if (refused == null && mounted) {
       typed.clear();
+      setState(() => keepPictures(const [], inThread: false));
     }
   }
+
+  Future<void> attach(
+    Future<List<ImageDto>> Function() find, {
+    required bool inThread,
+  }) async {
+    final found = await find();
+    if (!mounted || found.isEmpty) {
+      return;
+    }
+    ProjectFailure? failure;
+    final kept = [...picturesIn(inThread: inThread)];
+    for (final image in found) {
+      failure = await widget.desk.checkImage(image);
+      if (failure != null) {
+        break;
+      }
+      if (kept.length >= maxPictures) {
+        failure = const ProjectFailure(problem: ProjectProblem.tooManyImages);
+        break;
+      }
+      kept.add(image);
+    }
+    if (!mounted) {
+      return;
+    }
+    setState(() {
+      keepPictures(kept, inThread: inThread);
+      refused = failure;
+    });
+  }
+
+  void detach(int index, {required bool inThread}) => setState(() {
+    final from = picturesIn(inThread: inThread);
+    final kept = [
+      for (var i = 0; i < from.length; i++)
+        if (i != index) from[i],
+    ];
+    keepPictures(kept, inThread: inThread);
+    refused = null;
+  });
+
+  Attachments attachments({required bool inThread}) => Attachments(
+    images: picturesIn(inThread: inThread),
+    onAttach: () =>
+        unawaited(attach(widget.imageSources.pick, inThread: inThread)),
+    onPaste: () =>
+        unawaited(attach(widget.imageSources.paste, inThread: inThread)),
+    onDetach: (index) => detach(index, inThread: inThread),
+  );
 
   Future<void> sendInThread() async {
     final current = chat;
@@ -466,12 +603,24 @@ class _ProjectScreenState extends State<ProjectScreen> {
     }
     final draft = draftFor(work.id);
     final text = draft.text.trim();
-    if (text.isEmpty || isBusy) {
+    final toSend = picturesIn(inThread: true);
+    if ((text.isEmpty && toSend.isEmpty) || isBusy) {
       return;
     }
-    await run(() => widget.desk.say(current.id, work.id, text));
+    await run(
+      () => widget.desk.say(
+        current.id,
+        work.id,
+        text,
+        toSend,
+        question: work.waiting.any((q) => q.questionId == focusedQuestion)
+            ? focusedQuestion
+            : null,
+      ),
+    );
     if (refused == null && mounted) {
       draft.clear();
+      setState(() => keepPictures(const [], inThread: true));
     }
   }
 
@@ -597,6 +746,7 @@ class _ProjectScreenState extends State<ProjectScreen> {
       failure: widget.failure,
       isBusy: isBusy,
       typed: typed,
+      attachments: isStarting ? null : attachments(inThread: false),
       unseen: unseen,
       showArchived: showArchived,
       isPicking: isPicking,
@@ -623,6 +773,7 @@ class _ProjectScreenState extends State<ProjectScreen> {
         work: work,
         isBusy: isBusy,
         typed: draftFor(work.id),
+        attachments: attachments(inThread: true),
         refused: alone ? refused : null,
         asking: isPicking ? const [] : asking,
         onKeep: () => setState(() => asking = const []),
@@ -638,6 +789,7 @@ class _ProjectScreenState extends State<ProjectScreen> {
         onDiscardProposal: (proposal) =>
             unawaited(discardProposal(current, proposal)),
         onWork: (work) => unawaited(reply(work)),
+        focused: focusedQuestion,
       );
 
   @override
@@ -768,7 +920,10 @@ class ProjectsList extends StatelessWidget {
               InkWell(
                 key: Key('work-${work.id}'),
                 borderRadius: BorderRadius.circular(8),
-                onTap: () => isPicking && project.id == selected
+                onTap: () =>
+                    isPicking &&
+                        project.id == selected &&
+                        work.id != otherQuestionsWork
                     ? onPick(work.id)
                     : onChoose(project.id, work: work.id),
                 child: Container(
@@ -781,7 +936,9 @@ class ProjectsList extends StatelessWidget {
                   ),
                   child: Row(
                     children: [
-                      if (isPicking && project.id == selected)
+                      if (isPicking &&
+                          project.id == selected &&
+                          work.id != otherQuestionsWork)
                         Padding(
                           padding: const EdgeInsets.only(right: 6),
                           child: Icon(
@@ -807,7 +964,7 @@ class ProjectsList extends StatelessWidget {
                           ),
                         ),
                       ),
-                      if (work.waiting != null)
+                      if (work.waiting.isNotEmpty)
                         Semantics(
                           label: 'A question waits',
                           child: Container(
@@ -841,6 +998,7 @@ class ChatPane extends StatelessWidget {
     required this.failure,
     required this.isBusy,
     required this.typed,
+    required this.attachments,
     required this.unseen,
     required this.showArchived,
     required this.isPicking,
@@ -866,6 +1024,7 @@ class ChatPane extends StatelessWidget {
   final BoardFailure? failure;
   final bool isBusy;
   final TextEditingController typed;
+  final Attachments? attachments;
   final Map<String, int> unseen;
   final bool showArchived;
   final bool isPicking;
@@ -997,8 +1156,9 @@ class ChatPane extends StatelessWidget {
           ),
         if (current != null)
           for (final work in current.open)
-            if (work.waiting != null && !work.archived && work.id != openThread)
-              AskLine(work: work),
+            if (!work.archived && work.id != openThread)
+              for (final waiting in work.waiting)
+                AskLine(work: work, waiting: waiting),
         if (refused case final problem?)
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 4),
@@ -1009,6 +1169,7 @@ class ChatPane extends StatelessWidget {
           ),
         Composer(
           typed: typed,
+          attachments: attachments,
           isBusy: isBusy,
           enabled: true,
           hint: isStarting
@@ -1042,7 +1203,7 @@ class Threads extends StatelessWidget {
   WorkDto? workOf(String id) => threadOf(chat, id);
 
   bool needsYou(WorkDto? work, String id) =>
-      work?.waiting != null ||
+      (work?.waiting.isNotEmpty ?? false) ||
       chat.messages.any(
         (message) => message.work == id && message.proposals.isNotEmpty,
       );
@@ -1180,14 +1341,31 @@ class ThreadCard extends StatelessWidget {
               ),
             if (!isFolded) ...[
               const SizedBox(height: 4),
-              MarkdownText(
-                message.text,
-                style: TextStyle(
-                  color: colors.text2,
-                  fontSize: 15,
-                  height: 1.5,
+              if (message.images.isNotEmpty)
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 6),
+                  child: Wrap(
+                    spacing: 8,
+                    runSpacing: 8,
+                    children: [
+                      for (var i = 0; i < message.images.length; i++)
+                        PictureView(
+                          key: Key('thread-picture-$id-$i'),
+                          image: message.images[i],
+                          size: 200,
+                        ),
+                    ],
+                  ),
                 ),
-              ),
+              if (message.text != picturesOnly)
+                MarkdownText(
+                  message.text,
+                  style: TextStyle(
+                    color: colors.text2,
+                    fontSize: 15,
+                    height: 1.5,
+                  ),
+                ),
               const SizedBox(height: 8),
               Wrap(
                 crossAxisAlignment: WrapCrossAlignment.center,
@@ -1210,7 +1388,7 @@ class ThreadCard extends StatelessWidget {
                     ),
                   if (needsYou)
                     Text(
-                      work?.waiting != null
+                      (work?.waiting.isNotEmpty ?? false)
                           ? 'Question waits for you'
                           : 'Proposal waits for you',
                       key: Key('thread-attention-$id'),
@@ -1274,6 +1452,7 @@ class ThreadPane extends StatelessWidget {
     required this.work,
     required this.isBusy,
     required this.typed,
+    required this.attachments,
     required this.refused,
     required this.asking,
     required this.onKeep,
@@ -1286,12 +1465,15 @@ class ThreadPane extends StatelessWidget {
     required this.onAcceptProposal,
     required this.onDiscardProposal,
     required this.onWork,
+    required this.focused,
   });
 
   final ProjectDto chat;
   final WorkDto work;
+  final String? focused;
   final bool isBusy;
   final TextEditingController typed;
+  final Attachments attachments;
   final ProjectFailure? refused;
   final List<String> asking;
   final VoidCallback onKeep;
@@ -1341,7 +1523,9 @@ class ThreadPane extends StatelessWidget {
               ),
               Wrap(
                 children: [
-                  if (work.archived)
+                  if (work.id == otherQuestionsWork)
+                    const SizedBox.shrink()
+                  else if (work.archived)
                     TextButton(
                       key: const Key('restore-work'),
                       onPressed: onRestore,
@@ -1353,7 +1537,11 @@ class ThreadPane extends StatelessWidget {
                       onPressed: onArchive,
                       child: const Text('Archive'),
                     ),
-                  TextButton(onPressed: onRemove, child: const Text('Remove')),
+                  if (work.id != otherQuestionsWork)
+                    TextButton(
+                      onPressed: onRemove,
+                      child: const Text('Remove'),
+                    ),
                 ],
               ),
             ],
@@ -1362,6 +1550,8 @@ class ThreadPane extends StatelessWidget {
         Expanded(
           child: Messages(
             chat: thread,
+            waiting: work.waiting,
+            focused: focused,
             onWork: onWork,
             isBusy: isBusy,
             onAcceptProposal: onAcceptProposal,
@@ -1384,7 +1574,6 @@ class ThreadPane extends StatelessWidget {
               colors: colors,
             ),
           ),
-        if (work.waiting != null && !work.archived) AskLine(work: work),
         if (refused case final problem?)
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 4),
@@ -1397,11 +1586,15 @@ class ThreadPane extends StatelessWidget {
         Composer(
           fieldKey: const Key('thread-message'),
           sendKey: const Key('thread-send'),
+          attachKey: const Key('thread-attach'),
           typed: typed,
+          attachments: attachments,
           isBusy: isBusy,
           enabled: !work.archived,
           hint: work.archived
               ? 'Archived work: bring it back to write in it'
+              : work.waiting.isNotEmpty
+              ? 'Reply to answer the question'
               : 'Reply in ${work.label}',
           onSend: onSend,
         ),
@@ -1414,6 +1607,8 @@ class Messages extends StatelessWidget {
   const Messages({
     super.key,
     required this.chat,
+    required this.waiting,
+    required this.focused,
     required this.onWork,
     required this.isBusy,
     required this.onAcceptProposal,
@@ -1421,6 +1616,8 @@ class Messages extends StatelessWidget {
   });
 
   final ProjectDto chat;
+  final List<WaitingDto> waiting;
+  final String? focused;
   final void Function(String work) onWork;
   final bool isBusy;
   final void Function(String proposal) onAcceptProposal;
@@ -1447,7 +1644,7 @@ class Messages extends StatelessWidget {
     return NoticeAbove(
       notice: chat.notice,
       child: NewestInView(
-        count: chat.messages.length,
+        count: chat.messages.length + waiting.length,
         builder: (controller) => ListView(
           controller: controller,
           padding: const EdgeInsets.all(20),
@@ -1497,14 +1694,35 @@ class Messages extends StatelessWidget {
                             ],
                           ),
                           const SizedBox(height: 2),
-                          MarkdownText(
-                            message.text,
-                            style: TextStyle(
-                              color: colors.text2,
-                              fontSize: 15,
-                              height: 1.5,
+                          if (message.images.isNotEmpty)
+                            Padding(
+                              padding: const EdgeInsets.only(bottom: 6),
+                              child: Wrap(
+                                spacing: 8,
+                                runSpacing: 8,
+                                children: [
+                                  for (
+                                    var i = 0;
+                                    i < message.images.length;
+                                    i++
+                                  )
+                                    PictureView(
+                                      key: Key('message-picture-$i'),
+                                      image: message.images[i],
+                                      size: 200,
+                                    ),
+                                ],
+                              ),
                             ),
-                          ),
+                          if (message.text != picturesOnly)
+                            MarkdownText(
+                              message.text,
+                              style: TextStyle(
+                                color: colors.text2,
+                                fontSize: 15,
+                                height: 1.5,
+                              ),
+                            ),
                         ],
                       ),
                     ),
@@ -1521,6 +1739,11 @@ class Messages extends StatelessWidget {
               for (final sent in message.sent)
                 SentLine(sent: sent, label: labelOf(sent.work), onWork: onWork),
             ],
+            for (final question in waiting)
+              QuestionMessage(
+                question: question,
+                isFocused: question.questionId == focused,
+              ),
           ],
         ),
       ),
@@ -1718,9 +1941,10 @@ class ArchiveWarning extends StatelessWidget {
 }
 
 class AskLine extends StatefulWidget {
-  const AskLine({super.key, required this.work});
+  const AskLine({super.key, required this.work, required this.waiting});
 
   final WorkDto work;
+  final WaitingDto waiting;
 
   @override
   State<AskLine> createState() => _AskLineState();
@@ -1733,13 +1957,10 @@ class _AskLineState extends State<AskLine> {
   Widget build(BuildContext context) {
     final colors = PlumageTheme.of(context);
     final work = widget.work;
-    final waiting = work.waiting;
-    if (waiting == null) {
-      return const SizedBox.shrink();
-    }
-    final statement = waiting.statement;
+    final id = widget.waiting.questionId;
+    final statement = widget.waiting.statement;
     return Container(
-      key: Key('ask-${work.id}'),
+      key: Key('ask-$id'),
       margin: const EdgeInsets.symmetric(horizontal: 20, vertical: 4),
       padding: const EdgeInsets.only(left: 14),
       decoration: BoxDecoration(
@@ -1767,29 +1988,94 @@ class _AskLineState extends State<AskLine> {
                 ),
               ),
               TextButton(
-                key: Key('ask-more-${work.id}'),
+                key: Key('ask-more-$id'),
                 onPressed: () => setState(() => isUnfolded = !isUnfolded),
                 child: Text(isUnfolded ? 'Less' : 'More'),
               ),
             ],
           ),
-          if (isUnfolded) ...[
-            Text(
-              statement.whyItMatters,
-              style: TextStyle(color: colors.text2, fontSize: 13),
-            ),
-            if (statement.facts.isNotEmpty)
-              Text(
-                statement.facts,
-                style: TextStyle(color: colors.text2, fontSize: 13),
-              ),
-            for (final choice in statement.choices)
-              Text(
-                '${choice.text} → ${choice.leadsTo}',
-                style: TextStyle(color: colors.text2, fontSize: 13),
-              ),
-          ],
+          if (isUnfolded) StatementDetails(statement: statement),
         ],
+      ),
+    );
+  }
+}
+
+class StatementDetails extends StatelessWidget {
+  const StatementDetails({super.key, required this.statement});
+
+  final StatementDto statement;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = PlumageTheme.of(context);
+    final style = TextStyle(color: colors.text2, fontSize: 13);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(statement.whyItMatters, style: style),
+        if (statement.facts.isNotEmpty) Text(statement.facts, style: style),
+        for (final choice in statement.choices)
+          Text('${choice.text} → ${choice.leadsTo}', style: style),
+      ],
+    );
+  }
+}
+
+class QuestionMessage extends StatelessWidget {
+  const QuestionMessage({
+    super.key,
+    required this.question,
+    required this.isFocused,
+  });
+
+  final WaitingDto question;
+  final bool isFocused;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = PlumageTheme.of(context);
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 14),
+      child: Align(
+        alignment: Alignment.centerLeft,
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 560),
+          child: Container(
+            key: Key('question-${question.questionId}'),
+            padding: const EdgeInsets.all(12),
+            decoration: BoxDecoration(
+              border: Border.all(
+                color: isFocused ? colors.accent : colors.attention,
+                width: isFocused ? 2 : 1,
+              ),
+              borderRadius: BorderRadius.circular(12),
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  '${question.itemTitle} · waits for your answer',
+                  style: TextStyle(
+                    color: colors.textMuted,
+                    fontSize: 12,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+                const SizedBox(height: 2),
+                Text(
+                  question.statement.question,
+                  style: TextStyle(
+                    color: colors.text,
+                    fontSize: 15,
+                    height: 1.5,
+                  ),
+                ),
+                StatementDetails(statement: question.statement),
+              ],
+            ),
+          ),
+        ),
       ),
     );
   }
@@ -1799,56 +2085,154 @@ class Composer extends StatelessWidget {
   const Composer({
     super.key,
     required this.typed,
+    required this.attachments,
     required this.isBusy,
     required this.enabled,
     required this.hint,
     required this.onSend,
     this.fieldKey = const Key('project-message'),
     this.sendKey = const Key('project-send'),
+    this.attachKey = const Key('project-attach'),
   });
 
+  final Key attachKey;
   final Key fieldKey;
   final Key sendKey;
   final TextEditingController typed;
+  final Attachments? attachments;
   final bool isBusy;
   final bool enabled;
   final String hint;
   final VoidCallback onSend;
 
+  KeyEventResult watchForPaste(FocusNode node, KeyEvent event) {
+    final pasting =
+        event is KeyDownEvent &&
+        event.logicalKey == LogicalKeyboardKey.keyV &&
+        (HardwareKeyboard.instance.isControlPressed ||
+            HardwareKeyboard.instance.isMetaPressed);
+    if (pasting) {
+      attachments?.onPaste();
+    }
+    return KeyEventResult.ignored;
+  }
+
   @override
   Widget build(BuildContext context) {
     final colors = PlumageTheme.of(context);
+    final attached = attachments?.images ?? const <ImageDto>[];
     return Container(
       padding: const EdgeInsets.all(12),
       decoration: BoxDecoration(
         color: colors.panel,
         border: Border(top: BorderSide(color: colors.line)),
       ),
-      child: Row(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Expanded(
-            child: TextField(
-              key: fieldKey,
-              controller: typed,
-              enabled: enabled,
-              onSubmitted: (_) => onSend(),
-              style: TextStyle(color: colors.text, fontSize: 14),
-              decoration: InputDecoration(
-                hintText: hint,
-                hintStyle: TextStyle(color: colors.textMuted),
-                filled: true,
-                fillColor: colors.raised,
-                border: const OutlineInputBorder(),
+          if (attached.isNotEmpty)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 8),
+              child: Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children: [
+                  for (var i = 0; i < attached.length; i++)
+                    Stack(
+                      key: Key('attachment-$i'),
+                      children: [
+                        PictureView(image: attached[i], size: 72),
+                        Positioned(
+                          top: 0,
+                          right: 0,
+                          child: InkWell(
+                            key: Key('attachment-remove-$i'),
+                            onTap: () => attachments?.onDetach(i),
+                            child: Container(
+                              decoration: BoxDecoration(
+                                color: colors.panel,
+                                shape: BoxShape.circle,
+                              ),
+                              child: Icon(
+                                Icons.close,
+                                size: 16,
+                                color: colors.text,
+                              ),
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                ],
               ),
             ),
-          ),
-          const SizedBox(width: 8),
-          FilledButton(
-            key: sendKey,
-            onPressed: enabled && !isBusy ? onSend : null,
-            child: const Text('Send'),
+          Row(
+            children: [
+              if (attachments case final pictures?)
+                IconButton(
+                  key: attachKey,
+                  tooltip: 'Attach pictures',
+                  onPressed: enabled && !isBusy ? pictures.onAttach : null,
+                  icon: const Icon(Icons.attach_file),
+                ),
+              Expanded(
+                child: Focus(
+                  canRequestFocus: false,
+                  onKeyEvent: watchForPaste,
+                  child: TextField(
+                    key: fieldKey,
+                    controller: typed,
+                    enabled: enabled,
+                    onSubmitted: (_) => onSend(),
+                    style: TextStyle(color: colors.text, fontSize: 14),
+                    decoration: InputDecoration(
+                      hintText: hint,
+                      hintStyle: TextStyle(color: colors.textMuted),
+                      filled: true,
+                      fillColor: colors.raised,
+                      border: const OutlineInputBorder(),
+                    ),
+                  ),
+                ),
+              ),
+              const SizedBox(width: 8),
+              FilledButton(
+                key: sendKey,
+                onPressed: enabled && !isBusy ? onSend : null,
+                child: const Text('Send'),
+              ),
+            ],
           ),
         ],
+      ),
+    );
+  }
+}
+
+class PictureView extends StatelessWidget {
+  const PictureView({super.key, required this.image, required this.size});
+
+  final ImageDto image;
+  final double size;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = PlumageTheme.of(context);
+    return ClipRRect(
+      borderRadius: BorderRadius.circular(8),
+      child: Image.memory(
+        Uint8List.fromList(image.bytes),
+        width: size,
+        height: size,
+        fit: BoxFit.cover,
+        semanticLabel: image.name,
+        errorBuilder: (context, error, stack) => Container(
+          width: size,
+          height: size,
+          color: colors.raised,
+          alignment: Alignment.center,
+          child: Text(image.name, style: const TextStyle(fontSize: 11)),
+        ),
       ),
     );
   }
