@@ -11,6 +11,7 @@ import 'package:plumage_gui/project_screen.dart';
 import 'package:plumage_gui/failures.dart';
 import 'package:plumage_gui/item_sheet.dart';
 import 'package:plumage_gui/main.dart';
+import 'package:plumage_gui/markdown_text.dart';
 import 'package:plumage_gui/plumes_screen.dart';
 import 'package:plumage_gui/settings_screen.dart';
 import 'package:plumage_gui/updates.dart';
@@ -26,6 +27,23 @@ const waitingCard = CardDto(
   when: 'waits for your answer, asked 3 min ago',
   tags: [],
   questionId: 'greeting-q1',
+  withdrawn: false,
+  linkLines: [],
+  chain: [],
+);
+
+const mergeCard = CardDto(
+  name: 'token-rotation',
+  title: 'Rotate plume tokens daily',
+  subtitle: 'unused',
+  kind: CardKind.work,
+  level: CardLevel.standard,
+  priority: false,
+  status: CardStatus.done,
+  when: 'verified 1 min ago',
+  tags: [],
+  mergeWhy: 'It changes tools/rules.toml.',
+  mergePullRequest: 'https://forge.test/pull/1',
   withdrawn: false,
   linkLines: [],
   chain: [],
@@ -196,8 +214,10 @@ PlumageApp app({
   bool opensOnQuestions = false,
   Duration? projectRefresh,
   int revision = 0,
+  OpenLink? linkOpener,
 }) => PlumageApp(
   colors: colors,
+  linkOpener: linkOpener ?? (_) async {},
   home: AppShell(
     revision: revision,
     server: 'http://127.0.0.1:7457',

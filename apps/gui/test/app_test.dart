@@ -776,6 +776,37 @@ void main() {
     expect(designPage, findsOneWidget);
   });
 
+  testWidgets('finished work waiting for a merge shows why and its link', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(1440, 1200);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final opened = <String>[];
+    final desk = FakeBoardDesk();
+    await tester.pumpWidget(
+      app(
+        board: boardWith([mergeCard]),
+        boardDesk: desk,
+        linkOpener: (url) async => opened.add(url),
+      ),
+    );
+
+    expect(
+      find.text('Needs a person to merge it: It changes tools/rules.toml.'),
+      findsOneWidget,
+    );
+    expect(mark, findsNothing);
+
+    await tester.tap(find.text('https://forge.test/pull/1'));
+    await tester.pump();
+    expect(opened, ['https://forge.test/pull/1']);
+
+    await tester.tap(find.text('Rotate plume tokens daily').first);
+    await tester.pump();
+    expect(desk.calls, contains('open token-rotation'));
+  });
+
   group('design', () {
     Future<void> openDesign(WidgetTester tester) async {
       await tester.tap(rail(Section.design));

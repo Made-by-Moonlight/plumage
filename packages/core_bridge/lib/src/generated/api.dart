@@ -295,6 +295,8 @@ class CardDto {
   final String when;
   final List<String> tags;
   final String? questionId;
+  final String? mergeWhy;
+  final String? mergePullRequest;
   final bool withdrawn;
   final List<String> linkLines;
   final String? waitsSummary;
@@ -313,6 +315,8 @@ class CardDto {
     required this.when,
     required this.tags,
     this.questionId,
+    this.mergeWhy,
+    this.mergePullRequest,
     required this.withdrawn,
     required this.linkLines,
     this.waitsSummary,
@@ -333,6 +337,8 @@ class CardDto {
       when.hashCode ^
       tags.hashCode ^
       questionId.hashCode ^
+      mergeWhy.hashCode ^
+      mergePullRequest.hashCode ^
       withdrawn.hashCode ^
       linkLines.hashCode ^
       waitsSummary.hashCode ^
@@ -355,6 +361,8 @@ class CardDto {
           when == other.when &&
           tags == other.tags &&
           questionId == other.questionId &&
+          mergeWhy == other.mergeWhy &&
+          mergePullRequest == other.mergePullRequest &&
           withdrawn == other.withdrawn &&
           linkLines == other.linkLines &&
           waitsSummary == other.waitsSummary &&

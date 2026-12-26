@@ -18,7 +18,7 @@ use plumage_kernel::{
     ReworkReason, Ruling, SessionCost, StatusSource, Tag, TokenUsage, UnixMillis, Verdict,
     VerifyAgainReason, VerifyWhen, WorkId,
 };
-use plumage_kernel::{ItemEdit, ItemField, Withdrawal};
+use plumage_kernel::{ItemEdit, ItemField, MergeWait, Withdrawal};
 use plumage_protocol::board::v1 as pb;
 
 pub fn linked_issue(linked: &LinkedIssue) -> pb::LinkedIssue {
@@ -105,6 +105,14 @@ pub fn item(item: &Item) -> pb::Item {
             .collect(),
         level: item_level(item.level).into(),
         priority: item.priority,
+        merge_wait: item.merge_wait.as_deref().map(merge_wait),
+    }
+}
+
+fn merge_wait(wait: &MergeWait) -> pb::MergeWait {
+    pb::MergeWait {
+        why: wait.why.as_str().to_owned(),
+        pull_request: wait.pull_request.as_str().to_owned(),
     }
 }
 
@@ -680,6 +688,16 @@ impl Reader {
                 None
             }
         }
+    }
+
+    pub fn merge_wait(&mut self, wait: Option<&pb::MergeWait>) -> Option<MergeWait> {
+        let wait = wait?;
+        let why = self.one("wait.why", Line::parse(&wait.why));
+        let pull_request = self.one("wait.pull_request", Line::parse(&wait.pull_request));
+        Some(MergeWait {
+            why: why?,
+            pull_request: pull_request?,
+        })
     }
 
     pub fn optional<T, E: Display>(

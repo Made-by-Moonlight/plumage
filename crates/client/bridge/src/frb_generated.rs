@@ -2544,6 +2544,8 @@ impl SseDecode for crate::api::CardDto {
         let mut var_when = <String>::sse_decode(deserializer);
         let mut var_tags = <Vec<String>>::sse_decode(deserializer);
         let mut var_questionId = <Option<String>>::sse_decode(deserializer);
+        let mut var_mergeWhy = <Option<String>>::sse_decode(deserializer);
+        let mut var_mergePullRequest = <Option<String>>::sse_decode(deserializer);
         let mut var_withdrawn = <bool>::sse_decode(deserializer);
         let mut var_linkLines = <Vec<String>>::sse_decode(deserializer);
         let mut var_waitsSummary = <Option<String>>::sse_decode(deserializer);
@@ -2561,6 +2563,8 @@ impl SseDecode for crate::api::CardDto {
             when: var_when,
             tags: var_tags,
             question_id: var_questionId,
+            merge_why: var_mergeWhy,
+            merge_pull_request: var_mergePullRequest,
             withdrawn: var_withdrawn,
             link_lines: var_linkLines,
             waits_summary: var_waitsSummary,
@@ -4613,6 +4617,8 @@ impl flutter_rust_bridge::IntoDart for crate::api::CardDto {
             self.when.into_into_dart().into_dart(),
             self.tags.into_into_dart().into_dart(),
             self.question_id.into_into_dart().into_dart(),
+            self.merge_why.into_into_dart().into_dart(),
+            self.merge_pull_request.into_into_dart().into_dart(),
             self.withdrawn.into_into_dart().into_dart(),
             self.link_lines.into_into_dart().into_dart(),
             self.waits_summary.into_into_dart().into_dart(),
@@ -6129,6 +6135,8 @@ impl SseEncode for crate::api::CardDto {
         <String>::sse_encode(self.when, serializer);
         <Vec<String>>::sse_encode(self.tags, serializer);
         <Option<String>>::sse_encode(self.question_id, serializer);
+        <Option<String>>::sse_encode(self.merge_why, serializer);
+        <Option<String>>::sse_encode(self.merge_pull_request, serializer);
         <bool>::sse_encode(self.withdrawn, serializer);
         <Vec<String>>::sse_encode(self.link_lines, serializer);
         <Option<String>>::sse_encode(self.waits_summary, serializer);

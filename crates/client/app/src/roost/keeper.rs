@@ -109,6 +109,7 @@ pub struct Keeper<P: RoostPorts> {
     pub(super) updated: Option<CommitId>,
     /// The commit whose merge the forge refuses with both methods, and since when.
     pub(super) refused_since: Option<(CommitId, UnixMillis)>,
+    pub(super) merges_looked_at: Option<UnixMillis>,
     /// What the next session of the plume has to hear about its pull request.
     pub(super) pull_news: Option<String>,
     /// When a plume that gave back too many items tries another. A restart starts the wait anew.
@@ -147,6 +148,7 @@ impl<P: RoostPorts> Keeper<P> {
             titled: None,
             updated: None,
             refused_since: None,
+            merges_looked_at: None,
             pull_news: None,
             next_trial: None,
         }
@@ -378,6 +380,7 @@ impl<P: RoostPorts> Keeper<P> {
             return merged;
         }
         self.sweep().await?;
+        self.settle_merge_waits().await?;
         let Some(found) = ledger.asks.unless_halted(self.find_work()).await else {
             return Ok(Rest::No);
         };

@@ -121,7 +121,7 @@ mod sqlite {
         drop(first);
 
         let reopened = SqliteItemStore::open(&url).await.unwrap();
-        assert_eq!(reopened.list().await.unwrap().len(), 8);
+        assert_eq!(reopened.list().await.unwrap().len(), 9);
     }
 
     #[tokio::test]

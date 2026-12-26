@@ -97,6 +97,8 @@ pub struct CardDto {
     pub when: String,
     pub tags: Vec<String>,
     pub question_id: Option<String>,
+    pub merge_why: Option<String>,
+    pub merge_pull_request: Option<String>,
     pub withdrawn: bool,
     pub link_lines: Vec<String>,
     pub waits_summary: Option<String>,
@@ -602,6 +604,11 @@ fn card_dto(card: &Card, view: &BoardView) -> CardDto {
         when: card.when(view.now),
         tags: card.tags.iter().map(ToString::to_string).collect(),
         question_id: card.question().map(|question| question.id.to_string()),
+        merge_why: card.merge_wait.as_ref().map(|wait| wait.why.to_string()),
+        merge_pull_request: card
+            .merge_wait
+            .as_ref()
+            .map(|wait| wait.pull_request.to_string()),
         withdrawn: card.withdrawn.is_some(),
         link_lines: links.map_or_else(Vec::new, CardLinks::lines),
         waits_summary: links.and_then(CardLinks::summary),
@@ -1714,6 +1721,7 @@ mod tests {
                 picked_up_at: None,
                 given_up: Vec::new(),
                 after_merge: None,
+                merge_wait: None,
                 level: plumage_kernel::ItemLevel::Standard,
                 priority: false,
             },
@@ -1831,6 +1839,30 @@ mod tests {
             vec![(
                 "needs a person".to_owned(),
                 "waits for an answer to token-rotation-q1: Hello or hi?".to_owned(),
+            )]
+        );
+    }
+
+    #[test]
+    fn item_detail_says_why_and_where_work_waits_for_a_person_to_merge_it() {
+        let mut unmerged = bare();
+        unmerged.card.state = CardState::Done {
+            plume: PlumeName::parse("wren").unwrap(),
+            at: UnixMillis::new(60_000),
+            verdict: None,
+            craft: None,
+        };
+        unmerged.card.merge_wait = Some(plumage_kernel::MergeWait {
+            why: plumage_kernel::Line::parse("it changes guarded files: Cargo.toml").unwrap(),
+            pull_request: plumage_kernel::Line::parse("https://forge.test/pull/7").unwrap(),
+        });
+        assert_eq!(
+            waiting_rows(&unmerged),
+            vec![(
+                "needs a person".to_owned(),
+                "waits for a person to merge its pull request, https://forge.test/pull/7: it \
+                 changes guarded files: Cargo.toml"
+                    .to_owned(),
             )]
         );
     }

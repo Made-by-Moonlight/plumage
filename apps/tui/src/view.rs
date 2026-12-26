@@ -214,6 +214,7 @@ mod tests {
         Card {
             given_up: Vec::new(),
             after_merge: None,
+            merge_wait: None,
             name: ItemName::parse(name).unwrap(),
             title: Title::parse("Rotate plume tokens daily").unwrap(),
             kind,
@@ -360,6 +361,36 @@ mod tests {
         assert!(text.contains("      holds up budget\n"), "{text}");
         assert!(text.contains("      waits on adapter\n"), "{text}");
         assert!(text.contains("      verifies adapter\n"), "{text}");
+    }
+
+    #[test]
+    fn prints_work_that_waits_for_a_person_to_merge_it_with_why_and_its_link() {
+        let done = CardState::Done {
+            plume: plumage_kernel::PlumeName::parse("tawny").unwrap(),
+            at: UnixMillis::new(60_000),
+            verdict: Some(plumage_kernel::Verdict::Pass),
+            craft: None,
+        };
+        let unmerged = Card {
+            merge_wait: Some(plumage_kernel::MergeWait {
+                why: plumage_kernel::Line::parse("it changes guarded files: Cargo.toml").unwrap(),
+                pull_request: plumage_kernel::Line::parse("https://forge.test/pull/7").unwrap(),
+            }),
+            ..card("budget", ItemKind::Work, done)
+        };
+        let text = crate::commands::board_text(&BoardView::arrange(
+            UnixMillis::new(120_000),
+            vec![unmerged],
+        ));
+
+        assert!(text.starts_with("Waiting for a person (1)\n"), "{text}");
+        assert!(
+            text.contains(
+                "      Needs a person to merge it: it changes guarded files: Cargo.toml \
+                 (https://forge.test/pull/7)\n"
+            ),
+            "{text}"
+        );
     }
 
     #[test]
