@@ -8,10 +8,10 @@ mod designer {
 
     use futures_executor::block_on;
     use plumage_client_app::{
-        AgentAnswer, AgentCall, AgentSession, Assignee, BrainCallError, CheckoutError, Clock as _,
-        CommandAccess, Freshness, Keeper, PlumageCommand, PlumeSetup, ProjectApi as _,
-        REMOTE_CUT_OFF, ReadRepoError, ReadingOrder, RemoteAddress, Reply, RepoSource, Role, Roost,
-        Seat, Standing, Workspaces, WriteReplyError,
+        AgentAnswer, AgentCall, AgentSession, Assignee, BrainCallError, CheckRunner as _,
+        CheckoutError, Clock as _, CommandAccess, Freshness, Keeper, PlumageCommand, PlumeSetup,
+        ProjectApi as _, REMOTE_CUT_OFF, ReadRepoError, ReadingOrder, RemoteAddress, Reply,
+        RepoSource, Role, Roost, Seat, Standing, Toolchain, Workspaces, WriteReplyError,
     };
     use plumage_client_testing::workspace_contract::{DEFAULT_BRANCH, Hands as _};
     use plumage_client_testing::{
@@ -361,6 +361,56 @@ mod designer {
             session.answer_in_chat(&chat_reply("Again.")),
             Err(WriteReplyError::SessionOver)
         ));
+    }
+
+    #[test]
+    fn a_sentence_is_no_check_but_a_command_is() {
+        let ports = chat_ports();
+        said(&ports, "store");
+        let brief = block_on(ports.projects.take_chat_reply(&designer()))
+            .unwrap()
+            .unwrap();
+        let session = || {
+            AgentSession::chatting(
+                ports.board.clone(),
+                FakeWorkspaces::new(),
+                seat(),
+                "/checks/owl/plumage".into(),
+                brief.clone(),
+            )
+            .checking_with(ports.checks.programs(&Toolchain::default()))
+        };
+        let proposing = |check: &str| {
+            let mut reply = reply();
+            reply.drafts[0].checks = vec![check.parse().unwrap()];
+            reply
+        };
+        for sentence in [
+            "send a message with an image",
+            "send a message with a png/jpg image",
+            "verify apps/gui/lib/project_screen.dart",
+            "send an image - it shows in chat",
+            "open chat; send an image",
+            "check images & captions",
+            "FOO=1 send a message",
+        ] {
+            let Err(WriteReplyError::NotACommand { check }) =
+                session().answer_in_chat(&proposing(sentence))
+            else {
+                panic!("{sentence} is a sentence");
+            };
+            assert_eq!(check, sentence);
+        }
+        for command in [
+            "just test",
+            "mise exec -- just test",
+            "cargo test --workspace",
+            "./scripts/verify",
+            "FOO=1 cargo test",
+            "test -f Cargo.toml",
+        ] {
+            session().answer_in_chat(&proposing(command)).unwrap();
+        }
     }
 
     #[test]

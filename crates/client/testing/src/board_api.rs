@@ -556,11 +556,9 @@ impl FakeBoardApi {
             ..ItemChanges::default()
         } == *changes;
         held && only_checks
-            && item.brief.checks.is_empty()
-            && changes
-                .checks
-                .as_ref()
-                .is_some_and(|checks| !checks.is_empty())
+            && changes.checks.as_ref().is_some_and(|checks| {
+                checks.len() > item.brief.checks.len() && checks.starts_with(&item.brief.checks)
+            })
     }
 
     fn withdraw_now(

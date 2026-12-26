@@ -44,7 +44,7 @@ pub use brain::{
     BrainSearchHit, BrainWriteOutcome, BriefBrain, LoadBrainError, MOST_FOUND, MatchedBrainEntry,
     SearchEntriesError,
 };
-pub use check::{CheckEnd, CheckOrder, CheckOutcome, CheckRunner, RunCheckError};
+pub use check::{CheckEnd, CheckOrder, CheckOutcome, CheckRunner, ProgramFinder, RunCheckError};
 pub use crossing::{Crossing, crossings};
 pub use folds::{ThreadFolds, ThreadFoldsError};
 pub use forge::{

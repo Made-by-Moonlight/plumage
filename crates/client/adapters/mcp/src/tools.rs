@@ -85,11 +85,6 @@ pub(crate) enum CallProblem {
     NoDecision(String),
     #[error("`file_under` needs the `title` of the thread")]
     FileUnder,
-    #[error(
-        "check `{0}` is a sentence, not a command, and would fail when run: put what a person \
-         must judge in `judge` instead, and keep `checks` for commands"
-    )]
-    NotACommand(String),
 }
 
 #[derive(Deserialize)]
@@ -288,37 +283,6 @@ fn names<T: Ord>(
         .collect()
 }
 
-const SHELL_WORDS: [&str; 14] = [
-    "cd", "test", "[", "export", "source", ".", "set", "echo", "true", "false", "eval", "exec",
-    "exit", "!",
-];
-
-fn on_path(program: &str) -> bool {
-    std::env::var_os("PATH").is_some_and(|folders| {
-        std::env::split_paths(&folders).any(|folder| folder.join(program).is_file())
-    })
-}
-
-fn is_sentence(command: &str, on_path: impl Fn(&str) -> bool) -> bool {
-    let mut words = command.split_whitespace();
-    let Some(first) = words.next() else {
-        return false;
-    };
-    let looks_run = |word: &str| word.starts_with('-') || word.contains(['/', '=', '|', '&', ';']);
-    let program_like = looks_run(first)
-        || first.starts_with(['$', '(', '.'])
-        || SHELL_WORDS.contains(&first)
-        || on_path(first);
-    !program_like && !words.any(looks_run)
-}
-
-fn runnable(check: CheckCommand) -> Result<CheckCommand, CallProblem> {
-    if is_sentence(check.as_str(), on_path) {
-        return Err(CallProblem::NotACommand(check.as_str().to_owned()));
-    }
-    Ok(check)
-}
-
 fn proposed_draft(draft: DraftArgument, proposes: bool) -> Result<DraftItem, CallProblem> {
     let decision = match (draft.carries_out, proposes) {
         (_, true) => {
@@ -340,10 +304,7 @@ fn proposed_draft(draft: DraftArgument, proposes: bool) -> Result<DraftItem, Cal
             .filter(|repo| !repo.trim().is_empty())
             .map(|repo| text("repo", RepoName::parse(&repo)))
             .transpose()?,
-        checks: lines("checks", draft.checks, CheckCommand::parse)?
-            .into_iter()
-            .map(runnable)
-            .collect::<Result<_, _>>()?,
+        checks: lines("checks", draft.checks, CheckCommand::parse)?,
         paths: lines("paths", draft.paths, Line::parse)?,
         out_of_scope: lines("out_of_scope", draft.out_of_scope, Line::parse)?,
         judge: lines("judge", draft.judge, Line::parse)?,
@@ -1337,33 +1298,10 @@ mod tests {
                 | CallProblem::Phase(_)
                 | CallProblem::Commit { .. }
                 | CallProblem::NoDecision(_)
-                | CallProblem::NotACommand(_)
                 | CallProblem::FileUnder => "other",
             };
             assert_eq!(named, problem);
         }
-    }
-
-    #[test]
-    fn a_sentence_is_no_check_but_a_command_is() {
-        let known = |program: &str| program == "just";
-        for (command, sentence) in [
-            ("send a message with an image", true),
-            ("images show in the chat", true),
-            ("just test", false),
-            ("mise exec -- just test", false),
-            ("cargo test --workspace", false),
-            ("./scripts/verify", false),
-            ("FOO=1 cargo test", false),
-            ("test -f Cargo.toml", false),
-        ] {
-            assert_eq!(super::is_sentence(command, known), sentence, "{command}");
-        }
-        let drafted = json!({"text": "x", "drafts": [{"name": "images", "title": "t",
-            "outcome": "o", "carries_out": "a-d1", "checks": ["send a message with an image"]}]});
-        let refused = parse("reply", object(drafted)).unwrap_err();
-        assert!(matches!(refused, CallProblem::NotACommand(_)));
-        assert!(refused.to_string().contains("`judge`"));
     }
 
     #[test]

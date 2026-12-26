@@ -672,6 +672,11 @@ fn reply_refused(error: &WriteReplyError) -> String {
              naming work, so it starts a thread. Set `file_under` to `title`, a short label for the \
              thread. Then call `reply` again."
             .to_owned(),
+        WriteReplyError::NotACommand { check } => format!(
+            "Your reply was not written: check `{check}` is a sentence, not a command, and would \
+             fail when run. Put what a person must judge in `judge` instead, keep `checks` for \
+             commands, then call `reply` again."
+        ),
         WriteReplyError::Filed => "Your answer was not written: this thread has its title \
              already, so leave out `file_under` and call `reply` again."
             .to_owned(),
@@ -721,7 +726,8 @@ const CHAT_COMMAND: &str = "The `plumage` command is on your PATH, set to this r
 const CHAT_PROPOSE: &str = "When the person and you have agreed on a decision, do not wait: in \
      the same answer put it in `decision` and the work items that carry it out in `drafts`, each \
      with an outcome that can be checked and the one `repo` it changes. A draft with no new \
-     `decision` names the one it `carries_out`. A person accepts or discards what you propose. \
+     `decision` names the one it `carries_out`. Put in `checks` only commands, since the repo's \
+     own checks always run; what a person must judge goes in `judge`. A person accepts or discards what you propose. \
      Propose nothing while the matter is still open. Name no command in your answer unless the \
      person asks how.";
 

@@ -6,6 +6,7 @@ use super::keeper::{Keeper, Rest, Session, run_report};
 use super::session::{Ending, PROMPT, permissions};
 use super::signal::{First, race};
 use super::trouble::Trouble;
+use crate::check::CheckRunner as _;
 use crate::{
     Admittance as _, AgentDoor as _, AgentSession, Assignee, Clock as _, CommandAccess, Doing,
     Freshness, HarnessSession as _, Place, ProjectApi as _, ProjectApiError, Proposing, Reading,
@@ -129,7 +130,8 @@ impl<P: RoostPorts> Keeper<P> {
         let (board, workspaces) = (self.ports.board().clone(), self.ports.workspaces().clone());
         let session =
             AgentSession::chatting(board, workspaces, seat, folder.clone(), brief.clone())
-                .reading(freshness.clone());
+                .reading(freshness.clone())
+                .checking_with(self.ports.checks().programs(&self.toolchain()));
         let admitted = self.ports.door().admit(session)?;
         let launch = SessionLaunch {
             harness: harness.clone(),

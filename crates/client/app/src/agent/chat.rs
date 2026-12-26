@@ -2,7 +2,7 @@ use std::path::PathBuf;
 
 use plumage_kernel::{PlumeName, Prose, WorkId};
 
-use super::reply::{WriteReplyError, reply_fits};
+use super::reply::{WriteReplyError, names_a_program, reply_fits};
 use super::session::{AgentSession, Stage, Standing, Whoami};
 use crate::{BoardApi, Freshness, Proposing, Reply, RepoSource, WorkBrief, Workspaces};
 
@@ -50,6 +50,18 @@ impl<B: BoardApi, W: Workspaces> AgentSession<B, W> {
             return Err(WriteReplyError::SessionOver);
         }
         reply_fits(&reply.text)?;
+        if let Some(programs) = &self.programs {
+            let sentence = reply
+                .drafts
+                .iter()
+                .flat_map(|draft| &draft.checks)
+                .find(|check| !names_a_program(check.as_str(), &**programs));
+            if let Some(check) = sentence {
+                return Err(WriteReplyError::NotACommand {
+                    check: check.as_str().to_owned(),
+                });
+            }
+        }
         let work: WorkId = brief.work.id.clone();
         match (work.is_unfiled(), &reply.filing) {
             (true, None) => return Err(WriteReplyError::Unfiled),

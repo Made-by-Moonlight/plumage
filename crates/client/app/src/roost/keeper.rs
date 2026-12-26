@@ -813,16 +813,22 @@ impl<P: RoostPorts> Keeper<P> {
         Ok(repo)
     }
 
-    /// Gives work that names no checks of its own those of its repo here, if it has some. A server
+    /// Gives work the checks of its repo here that it lacks, after any it names itself. A server
     /// that will not take them leaves the item as it was, and a notice says so.
     async fn give_default_checks(&self, item: &ItemDetail, repo: &RepoName) -> Result<(), Trouble> {
         let defaults = self.source(repo)?.checks;
-        let own = item.card.verifies.is_some() || !item.brief.checks.is_empty();
-        if own || defaults.is_empty() {
+        let mut checks = item.brief.checks.clone();
+        let own = checks.len();
+        checks.extend(
+            defaults
+                .into_iter()
+                .filter(|default| !item.brief.checks.contains(default)),
+        );
+        if item.card.verifies.is_some() || checks.len() == own {
             return Ok(());
         }
         let changes = ItemChanges {
-            checks: Some(defaults),
+            checks: Some(checks),
             ..ItemChanges::default()
         };
         let (name, plume) = (&item.card.name, self.ledger.record().setup.plume);

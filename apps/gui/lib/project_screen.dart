@@ -1597,7 +1597,7 @@ class ProposalCard extends StatelessWidget {
                       style: TextStyle(color: colors.textMuted, fontSize: 13),
                     ),
                 ],
-                for (final draft in proposal.drafts)
+                for (final draft in proposal.drafts) ...[
                   Padding(
                     padding: const EdgeInsets.only(top: 4),
                     child: Text(
@@ -1606,6 +1606,13 @@ class ProposalCard extends StatelessWidget {
                       style: TextStyle(color: colors.text2, fontSize: 14),
                     ),
                   ),
+                  for (final point in draft.judge)
+                    Text(
+                      'Judge: $point',
+                      key: Key('judge-${draft.name}'),
+                      style: TextStyle(color: colors.textMuted, fontSize: 13),
+                    ),
+                ],
                 const SizedBox(height: 8),
                 Wrap(
                   spacing: 8,

@@ -255,11 +255,9 @@ impl Item {
                 ..ItemChanges::default()
             };
         held && only_checks
-            && self.brief.checks.is_empty()
-            && changes
-                .checks
-                .as_ref()
-                .is_some_and(|checks| !checks.is_empty())
+            && changes.checks.as_ref().is_some_and(|checks| {
+                checks.len() > self.brief.checks.len() && checks.starts_with(&self.brief.checks)
+            })
     }
 
     pub fn has_history(&self) -> bool {
@@ -602,6 +600,24 @@ mod tests {
         };
         assert_eq!(held.edit(&plume("tawny"), at(2), &more), taken);
         assert_eq!(checked.edit(&plume("tawny"), at(3), &defaults), taken);
+
+        let appended = ItemChanges {
+            checks: Some(vec![
+                CheckCommand::parse("just check").unwrap(),
+                CheckCommand::parse("just test").unwrap(),
+            ]),
+            ..ItemChanges::default()
+        };
+        let (more_checked, _) = checked.edit(&plume("tawny"), at(3), &appended).unwrap();
+        assert_eq!(more_checked.brief.checks, appended.checks.clone().unwrap());
+        let replaced = ItemChanges {
+            checks: Some(vec![
+                CheckCommand::parse("just lint").unwrap(),
+                CheckCommand::parse("just test").unwrap(),
+            ]),
+            ..ItemChanges::default()
+        };
+        assert_eq!(checked.edit(&plume("tawny"), at(3), &replaced), taken);
     }
 
     #[test]

@@ -2188,12 +2188,13 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   ChatDraftDto dco_decode_chat_draft_dto(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 3)
-      throw Exception('unexpected arr length: expect 3 but see ${arr.length}');
+    if (arr.length != 4)
+      throw Exception('unexpected arr length: expect 4 but see ${arr.length}');
     return ChatDraftDto(
       name: dco_decode_String(arr[0]),
       title: dco_decode_String(arr[1]),
       outcome: dco_decode_String(arr[2]),
+      judge: dco_decode_list_String(arr[3]),
     );
   }
 
@@ -3620,7 +3621,13 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_name = sse_decode_String(deserializer);
     var var_title = sse_decode_String(deserializer);
     var var_outcome = sse_decode_String(deserializer);
-    return ChatDraftDto(name: var_name, title: var_title, outcome: var_outcome);
+    var var_judge = sse_decode_list_String(deserializer);
+    return ChatDraftDto(
+      name: var_name,
+      title: var_title,
+      outcome: var_outcome,
+      judge: var_judge,
+    );
   }
 
   @protected
@@ -5308,6 +5315,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_String(self.name, serializer);
     sse_encode_String(self.title, serializer);
     sse_encode_String(self.outcome, serializer);
+    sse_encode_list_String(self.judge, serializer);
   }
 
   @protected
