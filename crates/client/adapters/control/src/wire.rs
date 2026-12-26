@@ -251,6 +251,7 @@ enum State {
         until: i64,
     },
     WaitingForUpdate,
+    WaitingForPlace(u32),
     Faulty(String),
     Removing {
         waiting: Option<String>,
@@ -591,6 +592,7 @@ impl Plume {
                     untold,
                 },
                 Doing::WaitingForUpdate => State::WaitingForUpdate,
+                Doing::WaitingForPlace { limit } => State::WaitingForPlace(limit.get()),
                 Doing::Held { why, until } => State::Held {
                     why,
                     until: until.get(),
@@ -647,6 +649,12 @@ impl Plume {
                     untold,
                 },
                 State::WaitingForUpdate => Doing::WaitingForUpdate,
+                State::WaitingForPlace(count) => Doing::WaitingForPlace {
+                    limit: NonZeroU32::new(count).ok_or_else(|| WireError::Field {
+                        field: "work_limit",
+                        why: "it is not above zero".to_owned(),
+                    })?,
+                },
                 State::Held { why, until } => Doing::Held {
                     why,
                     until: UnixMillis::new(until),

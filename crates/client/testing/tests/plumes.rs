@@ -78,6 +78,8 @@ mod plumes {
         .unwrap();
 
         assert_eq!(board.last_plume_costs_since(), Some(midnight));
+        assert!(view.roost_here);
+        assert_eq!(view.work_limit, None);
         let names: Vec<&str> = view.plumes.iter().map(|row| row.plume.as_str()).collect();
         assert_eq!(names, ["finch", "heron", "snowy", "wren"]);
 
@@ -127,6 +129,8 @@ mod plumes {
 
         assert_eq!(view.plumes.len(), 1);
         assert_eq!(total_text(&view.plumes[0].today.unwrap()), "$1.25");
+        assert!(!view.roost_here);
+        assert_eq!(view.work_limit, None);
     }
 
     #[test]

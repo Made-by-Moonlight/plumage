@@ -11,7 +11,7 @@ use plumage_kernel::{
 
 use super::ledger::{Ledger, Scribe};
 use super::pace::Backoff;
-use super::roster::{Known, SetAside};
+use super::roster::{Known, SetAside, Slot};
 use super::session::{Ending, PROMPT, PROMPT_AGAIN, permissions};
 use super::signal::{First, Order, race};
 use super::trouble::Trouble;
@@ -251,6 +251,7 @@ impl<P: RoostPorts> Keeper<P> {
         let ledger = Arc::clone(&self.ledger);
         loop {
             let order = ledger.asks.order();
+            let held = ledger.record().duty.holding().is_some();
             let stepped = match order {
                 Order::Stop => break,
                 Order::Leave => Ok(self.leave().await),
@@ -264,6 +265,10 @@ impl<P: RoostPorts> Keeper<P> {
                 Ok(rest) => rest,
                 Err(trouble) => self.hold_off(&trouble),
             };
+            if held && ledger.record().duty.holding().is_none() {
+                self.known()
+                    .wake_others_waiting_for_place(&ledger.record().setup.plume);
+            }
             if order == Order::Run {
                 ledger.asks.unless_halted(self.send_usage()).await;
             }
@@ -399,13 +404,7 @@ impl<P: RoostPorts> Keeper<P> {
             Found::Full(limit) => {
                 self.retry.reset();
                 let wait = self.ask.step();
-                ledger.show(Doing::Held {
-                    why: format!(
-                        "{limit} plumes are at work, which is the most this roost allows; change \
-                         it with `plumage limit`"
-                    ),
-                    until: self.ports.clock().now().plus(wait),
-                });
+                ledger.show(Doing::WaitingForPlace { limit });
                 Ok(Rest::For(wait))
             }
             Found::Closed => {
@@ -720,12 +719,12 @@ impl<P: RoostPorts> Keeper<P> {
             Duty::Free if self.ledger.asks.intake_closed() => Ok(Found::Closed),
             Duty::Free => {
                 let plume = self.ledger.record().setup.plume;
-                if let Err(limit) = self.known().take_slot(&plume) {
+                let taken = self.known().take_slot(&plume);
+                let _slot = Slot::new(Arc::clone(&self.known), plume);
+                if let Err(limit) = taken {
                     return Ok(Found::Full(limit));
                 }
-                let found = self.take_new_work().await;
-                self.known().asking.remove(&plume);
-                found
+                self.take_new_work().await
             }
         }
     }

@@ -231,6 +231,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   LatestReplyDto dco_decode_latest_reply_dto(dynamic raw);
 
   @protected
+  LimitFailure dco_decode_limit_failure(dynamic raw);
+
+  @protected
   LineageDecisionDto dco_decode_lineage_decision_dto(dynamic raw);
 
   @protected
@@ -700,6 +703,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   LatestReplyDto sse_decode_latest_reply_dto(SseDeserializer deserializer);
+
+  @protected
+  LimitFailure sse_decode_limit_failure(SseDeserializer deserializer);
 
   @protected
   LineageDecisionDto sse_decode_lineage_decision_dto(
@@ -1262,6 +1268,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
     LatestReplyDto self,
     SseSerializer serializer,
   );
+
+  @protected
+  void sse_encode_limit_failure(LimitFailure self, SseSerializer serializer);
 
   @protected
   void sse_encode_lineage_decision_dto(

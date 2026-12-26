@@ -2179,6 +2179,8 @@ void main() {
 
   group('plumes', () {
     const samplePlumes = PlumesDto(
+      here: true,
+      limit: 2,
       plumes: [
         PlumeRowDto(
           plume: 'wren',
@@ -2239,12 +2241,72 @@ void main() {
       });
     }
 
+    Future<void> openPlumes(
+      WidgetTester tester,
+      PlumesDto shown,
+      FakePlumeLimitDesk desk,
+    ) async {
+      await tester.pumpWidget(app(plumes: shown, limitDesk: desk));
+      await tester.tap(rail(Section.settings));
+      await tester.pump();
+      await tester.tap(find.text('Plumes on this computer'));
+      await tester.pump();
+    }
+
+    testWidgets('shows the limit and lets a person change it', (tester) async {
+      final desk = FakePlumeLimitDesk();
+      await openPlumes(tester, samplePlumes, desk);
+
+      expect(find.textContaining('At most 2 plumes work at once.'), findsOne);
+      await tester.tap(find.byKey(const Key('plume-limit-more')));
+      await tester.pump();
+      await tester.tap(find.byKey(const Key('plume-limit-less')));
+      await tester.pump();
+      await tester.tap(find.byKey(const Key('plume-limit-toggle')));
+      await tester.pump();
+
+      expect(desk.sent, [3, 1, null]);
+    });
+
+    testWidgets(
+      'offers a limit when there is none, and says why one is refused',
+      (tester) async {
+        final desk = FakePlumeLimitDesk(
+          failure: const LimitFailure(reason: 'the roost is away'),
+        );
+        await openPlumes(tester, const PlumesDto(plumes: [], here: true), desk);
+
+        expect(find.textContaining('No limit on how many plumes'), findsOne);
+        await tester.tap(find.byKey(const Key('plume-limit-toggle')));
+        await tester.pump();
+
+        expect(desk.sent, [1]);
+        expect(find.text('the roost is away'), findsOneWidget);
+      },
+    );
+
+    testWidgets('has no limit to set without a roost on this computer', (
+      tester,
+    ) async {
+      await openPlumes(
+        tester,
+        const PlumesDto(plumes: [], here: false),
+        FakePlumeLimitDesk(),
+      );
+
+      expect(find.byKey(const Key('plume-limit-words')), findsNothing);
+    });
+
     testWidgets('shows paused notice, empty state, and server failures', (
       tester,
     ) async {
       await tester.pumpWidget(
         app(
-          plumes: const PlumesDto(paused: 'Paused since 2 h ago', plumes: []),
+          plumes: const PlumesDto(
+            paused: 'Paused since 2 h ago',
+            plumes: [],
+            here: false,
+          ),
           plumesFailure: BoardFailure.serverUnreachable,
         ),
       );

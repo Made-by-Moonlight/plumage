@@ -46,10 +46,20 @@ fn a_limit_keeps_the_other_plumes_waiting_until_one_is_free() {
             .status()
             .plumes
             .into_iter()
-            .filter(|status| matches!(status.doing, Doing::Held { .. }))
+            .filter(|status| matches!(status.doing, Doing::WaitingForPlace { .. }))
             .collect();
         assert_eq!(waiting.len(), 1);
-        assert!(held_because(&waiting[0]).contains("1 plumes are at work"));
+        assert_eq!(
+            waiting[0].doing,
+            Doing::WaitingForPlace {
+                limit: limit(1).unwrap()
+            }
+        );
+        assert!(!waiting[0].doing.is_in_trouble());
+        assert_eq!(
+            waiting[0].doing.words(world.0.clock.now()),
+            "waiting for a free place, at most 1 plume at work at once"
+        );
 
         world.wait(HOUR).await;
         assert!(world.is_done("a"));
@@ -98,4 +108,24 @@ fn a_limit_is_written_down_before_it_holds() {
     assert_eq!(world.0.records.work_limit().unwrap(), limit(3));
     let (reopened, _) = block_on(Roost::open(world.0.clone())).unwrap();
     assert_eq!(reopened.status().work_limit, limit(3));
+}
+
+#[test]
+fn a_plume_halted_while_taking_work_does_not_keep_its_place() {
+    let world = two_plumes_and_two_items();
+    world.0.records.set_work_limit(limit(1)).unwrap();
+    world.0.board.answer_after(MINUTE * 10);
+    world.while_running(async |roost| {
+        world.wait(MINUTE).await;
+        roost.pause().await.unwrap();
+        roost
+            .remove(&plume("tawny"), UnsavedWork::Keep)
+            .await
+            .unwrap();
+        world.0.board.answer_after(Duration::ZERO);
+        roost.resume().unwrap();
+        world.wait(HOUR).await;
+        assert!(world.is_done("a"));
+        assert!(world.is_done("b"));
+    });
 }
