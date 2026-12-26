@@ -87,16 +87,34 @@ impl Isolation {
     }
 }
 
+fn after_open(lower: &str, tag: &str) -> Option<usize> {
+    let mut at = 0;
+    while let Some(found) = lower.get(at..)?.find('<') {
+        let start = at + found;
+        let rest = lower.get(start..)?;
+        if rest.starts_with("<!--") {
+            at = start + rest.find("-->").map_or(rest.len(), |end| end + 3);
+            continue;
+        }
+        let named = rest.strip_prefix(tag).is_some_and(|after| {
+            after
+                .chars()
+                .next()
+                .is_some_and(|next| next.is_ascii_whitespace() || next == '>' || next == '/')
+        });
+        if named {
+            return rest.find('>').map(|end| start + end + 1);
+        }
+        at = start + 1;
+    }
+    None
+}
+
 fn with_policy(html: &str) -> String {
     let meta = format!("<meta http-equiv=\"Content-Security-Policy\" content=\"{POLICY}\">");
     let lower = html.to_ascii_lowercase();
-    let after_open = |tag: &str| {
-        lower
-            .find(tag)
-            .and_then(|start| lower.get(start..)?.find('>').map(|end| start + end + 1))
-    };
-    let at = after_open("<head")
-        .or_else(|| after_open("<!doctype"))
+    let at = after_open(&lower, "<head")
+        .or_else(|| after_open(&lower, "<!doctype"))
         .unwrap_or(0);
     let (before, after) = html.split_at_checked(at).unwrap_or(("", html));
     format!("{before}{meta}{after}")
@@ -214,6 +232,18 @@ mod tests {
         let made = with_policy("<!DOCTYPE html><p>x</p>");
         assert!(made.starts_with("<!DOCTYPE html><meta"));
         assert!(made.ends_with("<p>x</p>"));
+    }
+
+    #[test]
+    fn does_not_take_a_header_for_the_head() {
+        let made = with_policy("<!doctype html><body><header><h1>t</h1></header></body>");
+        assert!(made.starts_with("<!doctype html><meta"));
+    }
+
+    #[test]
+    fn does_not_take_a_head_in_a_comment_for_the_head() {
+        let made = with_policy("<!doctype html><!-- <head> --><p>x</p>");
+        assert!(made.starts_with("<!doctype html><meta"));
     }
 
     #[test]

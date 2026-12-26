@@ -106,6 +106,13 @@ fn unpack(archive: &Path, into: &Path) -> Result<(), FetchError> {
         if let Some(folder) = target.parent() {
             std::fs::create_dir_all(folder).map_err(|error| unpacking(&error))?;
         }
+        if entry.is_symlink() {
+            let mut link = String::new();
+            std::io::Read::read_to_string(&mut entry, &mut link)
+                .map_err(|error| unpacking(&error))?;
+            std::os::unix::fs::symlink(link, &target).map_err(|error| unpacking(&error))?;
+            continue;
+        }
         let mode = entry.unix_mode();
         let mut out = std::fs::File::create(&target).map_err(|error| unpacking(&error))?;
         std::io::copy(&mut entry, &mut out).map_err(|error| unpacking(&error))?;
@@ -222,5 +229,24 @@ mod tests {
             .permissions()
             .mode();
         assert_eq!(mode & 0o111, 0o111);
+    }
+
+    #[test]
+    fn unpacks_links_as_links() {
+        let home = tempfile::tempdir().unwrap();
+        let archive = home.path().join("a.zip");
+        let mut zip = zip::ZipWriter::new(std::fs::File::create(&archive).unwrap());
+        let options = zip::write::SimpleFileOptions::default().unix_permissions(0o755);
+        zip.start_file("app/Versions/A/lib", options).unwrap();
+        zip.write_all(b"x").unwrap();
+        zip.add_symlink("app/Versions/Current", "A", options)
+            .unwrap();
+        zip.finish().unwrap();
+        let into = home.path().join("out");
+        unpack(&archive, &into).unwrap();
+        let link = into.join("app/Versions/Current");
+        assert!(link.symlink_metadata().unwrap().is_symlink());
+        assert_eq!(std::fs::read_link(&link).unwrap(), Path::new("A"));
+        assert_eq!(std::fs::read(link.join("lib")).unwrap(), b"x");
     }
 }
