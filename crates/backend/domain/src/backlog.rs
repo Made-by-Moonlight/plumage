@@ -198,7 +198,7 @@ impl<'a> Backlog<'a> {
     pub fn in_progress(&self) -> Vec<ItemName> {
         self.items
             .values()
-            .filter(|item| matches!(item.state, ItemState::Claimed(_)))
+            .filter(|item| matches!(item.state_at(self.now), ItemState::Claimed(_)))
             .map(|item| item.name.clone())
             .collect()
     }
@@ -1368,6 +1368,18 @@ mod tests {
             offered(&items, &assignee(&[])),
             ["b-by-snowy", "c-no-workspace", "d-split", "e-asked"]
         );
+    }
+
+    #[test]
+    fn a_lapsed_claim_is_not_work_in_progress() {
+        let lapsed = NOW.get() - 60_000;
+        let items = [
+            held(&work("live", 0), "snowy", lapsed + 1),
+            held(&work("lapsed", 1), "tawny", lapsed),
+            work("open", 2),
+        ];
+
+        assert_eq!(Backlog::new(&items, NOW).in_progress(), [name("live")]);
     }
 
     #[test]

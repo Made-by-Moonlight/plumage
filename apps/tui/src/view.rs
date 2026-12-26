@@ -364,6 +364,21 @@ mod tests {
     }
 
     #[test]
+    fn shows_which_work_a_held_back_card_waits_for() {
+        let mut held = card("x", ItemKind::Work, CardState::Open);
+        held.held_back = vec![plumage_client_app::HeldBack {
+            plume: PlumeName::parse("ethan-tawny").unwrap(),
+            until: UnixMillis::new(600_000),
+            behind: vec![ItemName::parse("other").unwrap()],
+        }];
+        let board = BoardView::arrange(UnixMillis::new(120_000), vec![held]);
+
+        let text = crate::commands::board_text(&board);
+
+        assert!(text.contains("waits for other to end"), "{text}");
+    }
+
+    #[test]
     fn shows_why_the_board_could_not_load() {
         insta::assert_snapshot!(render(&Screen {
             server: "http://127.0.0.1:7457",

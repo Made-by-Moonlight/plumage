@@ -153,6 +153,21 @@ impl Card {
         (done && !after.verified).then_some(&after.reason)
     }
 
+    fn waiting_for_work_to_end(&self) -> String {
+        let mut behind: Vec<&ItemName> = self
+            .held_back
+            .iter()
+            .flat_map(|held| held.behind.iter())
+            .collect();
+        behind.sort();
+        behind.dedup();
+        if behind.is_empty() {
+            return "waits for work in progress to end".to_owned();
+        }
+        let names: Vec<&str> = behind.into_iter().map(ItemName::as_str).collect();
+        format!("waits for {} to end", names.join(", "))
+    }
+
     pub fn when(&self, now: UnixMillis) -> String {
         if let Some(withdrawal) = &self.withdrawn {
             return format!(
@@ -163,6 +178,7 @@ impl Card {
         }
         match &self.state {
             CardState::Open if self.needs_person => "waits for a person to allow it".to_owned(),
+            CardState::Open if !self.held_back.is_empty() => self.waiting_for_work_to_end(),
             CardState::Open => format!("added {} ago", age_label(now, self.added_at)),
             CardState::Waiting(question) => format!(
                 "{}, asked {} ago",
@@ -668,6 +684,24 @@ mod tests {
         let mut waiting = card("x-rework-4", 0, CardState::Open);
         waiting.needs_person = true;
         assert_eq!(waiting.when(now), "waits for a person to allow it");
+    }
+
+    #[test]
+    fn an_open_card_held_back_says_which_work_it_waits_for() {
+        let now = UnixMillis::new(HOUR);
+        let hold = |behind: &[&str]| HeldBack {
+            plume: tawny(),
+            until: UnixMillis::new(2 * HOUR),
+            behind: behind
+                .iter()
+                .map(|raw| ItemName::parse(raw).unwrap())
+                .collect(),
+        };
+        let mut held = card("x", 0, CardState::Open);
+        held.held_back = vec![hold(&["other"]), hold(&["other", "third"])];
+        assert_eq!(held.when(now), "waits for other, third to end");
+        held.held_back = vec![hold(&[])];
+        assert_eq!(held.when(now), "waits for work in progress to end");
     }
 
     #[test]

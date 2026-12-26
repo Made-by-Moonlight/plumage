@@ -94,9 +94,14 @@ impl Skipped {
                 behind.join(", ")
             };
             parts.push(format!(
-                "waiting for {work} to end before {} {} that change the same files",
+                "waiting for {work} to end before {} {} that {} the same files",
                 self.held_back,
-                items(self.held_back)
+                items(self.held_back),
+                if self.held_back == 1 {
+                    "changes"
+                } else {
+                    "change"
+                }
             ));
         }
         format!("idle, {}", parts.join(", "))
