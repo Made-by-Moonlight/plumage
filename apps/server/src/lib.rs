@@ -29,6 +29,8 @@ pub use project::ProjectHandler;
 pub use store::{AnyStore, OpenStoreError};
 pub use tracker::{IssueTrackers, UnconfiguredTracker};
 
+const MAX_MESSAGE_BYTES: usize = 128 * 1024 * 1024;
+
 pub struct BrainServices<B, E, V> {
     pub store: B,
     pub embedder: E,
@@ -107,7 +109,9 @@ where
             default_checks,
             changes,
         )))
-        .add_service(ProjectServiceServer::new(project))
+        .add_service(
+            ProjectServiceServer::new(project).max_decoding_message_size(MAX_MESSAGE_BYTES),
+        )
         .add_service(BrainServiceServer::new(brain_handler))
         .serve_with_incoming(incoming)
         .await

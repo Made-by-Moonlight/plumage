@@ -95,6 +95,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   EditInput dco_decode_box_autoadd_edit_input(dynamic raw);
 
   @protected
+  ImageDto dco_decode_box_autoadd_image_dto(dynamic raw);
+
+  @protected
   LatestReplyDto dco_decode_box_autoadd_latest_reply_dto(dynamic raw);
 
   @protected
@@ -227,6 +230,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   int dco_decode_i_32(dynamic raw);
 
   @protected
+  ImageDto dco_decode_image_dto(dynamic raw);
+
+  @protected
   ItemDto dco_decode_item_dto(dynamic raw);
 
   @protected
@@ -306,6 +312,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   List<GraphNodeDto> dco_decode_list_graph_node_dto(dynamic raw);
+
+  @protected
+  List<ImageDto> dco_decode_list_image_dto(dynamic raw);
 
   @protected
   List<LineageDecisionDto> dco_decode_list_lineage_decision_dto(dynamic raw);
@@ -559,6 +568,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   EditInput sse_decode_box_autoadd_edit_input(SseDeserializer deserializer);
 
   @protected
+  ImageDto sse_decode_box_autoadd_image_dto(SseDeserializer deserializer);
+
+  @protected
   LatestReplyDto sse_decode_box_autoadd_latest_reply_dto(
     SseDeserializer deserializer,
   );
@@ -701,6 +713,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   int sse_decode_i_32(SseDeserializer deserializer);
 
   @protected
+  ImageDto sse_decode_image_dto(SseDeserializer deserializer);
+
+  @protected
   ItemDto sse_decode_item_dto(SseDeserializer deserializer);
 
   @protected
@@ -804,6 +819,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<GraphNodeDto> sse_decode_list_graph_node_dto(
     SseDeserializer deserializer,
   );
+
+  @protected
+  List<ImageDto> sse_decode_list_image_dto(SseDeserializer deserializer);
 
   @protected
   List<LineageDecisionDto> sse_decode_list_lineage_decision_dto(
@@ -1098,6 +1116,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_box_autoadd_image_dto(
+    ImageDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_box_autoadd_latest_reply_dto(
     LatestReplyDto self,
     SseSerializer serializer,
@@ -1263,6 +1287,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_i_32(int self, SseSerializer serializer);
 
   @protected
+  void sse_encode_image_dto(ImageDto self, SseSerializer serializer);
+
+  @protected
   void sse_encode_item_dto(ItemDto self, SseSerializer serializer);
 
   @protected
@@ -1402,6 +1429,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
     List<GraphNodeDto> self,
     SseSerializer serializer,
   );
+
+  @protected
+  void sse_encode_list_image_dto(List<ImageDto> self, SseSerializer serializer);
 
   @protected
   void sse_encode_list_lineage_decision_dto(

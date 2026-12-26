@@ -71,6 +71,7 @@ impl<S: ChatStore + ItemStore, C: Clock> AnswerInChat<'_, S, C> {
             by: plume.clone(),
             at: self.clock.now(),
             text: text.clone(),
+            images: Vec::new(),
         };
         self.store
             .file_message(project, &message)
