@@ -2,6 +2,7 @@ mod ports;
 mod running;
 mod surroundings;
 
+use std::ffi::OsString;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -10,7 +11,7 @@ use plumage_client_acp::{AcpHarnesses, Confinement, Programs, Reach, ShellChecks
 use plumage_client_api::{BadServerUrl, GrpcBoardApi};
 use plumage_client_app::{
     Forge, HarnessDefinition, LoadRecordError, Pace, PlumageCommand, Roost, Sandbox, SandboxError,
-    SandboxPolicy, full_reason,
+    SandboxPolicy, Wrapped, full_reason,
 };
 use plumage_client_bubblewrap::Bubblewrap;
 use plumage_client_control::{SOCKET, run_folder, serve};
@@ -51,8 +52,28 @@ pub enum RunError {
     Workspaces(#[source] io::Error),
     #[error("did not start, so that nothing is lost")]
     Records(#[source] LoadRecordError),
-    #[error("agents and checks cannot be sandboxed on this machine")]
-    Sandbox(#[source] SandboxError),
+}
+
+#[derive(Debug)]
+pub struct Unavailable;
+
+impl Sandbox for Unavailable {
+    fn confine(&self, _policy: &SandboxPolicy) -> Result<(), SandboxError> {
+        Err(SandboxError::Unsupported)
+    }
+
+    fn wrap(
+        &self,
+        _policy: &SandboxPolicy,
+        _program: &Path,
+        _arguments: &[OsString],
+    ) -> Result<Wrapped, SandboxError> {
+        Err(SandboxError::Unsupported)
+    }
+}
+
+pub fn sandbox_or_refusal() -> Arc<dyn Sandbox> {
+    system_sandbox().unwrap_or_else(|_| Arc::new(Unavailable))
 }
 
 pub fn system_sandbox() -> Result<Arc<dyn Sandbox>, SandboxError> {
@@ -77,18 +98,20 @@ fn confinement(
     home: &Path,
     relay: &Path,
     (packages, plumage): (Option<&Path>, Option<&Path>),
-) -> Result<Confinement, RunError> {
+) -> Confinement {
     let probe = SandboxPolicy {
         workspace: home.join("workspaces"),
         build_output: Vec::new(),
         harness_login: Vec::new(),
         tools: Vec::new(),
     };
-    sandbox.confine(&probe).map_err(RunError::Sandbox)?;
-    Ok(Confinement::new(
-        sandbox,
-        reach(home, relay, packages, plumage),
-    ))
+    if let Err(error) = sandbox.confine(&probe) {
+        eprintln!(
+            "plumage-roost: agents and checks cannot be sandboxed, so none will start: {}",
+            full_reason(&error)
+        );
+    }
+    Confinement::new(sandbox, reach(home, relay, packages, plumage))
 }
 
 fn reach(home: &Path, relay: &Path, packages: Option<&Path>, plumage: Option<&Path>) -> Reach {
@@ -171,7 +194,7 @@ pub async fn run<F: Forge + 'static>(
         packages.as_deref(),
         command.as_ref().map(|one| one.folder.as_path()),
     );
-    let confinement = confinement(sandbox, &home, &relay, folders)?;
+    let confinement = confinement(sandbox, &home, &relay, folders);
     let programs = Programs::new(packages);
     let surroundings = Surroundings {
         programs: programs.clone(),
