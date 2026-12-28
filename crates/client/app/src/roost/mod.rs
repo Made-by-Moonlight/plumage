@@ -8,6 +8,7 @@ mod merging;
 mod pace;
 mod pause;
 mod ports;
+mod previewing;
 mod pulling;
 mod record;
 mod removal;

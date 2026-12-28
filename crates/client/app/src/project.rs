@@ -4,9 +4,9 @@ use plumage_client_domain::AskedQuestion;
 
 use crate::Assignee;
 use plumage_kernel::{
-    ChatFiling, ChatImage, ChatMessage, Decision, DraftItem, Fault, FeatureItem, ItemName,
-    PlumeName, Project, ProjectId, ProposalId, Prose, Question, QuestionId, Ruling, Title,
-    UnixMillis, Work, WorkId, WorkIdeas,
+    ChatFiling, ChatImage, ChatMessage, Decision, DesignPreview, DesignVersion, DraftItem, Fault,
+    FeatureItem, ItemName, KeptDesign, Line, PlumeName, Previewed, Project, ProjectId, ProposalId,
+    Prose, Question, QuestionId, Ruling, Title, UnixMillis, Work, WorkId, WorkIdeas,
 };
 
 /// A piece of work that is not done, with the question of a plume that waits on a person for it.
@@ -280,4 +280,32 @@ pub trait ProjectApi: Send + Sync {
         project: &ProjectId,
         work: &WorkId,
     ) -> impl Future<Output = Result<WorkBrief, ProjectApiError>> + Send;
+
+    /// Every version of every design of the project, by name and then version.
+    fn list_designs(
+        &self,
+        project: &ProjectId,
+    ) -> impl Future<Output = Result<Vec<DesignVersion>, ProjectApiError>> + Send;
+
+    /// One version of a design with its page, exactly as it was kept.
+    fn read_design(
+        &self,
+        project: &ProjectId,
+        name: &Line,
+        version: u32,
+    ) -> impl Future<Output = Result<KeptDesign, ProjectApiError>> + Send;
+
+    /// The versions of the project's designs that have a preview, picture or failure.
+    fn list_previewed(
+        &self,
+        project: &ProjectId,
+    ) -> impl Future<Output = Result<Vec<Previewed>, ProjectApiError>> + Send;
+
+    /// Keeps what was made of one version of a design: its picture, or why there is none. Keeping
+    /// another for the same version replaces it.
+    fn keep_design_preview(
+        &self,
+        project: &ProjectId,
+        preview: &DesignPreview,
+    ) -> impl Future<Output = Result<(), ProjectApiError>> + Send;
 }

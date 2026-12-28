@@ -82,6 +82,8 @@ pub enum WireError {
     MissingProject,
     #[error("the response has no brief")]
     MissingBrief,
+    #[error("the response has no design")]
+    MissingDesign,
     #[error("a piece of work is missing")]
     MissingWork,
     #[error("the response has no message")]

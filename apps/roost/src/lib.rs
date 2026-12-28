@@ -11,6 +11,7 @@ use plumage_client_api::{BadServerUrl, GrpcBoardApi};
 use plumage_client_app::{
     Forge, HarnessDefinition, LoadRecordError, Pace, PlumageCommand, Roost, full_reason,
 };
+use plumage_client_browser::Browsers;
 use plumage_client_control::{SOCKET, run_folder, serve};
 use plumage_client_git::{GitWorkspaces, Identity, Limits};
 use plumage_client_mcp::{Door, OpenDoorError, PrivateFolder};
@@ -19,6 +20,12 @@ use plumage_client_records::RecordFiles;
 use ports::{Outside, SystemClock};
 use running::Running;
 use surroundings::{Surroundings, ssh_agent, variable};
+
+fn applications_folders() -> Vec<PathBuf> {
+    let mut folders = vec![PathBuf::from("/Applications")];
+    folders.extend(variable("HOME").map(|home| home.join("Applications")));
+    folders
+}
 
 #[derive(Debug, Clone)]
 pub struct Options {
@@ -121,6 +128,11 @@ pub async fn run<F: Forge + 'static>(
         harnesses: AcpHarnesses::default().with_programs(programs),
         checks: ShellChecks::default(),
         forge,
+        pictures: Browsers::new(
+            home.join("browser"),
+            std::env::var_os("PATH"),
+            applications_folders(),
+        ),
         records: RecordFiles::new(home.join("records")),
         door,
         clock: SystemClock,

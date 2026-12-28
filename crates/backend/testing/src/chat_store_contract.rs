@@ -3,9 +3,10 @@ use std::collections::BTreeSet;
 use plumage_backend_app::{ChatStore, ChatWriteError, IdeasWrite, ItemStore};
 use plumage_backend_domain::Task;
 use plumage_kernel::{
-    Awaited, ChatImage, ChatMessage, ChatProposal, Decision, DecisionId, Design, DraftItem,
-    Handled, ItemName, Line, Outcome, PlumeName, Project, ProjectId, Prose, QuestionId, Recorded,
-    ReplyHold, RepoName, Ruling, SentItem, Title, UnixMillis, Work, WorkId, WorkIdeas, WorkState,
+    Awaited, ChatImage, ChatMessage, ChatProposal, Decision, DecisionId, Design, DesignPreview,
+    DraftItem, Handled, ItemName, Line, Outcome, PlumeName, Preview, PreviewFailure, Previewed,
+    Project, ProjectId, Prose, QuestionId, Recorded, ReplyHold, RepoName, Ruling, SentItem, Title,
+    UnixMillis, Work, WorkId, WorkIdeas, WorkState,
 };
 
 pub use crate::item_store_contract::Breach;
@@ -310,6 +311,92 @@ async fn keeps_every_version_of_a_design<S: ChatStore>(store: &S) -> Result<(), 
     let gone = must(store.designs(&sketchy).await, check)?;
     ensure(gone.is_empty(), check, &gone)?;
     must(store.remove_project(&project_id("clean")?).await, check)
+}
+
+async fn keeps_a_preview_for_each_version_of_a_design<S: ChatStore>(
+    store: &S,
+) -> Result<(), Breach> {
+    let check = "keeps the picture or the failure of a design version, replaces it, and drops it with the project";
+    let drawn = project_id("drawn")?;
+    must(store.add_project(&project("drawn", 1)?).await, check)?;
+    must(store.add_work(&work("drawn", "draw")?).await, check)?;
+    let login = valid(Line::parse("login"))?;
+    let page = valid(Design::parse(&login, "<p>one</p>"))?;
+    must(
+        store
+            .file_designed_message(&drawn, &said("draw", 2, "a")?, &[page.clone(), page])
+            .await,
+        check,
+    )?;
+    let none = must(store.previewed(&drawn).await, check)?;
+    ensure(none.is_empty(), check, &none)?;
+
+    let mut bytes = b"\x89PNG\r\n\x1a\n".to_vec();
+    bytes.extend_from_slice(&[7, 8, 9]);
+    let picture = DesignPreview {
+        name: login.clone(),
+        version: 1,
+        preview: Preview::Picture(valid(ChatImage::parse("login", bytes))?),
+    };
+    let failure = DesignPreview {
+        name: login.clone(),
+        version: 2,
+        preview: Preview::Failed(PreviewFailure::new(&drawn, &login, 2, "no browser")),
+    };
+    must(store.keep_preview(&drawn, &picture).await, check)?;
+    must(store.keep_preview(&drawn, &failure).await, check)?;
+    let listed = must(store.previewed(&drawn).await, check)?;
+    ensure(
+        listed
+            == [
+                Previewed {
+                    name: login.clone(),
+                    version: 1,
+                },
+                Previewed {
+                    name: login.clone(),
+                    version: 2,
+                },
+            ],
+        check,
+        &listed,
+    )?;
+    let first = must(store.preview(&drawn, &login, 1).await, check)?;
+    ensure(first.as_ref() == Some(&picture), check, &first)?;
+    let second = must(store.preview(&drawn, &login, 2).await, check)?;
+    ensure(second.as_ref() == Some(&failure), check, &second)?;
+
+    let redrawn = DesignPreview {
+        name: login.clone(),
+        version: 2,
+        preview: picture.preview.clone(),
+    };
+    must(store.keep_preview(&drawn, &redrawn).await, check)?;
+    let replaced = must(store.preview(&drawn, &login, 2).await, check)?;
+    ensure(replaced.as_ref() == Some(&redrawn), check, &replaced)?;
+    let kept = must(store.previewed(&drawn).await, check)?;
+    ensure(kept.len() == 2, check, &kept)?;
+
+    let lost = store
+        .keep_preview(
+            &drawn,
+            &DesignPreview {
+                version: 3,
+                ..picture.clone()
+            },
+        )
+        .await;
+    ensure(
+        matches!(lost, Err(ChatWriteError::UnknownWork)),
+        check,
+        &lost,
+    )?;
+    let missing = must(store.preview(&drawn, &login, 3).await, check)?;
+    ensure(missing.is_none(), check, &missing)?;
+
+    must(store.remove_project(&drawn).await, check)?;
+    let gone = must(store.previewed(&drawn).await, check)?;
+    ensure(gone.is_empty(), check, &gone)
 }
 
 async fn archives_work_and_brings_it_back<S: ChatStore>(store: &S) -> Result<(), Breach> {
@@ -966,6 +1053,7 @@ pub async fn run<S: ChatStore + ItemStore>(store: &S) -> Result<(), Breach> {
     files_messages_under_work(store).await?;
     keeps_pictures_with_their_message(store).await?;
     keeps_every_version_of_a_design(store).await?;
+    keeps_a_preview_for_each_version_of_a_design(store).await?;
     archives_work_and_brings_it_back(store).await?;
     removes_work_with_its_messages(store).await?;
     removes_a_project_with_all_of_it(store).await?;

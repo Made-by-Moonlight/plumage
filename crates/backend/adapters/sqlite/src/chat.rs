@@ -2,9 +2,9 @@ use std::collections::HashMap;
 
 use plumage_backend_app::{Change, ChatStore, ChatWriteError, IdeasWrite, ItemStoreError};
 use plumage_kernel::{
-    Awaited, ChatImage, ChatMessage, Design, DesignVersion, Fault, KeptDesign, Line, PlumeName,
-    Project, ProjectId, Prose, QuestionId, ReplyHold, Title, UnixMillis, Work, WorkId, WorkIdeas,
-    WorkState,
+    Awaited, ChatImage, ChatMessage, Design, DesignPreview, DesignVersion, Fault, KeptDesign, Line,
+    PlumeName, Preview, PreviewFailure, Previewed, Project, ProjectId, Prose, QuestionId,
+    ReplyHold, TextError, Title, UnixMillis, Work, WorkId, WorkIdeas, WorkState,
 };
 use sqlx::SqliteConnection;
 
@@ -55,6 +55,59 @@ struct KeptDesignRow {
     by_name: String,
     at: i64,
     html: String,
+}
+
+#[derive(Debug, sqlx::FromRow)]
+struct PreviewedRow {
+    name: String,
+    version: i64,
+}
+
+#[derive(Debug, sqlx::FromRow)]
+struct PreviewRow {
+    picture: Option<Vec<u8>>,
+    reason: Option<String>,
+    link: Option<String>,
+}
+
+fn count_of(row: &str, version: i64) -> Result<u32, CorruptRow> {
+    u32::try_from(version).map_err(|source| CorruptRow::Count {
+        row: row.to_owned(),
+        column: "version",
+        source,
+    })
+}
+
+impl PreviewRow {
+    fn into_preview(
+        self,
+        project: &ProjectId,
+        name: &Line,
+        version: u32,
+    ) -> Result<DesignPreview, CorruptRow> {
+        let row = format!("{project}/{name}");
+        let preview = match (self.picture, self.reason, self.link) {
+            (Some(bytes), _, _) => {
+                Preview::Picture(ChatImage::parse(name.as_str(), bytes).map_err(bad_image(&row))?)
+            }
+            (None, Some(reason), Some(link)) => Preview::Failed(PreviewFailure {
+                reason: Prose::parse(&reason).map_err(bad_text(&row, "reason"))?,
+                link: Prose::parse(&link).map_err(bad_text(&row, "link"))?,
+            }),
+            (None, _, _) => {
+                return Err(CorruptRow::Text {
+                    row,
+                    column: "reason",
+                    source: TextError::Blank,
+                });
+            }
+        };
+        Ok(DesignPreview {
+            name: name.clone(),
+            version,
+            preview,
+        })
+    }
 }
 
 #[derive(Debug, sqlx::FromRow)]
@@ -586,6 +639,82 @@ impl ChatStore for SqliteItemStore {
         .map_err(corrupt)
     }
 
+    async fn keep_preview(
+        &self,
+        project: &ProjectId,
+        preview: &DesignPreview,
+    ) -> Result<(), ChatWriteError> {
+        let (picture, reason, link) = match &preview.preview {
+            Preview::Picture(image) => (Some(image.bytes.as_slice()), None, None),
+            Preview::Failed(failure) => (
+                None,
+                Some(failure.reason.as_str()),
+                Some(failure.link.as_str()),
+            ),
+        };
+        let made = sqlx::query(
+            "INSERT INTO design_previews (project, name, version, picture, reason, link) \
+             SELECT ?1, ?2, ?3, ?4, ?5, ?6 FROM chat_designs \
+             WHERE project = ?1 AND name = ?2 AND version = ?3 \
+             ON CONFLICT (project, name, version) DO UPDATE SET \
+                 picture = excluded.picture, reason = excluded.reason, link = excluded.link",
+        )
+        .bind(project.as_str())
+        .bind(preview.name.as_str())
+        .bind(i64::from(preview.version))
+        .bind(picture)
+        .bind(reason)
+        .bind(link)
+        .execute(&self.pool)
+        .await
+        .map_err(unwritable_chat)?;
+        if made.rows_affected() == 0 {
+            return Err(ChatWriteError::UnknownWork);
+        }
+        Ok(())
+    }
+
+    async fn previewed(&self, project: &ProjectId) -> Result<Vec<Previewed>, ItemStoreError> {
+        let rows: Vec<PreviewedRow> = sqlx::query_as(
+            "SELECT name, version FROM design_previews WHERE project = ?1 ORDER BY name, version",
+        )
+        .bind(project.as_str())
+        .fetch_all(&self.pool)
+        .await
+        .map_err(unreadable)?;
+        rows.into_iter()
+            .map(|row| {
+                let at = format!("{project}/{}", row.name);
+                Ok(Previewed {
+                    name: Line::parse(&row.name).map_err(bad_text(&at, "name"))?,
+                    version: count_of(&at, row.version)?,
+                })
+            })
+            .collect::<Result<_, CorruptRow>>()
+            .map_err(corrupt)
+    }
+
+    async fn preview(
+        &self,
+        project: &ProjectId,
+        name: &Line,
+        version: u32,
+    ) -> Result<Option<DesignPreview>, ItemStoreError> {
+        let row: Option<PreviewRow> = sqlx::query_as(
+            "SELECT picture, reason, link FROM design_previews \
+             WHERE project = ?1 AND name = ?2 AND version = ?3",
+        )
+        .bind(project.as_str())
+        .bind(name.as_str())
+        .bind(i64::from(version))
+        .fetch_optional(&self.pool)
+        .await
+        .map_err(unreadable)?;
+        row.map(|row| row.into_preview(project, name, version))
+            .transpose()
+            .map_err(corrupt)
+    }
+
     async fn refile_work(
         &self,
         project: &ProjectId,
@@ -782,6 +911,11 @@ impl ChatStore for SqliteItemStore {
             .await
             .map_err(unwritable_chat)?;
         sqlx::query("DELETE FROM chat_work WHERE project = ?1")
+            .bind(project.as_str())
+            .execute(&mut *transaction)
+            .await
+            .map_err(unwritable_chat)?;
+        sqlx::query("DELETE FROM design_previews WHERE project = ?1")
             .bind(project.as_str())
             .execute(&mut *transaction)
             .await

@@ -6,9 +6,9 @@ use plumage_backend_domain::{
 };
 use plumage_kernel::ItemEdit;
 use plumage_kernel::{
-    Awaited, ChatMessage, ChatProposal, Decision, Design, DesignVersion, Fault, Handled, IssueRef,
-    ItemName, KeptDesign, Line, PlumeName, PlumePresence, Project, ProjectId, ProposalId,
-    QuestionId, RepoName, SentItem, UnixMillis, Work, WorkId, WorkIdeas,
+    Awaited, ChatMessage, ChatProposal, Decision, Design, DesignPreview, DesignVersion, Fault,
+    Handled, IssueRef, ItemName, KeptDesign, Line, PlumeName, PlumePresence, Previewed, Project,
+    ProjectId, ProposalId, QuestionId, RepoName, SentItem, UnixMillis, Work, WorkId, WorkIdeas,
 };
 
 /// The time now. Comes in through a port so tests and simulations control it.
@@ -356,6 +356,29 @@ pub trait ChatStore: Send + Sync {
         name: &Line,
         version: Option<u32>,
     ) -> impl Future<Output = Result<Option<KeptDesign>, ItemStoreError>> + Send;
+
+    /// Keeps the preview of a design version, replacing the one it had. `UnknownWork` if the
+    /// project has no such version.
+    fn keep_preview(
+        &self,
+        project: &ProjectId,
+        preview: &DesignPreview,
+    ) -> impl Future<Output = Result<(), ChatWriteError>> + Send;
+
+    /// The versions of the project's designs that have a preview, ordered by name and then
+    /// version; none for a project the store lacks.
+    fn previewed(
+        &self,
+        project: &ProjectId,
+    ) -> impl Future<Output = Result<Vec<Previewed>, ItemStoreError>> + Send;
+
+    /// The preview of one version of a design. None if it has none.
+    fn preview(
+        &self,
+        project: &ProjectId,
+        name: &Line,
+        version: u32,
+    ) -> impl Future<Output = Result<Option<DesignPreview>, ItemStoreError>> + Send;
 
     /// Files every message of the work `from` under the new work `into` and deletes `from`, in
     /// one transaction. Fails with `Changed` and stores nothing if the project already has work
