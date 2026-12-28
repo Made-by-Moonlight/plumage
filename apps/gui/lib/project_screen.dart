@@ -8,6 +8,7 @@ import 'package:material_ui/material_ui.dart';
 import 'chat_messages.dart';
 import 'failures.dart';
 import 'image_sources.dart';
+import 'needs_you.dart';
 
 typedef ProjectList = ({
   List<ProjectSummaryDto>? projects,
@@ -186,6 +187,8 @@ class _ProjectScreenState extends State<ProjectScreen> {
   Timer? polling;
   String? seeking;
   String? focusedQuestion;
+  bool showsNeeds = false;
+  List<NeedsItem> needs = const [];
 
   @override
   void initState() {
@@ -319,6 +322,10 @@ class _ProjectScreenState extends State<ProjectScreen> {
         gotoQuestion(all, target);
       }
     });
+    await gatherAll(all);
+    if (!mounted) {
+      return;
+    }
     final current = shown;
     if (current == null) {
       setState(() => chat = null);
@@ -340,6 +347,41 @@ class _ProjectScreenState extends State<ProjectScreen> {
       });
     }
   }
+
+  Future<void> gatherAll(List<ProjectSummaryDto> all) async {
+    final chats = <String, ProjectDto>{};
+    for (final project in all) {
+      final read = await widget.desk.read(project.id);
+      final kept = read.project;
+      if (kept != null) {
+        chats[project.id] = kept;
+      }
+    }
+    if (mounted) {
+      setState(() => needs = gatherNeeds(all, chats));
+    }
+  }
+
+  Future<void> openNeed(NeedsItem item) async {
+    await choose(
+      item.project,
+      work: item.work,
+      keepsNeeds: true,
+      question: item.questionId,
+    );
+  }
+
+  void openNeeds() => setState(() {
+    showsNeeds = true;
+    isStarting = false;
+    thread = null;
+    openedAs = null;
+    focusedQuestion = null;
+    refused = null;
+    asking = const [];
+    picked = {};
+    isPicking = false;
+  });
 
   void gotoQuestion(List<ProjectSummaryDto> all, String question) {
     for (final project in all) {
@@ -413,13 +455,19 @@ class _ProjectScreenState extends State<ProjectScreen> {
     return id == null ? null : threadOf(current, id);
   }
 
-  Future<void> choose(String project, {String? work}) async {
+  Future<void> choose(
+    String project, {
+    String? work,
+    bool keepsNeeds = false,
+    String? question,
+  }) async {
     final sameProject = project == shown?.id && !isStarting;
     setState(() {
       projectId = project;
       thread = work;
       openedAs = work;
-      focusedQuestion = null;
+      focusedQuestion = question;
+      showsNeeds = keepsNeeds;
       seen = sameProject ? seen : null;
       isStarting = false;
       chat = null;
@@ -457,6 +505,7 @@ class _ProjectScreenState extends State<ProjectScreen> {
 
   void beginNew() => setState(() {
     isStarting = true;
+    showsNeeds = false;
     projectId = null;
     thread = null;
     seen = null;
@@ -775,7 +824,7 @@ class _ProjectScreenState extends State<ProjectScreen> {
         isBusy: isBusy,
         typed: draftFor(work.id),
         attachments: attachments(inThread: true),
-        refused: alone ? refused : null,
+        refused: alone || showsNeeds ? refused : null,
         asking: isPicking ? const [] : asking,
         onKeep: () => setState(() => asking = const []),
         onArchiveAnyway: () =>
@@ -807,7 +856,10 @@ class _ProjectScreenState extends State<ProjectScreen> {
         children: [
           ProjectsList(
             projects: projects,
-            selected: isStarting ? null : shown?.id,
+            needs: needs,
+            showsNeeds: showsNeeds,
+            onNeeds: openNeeds,
+            selected: isStarting || showsNeeds ? null : shown?.id,
             only: thread,
             isStarting: isStarting,
             isPicking: isPicking,
@@ -822,8 +874,19 @@ class _ProjectScreenState extends State<ProjectScreen> {
               builder: (context, box) {
                 final current = chat;
                 final work = openWork;
+                final main = showsNeeds
+                    ? NeedsYouPane(
+                        items: needs,
+                        openQuestion: focusedQuestion,
+                        openThread: switch ((current, work)) {
+                          (final chat?, final work?) => (chat.id, work.id),
+                          _ => null,
+                        },
+                        onOpen: (item) => unawaited(openNeed(item)),
+                      )
+                    : chatPane();
                 if (current == null || work == null) {
-                  return chatPane();
+                  return main;
                 }
                 if (box.maxWidth < threadBesideChat) {
                   return threadPane(current, work, alone: true);
@@ -831,7 +894,7 @@ class _ProjectScreenState extends State<ProjectScreen> {
                 return Row(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
-                    Expanded(child: chatPane()),
+                    Expanded(child: main),
                     VerticalDivider(width: 1, color: colors.line),
                     SizedBox(
                       width: 420,
@@ -852,6 +915,9 @@ class ProjectsList extends StatelessWidget {
   const ProjectsList({
     super.key,
     required this.projects,
+    required this.needs,
+    required this.showsNeeds,
+    required this.onNeeds,
     required this.selected,
     required this.only,
     required this.isStarting,
@@ -863,6 +929,9 @@ class ProjectsList extends StatelessWidget {
   });
 
   final List<ProjectSummaryDto> projects;
+  final List<NeedsItem> needs;
+  final bool showsNeeds;
+  final VoidCallback onNeeds;
   final String? selected;
   final String? only;
   final bool isStarting;
@@ -881,6 +950,35 @@ class ProjectsList extends StatelessWidget {
       child: ListView(
         padding: const EdgeInsets.all(12),
         children: [
+          InkWell(
+            key: const Key('needs-you'),
+            focusColor: colors.focus.withValues(alpha: 0.25),
+            borderRadius: BorderRadius.circular(8),
+            onTap: onNeeds,
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
+              decoration: BoxDecoration(
+                color: showsNeeds ? colors.raised : null,
+                borderRadius: BorderRadius.circular(8),
+              ),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      'Needs you',
+                      style: TextStyle(
+                        color: colors.text,
+                        fontSize: 14,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                  ),
+                  if (needs.isNotEmpty) CountBadge(count: needs.length),
+                ],
+              ),
+            ),
+          ),
+          const SizedBox(height: 12),
           Row(
             children: [
               Expanded(
@@ -915,13 +1013,34 @@ class ProjectsList extends StatelessWidget {
                       : null,
                   borderRadius: BorderRadius.circular(8),
                 ),
-                child: Text(
-                  project.title,
-                  style: TextStyle(
-                    color: colors.text,
-                    fontSize: 14,
-                    fontWeight: FontWeight.w600,
-                  ),
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        project.title,
+                        style: TextStyle(
+                          color: colors.text,
+                          fontSize: 14,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                    ),
+                    if (needsIn(needs, project.id) > 0)
+                      Padding(
+                        key: Key('needs-count-${project.id}'),
+                        padding: const EdgeInsets.symmetric(horizontal: 7),
+                        child: Text(
+                          '${needsIn(needs, project.id)}',
+                          semanticsLabel:
+                              '${needsIn(needs, project.id)} waiting',
+                          style: TextStyle(
+                            color: colors.attention,
+                            fontSize: 12,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                      ),
+                  ],
                 ),
               ),
             ),
@@ -1717,6 +1836,36 @@ class NoticeAbove extends StatelessWidget {
           ),
         Expanded(child: child),
       ],
+    );
+  }
+}
+
+class CountBadge extends StatelessWidget {
+  const CountBadge({super.key, required this.count});
+
+  final int count;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = PlumageTheme.of(context);
+    return Semantics(
+      label: '$count waiting',
+      excludeSemantics: true,
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 1),
+        decoration: BoxDecoration(
+          color: colors.attention,
+          borderRadius: BorderRadius.circular(10),
+        ),
+        child: Text(
+          '$count',
+          style: TextStyle(
+            color: colors.onAccent,
+            fontSize: 12,
+            fontWeight: FontWeight.w700,
+          ),
+        ),
+      ),
     );
   }
 }

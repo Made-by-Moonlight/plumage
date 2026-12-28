@@ -655,7 +655,7 @@ mod board {
                 tags: vec!["auth".parse().unwrap()],
             };
             let card = self.api.assign_item(&assignee).await.unwrap();
-            card.map(|card| card.name.to_string())
+            card.map(|card| card.card.name.to_string())
         }
 
         async fn submit(

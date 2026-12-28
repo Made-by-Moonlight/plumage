@@ -1583,6 +1583,7 @@ void main() {
           isMe: true,
           ago: '2 d ago',
           clock: '10:00',
+          atMillis: 0,
           day: 'Today',
           text: 'Should the tray hide?',
           images: [],
@@ -1595,6 +1596,7 @@ void main() {
           isMe: false,
           ago: '2 d ago',
           clock: '10:00',
+          atMillis: 0,
           day: 'Today',
           text: 'No, it stays.',
           images: [],
@@ -1635,6 +1637,7 @@ void main() {
           messages: [
             ChatMessageDto(
               clock: '10:00',
+              atMillis: 0,
               day: 'Today',
               work: 'old-design',
               by: 'ana',

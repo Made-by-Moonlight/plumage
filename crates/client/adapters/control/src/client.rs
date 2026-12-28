@@ -4,8 +4,8 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use plumage_client_app::{
-    GitIdentity, PlumeSetup, Removed, RepoSource, RoostControl, RoostControlError, RoostStatus,
-    Toolchain, Transcript, UnsavedWork,
+    Enforcement, GitIdentity, PlumeSetup, Removed, RepoSource, ResourceLimit, RoostControl,
+    RoostControlError, RoostStatus, Toolchain, Transcript, UnsavedWork,
 };
 use plumage_kernel::{CheckCommand, Fault, PlumeName, RepoName, UnixMillis};
 use tokio::io::BufReader;
@@ -60,7 +60,8 @@ impl RoostSocket {
             | Reply::Plumes { .. }
             | Reply::Watching { .. }
             | Reply::Removed { .. }
-            | Reply::StillRemoving { .. }) => Ok(reply),
+            | Reply::StillRemoving { .. }
+            | Reply::Enforcement(_)) => Ok(reply),
         }
     }
 
@@ -69,6 +70,7 @@ impl RoostSocket {
             Reply::Done => Ok(()),
             Reply::Plumes { .. }
             | Reply::Watching { .. }
+            | Reply::Enforcement(_)
             | Reply::Removed { .. }
             | Reply::StillRemoving { .. }
             | Reply::Refused { .. } => Err(failed(WrongAnswer)),
@@ -117,6 +119,8 @@ impl RoostControl for RoostSocket {
                 identity,
                 repos,
                 work_limit,
+                resource_limit,
+                enforcement,
             } => Ok(RoostStatus {
                 paused: paused.map(UnixMillis::new),
                 plumes: plumes
@@ -134,9 +138,15 @@ impl RoostControl for RoostSocket {
                     .map(|repo| repo.parse().map_err(failed))
                     .collect::<Result<_, _>>()?,
                 work_limit: wire::work_limit(work_limit).map_err(failed)?,
+                resource_limit: resource_limit
+                    .map(wire::WireResources::parse)
+                    .transpose()
+                    .map_err(failed)?,
+                enforcement: enforcement.map(wire::WireEnforcement::parse),
             }),
             Reply::Done
             | Reply::Watching { .. }
+            | Reply::Enforcement(_)
             | Reply::Removed { .. }
             | Reply::StillRemoving { .. }
             | Reply::Refused { .. } => Err(failed(WrongAnswer)),
@@ -183,6 +193,24 @@ impl RoostControl for RoostSocket {
         self.order(&Request::WorkLimit { limit }).await
     }
 
+    async fn set_resource_limit(
+        &self,
+        limit: Option<ResourceLimit>,
+    ) -> Result<Enforcement, RoostControlError> {
+        let request = Request::ResourceLimit {
+            limit: limit.map(wire::WireResources::of),
+        };
+        match self.ask(&request).await? {
+            Reply::Enforcement(held) => Ok(held.parse()),
+            Reply::Done
+            | Reply::Plumes { .. }
+            | Reply::Watching { .. }
+            | Reply::Removed { .. }
+            | Reply::StillRemoving { .. }
+            | Reply::Refused { .. } => Err(failed(WrongAnswer)),
+        }
+    }
+
     async fn set_identity(
         &self,
         plume: Option<&PlumeName>,
@@ -197,6 +225,7 @@ impl RoostControl for RoostSocket {
             Reply::Watching { moments } => Ok(Reply::transcript(moments)),
             Reply::Done
             | Reply::Plumes { .. }
+            | Reply::Enforcement(_)
             | Reply::Removed { .. }
             | Reply::StillRemoving { .. }
             | Reply::Refused { .. } => Err(failed(WrongAnswer)),
@@ -216,9 +245,11 @@ impl RoostControl for RoostSocket {
         match self.ask(&Request::remove(plume, unsaved)).await? {
             Reply::Removed { notes } => Ok(Removed::Gone { notes }),
             Reply::StillRemoving { waiting, notes } => Ok(Removed::GoesOn { waiting, notes }),
-            Reply::Done | Reply::Plumes { .. } | Reply::Watching { .. } | Reply::Refused { .. } => {
-                Err(failed(WrongAnswer))
-            }
+            Reply::Done
+            | Reply::Plumes { .. }
+            | Reply::Watching { .. }
+            | Reply::Enforcement(_)
+            | Reply::Refused { .. } => Err(failed(WrongAnswer)),
         }
     }
 }

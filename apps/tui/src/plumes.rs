@@ -8,11 +8,12 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use plumage_client_app::{
     BoardActions, BoardApi, BoardView, Doing, GitIdentity, IdentityError, NO_IDENTITY, PlumeSetup,
-    RemoteAddress, Removed, RepoSource, Role, RoostControl, RoostControlError, RoostStatus,
-    Toolchain, ToolchainError, ToolchainVariable, UnsavedWork, age_label, full_reason,
+    RemoteAddress, Removed, RepoSource, ResourceLimit, Role, RoostControl, RoostControlError,
+    RoostStatus, Toolchain, ToolchainError, ToolchainVariable, UnsavedWork, age_label, full_reason,
     plumes_words, total_text,
 };
 
+use crate::memory::Memory;
 use crate::watching::Following;
 use plumage_kernel::{ItemCost, ItemName, PlumeName, Title, UnixMillis};
 
@@ -419,10 +420,48 @@ async fn set_limit(
 ) -> Result<String, Refused> {
     if count.is_none() && !none {
         let status = roost.status().await.map_err(Refused::Roost)?;
-        return Ok(limit_words(status.work_limit) + "\n");
+        return Ok(format!(
+            "{}\n{}\n",
+            limit_words(status.work_limit),
+            resources_words(&status)
+        ));
     }
     roost.set_work_limit(count).await.map_err(Refused::Roost)?;
     Ok(limit_changed_words(count))
+}
+
+fn resources_words(status: &RoostStatus) -> String {
+    match (&status.resource_limit, &status.enforcement) {
+        (None, _) => "no limit on how much of the machine all plumes use".to_owned(),
+        (Some(limit), None) => format!("all plumes together use at most {limit}"),
+        (Some(limit), Some(held)) => {
+            format!("all plumes together use at most {limit}, {}", held.words())
+        }
+    }
+}
+
+async fn set_resources(
+    roost: &impl RoostControl,
+    share: Option<(NonZeroU32, Memory)>,
+) -> Result<String, Refused> {
+    let limit = share.map(|(cores, memory)| ResourceLimit {
+        cores,
+        memory_mib: memory.mib,
+    });
+    let held = roost
+        .set_resource_limit(limit)
+        .await
+        .map_err(Refused::Roost)?;
+    Ok(match limit {
+        Some(limit) => format!(
+            "all plumes together use at most {limit}, {}\n",
+            held.words()
+        ),
+        None => format!(
+            "no limit on how much of the machine all plumes use: {}\n",
+            held.words()
+        ),
+    })
 }
 
 fn limit_changed_words(count: Option<NonZeroU32>) -> String {
@@ -519,7 +558,17 @@ async fn act(
             email,
             clear,
         } => set_identity(roost, plume, name.zip(email), clear).await,
-        PlumeCommand::Limit { count, none } => set_limit(roost, count, none).await,
+        PlumeCommand::Limit {
+            count,
+            none,
+            cores,
+            memory,
+            unlimited,
+        } => match cores.zip(memory) {
+            Some((cores, memory)) => set_resources(roost, Some((cores, memory))).await,
+            None if unlimited => set_resources(roost, None).await,
+            None => set_limit(roost, count, none).await,
+        },
         PlumeCommand::Toolchain {
             paths,
             variables,
@@ -586,8 +635,10 @@ mod tests {
 
     use super::{
         given_back, identity_text, limit_changed_words, limit_words, local_midnight_in,
-        plumes_text, reachable_from_anywhere, removed_text, repos_text,
+        plumes_text, reachable_from_anywhere, removed_text, repos_text, set_limit, set_resources,
     };
+    use crate::memory::Memory;
+    use plumage_client_testing::FakeRoostControl;
 
     fn chosen(name: &str, email: &str, source: IdentitySource) -> ChosenIdentity {
         ChosenIdentity {
@@ -688,6 +739,8 @@ mod tests {
             advice: Vec::new(),
             toolchain: Toolchain::new(["/home/kit/.local/share/mise/shims".into()]).unwrap(),
             work_limit: None,
+            resource_limit: None,
+            enforcement: None,
             identity: Some(GitIdentity::parse("Roost", "roost@example.com").unwrap()),
             repos: repos(),
         };
@@ -704,6 +757,8 @@ mod tests {
             advice: vec!["no harness is here".to_owned()],
             toolchain: Toolchain::default(),
             work_limit: None,
+            resource_limit: None,
+            enforcement: None,
             identity: None,
             repos: Vec::new(),
         };
@@ -771,6 +826,8 @@ mod tests {
             advice: Vec::new(),
             toolchain: Toolchain::default(),
             work_limit: None,
+            resource_limit: None,
+            enforcement: None,
             identity: None,
             repos: repos(),
         };
@@ -809,6 +866,8 @@ mod tests {
             advice: Vec::new(),
             toolchain: Toolchain::default(),
             work_limit,
+            resource_limit: None,
+            enforcement: None,
             identity: None,
             repos: Vec::new(),
         };
@@ -844,6 +903,8 @@ mod tests {
             advice: Vec::new(),
             toolchain: Toolchain::default(),
             work_limit: None,
+            resource_limit: None,
+            enforcement: None,
             identity,
             repos: Vec::new(),
         };
@@ -881,6 +942,8 @@ mod tests {
             advice: Vec::new(),
             toolchain: Toolchain::default(),
             work_limit: None,
+            resource_limit: None,
+            enforcement: None,
             identity: None,
             repos: repos(),
         };
@@ -922,6 +985,8 @@ mod tests {
             advice: Vec::new(),
             toolchain: Toolchain::default(),
             work_limit: None,
+            resource_limit: None,
+            enforcement: None,
             identity: None,
             repos: repos(),
         };
@@ -969,6 +1034,8 @@ mod tests {
             advice: Vec::new(),
             toolchain: Toolchain::default(),
             work_limit: None,
+            resource_limit: None,
+            enforcement: None,
             identity: None,
             repos: repos(),
         };
@@ -1031,5 +1098,47 @@ mod tests {
         );
         let url = "git@example.com:a/b.git";
         assert_eq!(reachable_from_anywhere(url.to_owned()).as_str(), url);
+    }
+
+    #[tokio::test]
+    async fn sets_and_shows_what_all_plumes_together_may_use() {
+        let roost = FakeRoostControl::default();
+        let memory: Memory = "8G".parse().unwrap();
+        let said = set_resources(&roost, Some((NonZeroU32::new(4).unwrap(), memory)))
+            .await
+            .unwrap();
+        assert_eq!(
+            said,
+            "all plumes together use at most 4 cores and 8 GiB of memory, held to it by the system, with everything the plumes start\n"
+        );
+        let shown = set_limit(&roost, None, false).await.unwrap();
+        assert!(
+            shown.contains("all plumes together use at most 4 cores and 8 GiB of memory"),
+            "{shown}"
+        );
+    }
+
+    #[tokio::test]
+    async fn takes_the_limit_on_the_machine_away() {
+        let roost = FakeRoostControl::default();
+        let said = set_resources(&roost, None).await.unwrap();
+        assert_eq!(
+            said,
+            "no limit on how much of the machine all plumes use: nothing holds the plumes back\n"
+        );
+        let shown = set_limit(&roost, None, false).await.unwrap();
+        assert!(
+            shown.contains("no limit on how much of the machine all plumes use"),
+            "{shown}"
+        );
+    }
+
+    #[test]
+    fn says_so_when_nothing_holds_the_plumes_to_the_limit() {
+        let held = plumage_client_app::Enforcement::NotEnforced("no cgroups".to_owned());
+        assert_eq!(
+            held.words(),
+            "not held to it, because it cannot be done here: no cgroups"
+        );
     }
 }

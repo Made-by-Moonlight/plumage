@@ -32,6 +32,13 @@ mod linked_issues {
         .unwrap()
     }
 
+    fn decided(name: &str, task: Task, decision: &str, reworks: Option<&str>) -> Item {
+        let mut made = item(name, task, &[]);
+        made.links.decision = Some(plumage_kernel::Line::parse(decision).unwrap());
+        made.links.reworks = reworks.map(|raw| ItemName::parse(raw).unwrap());
+        made
+    }
+
     fn tracked(body: &str) -> TrackedIssue {
         TrackedIssue {
             title: "Tokens".to_owned(),
@@ -81,6 +88,58 @@ mod linked_issues {
         let read = block_on(reading.run(&check)).unwrap();
 
         assert_eq!(read.len(), 2);
+    }
+
+    #[test]
+    fn a_decision_that_is_an_issue_link_is_read_and_other_decisions_are_not() {
+        let (store, tracker) = (InMemoryItemStore::new(), InMemoryTracker::new());
+        tracker.set_issue(issue(7), tracked("Decided."));
+        let reading = ReadLinkedIssues {
+            store: &store,
+            tracker: &tracker,
+        };
+        let linked = decided(
+            "a",
+            Task::Work,
+            "https://github.com/acme/widgets/issues/7",
+            None,
+        );
+        let said = decided("b", Task::Work, "Go with the second plan", None);
+
+        assert_eq!(block_on(reading.run(&linked)).unwrap().len(), 1);
+        assert!(block_on(reading.run(&said)).unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_rework_and_its_check_read_the_issue_of_the_work_that_failed() {
+        let (store, tracker) = (InMemoryItemStore::new(), InMemoryTracker::new());
+        tracker.set_issue(issue(7), tracked("Decided."));
+        let url = "https://github.com/acme/widgets/issues/7";
+        block_on(plumage_backend_app::ItemStore::insert(
+            &store,
+            &decided("a", Task::Work, url, None),
+        ))
+        .unwrap();
+        block_on(plumage_backend_app::ItemStore::insert(
+            &store,
+            &decided("a-r1", Task::Work, "Fix it", Some("a")),
+        ))
+        .unwrap();
+        let check = decided(
+            "a-r1-v1",
+            Task::Verify(ItemName::parse("a-r1").unwrap()),
+            "Check it",
+            None,
+        );
+        let reading = ReadLinkedIssues {
+            store: &store,
+            tracker: &tracker,
+        };
+
+        let read = block_on(reading.run(&check)).unwrap();
+
+        assert_eq!(read.len(), 1);
+        assert!(matches!(&read[0].read, Ok(found) if found.body == "Decided."));
     }
 
     #[test]

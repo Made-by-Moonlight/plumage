@@ -44,6 +44,7 @@ class ChatMessageDto {
   final bool isMe;
   final String ago;
   final String clock;
+  final PlatformInt64 atMillis;
   final String day;
   final String text;
   final List<ImageDto> images;
@@ -56,6 +57,7 @@ class ChatMessageDto {
     required this.isMe,
     required this.ago,
     required this.clock,
+    required this.atMillis,
     required this.day,
     required this.text,
     required this.images,
@@ -70,6 +72,7 @@ class ChatMessageDto {
       isMe.hashCode ^
       ago.hashCode ^
       clock.hashCode ^
+      atMillis.hashCode ^
       day.hashCode ^
       text.hashCode ^
       images.hashCode ^
@@ -86,6 +89,7 @@ class ChatMessageDto {
           isMe == other.isMe &&
           ago == other.ago &&
           clock == other.clock &&
+          atMillis == other.atMillis &&
           day == other.day &&
           text == other.text &&
           images == other.images &&
@@ -296,6 +300,7 @@ class WaitingDto {
   final String itemTitle;
   final String by;
   final String clock;
+  final PlatformInt64 atMillis;
   final StatementDto statement;
 
   const WaitingDto({
@@ -303,6 +308,7 @@ class WaitingDto {
     required this.itemTitle,
     required this.by,
     required this.clock,
+    required this.atMillis,
     required this.statement,
   });
 
@@ -312,6 +318,7 @@ class WaitingDto {
       itemTitle.hashCode ^
       by.hashCode ^
       clock.hashCode ^
+      atMillis.hashCode ^
       statement.hashCode;
 
   @override
@@ -323,6 +330,7 @@ class WaitingDto {
           itemTitle == other.itemTitle &&
           by == other.by &&
           clock == other.clock &&
+          atMillis == other.atMillis &&
           statement == other.statement;
 }
 

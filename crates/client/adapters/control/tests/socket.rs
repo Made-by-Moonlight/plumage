@@ -1,14 +1,14 @@
 #[cfg(test)]
 mod socket {
     use std::future::{Future, ready};
-    use std::num::NonZeroU32;
+    use std::num::{NonZeroU32, NonZeroU64};
     use std::sync::{Arc, Mutex};
 
     use plumage_client_app::{
-        ChosenIdentity, Doing, GitIdentity, HarnessMissing, IdentitySource, PlumeSetup,
-        PlumeStatus, RemoteAddress, Removed, RepoSource, Role, RoostControl, RoostControlError,
-        RoostStatus, ToolCall, ToolKind, ToolStatus, Toolchain, Transcript, UnsavedWork,
-        full_reason,
+        ChosenIdentity, Doing, Enforcement, GitIdentity, HarnessMissing, IdentitySource,
+        PlumeSetup, PlumeStatus, RemoteAddress, Removed, RepoSource, ResourceLimit, Role,
+        RoostControl, RoostControlError, RoostStatus, ToolCall, ToolKind, ToolStatus, Toolchain,
+        Transcript, UnsavedWork, full_reason,
     };
     use plumage_client_control::{RoostSocket, SOCKET, run_folder, serve};
     use plumage_client_testing::InjectedFault;
@@ -30,6 +30,13 @@ mod socket {
                 Some(refusal) => Err(refusal),
                 None => Ok(answer),
             }
+        }
+    }
+
+    fn resources(cores: u32, memory_mib: u64) -> ResourceLimit {
+        ResourceLimit {
+            cores: NonZeroU32::new(cores).unwrap(),
+            memory_mib: NonZeroU64::new(memory_mib).unwrap(),
         }
     }
 
@@ -97,6 +104,8 @@ mod socket {
             advice: vec!["install one".to_owned()],
             toolchain: toolchain(),
             work_limit: NonZeroU32::new(2),
+            resource_limit: Some(resources(4, 8192)),
+            enforcement: Some(Enforcement::NotEnforced("no cgroups".to_owned())),
             identity: Some(GitIdentity::parse("Roost", "roost@example.com").unwrap()),
             repos: vec![
                 RepoSource {
@@ -219,6 +228,18 @@ mod socket {
             ready(self.answer(format!("work_limit {limit:?}"), ()))
         }
 
+        fn set_resource_limit(
+            &self,
+            limit: Option<ResourceLimit>,
+        ) -> impl Future<Output = Result<Enforcement, RoostControlError>> {
+            let held = match limit {
+                Some(_) => Enforcement::Soft("not under systemd".to_owned()),
+                None => Enforcement::Unlimited,
+            };
+            let said = limit.map_or_else(|| "none".to_owned(), |limit| limit.to_string());
+            ready(self.answer(format!("resource_limit {said}"), held))
+        }
+
         fn set_toolchain(
             &self,
             toolchain: &Toolchain,
@@ -320,6 +341,13 @@ mod socket {
         assert_eq!(socket.watch(&tawny).await.unwrap(), heard());
         socket.set_work_limit(NonZeroU32::new(3)).await.unwrap();
         socket.set_work_limit(None).await.unwrap();
+        let held = socket
+            .set_resource_limit(Some(resources(2, 4096)))
+            .await
+            .unwrap();
+        assert_eq!(held, Enforcement::Soft("not under systemd".to_owned()));
+        let held = socket.set_resource_limit(None).await.unwrap();
+        assert_eq!(held, Enforcement::Unlimited);
         socket.set_toolchain(&toolchain()).await.unwrap();
         socket.set_toolchain(&Toolchain::default()).await.unwrap();
         let kit = GitIdentity::parse("Kit", "kit@example.com").unwrap();
@@ -353,6 +381,8 @@ mod socket {
                 "watch tawny".to_owned(),
                 "work_limit Some(3)".to_owned(),
                 "work_limit None".to_owned(),
+                "resource_limit 2 cores and 4 GiB of memory".to_owned(),
+                "resource_limit none".to_owned(),
                 format!("toolchain {:?}", toolchain().folders()),
                 "toolchain []".to_owned(),
                 format!("identity None Some({kit:?})"),

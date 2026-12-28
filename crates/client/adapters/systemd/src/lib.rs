@@ -1,3 +1,4 @@
+mod governor;
 mod list;
 
 use std::ffi::OsStr;
@@ -8,6 +9,7 @@ use plumage_client_app::{Program, ServiceError, ServiceManager, ServiceState};
 use plumage_kernel::Fault;
 use tokio::process::Command;
 
+pub use governor::SystemdGovernor;
 pub use list::BadServices;
 
 #[derive(Debug, Clone, PartialEq, Eq)]

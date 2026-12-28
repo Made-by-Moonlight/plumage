@@ -16,6 +16,7 @@ use plumage_client_control::{SOCKET, run_folder, serve};
 use plumage_client_git::{GitWorkspaces, Identity, Limits};
 use plumage_client_mcp::{Door, OpenDoorError, PrivateFolder};
 use plumage_client_records::RecordFiles;
+use plumage_client_systemd::SystemdGovernor;
 
 use ports::{Outside, SystemClock};
 use running::Running;
@@ -135,6 +136,7 @@ pub async fn run<F: Forge + 'static>(
         ),
         records: RecordFiles::new(home.join("records")),
         door,
+        governor: SystemdGovernor::default(),
         clock: SystemClock,
         definitions,
         pace,
@@ -144,6 +146,7 @@ pub async fn run<F: Forge + 'static>(
     let (_socket, listener) = folder.listen(SOCKET).map_err(no_folder)?;
     eprintln!("plumage-roost: running {} plumes", keepers.len());
     let running = Arc::new(Running::start(roost, keepers, surroundings));
+    running.hold_to_its_limit().await;
     if let Err(error) = running.ensure_designer() {
         eprintln!(
             "plumage-roost: no designer could be added: {}",
