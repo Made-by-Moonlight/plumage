@@ -744,7 +744,7 @@ impl GitWorkspaces {
         }
         Ok(Changes {
             files: mirror.changed_files(&tip, commit).await?,
-            rules: mirror.text_at(commit, "tools/rules.toml").await?,
+            rules: mirror.text_at(&tip, "tools/rules.toml").await?,
             subjects: mirror.subjects(&tip, commit).await?,
             on_default: mirror.is_ancestor(commit, &tip).await?,
         })

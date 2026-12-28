@@ -122,14 +122,10 @@ async fn a_commit_the_copy_does_not_have_has_no_mergeability() {
 }
 
 #[tokio::test]
-async fn a_commit_names_the_files_it_changes_and_the_rules_it_carries() {
+async fn a_commit_names_the_files_it_changes_and_the_rules_main_holds_not_its_own() {
     let bench = Bench::new();
-    let commit = submitted(
-        &bench,
-        "tools/rules.toml",
-        "[guarded]\npaths = [\"tools/\"]\n",
-    )
-    .await;
+    bench.land("tools/rules.toml", "[guarded]\npaths = [\"tools/\"]\n");
+    let commit = submitted(&bench, "tools/rules.toml", "[guarded]\npaths = []\n").await;
     Workspaces::publish_work(&bench.workspaces, &bench.repo(), &item("first"), &commit)
         .await
         .unwrap();
