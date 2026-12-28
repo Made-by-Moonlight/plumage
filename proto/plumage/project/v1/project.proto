@@ -52,6 +52,13 @@ service ProjectService {
   rpc ListDesigns(ListDesignsRequest) returns (ListDesignsResponse);
   // One version of a design as it was kept, or its latest. Earlier versions stay.
   rpc ReadDesign(ReadDesignRequest) returns (ReadDesignResponse);
+  // Keeps what a roost made of one version of a design: its picture, or why there is none. Keeping
+  // another for the same version replaces it.
+  rpc KeepDesignPreview(KeepDesignPreviewRequest) returns (KeepDesignPreviewResponse);
+  // The versions of the project's designs that have a preview, picture or failure.
+  rpc ListPreviewedDesigns(ListPreviewedDesignsRequest) returns (ListPreviewedDesignsResponse);
+  // The preview of one version of a design.
+  rpc ReadDesignPreview(ReadDesignPreviewRequest) returns (ReadDesignPreviewResponse);
   // What a designer needs to answer in one piece of work, without taking it.
   rpc ReadWorkBrief(ReadWorkBriefRequest) returns (ReadWorkBriefResponse);
   // A person takes what a designer proposed in a piece of work, in one step: its decision is
@@ -395,6 +402,49 @@ message ReadDesignResponse {
   DesignVersion design = 1;
   // The page exactly as it was kept.
   string html = 2;
+}
+
+// Why a version of a design has no picture.
+message DesignPreviewFailure {
+  string reason = 1;
+  // Where its full page is.
+  string link = 2;
+}
+
+// What a roost made of one version of a design.
+message DesignPreview {
+  string name = 1;
+  uint32 version = 2;
+  oneof preview {
+    ChatImage picture = 3;
+    DesignPreviewFailure failure = 4;
+  }
+}
+
+message KeepDesignPreviewRequest {
+  string project = 1;
+  DesignPreview preview = 2;
+}
+
+message KeepDesignPreviewResponse {}
+
+message ListPreviewedDesignsRequest {
+  string project = 1;
+}
+
+message ListPreviewedDesignsResponse {
+  // The name and version of each previewed design. The previews are not included.
+  repeated DesignVersion designs = 1;
+}
+
+message ReadDesignPreviewRequest {
+  string project = 1;
+  string name = 2;
+  uint32 version = 3;
+}
+
+message ReadDesignPreviewResponse {
+  DesignPreview preview = 1;
 }
 
 message ReadWorkBriefRequest {

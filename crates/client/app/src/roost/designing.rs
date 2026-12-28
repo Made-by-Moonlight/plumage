@@ -41,6 +41,7 @@ impl<P: RoostPorts> Keeper<P> {
             return Ok(Rest::No);
         };
         let Some(brief) = taken? else {
+            self.draw_previews().await;
             ledger.show(Doing::Idle);
             self.retry.reset();
             return Ok(Rest::For(self.ask.step()));

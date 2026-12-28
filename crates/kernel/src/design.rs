@@ -1,4 +1,4 @@
-use crate::{Line, PlumeName, UnixMillis};
+use crate::{ChatImage, Line, PlumeName, ProjectId, Prose, UnixMillis};
 
 /// Why a page cannot be kept as a design.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -71,6 +71,45 @@ pub struct DesignVersion {
 pub struct KeptDesign {
     pub version: DesignVersion,
     pub html: String,
+}
+
+/// Why one version of a design has no picture, and where its full page is.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PreviewFailure {
+    pub reason: Prose,
+    pub link: Prose,
+}
+
+impl PreviewFailure {
+    /// The failure to draw `version` of the design `name` of `project`, for `reason`.
+    pub fn new(project: &ProjectId, name: &Line, version: u32, reason: &str) -> Self {
+        Self {
+            reason: Prose::lossy(reason),
+            link: Prose::lossy(&format!("plumage:design/{project}/{version}/{name}")),
+        }
+    }
+}
+
+/// What the roost made of one version of a design: its picture, or why there is none.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Preview {
+    Picture(ChatImage),
+    Failed(PreviewFailure),
+}
+
+/// The preview of one version of a design.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DesignPreview {
+    pub name: Line,
+    pub version: u32,
+    pub preview: Preview,
+}
+
+/// A version of a design that has a preview, whichever kind.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Previewed {
+    pub name: Line,
+    pub version: u32,
 }
 
 const LOADING: [&str; 10] = [
@@ -330,5 +369,20 @@ mod tests {
             refused("<script>").to_string(),
             "it runs a script (a <script> element); a design cannot"
         );
+    }
+
+    #[test]
+    fn a_failed_preview_names_the_reason_and_links_the_full_page() {
+        let project = ProjectId::parse("shop").unwrap();
+        let failure = PreviewFailure::new(&project, &name(), 3, "no browser\u{7} found");
+        assert_eq!(failure.reason.as_str(), "no browser  found");
+        assert_eq!(failure.link.as_str(), "plumage:design/shop/3/login");
+    }
+
+    #[test]
+    fn a_failed_preview_with_no_reason_still_says_something() {
+        let project = ProjectId::parse("shop").unwrap();
+        let failure = PreviewFailure::new(&project, &name(), 1, "  ");
+        assert_eq!(failure.reason.as_str(), "(nothing was said)");
     }
 }
