@@ -388,17 +388,18 @@ pub fn event(update: &Value, calls: &mut ToolCalls) -> Option<HarnessEvent> {
 }
 
 fn thought(update: &Value) -> Option<String> {
-    let text = match update.get("content")? {
-        Value::String(text) => text.clone(),
-        Value::Array(blocks) => blocks
-            .iter()
-            .filter_map(|block| text(block, "text"))
-            .collect(),
-        content @ (Value::Null | Value::Bool(_) | Value::Number(_) | Value::Object(_)) => {
-            text(content, "text")?.to_owned()
+    let content = update.get("content");
+    let inside = match content {
+        Some(Value::String(text)) => Some(text.as_str()),
+        Some(content @ (Value::Object(_) | Value::Array(_))) => {
+            text(content, "text").or_else(|| text(content, "thought"))
         }
+        Some(Value::Null | Value::Bool(_) | Value::Number(_)) | None => None,
     };
-    Some(text).filter(|text| !text.is_empty())
+    inside
+        .or_else(|| text(update, "thought"))
+        .filter(|text| !text.is_empty())
+        .map(str::to_owned)
 }
 
 #[cfg(test)]
@@ -465,7 +466,8 @@ mod tests {
         let shapes = [
             json!({ "sessionUpdate": "agent_thought_chunk", "content": { "type": "text", "text": "hm" } }),
             json!({ "sessionUpdate": "agent_thought_chunk", "content": "hm" }),
-            json!({ "sessionUpdate": "agent_thought_chunk", "content": [{ "text": "h" }, { "text": "m" }] }),
+            json!({ "sessionUpdate": "agent_thought_chunk", "content": { "thought": "hm" } }),
+            json!({ "sessionUpdate": "agent_thought_chunk", "thought": "hm" }),
         ];
         for shape in shapes {
             assert_eq!(

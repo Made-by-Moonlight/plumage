@@ -224,6 +224,16 @@ impl Fake {
             }
             ("contract:", "exit in the middle of the turn") => exit(1),
             ("ignore-everything", _) => Ok(()),
+            ("think", _) => {
+                for update in [
+                    json!({ "sessionUpdate": "agent_thought_chunk", "content": { "type": "text", "text": "one " } }),
+                    json!({ "sessionUpdate": "agent_thought_chunk", "content": "two " }),
+                    json!({ "sessionUpdate": "agent_thought_chunk", "content": { "thought": "three" } }),
+                ] {
+                    self.update(&update)?;
+                }
+                self.end_turn(id, "end_turn")
+            }
             ("close-output", _) => Err(Command::new("sleep")
                 .arg("60")
                 .stdin(Stdio::null())
