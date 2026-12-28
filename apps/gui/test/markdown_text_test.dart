@@ -160,7 +160,7 @@ void main() {
                   day: 'Today',
                   text: '**Folding #158 in.** Keep `token.rs`.',
                   images: [],
-                  designs: const [],
+                  designs: [],
                   proposals: [],
                   sent: [],
                 ),

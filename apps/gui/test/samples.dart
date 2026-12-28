@@ -312,7 +312,7 @@ const chatSample = ProjectDto(
       day: 'Today',
       text: 'What should a plume with no status show?',
       images: [],
-      designs: const [],
+      designs: [],
       proposals: [],
       sent: [],
     ),
@@ -326,7 +326,7 @@ const chatSample = ProjectDto(
       day: 'Today',
       text: 'The tray needs to work on a Mac.',
       images: [],
-      designs: const [],
+      designs: [],
       proposals: [],
       sent: [],
     ),
@@ -340,7 +340,7 @@ const chatSample = ProjectDto(
       day: 'Today',
       text: 'Decided: keep two status lines per item.',
       images: [],
-      designs: const [],
+      designs: [],
       proposals: [
         ChatProposalDto(
           id: 'plume-status-p1',
