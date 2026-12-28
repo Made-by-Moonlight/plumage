@@ -817,6 +817,49 @@ fn checks_that_fail_again_open_a_rework_that_names_the_failed_check() {
 }
 
 #[test]
+fn a_rework_for_failed_checks_is_built_from_the_failed_check_verified_and_the_work_then_merges() {
+    let world = World::with_item("a");
+    let commit = world.built_by_someone_else();
+    world.0.forge.report_ci(&commit, CiState::Failed);
+    world.0.forge.rerun_ends_as(CiState::Failed);
+    world.0.forge.report_failures(vec![failed_job()]);
+    world.0.harnesses.next_agent(judges(Verdict::Pass));
+    world.0.harnesses.next_agent(agent([
+        WHOAMI,
+        FakeStep::Write("feature", "fixed"),
+        submit(),
+    ]));
+
+    world.doing_after(HOUR);
+
+    let briefs = world.0.harnesses.answers();
+    let built = briefs
+        .iter()
+        .find(|brief| brief.contains("a builder. This session has one item: a-rework-1"))
+        .unwrap_or_else(|| panic!("no builder was given the rework: {briefs:?}"));
+    assert!(
+        built.contains("Failed job: rust, step: just test"),
+        "{built}"
+    );
+    assert!(built.contains("assertion failed: left == right"), "{built}");
+    assert!(world.is_done("a-rework-1"));
+    let fixed = world
+        .item("a-rework-1")
+        .result
+        .and_then(|result| result.final_commit)
+        .expect("the rework was submitted");
+    world.0.forge.push(&branch(), &fixed);
+    world.0.forge.report_ci(&fixed, CiState::Passed);
+    world.add_verification("verify-a-rework-1", Some("a-rework-1"));
+    world.0.harnesses.next_agent(judges(Verdict::Pass));
+
+    world.doing_after(HOUR);
+
+    assert!(world.is_done("verify-a-rework-1"));
+    assert_eq!(world.0.forge.merges().len(), 1);
+}
+
+#[test]
 fn work_that_conflicts_with_the_default_branch_gets_a_rework_that_names_the_files() {
     let world = World::with_item("a");
     let commit = world.built_by_someone_else();
