@@ -333,6 +333,9 @@ pub enum RoostControlError {
     /// The roost is paused and starts nothing, but this is left over. It goes on trying to end it.
     #[error("the roost is paused, but some sessions could not be ended: {0}")]
     StillRunning(String),
+    /// Resuming one plume does not end a pause of the whole roost.
+    #[error("the whole roost is paused; resume it with `plumage resume`")]
+    RoostPaused,
     #[error("the roost was told to resume before everything had ended")]
     ResumedMeanwhile,
     #[error("the roost is stopping")]
@@ -410,6 +413,21 @@ pub trait RoostControl: Send + Sync {
     /// Has every plume carry on. It is fine if the roost was not paused.
     fn resume(&self) -> impl Future<Output = Result<(), RoostControlError>> + Send;
 
+    /// Ends what this one plume runs and starts nothing for it until
+    /// [`resume_plume`](Self::resume_plume), also after the roost restarts. Its workspace and its
+    /// claim stay as they are, up to the server's limit, and the other plumes carry on. Returns
+    /// once nothing of it is running. It is fine if it was paused already.
+    fn pause_plume(
+        &self,
+        plume: &PlumeName,
+    ) -> impl Future<Output = Result<(), RoostControlError>> + Send;
+
+    /// Has this one plume carry on from where it was. It is fine if it was not paused.
+    fn resume_plume(
+        &self,
+        plume: &PlumeName,
+    ) -> impl Future<Output = Result<(), RoostControlError>> + Send;
+
     /// Puts these folders in front of `PATH` for every session and check started from now on, in
     /// place of the ones set before. Empty puts none there.
     fn set_toolchain(
@@ -464,4 +482,33 @@ pub trait RoostControl: Send + Sync {
         plume: &PlumeName,
         unsaved: UnsavedWork,
     ) -> impl Future<Output = Result<Removed, RoostControlError>> + Send;
+}
+
+impl RoostControlError {
+    /// What to tell a person on a screen who asked to pause or resume one plume and was refused.
+    /// Screens never name the roost, so this says Plumage or this computer.
+    pub fn pause_refusal_words(&self) -> String {
+        match self {
+            Self::NotRunning => "Plumage is not running on this computer.".to_owned(),
+            Self::UnknownPlume => "There is no plume with this name on this computer.".to_owned(),
+            Self::RoostPaused => {
+                "Everything on this computer is paused. Resume it first, then this plume."
+                    .to_owned()
+            }
+            Self::NotRecorded(_) => "Plumage could not write that down.".to_owned(),
+            Self::Stopping => "Plumage is stopping.".to_owned(),
+            Self::Unavailable(_) => "Plumage could not be asked just now.".to_owned(),
+            Self::AlreadyHere
+            | Self::BeingRemoved
+            | Self::UnknownHarness { .. }
+            | Self::HarnessMissing(_)
+            | Self::OtherAddress
+            | Self::UnknownRepo
+            | Self::RepoInUse { .. }
+            | Self::NotEnded(_)
+            | Self::NotSaved(_)
+            | Self::StillRunning(_)
+            | Self::ResumedMeanwhile => "Plumage could not do that just now.".to_owned(),
+        }
+    }
 }

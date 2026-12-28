@@ -157,6 +157,14 @@ impl RoostControl for InThisRoost<'_> {
         ready(Err(unreachable_here()))
     }
 
+    fn pause_plume(&self, _: &PlumeName) -> impl Future<Output = Result<(), RoostControlError>> {
+        ready(Err(unreachable_here()))
+    }
+
+    fn resume_plume(&self, _: &PlumeName) -> impl Future<Output = Result<(), RoostControlError>> {
+        ready(Err(unreachable_here()))
+    }
+
     fn set_work_limit(
         &self,
         _: Option<NonZeroU32>,

@@ -742,3 +742,103 @@ fn a_roost_without_a_designer_gets_one_once() {
     });
     outcome.unwrap();
 }
+
+#[test]
+fn one_plume_is_paused_and_resumed_while_the_others_carry_on() {
+    let world = World::with_item("a");
+    world.add("b");
+    world.knows("snowy");
+    world.0.harnesses.every_agent(endless([WHOAMI]));
+    world.while_running(async |roost| {
+        world.wait(MINUTE).await;
+        assert_eq!(world.0.harnesses.running(), 2);
+        roost.pause_plume(&plume("tawny")).await.unwrap();
+        roost.pause_plume(&plume("tawny")).await.unwrap();
+        world.wait(MINUTE).await;
+        assert_eq!(world.0.harnesses.running(), 1);
+        assert!(matches!(doing_of(roost, "tawny"), Doing::Paused { .. }));
+        assert!(matches!(doing_of(roost, "snowy"), Doing::Working { .. }));
+        assert_eq!(roost.status().paused, None);
+        assert!(world.record().paused);
+
+        roost.resume_plume(&plume("tawny")).unwrap();
+        world.wait(MINUTE).await;
+        assert_eq!(world.0.harnesses.running(), 2);
+        assert!(!world.record().paused);
+    });
+}
+
+#[test]
+fn a_plume_paused_alone_stays_paused_after_a_restart() {
+    let world = World::with_item("a");
+    world.0.harnesses.every_agent(endless([WHOAMI]));
+    world.while_running(async |roost| {
+        world.wait(MINUTE).await;
+        roost.pause_plume(&plume("tawny")).await.unwrap();
+    });
+    world.while_running(async |roost| {
+        world.wait(HOUR).await;
+        assert_eq!(world.0.harnesses.running(), 0);
+        assert!(matches!(doing_of(roost, "tawny"), Doing::Paused { .. }));
+        roost.resume_plume(&plume("tawny")).unwrap();
+        world.wait(MINUTE).await;
+        assert_eq!(world.0.harnesses.running(), 1);
+    });
+}
+
+#[test]
+fn resuming_one_plume_does_not_end_a_pause_of_the_whole_roost() {
+    let world = World::with_item("a");
+    world.0.harnesses.every_agent(endless([WHOAMI]));
+    world.while_running(async |roost| {
+        world.wait(MINUTE).await;
+        world.pause(roost).await;
+        let refused = roost.resume_plume(&plume("tawny"));
+        assert!(matches!(refused, Err(RoostControlError::RoostPaused)));
+        world.wait(MINUTE).await;
+        assert_eq!(world.0.harnesses.running(), 0);
+        roost.resume().unwrap();
+        world.wait(MINUTE).await;
+        assert_eq!(world.0.harnesses.running(), 1);
+    });
+}
+
+#[test]
+fn resuming_the_roost_resumes_a_plume_paused_alone() {
+    let world = World::with_item("a");
+    world.0.harnesses.every_agent(endless([WHOAMI]));
+    world.while_running(async |roost| {
+        world.wait(MINUTE).await;
+        roost.pause_plume(&plume("tawny")).await.unwrap();
+        roost.resume().unwrap();
+        world.wait(MINUTE).await;
+        assert_eq!(world.0.harnesses.running(), 1);
+        assert!(!world.record().paused);
+    });
+}
+
+#[test]
+fn a_refused_resume_of_one_plume_leaves_it_marked_as_paused() {
+    let world = World::with_item("a");
+    world.0.harnesses.every_agent(endless([WHOAMI]));
+    world.while_running(async |roost| {
+        world.wait(MINUTE).await;
+        roost.pause_plume(&plume("tawny")).await.unwrap();
+        world.pause(roost).await;
+        let refused = roost.resume_plume(&plume("tawny"));
+        assert!(matches!(refused, Err(RoostControlError::RoostPaused)));
+        assert!(world.record().paused);
+    });
+}
+
+#[test]
+fn a_refusal_to_pause_one_plume_does_not_name_the_roost() {
+    for error in [
+        RoostControlError::NotRunning,
+        RoostControlError::UnknownPlume,
+        RoostControlError::RoostPaused,
+        RoostControlError::Stopping,
+    ] {
+        assert!(!error.pause_refusal_words().to_lowercase().contains("roost"));
+    }
+}

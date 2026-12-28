@@ -414,6 +414,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<PlumeCraftDto>? dco_decode_opt_list_plume_craft_dto(dynamic raw);
 
   @protected
+  PauseFailure dco_decode_pause_failure(dynamic raw);
+
+  @protected
   PlumeActivityDto dco_decode_plume_activity_dto(dynamic raw);
 
   @protected
@@ -981,6 +984,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<PlumeCraftDto>? sse_decode_opt_list_plume_craft_dto(
     SseDeserializer deserializer,
   );
+
+  @protected
+  PauseFailure sse_decode_pause_failure(SseDeserializer deserializer);
 
   @protected
   PlumeActivityDto sse_decode_plume_activity_dto(SseDeserializer deserializer);
@@ -1667,6 +1673,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
     List<PlumeCraftDto>? self,
     SseSerializer serializer,
   );
+
+  @protected
+  void sse_encode_pause_failure(PauseFailure self, SseSerializer serializer);
 
   @protected
   void sse_encode_plume_activity_dto(
