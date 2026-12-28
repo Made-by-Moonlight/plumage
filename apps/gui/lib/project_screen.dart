@@ -5,9 +5,9 @@ import 'package:core_bridge/core_bridge.dart';
 import 'package:design_system/design_system.dart';
 import 'package:material_ui/material_ui.dart';
 
+import 'chat_messages.dart';
 import 'failures.dart';
 import 'image_sources.dart';
-import 'markdown_text.dart';
 
 typedef ProjectList = ({
   List<ProjectSummaryDto>? projects,
@@ -75,17 +75,18 @@ String projectFailureMessage(ProjectFailure failure) =>
       ProjectProblem.boardUnavailable =>
         'The server cannot reach its board database; try again later.',
       ProjectProblem.proposalGone =>
-        'The designer no longer has this proposal; it may have been replaced.',
+        '$aerieName no longer has this proposal; it may have been replaced.',
       ProjectProblem.proposalHandled =>
         'Someone already took this proposal or put it aside.',
       ProjectProblem.proposalRefused =>
         'The board refused the proposal: a name on it is taken or a repo is '
-            'missing. Ask the designer to propose again.',
+            'missing. Ask $aerieName to propose again.',
       ProjectProblem.serverMisbehaved =>
         'The server answered in a way this app does not understand.',
     };
 
 const double threadBesideChat = 900;
+const String newProjectTitle = 'New project';
 const maxPictures = 4;
 const picturesOnly = '(attached pictures)';
 
@@ -155,7 +156,7 @@ WorkDto? threadOf(ProjectDto chat, String id) {
         ? LatestReplyDto(
             by: last.by,
             isMe: last.isMe,
-            ago: last.ago,
+            clock: last.clock,
             text: last.text,
           )
         : null,
@@ -779,6 +780,7 @@ class _ProjectScreenState extends State<ProjectScreen> {
         onKeep: () => setState(() => asking = const []),
         onArchiveAnyway: () =>
             unawaited(archive(current, [work.id], anyway: true)),
+        alone: alone,
         onBack: closeThread,
         onArchive: () => unawaited(archive(current, [work.id])),
         onRestore: () => unawaited(restore(current, [work.id])),
@@ -795,47 +797,53 @@ class _ProjectScreenState extends State<ProjectScreen> {
   @override
   Widget build(BuildContext context) {
     final colors = PlumageTheme.of(context);
-    return Row(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        ProjectsList(
-          projects: projects,
-          selected: isStarting ? null : shown?.id,
-          only: thread,
-          isStarting: isStarting,
-          isPicking: isPicking,
-          picked: picked,
-          onNew: beginNew,
-          onChoose: choose,
-          onPick: pick,
-        ),
-        VerticalDivider(width: 1, color: colors.line),
-        Expanded(
-          child: LayoutBuilder(
-            builder: (context, box) {
-              final current = chat;
-              final work = openWork;
-              if (current == null || work == null) {
-                return chatPane();
-              }
-              if (box.maxWidth < threadBesideChat) {
-                return threadPane(current, work, alone: true);
-              }
-              return Row(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  Expanded(child: chatPane()),
-                  VerticalDivider(width: 1, color: colors.line),
-                  SizedBox(
-                    width: 420,
-                    child: threadPane(current, work, alone: false),
-                  ),
-                ],
-              );
-            },
+    return CallbackShortcuts(
+      bindings: {
+        if (thread != null)
+          const SingleActivator(LogicalKeyboardKey.escape): closeThread,
+      },
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          ProjectsList(
+            projects: projects,
+            selected: isStarting ? null : shown?.id,
+            only: thread,
+            isStarting: isStarting,
+            isPicking: isPicking,
+            picked: picked,
+            onNew: beginNew,
+            onChoose: choose,
+            onPick: pick,
           ),
-        ),
-      ],
+          VerticalDivider(width: 1, color: colors.line),
+          Expanded(
+            child: LayoutBuilder(
+              builder: (context, box) {
+                final current = chat;
+                final work = openWork;
+                if (current == null || work == null) {
+                  return chatPane();
+                }
+                if (box.maxWidth < threadBesideChat) {
+                  return threadPane(current, work, alone: true);
+                }
+                return Row(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Expanded(child: chatPane()),
+                    VerticalDivider(width: 1, color: colors.line),
+                    SizedBox(
+                      width: 420,
+                      child: threadPane(current, work, alone: false),
+                    ),
+                  ],
+                );
+              },
+            ),
+          ),
+        ],
+      ),
     );
   }
 }
@@ -895,6 +903,7 @@ class ProjectsList extends StatelessWidget {
           const SizedBox(height: 8),
           for (final project in projects) ...[
             InkWell(
+              focusColor: colors.focus.withValues(alpha: 0.25),
               key: Key('project-${project.id}'),
               borderRadius: BorderRadius.circular(8),
               onTap: () => onChoose(project.id),
@@ -918,6 +927,7 @@ class ProjectsList extends StatelessWidget {
             ),
             for (final work in project.open)
               InkWell(
+                focusColor: colors.focus.withValues(alpha: 0.25),
                 key: Key('work-${work.id}'),
                 borderRadius: BorderRadius.circular(8),
                 onTap: () =>
@@ -1045,16 +1055,20 @@ class ChatPane extends StatelessWidget {
   bool isArchived(ProjectDto current, String work) =>
       current.open.any((open) => open.id == work && open.archived);
 
-  List<Widget> headerActions(ProjectDto current) {
+  List<Widget> headerActions(ProjectDto current, PlumageColors colors) {
     if (isPicking) {
       final chosen = picked.toList();
       final back =
           chosen.isNotEmpty &&
           chosen.every((work) => isArchived(current, work));
       return [
-        Text('${chosen.length} selected', style: const TextStyle(fontSize: 13)),
+        Text(
+          '${chosen.length} selected',
+          style: TextStyle(color: colors.text, fontSize: 13),
+        ),
         TextButton(
           key: const Key('archive-picked'),
+          style: TextButton.styleFrom(foregroundColor: colors.accent),
           onPressed: chosen.isEmpty
               ? null
               : () => back ? onRestore(chosen) : onArchive(chosen),
@@ -1062,6 +1076,7 @@ class ChatPane extends StatelessWidget {
         ),
         TextButton(
           key: const Key('stop-picking'),
+          style: TextButton.styleFrom(foregroundColor: colors.accent),
           onPressed: onTogglePicking,
           child: const Text('Cancel'),
         ),
@@ -1070,15 +1085,18 @@ class ChatPane extends StatelessWidget {
     return [
       TextButton(
         key: const Key('toggle-archived'),
+        style: TextButton.styleFrom(foregroundColor: colors.accent),
         onPressed: onToggleArchived,
         child: Text(showArchived ? 'Hide archived' : 'Show archived'),
       ),
       TextButton(
         key: const Key('pick-work'),
+        style: TextButton.styleFrom(foregroundColor: colors.accent),
         onPressed: current.open.isEmpty ? null : onTogglePicking,
         child: const Text('Select work'),
       ),
       TextButton(
+        style: TextButton.styleFrom(foregroundColor: colors.accent),
         onPressed: onRemoveProject,
         child: const Text('Remove project'),
       ),
@@ -1090,11 +1108,13 @@ class ChatPane extends StatelessWidget {
     final colors = PlumageTheme.of(context);
     final current = chat;
     final failed = failure;
+    final title = isStarting ? newProjectTitle : current?.title ?? '';
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        if (current != null)
+        if (current != null || isStarting)
           Container(
+            constraints: const BoxConstraints(minHeight: 56),
             padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 8),
             decoration: BoxDecoration(
               border: Border(bottom: BorderSide(color: colors.line)),
@@ -1104,12 +1124,26 @@ class ChatPane extends StatelessWidget {
               alignment: WrapAlignment.spaceBetween,
               children: [
                 Text(
-                  current.title,
-                  style: TextStyle(color: colors.text, fontSize: 14),
+                  title,
+                  key: const Key('chat-title'),
+                  style: TextStyle(
+                    color: colors.text,
+                    fontSize: 15,
+                    fontWeight: FontWeight.w600,
+                  ),
                 ),
                 Wrap(
                   crossAxisAlignment: WrapCrossAlignment.center,
-                  children: headerActions(current),
+                  children: [
+                    if (!isStarting && current != null) ...[
+                      ...headerActions(current, colors),
+                      const SizedBox(width: 12),
+                    ],
+                    Text(
+                      '$aerieName and the plumes',
+                      style: TextStyle(color: colors.textMuted, fontSize: 13),
+                    ),
+                  ],
                 ),
               ],
             ),
@@ -1124,13 +1158,28 @@ class ChatPane extends StatelessWidget {
           ),
         Expanded(
           child: isStarting
-              ? Padding(
-                  padding: const EdgeInsets.all(20),
-                  child: Text(
-                    'What are you working on? Tell me about it and the '
-                    'project takes its name from your first message.',
-                    style: TextStyle(color: colors.text2, fontSize: 15),
-                  ),
+              ? ListView(
+                  padding: const EdgeInsets.symmetric(vertical: 14),
+                  children: [
+                    const DayLine(day: 'Today'),
+                    MessageRow(
+                      key: const Key('new-project-message'),
+                      speaker: Speaker.aerie,
+                      plume: '',
+                      clock: '',
+                      children: [
+                        Text(
+                          'What are you working on? Tell me about it and the '
+                          'project takes its name from your first message.',
+                          style: TextStyle(
+                            color: colors.text,
+                            fontSize: 15,
+                            height: 1.5,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ],
                 )
               : current == null
               ? const SizedBox.shrink()
@@ -1154,11 +1203,6 @@ class ChatPane extends StatelessWidget {
             ),
             onKeep: onKeep,
           ),
-        if (current != null)
-          for (final work in current.open)
-            if (!work.archived && work.id != openThread)
-              for (final waiting in work.waiting)
-                AskLine(work: work, waiting: waiting),
         if (refused case final problem?)
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 4),
@@ -1172,275 +1216,10 @@ class ChatPane extends StatelessWidget {
           attachments: attachments,
           isBusy: isBusy,
           enabled: true,
-          hint: isStarting
-              ? 'Say what the work is'
-              : 'New thread: what you write here starts a new thread',
+          hint: 'Message $title',
           onSend: onSend,
         ),
       ],
-    );
-  }
-}
-
-class Threads extends StatelessWidget {
-  const Threads({
-    super.key,
-    required this.chat,
-    required this.openThread,
-    required this.unseen,
-    required this.folded,
-    required this.onFold,
-    required this.onReply,
-  });
-
-  final ProjectDto chat;
-  final String? openThread;
-  final Map<String, int> unseen;
-  final Set<String> folded;
-  final void Function(String work) onFold;
-  final void Function(String work) onReply;
-
-  WorkDto? workOf(String id) => threadOf(chat, id);
-
-  bool needsYou(WorkDto? work, String id) =>
-      (work?.waiting.isNotEmpty ?? false) ||
-      chat.messages.any(
-        (message) => message.work == id && message.proposals.isNotEmpty,
-      );
-
-  @override
-  Widget build(BuildContext context) {
-    final colors = PlumageTheme.of(context);
-    final started = <String>{};
-    return NoticeAbove(
-      notice: chat.notice,
-      child: NewestInView(
-        count: chat.messages.length,
-        builder: (controller) => ListView(
-          controller: controller,
-          padding: const EdgeInsets.all(20),
-          children: [
-            for (final message in chat.messages)
-              if (started.add(message.work))
-                ThreadCard(
-                  message: message,
-                  work: workOf(message.work),
-                  isOpen: openThread == message.work,
-                  isFolded: folded.contains(message.work),
-                  count: chat.messages
-                      .where((other) => other.work == message.work)
-                      .length,
-                  onFold: () => onFold(message.work),
-                  isNew: unseen[message.work] ?? 0,
-                  needsYou: needsYou(workOf(message.work), message.work),
-                  colors: colors,
-                  onReply: () => onReply(message.work),
-                ),
-          ],
-        ),
-      ),
-    );
-  }
-}
-
-class ThreadCard extends StatelessWidget {
-  const ThreadCard({
-    super.key,
-    required this.message,
-    required this.work,
-    required this.isOpen,
-    required this.isFolded,
-    required this.count,
-    required this.onFold,
-    required this.isNew,
-    required this.needsYou,
-    required this.colors,
-    required this.onReply,
-  });
-
-  final ChatMessageDto message;
-  final WorkDto? work;
-  final bool isOpen;
-  final bool isFolded;
-  final int count;
-  final VoidCallback onFold;
-  final int isNew;
-  final bool needsYou;
-  final PlumageColors colors;
-  final VoidCallback onReply;
-
-  @override
-  Widget build(BuildContext context) {
-    final id = message.work;
-    final replies = work?.replies ?? 0;
-    final latest = work?.latestReply;
-    final caption = TextStyle(
-      color: colors.textMuted,
-      fontSize: 12,
-      fontWeight: FontWeight.w600,
-    );
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 14),
-      child: Container(
-        key: Key('thread-$id'),
-        padding: const EdgeInsets.all(12),
-        decoration: BoxDecoration(
-          color: isOpen ? colors.raised : null,
-          border: Border.all(
-            color: needsYou ? colors.attention : colors.line,
-            width: needsYou ? 2 : 1,
-          ),
-          borderRadius: BorderRadius.circular(12),
-        ),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
-              children: [
-                IconButton(
-                  key: Key('thread-fold-$id'),
-                  tooltip: isFolded ? 'Expand thread' : 'Collapse thread',
-                  visualDensity: VisualDensity.compact,
-                  icon: Icon(
-                    isFolded ? Icons.chevron_right : Icons.expand_more,
-                    size: 20,
-                  ),
-                  onPressed: onFold,
-                ),
-                Expanded(
-                  child: Wrap(
-                    crossAxisAlignment: WrapCrossAlignment.center,
-                    children: [
-                      Text(
-                        work?.label ?? id,
-                        key: Key('thread-title-$id'),
-                        style: TextStyle(
-                          color: colors.accent,
-                          fontSize: 14,
-                          fontWeight: FontWeight.w700,
-                        ),
-                      ),
-                      Text(
-                        isFolded
-                            ? ' · ${count == 1 ? '1 message' : '$count messages'}'
-                            : ' · ${message.isMe ? '' : '${message.by} · '}'
-                                  '${message.ago}',
-                        key: Key('thread-count-$id'),
-                        style: caption,
-                      ),
-                    ],
-                  ),
-                ),
-              ],
-            ),
-            if (work?.designer case final designer?)
-              TypingIndicator(
-                key: Key('thread-typing-$id'),
-                designer: designer,
-                colors: colors,
-              ),
-            if (!isFolded) ...[
-              const SizedBox(height: 4),
-              if (message.images.isNotEmpty)
-                Padding(
-                  padding: const EdgeInsets.only(bottom: 6),
-                  child: Wrap(
-                    spacing: 8,
-                    runSpacing: 8,
-                    children: [
-                      for (var i = 0; i < message.images.length; i++)
-                        PictureView(
-                          key: Key('thread-picture-$id-$i'),
-                          image: message.images[i],
-                          size: 200,
-                        ),
-                    ],
-                  ),
-                ),
-              if (message.text != picturesOnly)
-                MarkdownText(
-                  message.text,
-                  style: TextStyle(
-                    color: colors.text2,
-                    fontSize: 15,
-                    height: 1.5,
-                  ),
-                ),
-              const SizedBox(height: 8),
-              Wrap(
-                crossAxisAlignment: WrapCrossAlignment.center,
-                spacing: 8,
-                children: [
-                  Text(
-                    replies == 1 ? '1 reply' : '$replies replies',
-                    key: Key('thread-replies-$id'),
-                    style: caption,
-                  ),
-                  if (isNew > 0)
-                    Text(
-                      '$isNew new',
-                      key: Key('thread-new-$id'),
-                      style: TextStyle(
-                        color: colors.accent,
-                        fontSize: 12,
-                        fontWeight: FontWeight.w700,
-                      ),
-                    ),
-                  if (needsYou)
-                    Text(
-                      (work?.waiting.isNotEmpty ?? false)
-                          ? 'Question waits for you'
-                          : 'Proposal waits for you',
-                      key: Key('thread-attention-$id'),
-                      style: TextStyle(
-                        color: colors.attention,
-                        fontSize: 12,
-                        fontWeight: FontWeight.w700,
-                      ),
-                    ),
-                  TextButton(
-                    key: Key('reply-$id'),
-                    onPressed: onReply,
-                    child: const Text('Reply'),
-                  ),
-                ],
-              ),
-              if (latest != null)
-                Text(
-                  'Latest: ${latest.isMe ? 'you' : latest.by} · ${latest.ago}: '
-                  '${latest.text.replaceAll('\n', ' ')}',
-                  key: Key('thread-latest-$id'),
-                  maxLines: 2,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(color: colors.text2, fontSize: 13),
-                ),
-            ],
-          ],
-        ),
-      ),
-    );
-  }
-}
-
-class TypingIndicator extends StatelessWidget {
-  const TypingIndicator({
-    super.key,
-    required this.designer,
-    required this.colors,
-  });
-
-  final String designer;
-  final PlumageColors colors;
-
-  @override
-  Widget build(BuildContext context) {
-    return Text(
-      '$designer is typing…',
-      style: TextStyle(
-        color: colors.textMuted,
-        fontSize: 12,
-        fontStyle: FontStyle.italic,
-      ),
     );
   }
 }
@@ -1457,6 +1236,7 @@ class ThreadPane extends StatelessWidget {
     required this.asking,
     required this.onKeep,
     required this.onArchiveAnyway,
+    required this.alone,
     required this.onBack,
     required this.onArchive,
     required this.onRestore,
@@ -1478,6 +1258,7 @@ class ThreadPane extends StatelessWidget {
   final List<String> asking;
   final VoidCallback onKeep;
   final VoidCallback onArchiveAnyway;
+  final bool alone;
   final VoidCallback onBack;
   final VoidCallback onArchive;
   final VoidCallback onRestore;
@@ -1504,6 +1285,7 @@ class ThreadPane extends StatelessWidget {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         Container(
+          constraints: const BoxConstraints(minHeight: 56),
           padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
           decoration: BoxDecoration(
             border: Border(bottom: BorderSide(color: colors.line)),
@@ -1512,35 +1294,70 @@ class ThreadPane extends StatelessWidget {
             crossAxisAlignment: WrapCrossAlignment.center,
             alignment: WrapAlignment.spaceBetween,
             children: [
-              TextButton(
-                key: const Key('thread-back'),
-                onPressed: onBack,
-                child: const Text('← Back to chat'),
-              ),
-              Text(
-                work.label,
-                style: TextStyle(color: colors.text, fontSize: 14),
+              Wrap(
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: [
+                  if (alone)
+                    TextButton(
+                      key: const Key('thread-back'),
+                      style: TextButton.styleFrom(
+                        foregroundColor: colors.accent,
+                      ),
+                      onPressed: onBack,
+                      child: const Text('← Back to chat'),
+                    ),
+                  Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 8),
+                    child: Text(
+                      work.label,
+                      style: TextStyle(
+                        color: colors.text,
+                        fontSize: 15,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  ),
+                ],
               ),
               Wrap(
+                crossAxisAlignment: WrapCrossAlignment.center,
                 children: [
                   if (work.id == otherQuestionsWork)
                     const SizedBox.shrink()
                   else if (work.archived)
                     TextButton(
                       key: const Key('restore-work'),
+                      style: TextButton.styleFrom(
+                        foregroundColor: colors.accent,
+                      ),
                       onPressed: onRestore,
                       child: const Text('Bring back'),
                     )
                   else
                     TextButton(
                       key: const Key('archive-work'),
+                      style: TextButton.styleFrom(
+                        foregroundColor: colors.accent,
+                      ),
                       onPressed: onArchive,
                       child: const Text('Archive'),
                     ),
                   if (work.id != otherQuestionsWork)
                     TextButton(
+                      style: TextButton.styleFrom(
+                        foregroundColor: colors.accent,
+                      ),
                       onPressed: onRemove,
                       child: const Text('Remove'),
+                    ),
+                  if (!alone)
+                    TextButton(
+                      key: const Key('thread-back'),
+                      style: TextButton.styleFrom(
+                        foregroundColor: colors.text2,
+                      ),
+                      onPressed: onBack,
+                      child: const Text('Close'),
                     ),
                 ],
               ),
@@ -1588,6 +1405,7 @@ class ThreadPane extends StatelessWidget {
           sendKey: const Key('thread-send'),
           attachKey: const Key('thread-attach'),
           typed: typed,
+          autofocus: true,
           attachments: attachments,
           isBusy: isBusy,
           enabled: !work.archived,
@@ -1599,304 +1417,6 @@ class ThreadPane extends StatelessWidget {
           onSend: onSend,
         ),
       ],
-    );
-  }
-}
-
-class Messages extends StatelessWidget {
-  const Messages({
-    super.key,
-    required this.chat,
-    required this.waiting,
-    required this.focused,
-    required this.onWork,
-    required this.isBusy,
-    required this.onAcceptProposal,
-    required this.onDiscardProposal,
-  });
-
-  final ProjectDto chat;
-  final List<WaitingDto> waiting;
-  final String? focused;
-  final void Function(String work) onWork;
-  final bool isBusy;
-  final void Function(String proposal) onAcceptProposal;
-  final void Function(String proposal) onDiscardProposal;
-
-  String labelOf(String work) {
-    for (final open in chat.open) {
-      if (open.id == work) {
-        return open.label;
-      }
-    }
-    return work;
-  }
-
-  TextStyle caption(PlumageColors colors) => TextStyle(
-    color: colors.textMuted,
-    fontSize: 12,
-    fontWeight: FontWeight.w600,
-  );
-
-  @override
-  Widget build(BuildContext context) {
-    final colors = PlumageTheme.of(context);
-    return NoticeAbove(
-      notice: chat.notice,
-      child: NewestInView(
-        count: chat.messages.length + waiting.length,
-        builder: (controller) => ListView(
-          controller: controller,
-          padding: const EdgeInsets.all(20),
-          children: [
-            for (final message in chat.messages) ...[
-              Padding(
-                padding: const EdgeInsets.only(bottom: 14),
-                child: Align(
-                  alignment: message.isMe
-                      ? Alignment.centerRight
-                      : Alignment.centerLeft,
-                  child: ConstrainedBox(
-                    constraints: const BoxConstraints(maxWidth: 560),
-                    child: Container(
-                      key: Key('message-${message.isMe ? 'me' : 'other'}'),
-                      padding: message.isMe
-                          ? const EdgeInsets.symmetric(
-                              horizontal: 12,
-                              vertical: 8,
-                            )
-                          : EdgeInsets.zero,
-                      decoration: BoxDecoration(
-                        color: message.isMe ? colors.raised : null,
-                        borderRadius: BorderRadius.circular(12),
-                      ),
-                      child: Column(
-                        crossAxisAlignment: message.isMe
-                            ? CrossAxisAlignment.end
-                            : CrossAxisAlignment.start,
-                        children: [
-                          Wrap(
-                            children: [
-                              Text(
-                                message.isMe ? '' : '${message.by} · ',
-                                style: caption(colors),
-                              ),
-                              InkWell(
-                                key: Key('message-work-${message.work}'),
-                                onTap: () => onWork(message.work),
-                                child: Text(
-                                  labelOf(message.work),
-                                  style: caption(colors)
-                                      .copyWith(color: colors.accent),
-                                ),
-                              ),
-                              Text(' · ${message.ago}', style: caption(colors)),
-                            ],
-                          ),
-                          const SizedBox(height: 2),
-                          if (message.images.isNotEmpty)
-                            Padding(
-                              padding: const EdgeInsets.only(bottom: 6),
-                              child: Wrap(
-                                spacing: 8,
-                                runSpacing: 8,
-                                children: [
-                                  for (
-                                    var i = 0;
-                                    i < message.images.length;
-                                    i++
-                                  )
-                                    PictureView(
-                                      key: Key('message-picture-$i'),
-                                      image: message.images[i],
-                                      size: 200,
-                                    ),
-                                ],
-                              ),
-                            ),
-                          if (message.text != picturesOnly)
-                            MarkdownText(
-                              message.text,
-                              style: TextStyle(
-                                color: colors.text2,
-                                fontSize: 15,
-                                height: 1.5,
-                              ),
-                            ),
-                        ],
-                      ),
-                    ),
-                  ),
-                ),
-              ),
-              for (final proposal in message.proposals)
-                ProposalCard(
-                  proposal: proposal,
-                  isBusy: isBusy,
-                  onAccept: () => onAcceptProposal(proposal.id),
-                  onDiscard: () => onDiscardProposal(proposal.id),
-                ),
-              for (final sent in message.sent)
-                SentLine(sent: sent, label: labelOf(sent.work), onWork: onWork),
-            ],
-            for (final question in waiting)
-              QuestionMessage(
-                question: question,
-                isFocused: question.questionId == focused,
-              ),
-          ],
-        ),
-      ),
-    );
-  }
-}
-
-class ProposalCard extends StatelessWidget {
-  const ProposalCard({
-    super.key,
-    required this.proposal,
-    required this.isBusy,
-    required this.onAccept,
-    required this.onDiscard,
-  });
-
-  final ChatProposalDto proposal;
-  final bool isBusy;
-  final VoidCallback onAccept;
-  final VoidCallback onDiscard;
-
-  @override
-  Widget build(BuildContext context) {
-    final colors = PlumageTheme.of(context);
-    final decided = proposal.decided;
-    final why = proposal.why;
-    final count = proposal.drafts.length;
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 14),
-      child: Align(
-        alignment: Alignment.centerLeft,
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 560),
-          child: Container(
-            key: Key('proposal-${proposal.id}'),
-            padding: const EdgeInsets.all(12),
-            decoration: BoxDecoration(
-              color: colors.raised,
-              borderRadius: BorderRadius.circular(12),
-            ),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  'Proposed',
-                  style: TextStyle(
-                    color: colors.textMuted,
-                    fontSize: 12,
-                    fontWeight: FontWeight.w600,
-                  ),
-                ),
-                if (decided != null) ...[
-                  const SizedBox(height: 4),
-                  Text(
-                    'Decision: $decided',
-                    style: TextStyle(
-                      color: colors.text,
-                      fontSize: 15,
-                      fontWeight: FontWeight.w600,
-                    ),
-                  ),
-                  if (why != null)
-                    MarkdownText(
-                      why,
-                      style: TextStyle(
-                        color: colors.text2,
-                        fontSize: 14,
-                        height: 1.5,
-                      ),
-                    ),
-                  for (final other in proposal.considered)
-                    Text(
-                      'Not taken: $other',
-                      style: TextStyle(color: colors.textMuted, fontSize: 13),
-                    ),
-                ],
-                for (final draft in proposal.drafts) ...[
-                  Padding(
-                    padding: const EdgeInsets.only(top: 4),
-                    child: Text(
-                      '${draft.name} · ${draft.title}',
-                      key: Key('draft-${draft.name}'),
-                      style: TextStyle(color: colors.text2, fontSize: 14),
-                    ),
-                  ),
-                  for (final (index, point) in draft.judge.indexed)
-                    Text(
-                      'Judge: $point',
-                      key: Key('judge-${draft.name}-$index'),
-                      style: TextStyle(color: colors.textMuted, fontSize: 13),
-                    ),
-                ],
-                const SizedBox(height: 8),
-                Wrap(
-                  spacing: 8,
-                  crossAxisAlignment: WrapCrossAlignment.center,
-                  children: [
-                    FilledButton(
-                      key: Key('accept-${proposal.id}'),
-                      onPressed: isBusy ? null : onAccept,
-                      child: Text(
-                        count == 0 ? 'Record decision' : 'Send to the board',
-                      ),
-                    ),
-                    TextButton(
-                      key: Key('discard-${proposal.id}'),
-                      onPressed: isBusy ? null : onDiscard,
-                      child: const Text('Put aside'),
-                    ),
-                  ],
-                ),
-              ],
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-class SentLine extends StatelessWidget {
-  const SentLine({
-    super.key,
-    required this.sent,
-    required this.label,
-    required this.onWork,
-  });
-
-  final ChatSentDto sent;
-  final String label;
-  final void Function(String work) onWork;
-
-  @override
-  Widget build(BuildContext context) {
-    final colors = PlumageTheme.of(context);
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 8),
-      child: Wrap(
-        children: [
-          Text(
-            'On the board: ${sent.name} · ${sent.title} · from ',
-            style: TextStyle(color: colors.textMuted, fontSize: 13),
-          ),
-          InkWell(
-            key: Key('sent-work-${sent.name}'),
-            onTap: () => onWork(sent.work),
-            child: Text(
-              label,
-              style: TextStyle(color: colors.accent, fontSize: 13),
-            ),
-          ),
-        ],
-      ),
     );
   }
 }
@@ -1933,156 +1453,17 @@ class ArchiveWarning extends StatelessWidget {
           ),
           TextButton(
             key: const Key('archive-anyway'),
+            style: TextButton.styleFrom(foregroundColor: colors.accent),
             onPressed: onArchiveAnyway,
             child: const Text('Archive anyway'),
           ),
           TextButton(
             key: const Key('keep-work'),
+            style: TextButton.styleFrom(foregroundColor: colors.accent),
             onPressed: onKeep,
             child: const Text('Keep it'),
           ),
         ],
-      ),
-    );
-  }
-}
-
-class AskLine extends StatefulWidget {
-  const AskLine({super.key, required this.work, required this.waiting});
-
-  final WorkDto work;
-  final WaitingDto waiting;
-
-  @override
-  State<AskLine> createState() => _AskLineState();
-}
-
-class _AskLineState extends State<AskLine> {
-  bool isUnfolded = false;
-
-  @override
-  Widget build(BuildContext context) {
-    final colors = PlumageTheme.of(context);
-    final work = widget.work;
-    final id = widget.waiting.questionId;
-    final statement = widget.waiting.statement;
-    return Container(
-      key: Key('ask-$id'),
-      margin: const EdgeInsets.symmetric(horizontal: 20, vertical: 4),
-      padding: const EdgeInsets.only(left: 14),
-      decoration: BoxDecoration(
-        border: Border(left: BorderSide(color: colors.attention, width: 2)),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text(
-            '${work.label} · waits for your answer',
-            style: TextStyle(
-              color: colors.textMuted,
-              fontSize: 12,
-              fontWeight: FontWeight.w600,
-            ),
-          ),
-          Row(
-            children: [
-              Expanded(
-                child: Text(
-                  statement.question,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(color: colors.text2, fontSize: 14),
-                ),
-              ),
-              TextButton(
-                key: Key('ask-more-$id'),
-                onPressed: () => setState(() => isUnfolded = !isUnfolded),
-                child: Text(isUnfolded ? 'Less' : 'More'),
-              ),
-            ],
-          ),
-          if (isUnfolded) StatementDetails(statement: statement),
-        ],
-      ),
-    );
-  }
-}
-
-class StatementDetails extends StatelessWidget {
-  const StatementDetails({super.key, required this.statement});
-
-  final StatementDto statement;
-
-  @override
-  Widget build(BuildContext context) {
-    final colors = PlumageTheme.of(context);
-    final style = TextStyle(color: colors.text2, fontSize: 13);
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Text(statement.whyItMatters, style: style),
-        if (statement.facts.isNotEmpty) Text(statement.facts, style: style),
-        for (final choice in statement.choices)
-          Text('${choice.text} → ${choice.leadsTo}', style: style),
-      ],
-    );
-  }
-}
-
-class QuestionMessage extends StatelessWidget {
-  const QuestionMessage({
-    super.key,
-    required this.question,
-    required this.isFocused,
-  });
-
-  final WaitingDto question;
-  final bool isFocused;
-
-  @override
-  Widget build(BuildContext context) {
-    final colors = PlumageTheme.of(context);
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 14),
-      child: Align(
-        alignment: Alignment.centerLeft,
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 560),
-          child: Container(
-            key: Key('question-${question.questionId}'),
-            padding: const EdgeInsets.all(12),
-            decoration: BoxDecoration(
-              border: Border.all(
-                color: isFocused ? colors.accent : colors.attention,
-                width: isFocused ? 2 : 1,
-              ),
-              borderRadius: BorderRadius.circular(12),
-            ),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  '${question.itemTitle} · waits for your answer',
-                  style: TextStyle(
-                    color: colors.textMuted,
-                    fontSize: 12,
-                    fontWeight: FontWeight.w600,
-                  ),
-                ),
-                const SizedBox(height: 2),
-                Text(
-                  question.statement.question,
-                  style: TextStyle(
-                    color: colors.text,
-                    fontSize: 15,
-                    height: 1.5,
-                  ),
-                ),
-                StatementDetails(statement: question.statement),
-              ],
-            ),
-          ),
-        ),
       ),
     );
   }
@@ -2097,11 +1478,13 @@ class Composer extends StatelessWidget {
     required this.enabled,
     required this.hint,
     required this.onSend,
+    this.autofocus = false,
     this.fieldKey = const Key('project-message'),
     this.sendKey = const Key('project-send'),
     this.attachKey = const Key('project-attach'),
   });
 
+  final bool autofocus;
   final Key attachKey;
   final Key fieldKey;
   final Key sendKey;
@@ -2129,10 +1512,12 @@ class Composer extends StatelessWidget {
     final colors = PlumageTheme.of(context);
     final attached = attachments?.images ?? const <ImageDto>[];
     return Container(
-      padding: const EdgeInsets.all(12),
+      margin: const EdgeInsets.fromLTRB(20, 8, 20, 18),
+      padding: const EdgeInsets.all(8),
       decoration: BoxDecoration(
         color: colors.panel,
-        border: Border(top: BorderSide(color: colors.line)),
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: colors.edge),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -2180,6 +1565,7 @@ class Composer extends StatelessWidget {
                   key: attachKey,
                   tooltip: 'Attach pictures',
                   onPressed: enabled && !isBusy ? pictures.onAttach : null,
+                  color: colors.textMuted,
                   icon: const Icon(Icons.attach_file),
                 ),
               Expanded(
@@ -2189,22 +1575,30 @@ class Composer extends StatelessWidget {
                   child: TextField(
                     key: fieldKey,
                     controller: typed,
+                    autofocus: autofocus,
                     enabled: enabled,
                     onSubmitted: (_) => onSend(),
                     style: TextStyle(color: colors.text, fontSize: 14),
                     decoration: InputDecoration(
                       hintText: hint,
                       hintStyle: TextStyle(color: colors.textMuted),
-                      filled: true,
-                      fillColor: colors.raised,
-                      border: const OutlineInputBorder(),
+                      border: InputBorder.none,
+                      contentPadding: const EdgeInsets.symmetric(
+                        horizontal: 12,
+                        vertical: 10,
+                      ),
                     ),
                   ),
                 ),
               ),
               const SizedBox(width: 8),
-              FilledButton(
+              TextButton(
                 key: sendKey,
+                style: TextButton.styleFrom(
+                  backgroundColor: colors.raised,
+                  foregroundColor: colors.text,
+                  disabledForegroundColor: colors.textMuted,
+                ),
                 onPressed: enabled && !isBusy ? onSend : null,
                 child: const Text('Send'),
               ),
