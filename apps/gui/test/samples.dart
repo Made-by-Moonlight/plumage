@@ -406,7 +406,7 @@ class FakeProjectDesk implements ProjectDesk {
           : LatestReplyDto(
               by: latest.by,
               isMe: latest.isMe,
-              ago: latest.ago,
+              clock: latest.clock,
               text: latest.text,
             ),
     );

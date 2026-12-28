@@ -169,19 +169,19 @@ class ImageDto {
 class LatestReplyDto {
   final String by;
   final bool isMe;
-  final String ago;
+  final String clock;
   final String text;
 
   const LatestReplyDto({
     required this.by,
     required this.isMe,
-    required this.ago,
+    required this.clock,
     required this.text,
   });
 
   @override
   int get hashCode =>
-      by.hashCode ^ isMe.hashCode ^ ago.hashCode ^ text.hashCode;
+      by.hashCode ^ isMe.hashCode ^ clock.hashCode ^ text.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -190,7 +190,7 @@ class LatestReplyDto {
           runtimeType == other.runtimeType &&
           by == other.by &&
           isMe == other.isMe &&
-          ago == other.ago &&
+          clock == other.clock &&
           text == other.text;
 }
 

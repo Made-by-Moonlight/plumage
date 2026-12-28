@@ -2575,7 +2575,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     return LatestReplyDto(
       by: dco_decode_String(arr[0]),
       isMe: dco_decode_bool(arr[1]),
-      ago: dco_decode_String(arr[2]),
+      clock: dco_decode_String(arr[2]),
       text: dco_decode_String(arr[3]),
     );
   }
@@ -4038,12 +4038,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     // Codec=Sse (Serialization based), see doc to use other codecs
     var var_by = sse_decode_String(deserializer);
     var var_isMe = sse_decode_bool(deserializer);
-    var var_ago = sse_decode_String(deserializer);
+    var var_clock = sse_decode_String(deserializer);
     var var_text = sse_decode_String(deserializer);
     return LatestReplyDto(
       by: var_by,
       isMe: var_isMe,
-      ago: var_ago,
+      clock: var_clock,
       text: var_text,
     );
   }
@@ -5708,7 +5708,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_String(self.by, serializer);
     sse_encode_bool(self.isMe, serializer);
-    sse_encode_String(self.ago, serializer);
+    sse_encode_String(self.clock, serializer);
     sse_encode_String(self.text, serializer);
   }
 

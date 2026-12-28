@@ -7,7 +7,8 @@ import 'project_screen.dart';
 
 const String aerieName = 'Aerie';
 const String youName = 'You';
-const double faceSize = 32;
+const double faceSize = 36;
+const double faceRadius = 9;
 const double faceGap = 12;
 
 enum Speaker { person, aerie, plume }
@@ -30,26 +31,30 @@ class Face extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final colors = PlumageTheme.of(context);
+    final shape = BorderRadius.circular(faceRadius);
     return switch (speaker) {
       Speaker.person => const SizedBox(width: faceSize, height: faceSize),
       Speaker.aerie => Container(
         key: const Key('face-aerie'),
         width: faceSize,
         height: faceSize,
-        decoration: BoxDecoration(color: colors.accent, shape: BoxShape.circle),
-        child: Icon(Icons.flutter_dash, size: 20, color: colors.onAccent),
+        decoration: BoxDecoration(color: colors.accent, borderRadius: shape),
+        child: CustomPaint(painter: NestPainter(colors.onAccent)),
       ),
       Speaker.plume => Container(
         key: Key('face-plume-$plume'),
         width: faceSize,
         height: faceSize,
         alignment: Alignment.center,
-        decoration: BoxDecoration(color: colors.raised, shape: BoxShape.circle),
+        decoration: BoxDecoration(
+          color: colors.areas.first,
+          borderRadius: shape,
+        ),
         child: Text(
           plume.isEmpty ? '' : plume.substring(0, 1).toUpperCase(),
           style: TextStyle(
-            color: colors.text,
-            fontSize: 14,
+            color: colors.onAccent,
+            fontSize: 15,
             fontWeight: FontWeight.w700,
           ),
         ),
@@ -58,10 +63,50 @@ class Face extends StatelessWidget {
   }
 }
 
+class NestPainter extends CustomPainter {
+  const NestPainter(this.color);
+
+  final Color color;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final unit = size.width / 36;
+    final line = Paint()
+      ..color = color
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 2 * unit
+      ..strokeCap = StrokeCap.round;
+    final fill = Paint()..color = color;
+    final nest = Path()
+      ..moveTo(7 * unit, 21 * unit)
+      ..quadraticBezierTo(18 * unit, 33 * unit, 29 * unit, 21 * unit);
+    canvas.drawPath(nest, line);
+    canvas.drawCircle(Offset(18 * unit, 16 * unit), 5 * unit, fill);
+    final beak = Path()
+      ..moveTo(22 * unit, 14.5 * unit)
+      ..lineTo(27 * unit, 16 * unit)
+      ..lineTo(22 * unit, 18 * unit)
+      ..close();
+    canvas.drawPath(beak, fill);
+  }
+
+  @override
+  bool shouldRepaint(NestPainter old) => old.color != color;
+}
+
+class NewLine extends StatelessWidget {
+  const NewLine({super.key});
+
+  @override
+  Widget build(BuildContext context) =>
+      DayLine(day: 'New', tint: PlumageTheme.of(context).attention);
+}
+
 class DayLine extends StatelessWidget {
-  const DayLine({super.key, required this.day});
+  const DayLine({super.key, required this.day, this.tint});
 
   final String day;
+  final Color? tint;
 
   @override
   Widget build(BuildContext context) {
@@ -70,19 +115,19 @@ class DayLine extends StatelessWidget {
       padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 10),
       child: Row(
         children: [
-          Expanded(child: Divider(height: 1, color: colors.line)),
+          Expanded(child: Divider(height: 1, color: tint ?? colors.line)),
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: 14),
             child: Text(
               day,
               style: TextStyle(
-                color: colors.textMuted,
+                color: tint ?? colors.textMuted,
                 fontSize: 12.5,
                 fontWeight: FontWeight.w600,
               ),
             ),
           ),
-          Expanded(child: Divider(height: 1, color: colors.line)),
+          Expanded(child: Divider(height: 1, color: tint ?? colors.line)),
         ],
       ),
     );
@@ -160,7 +205,7 @@ class MessageRow extends StatelessWidget {
                               shown,
                               key: titleKey,
                               style: TextStyle(
-                                color: colors.accent,
+                                color: colors.textMuted,
                                 fontSize: 12,
                                 fontWeight: FontWeight.w600,
                               ),
@@ -253,22 +298,22 @@ class Threads extends StatelessWidget {
 
   WorkDto? workOf(String id) => threadOf(chat, id);
 
-  bool needsYou(WorkDto? work, String id) =>
-      (work?.waiting.isNotEmpty ?? false) ||
+  bool proposalWaits(WorkDto? work, String id) =>
+      !(work?.waiting.isNotEmpty ?? false) &&
       chat.messages.any(
         (message) => message.work == id && message.proposals.isNotEmpty,
       );
 
-  List<Widget> questionsOf(String id) {
-    final work = workOf(id);
-    if (work == null || work.archived || id == openThread) {
-      return const [];
-    }
-    return [
-      for (final waiting in work.waiting)
-        AskRow(work: work, waiting: waiting, onAnswer: () => onReply(id)),
-    ];
-  }
+  List<Widget> questions() => [
+    for (final work in chat.open)
+      if (!work.archived)
+        for (final waiting in work.waiting)
+          AskRow(
+            work: work,
+            waiting: waiting,
+            onAnswer: () => onReply(work.id),
+          ),
+  ];
 
   @override
   Widget build(BuildContext context) {
@@ -294,21 +339,20 @@ class Threads extends StatelessWidget {
               .length,
           onFold: () => onFold(message.work),
           isNew: unseen[message.work] ?? 0,
-          needsYou: needsYou(workOf(message.work), message.work),
+          proposalWaits: proposalWaits(workOf(message.work), message.work),
           onReply: () => onReply(message.work),
         ),
       );
-      rows.addAll(questionsOf(message.work));
     }
-    for (final work in chat.open) {
-      if (!started.contains(work.id)) {
-        rows.addAll(questionsOf(work.id));
-      }
+    final asked = questions();
+    if (asked.isNotEmpty) {
+      rows.add(const NewLine(key: Key('new-line')));
+      rows.addAll(asked);
     }
     return NoticeAbove(
       notice: chat.notice,
       child: NewestInView(
-        count: chat.messages.length,
+        count: chat.messages.length + asked.length,
         builder: (controller) => ListView(
           controller: controller,
           padding: const EdgeInsets.symmetric(vertical: 14),
@@ -329,7 +373,7 @@ class ThreadRow extends StatelessWidget {
     required this.count,
     required this.onFold,
     required this.isNew,
-    required this.needsYou,
+    required this.proposalWaits,
     required this.onReply,
   });
 
@@ -340,7 +384,7 @@ class ThreadRow extends StatelessWidget {
   final int count;
   final VoidCallback onFold;
   final int isNew;
-  final bool needsYou;
+  final bool proposalWaits;
   final VoidCallback onReply;
 
   @override
@@ -348,8 +392,7 @@ class ThreadRow extends StatelessWidget {
     final colors = PlumageTheme.of(context);
     final id = message.work;
     final replies = work?.replies ?? 0;
-    final latest = work?.latestReply;
-    final isQuestion = work?.waiting.isNotEmpty ?? false;
+    final preview = latestPreview(work);
     final muted = TextStyle(
       color: colors.textMuted,
       fontSize: 12,
@@ -357,50 +400,56 @@ class ThreadRow extends StatelessWidget {
     );
     return KeyedSubtree(
       key: Key('thread-$id'),
-      child: ColoredBox(
-        color: isOpen ? colors.raised : Colors.transparent,
-        child: MessageRow(
-          speaker: speakerOfMessage(message),
-          plume: '',
-          clock: message.clock,
-          title: work?.label ?? id,
-          titleKey: Key('thread-title-$id'),
-          mark: needsYou ? colors.attention : null,
-          noteKey: Key('thread-attention-$id'),
-          note: needsYou
-              ? (isQuestion ? 'needs your answer' : 'proposal waits for you')
-              : '',
-          trailing: IconButton(
-            key: Key('thread-fold-$id'),
-            tooltip: isFolded ? 'Expand thread' : 'Collapse thread',
-            visualDensity: VisualDensity.compact,
-            icon: Icon(
-              isFolded ? Icons.chevron_right : Icons.expand_more,
-              size: 20,
-            ),
-            onPressed: onFold,
+      child: MessageRow(
+        speaker: speakerOfMessage(message),
+        plume: '',
+        clock: message.clock,
+        title: work?.label ?? id,
+        titleKey: Key('thread-title-$id'),
+        mark: proposalWaits ? colors.attention : null,
+        noteKey: Key('thread-attention-$id'),
+        note: proposalWaits ? 'proposal waits for you' : '',
+        trailing: IconButton(
+          key: Key('thread-fold-$id'),
+          tooltip: isFolded ? 'Expand thread' : 'Collapse thread',
+          visualDensity: VisualDensity.compact,
+          icon: Icon(
+            isFolded ? Icons.chevron_right : Icons.expand_more,
+            size: 20,
           ),
-          children: [
-            if (work?.designer case final designer?)
-              TypingIndicator(
-                key: Key('thread-typing-$id'),
-                designer: designer,
-                colors: colors,
-              ),
-            if (isFolded)
-              Text(
-                count == 1 ? '1 message' : '$count messages',
-                key: Key('thread-count-$id'),
-                style: muted,
-              )
-            else ...[
-              MessageBody(message: message, pictureKey: 'thread-picture-$id'),
-              InkWell(
+          onPressed: onFold,
+        ),
+        children: [
+          if (work?.designer case final designer?)
+            TypingIndicator(
+              key: Key('thread-typing-$id'),
+              designer: designer,
+              colors: colors,
+            ),
+          if (isFolded)
+            Text(
+              count == 1 ? '1 message' : '$count messages',
+              key: Key('thread-count-$id'),
+              style: muted,
+            )
+          else ...[
+            MessageBody(message: message, pictureKey: 'thread-picture-$id'),
+            Transform.translate(
+              offset: const Offset(-8, 0),
+              child: InkWell(
                 key: Key('reply-$id'),
                 borderRadius: BorderRadius.circular(8),
+                focusColor: colors.focus.withValues(alpha: 0.25),
                 onTap: onReply,
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(vertical: 6),
+                child: Ink(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 8,
+                    vertical: 3,
+                  ),
+                  decoration: BoxDecoration(
+                    color: isOpen ? colors.raised : null,
+                    borderRadius: BorderRadius.circular(8),
+                  ),
                   child: Wrap(
                     crossAxisAlignment: WrapCrossAlignment.center,
                     spacing: 10,
@@ -428,10 +477,9 @@ class ThreadRow extends StatelessWidget {
                             fontWeight: FontWeight.w700,
                           ),
                         ),
-                      if (latest != null)
+                      if (preview.isNotEmpty)
                         Text(
-                          '${latest.isMe ? youName : aerieName}, ${latest.ago}: '
-                          '${latest.text.replaceAll('\n', ' ')}',
+                          preview,
                           key: Key('thread-latest-$id'),
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
@@ -444,11 +492,27 @@ class ThreadRow extends StatelessWidget {
                   ),
                 ),
               ),
-            ],
+            ),
           ],
-        ),
+        ],
       ),
     );
+  }
+
+  String latestPreview(WorkDto? work) {
+    if (work == null) {
+      return '';
+    }
+    if (work.waiting.isNotEmpty) {
+      final asked = work.waiting.last;
+      return '${asked.by}, ${asked.clock}: ${asked.statement.question}';
+    }
+    final latest = work.latestReply;
+    if (latest == null) {
+      return '';
+    }
+    return '${latest.isMe ? youName : aerieName}, ${latest.clock}: '
+        '${latest.text.replaceAll('\n', ' ')}';
   }
 }
 
@@ -507,11 +571,14 @@ class Messages extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final rows = <Widget>[];
-    String? lastDay;
-    for (final message in chat.messages) {
-      if (message.day != lastDay) {
-        rows.add(DayLine(day: message.day));
-        lastDay = message.day;
+    for (final (index, message) in chat.messages.indexed) {
+      if (index == 1) {
+        rows.add(
+          RepliesLine(
+            key: const Key('replies-line'),
+            count: chat.messages.length - 1,
+          ),
+        );
       }
       rows.add(
         MessageRow(
@@ -551,6 +618,30 @@ class Messages extends StatelessWidget {
           padding: const EdgeInsets.symmetric(vertical: 14),
           children: rows,
         ),
+      ),
+    );
+  }
+}
+
+class RepliesLine extends StatelessWidget {
+  const RepliesLine({super.key, required this.count});
+
+  final int count;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = PlumageTheme.of(context);
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 10),
+      child: Row(
+        children: [
+          Text(
+            count == 1 ? '1 reply' : '$count replies',
+            style: TextStyle(color: colors.textMuted, fontSize: 12.5),
+          ),
+          const SizedBox(width: 12),
+          Expanded(child: Divider(height: 1, color: colors.line)),
+        ],
       ),
     );
   }
@@ -631,6 +722,10 @@ class ProposalBlock extends StatelessWidget {
             children: [
               FilledButton(
                 key: Key('accept-${proposal.id}'),
+                style: FilledButton.styleFrom(
+                  backgroundColor: colors.accent,
+                  foregroundColor: colors.onAccent,
+                ),
                 onPressed: isBusy ? null : onAccept,
                 child: Text(
                   count == 0 ? 'Record decision' : 'Send to the board',
@@ -638,6 +733,7 @@ class ProposalBlock extends StatelessWidget {
               ),
               TextButton(
                 key: Key('discard-${proposal.id}'),
+                style: TextButton.styleFrom(foregroundColor: colors.accent),
                 onPressed: isBusy ? null : onDiscard,
                 child: const Text('Put aside'),
               ),
@@ -674,6 +770,7 @@ class SentLine extends StatelessWidget {
           ),
           InkWell(
             key: Key('sent-work-${sent.name}'),
+            focusColor: colors.focus.withValues(alpha: 0.25),
             onTap: () => onWork(sent.work),
             child: Text(
               label,
@@ -710,12 +807,16 @@ class _AskRowState extends State<AskRow> {
     final colors = PlumageTheme.of(context);
     final id = widget.waiting.questionId;
     final statement = widget.waiting.statement;
+    final link = TextStyle(
+      color: colors.accent,
+      fontSize: 13.5,
+      fontWeight: FontWeight.w600,
+    );
     return MessageRow(
       key: Key('ask-$id'),
       speaker: Speaker.plume,
       plume: widget.waiting.by,
       clock: widget.waiting.clock,
-      title: widget.work.label,
       mark: colors.attention,
       note: 'needs your answer',
       children: [
@@ -724,20 +825,44 @@ class _AskRowState extends State<AskRow> {
           style: TextStyle(color: colors.text, fontSize: 15, height: 1.5),
         ),
         if (isUnfolded) StatementDetails(statement: statement),
-        Wrap(
-          spacing: 8,
-          children: [
-            TextButton(
-              key: Key('answer-$id'),
-              onPressed: widget.onAnswer,
-              child: const Text('Answer in thread'),
-            ),
-            TextButton(
-              key: Key('ask-more-$id'),
-              onPressed: () => setState(() => isUnfolded = !isUnfolded),
-              child: Text(isUnfolded ? 'Less' : 'More'),
-            ),
-          ],
+        Transform.translate(
+          offset: const Offset(-8, 0),
+          child: Wrap(
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              InkWell(
+                key: Key('answer-$id'),
+                borderRadius: BorderRadius.circular(8),
+                focusColor: colors.focus.withValues(alpha: 0.25),
+                onTap: widget.onAnswer,
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 8,
+                    vertical: 3,
+                  ),
+                  child: Text('Answer in thread', style: link),
+                ),
+              ),
+              Text(
+                widget.work.label,
+                key: Key('ask-thread-$id'),
+                style: TextStyle(color: colors.textMuted, fontSize: 13.5),
+              ),
+              InkWell(
+                key: Key('ask-more-$id'),
+                borderRadius: BorderRadius.circular(8),
+                focusColor: colors.focus.withValues(alpha: 0.25),
+                onTap: () => setState(() => isUnfolded = !isUnfolded),
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 8,
+                    vertical: 3,
+                  ),
+                  child: Text(isUnfolded ? 'Less' : 'More', style: link),
+                ),
+              ),
+            ],
+          ),
         ),
       ],
     );

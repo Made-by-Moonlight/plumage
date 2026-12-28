@@ -3029,12 +3029,12 @@ impl SseDecode for crate::api::project::LatestReplyDto {
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
         let mut var_by = <String>::sse_decode(deserializer);
         let mut var_isMe = <bool>::sse_decode(deserializer);
-        let mut var_ago = <String>::sse_decode(deserializer);
+        let mut var_clock = <String>::sse_decode(deserializer);
         let mut var_text = <String>::sse_decode(deserializer);
         return crate::api::project::LatestReplyDto {
             by: var_by,
             is_me: var_isMe,
-            ago: var_ago,
+            clock: var_clock,
             text: var_text,
         };
     }
@@ -5224,7 +5224,7 @@ impl flutter_rust_bridge::IntoDart for crate::api::project::LatestReplyDto {
         [
             self.by.into_into_dart().into_dart(),
             self.is_me.into_into_dart().into_dart(),
-            self.ago.into_into_dart().into_dart(),
+            self.clock.into_into_dart().into_dart(),
             self.text.into_into_dart().into_dart(),
         ]
         .into_dart()
@@ -6583,7 +6583,7 @@ impl SseEncode for crate::api::project::LatestReplyDto {
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
         <String>::sse_encode(self.by, serializer);
         <bool>::sse_encode(self.is_me, serializer);
-        <String>::sse_encode(self.ago, serializer);
+        <String>::sse_encode(self.clock, serializer);
         <String>::sse_encode(self.text, serializer);
     }
 }

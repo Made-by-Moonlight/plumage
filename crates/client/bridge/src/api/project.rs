@@ -4,7 +4,7 @@ use plumage_client_app::{
 };
 use plumage_kernel::{
     ChatImage, ChatMessage, ChatProposal, DraftItem, ImageError, PICTURES_ONLY, ProjectId,
-    ProposalId, Prose, QuestionId, SentItem, TextError, Title, UnixMillis, WorkId,
+    ProposalId, Prose, QuestionId, SentItem, TextError, Title, WorkId,
 };
 
 use super::{BoardClient, StatementDto, ago, clock, day_label, person, runtime, statement_dto};
@@ -84,7 +84,7 @@ pub struct WorkDto {
 pub struct LatestReplyDto {
     pub by: String,
     pub is_me: bool,
-    pub ago: String,
+    pub clock: String,
     pub text: String,
 }
 
@@ -148,7 +148,7 @@ pub struct ProjectSummaryDto {
     pub open: Vec<WorkDto>,
 }
 
-fn work_dto(open: &OpenWork, now: UnixMillis) -> WorkDto {
+fn work_dto(open: &OpenWork) -> WorkDto {
     WorkDto {
         id: open.work.id.to_string(),
         label: open.work.label.as_str().to_owned(),
@@ -168,7 +168,7 @@ fn work_dto(open: &OpenWork, now: UnixMillis) -> WorkDto {
         latest_reply: open.latest_reply.as_ref().map(|reply| LatestReplyDto {
             by: reply.by.to_string(),
             is_me: reply.by == person(),
-            ago: ago(now, reply.at),
+            clock: clock(reply.at),
             text: reply.text.to_string(),
         }),
         designer: open.designer.as_ref().map(ToString::to_string),
@@ -260,11 +260,7 @@ fn project_dto(view: &ProjectView, notice: Option<&str>) -> ProjectDto {
     ProjectDto {
         id: view.project.id.to_string(),
         title: view.project.title.as_str().to_owned(),
-        open: view
-            .open
-            .iter()
-            .map(|open| work_dto(open, view.now))
-            .collect(),
+        open: view.open.iter().map(work_dto).collect(),
         messages: view
             .messages
             .iter()
@@ -287,19 +283,16 @@ fn work_id(raw: &str) -> Result<WorkId, ProjectFailure> {
     WorkId::parse(raw).map_err(|_bad| failed(ProjectProblem::BadInput))
 }
 
-fn summary_dto(listed: &ProjectOpen, now: UnixMillis) -> ProjectSummaryDto {
+fn summary_dto(listed: &ProjectOpen) -> ProjectSummaryDto {
     ProjectSummaryDto {
         id: listed.project.id.to_string(),
         title: listed.project.title.as_str().to_owned(),
-        open: listed.open.iter().map(|open| work_dto(open, now)).collect(),
+        open: listed.open.iter().map(work_dto).collect(),
     }
 }
 
 fn summaries(list: &ProjectList) -> Vec<ProjectSummaryDto> {
-    list.projects
-        .iter()
-        .map(|listed| summary_dto(listed, list.now))
-        .collect()
+    list.projects.iter().map(summary_dto).collect()
 }
 
 impl BoardClient {
