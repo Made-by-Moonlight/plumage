@@ -398,7 +398,7 @@ pub enum WithdrawItemError {
     HeldBy { by: PlumeName },
     #[error("this item waits for a person to answer {question}; answer it first")]
     AwaitsAnswer { question: QuestionId },
-    #[error("this item is done")]
+    #[error("this item is done and merged")]
     AlreadyDone,
     #[error("other plumes kept changing this item; try again")]
     Contended,

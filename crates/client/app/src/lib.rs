@@ -51,7 +51,7 @@ pub use crossing::{Crossing, crossings};
 pub use folds::{ThreadFolds, ThreadFoldsError};
 pub use forge::{
     CiState, FailedCheck, Forge, MergeError, MergeMethod, OpenPullRequestError, PullRequest,
-    ReadCiError,
+    PullState, ReadCiError,
 };
 pub use harness::{
     ASKED_BY_VARIABLE, CommandAccess, DESIGNER_VARIABLE, EnvVar, HOME_VARIABLE, HarnessDefinition,

@@ -469,6 +469,11 @@ impl Prose {
 }
 
 impl Remark {
+    /// Why work that is done was taken off the board: its pull request was closed, not merged.
+    pub fn pull_request_closed() -> Self {
+        Self("The pull request was closed without being merged.".to_owned())
+    }
+
     /// Why a rework that waited for something new is offered again after a person edited it.
     pub fn edited_instead() -> Self {
         Self("The item was edited, which is something new to go on.".to_owned())
@@ -622,6 +627,8 @@ mod tests {
         assert!(!both.as_str().contains('…'));
         let why = Prose::rework_waits();
         assert_eq!(Prose::parse(why.as_str()), Ok(why));
+        let closed = Remark::pull_request_closed();
+        assert_eq!(Remark::parse(closed.as_str()), Ok(closed));
         let edited = Remark::edited_instead();
         assert_eq!(Remark::parse(edited.as_str()), Ok(edited));
         let work = crate::WorkId::parse(&"t".repeat(64)).unwrap();

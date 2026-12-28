@@ -18,6 +18,17 @@ pub struct PullRequest {
     pub url: String,
 }
 
+/// Where the pull request of a branch stands.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PullState {
+    Open,
+    Merged,
+    /// It was closed and not merged.
+    Closed,
+    /// The branch never had a pull request.
+    Missing,
+}
+
 /// What the forge's checks say about one exact commit.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CiState {
@@ -115,12 +126,12 @@ pub trait Forge: Send + Sync {
         title: &str,
     ) -> impl Future<Output = Result<PullRequest, OpenPullRequestError>> + Send;
 
-    /// Whether the branch has a pull request that is still open: not merged and not closed.
-    fn has_open_pull(
+    /// Where the branch's pull request stands now: open, merged, closed without a merge, or none.
+    fn pull_state(
         &self,
         repo: &RepoSource,
         branch: &BranchName,
-    ) -> impl Future<Output = Result<bool, OpenPullRequestError>> + Send;
+    ) -> impl Future<Output = Result<PullState, OpenPullRequestError>> + Send;
 
     /// What the checks say about exactly this commit, whatever else the branch holds.
     fn ci_at(

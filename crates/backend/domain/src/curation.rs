@@ -85,6 +85,20 @@ impl Item {
         if self.withdrawn.is_some() {
             return Ok(self.clone());
         }
+        if let ItemState::Done(_) = self.state_at(now) {
+            if self.merge_wait.is_none() {
+                return Err(TakenError::AlreadyDone);
+            }
+            return Ok(Item {
+                withdrawn: Some(Withdrawal {
+                    by: by.clone(),
+                    at: now,
+                    reason: reason.clone(),
+                }),
+                merge_wait: None,
+                ..self.clone()
+            });
+        }
         self.unheld(now)?;
         Ok(Item {
             withdrawn: Some(Withdrawal {
@@ -402,6 +416,32 @@ mod tests {
             at: at(2),
             verdict: None,
         }))
+    }
+
+    #[test]
+    fn done_work_waiting_to_be_merged_can_be_withdrawn_and_put_back_by_its_wait() {
+        let finished = done(&work("greet", &[]));
+        let waiting = finished
+            .waiting_to_merge(plumage_kernel::MergeWait {
+                why: "guarded".parse().unwrap(),
+                pull_request: "https://forge.test/pull/1".parse().unwrap(),
+            })
+            .unwrap();
+        let withdrawn = waiting
+            .withdraw_item(&plume("kit"), at(3), &reason())
+            .unwrap();
+        assert_eq!(withdrawn.state, finished.state);
+        assert_eq!(withdrawn.merge_wait, None);
+        assert_eq!(withdrawn.withdrawn.as_ref().unwrap().by, plume("kit"));
+        assert_eq!(
+            withdrawn.withdraw_item(&plume("snowy"), at(4), &reason()),
+            Ok(withdrawn.clone())
+        );
+        assert!(
+            !Backlog::new(std::slice::from_ref(&withdrawn), at(5)).is_finished(&withdrawn.name)
+        );
+        let back = withdrawn.waiting_to_merge(waiting.merge_wait.map(|wait| *wait).unwrap());
+        assert_eq!(back.unwrap().withdrawn, None);
     }
 
     #[test]

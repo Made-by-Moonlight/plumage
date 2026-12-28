@@ -256,6 +256,7 @@ impl Item {
         match (&self.task, &self.state) {
             (Task::Work, ItemState::Done(_)) => Ok(Item {
                 merge_wait: Some(Box::new(wait)),
+                withdrawn: None,
                 ..self.clone()
             }),
             (Task::Work, ItemState::Open | ItemState::Waiting(_) | ItemState::Claimed(_))

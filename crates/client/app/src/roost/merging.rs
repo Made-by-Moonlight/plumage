@@ -1,7 +1,7 @@
-use plumage_client_domain::Guarded;
+use plumage_client_domain::{CardState, Guarded};
 use plumage_kernel::{
-    BranchName, CommitId, ItemName, Line, MergeWait, PlumeName, Prose, RepoName, ReworkReason,
-    Verdict, VerifyAgainReason,
+    BranchName, CommitId, ItemName, Line, MergeWait, PlumeName, Prose, Remark, RepoName,
+    ReworkReason, Verdict, VerifyAgainReason,
 };
 
 use super::keeper::{Keeper, Rest};
@@ -9,8 +9,9 @@ use super::pulling::{merging, opened, read};
 use super::trouble::Trouble;
 use crate::{
     CiState, Clock as _, Duty, Forge as _, MergeError, MergeMethod, Mergeability,
-    MergeabilityError, OpenPullRequestError, OpenReworkError, PullRequest, RepoSource,
-    ReportMergeError, RoostPorts, VerifyAgainError, Workspaces as _, full_reason,
+    MergeabilityError, OpenPullRequestError, OpenReworkError, PullRequest, PullState, RepoSource,
+    ReportMergeError, RoostPorts, VerifyAgainError, WithdrawItemError, Workspaces as _,
+    full_reason,
 };
 
 const MOST_LINE: usize = 500;
@@ -233,6 +234,17 @@ impl<P: RoostPorts> Keeper<P> {
         why: &str,
         pull: &PullRequest,
     ) -> Result<Rest, Trouble> {
+        self.report_wait(work, why, pull).await?;
+        self.finished()?;
+        Ok(Rest::No)
+    }
+
+    async fn report_wait(
+        &self,
+        work: &ItemName,
+        why: &str,
+        pull: &PullRequest,
+    ) -> Result<(), Trouble> {
         let link = if pull.url.is_empty() {
             format!("pull request #{}", pull.number)
         } else {
@@ -243,10 +255,7 @@ impl<P: RoostPorts> Keeper<P> {
             pull_request: one_line(&link),
         };
         match self.board().report_merge(work, Some(&wait)).await {
-            Ok(()) | Err(ReportMergeError::NotFound | ReportMergeError::NotDoneWork) => {
-                self.finished()?;
-                Ok(Rest::No)
-            }
+            Ok(()) | Err(ReportMergeError::NotFound | ReportMergeError::NotDoneWork) => Ok(()),
             Err(
                 error @ (ReportMergeError::Contended
                 | ReportMergeError::InvalidFields(_)
@@ -258,8 +267,9 @@ impl<P: RoostPorts> Keeper<P> {
     }
 
     /// Says that work no longer waits for a person to merge it, once its pull request is merged
-    /// or closed. It looks at the pull requests of the repos this roost has, at most once in a
-    /// while.
+    /// or closed. Work whose pull request was closed without a merge is withdrawn, and put back
+    /// if the pull request is reopened. It looks at the pull requests of the repos this roost has,
+    /// at most once in a while.
     pub(super) async fn settle_merge_waits(&mut self) -> Result<(), Trouble> {
         let now = self.ports.clock().now();
         if let Some(looked) = self.merges_looked_at
@@ -280,6 +290,22 @@ impl<P: RoostPorts> Keeper<P> {
             .filter(|card| card.merge_wait.is_some())
             .map(|card| card.name.clone())
             .collect();
+        let closed = Remark::pull_request_closed();
+        let withdrawn: Vec<ItemName> = board
+            .withdrawn
+            .cards
+            .iter()
+            .filter(|card| {
+                card.withdrawn
+                    .as_ref()
+                    .is_some_and(|withdrawal| withdrawal.reason == closed)
+                    && matches!(card.state, CardState::Done { .. })
+            })
+            .map(|card| card.name.clone())
+            .collect();
+        for work in withdrawn {
+            self.reopen_if_open_again(&work).await?;
+        }
         for work in waiting {
             let item = self.read(&work).await?;
             let Some(repo) = item.brief.repo else {
@@ -289,27 +315,84 @@ impl<P: RoostPorts> Keeper<P> {
                 continue;
             };
             let branch = BranchName::for_item(&work);
-            let open = self
+            let state = self
                 .ports
                 .forge()
-                .has_open_pull(&source, &branch)
+                .pull_state(&source, &branch)
                 .await
                 .map_err(opened)?;
-            if open {
-                continue;
-            }
-            match self.board().report_merge(&work, None).await {
-                Ok(()) | Err(ReportMergeError::NotFound | ReportMergeError::NotDoneWork) => {}
-                Err(
-                    error @ (ReportMergeError::Contended
-                    | ReportMergeError::InvalidFields(_)
-                    | ReportMergeError::ServerUnreachable(_)
-                    | ReportMergeError::BoardUnavailable
-                    | ReportMergeError::ServerMisbehaved(_)),
-                ) => return Err(Trouble::server(&error)),
+            match state {
+                PullState::Open => {}
+                PullState::Merged | PullState::Missing => self.merge_settled(&work).await?,
+                PullState::Closed => self.let_go(&work).await?,
             }
         }
         Ok(())
+    }
+
+    async fn merge_settled(&self, work: &ItemName) -> Result<(), Trouble> {
+        match self.board().report_merge(work, None).await {
+            Ok(()) | Err(ReportMergeError::NotFound | ReportMergeError::NotDoneWork) => Ok(()),
+            Err(
+                error @ (ReportMergeError::Contended
+                | ReportMergeError::InvalidFields(_)
+                | ReportMergeError::ServerUnreachable(_)
+                | ReportMergeError::BoardUnavailable
+                | ReportMergeError::ServerMisbehaved(_)),
+            ) => Err(Trouble::server(&error)),
+        }
+    }
+
+    async fn let_go(&self, work: &ItemName) -> Result<(), Trouble> {
+        let by: PlumeName = self.ledger.record().setup.plume;
+        let withdrawn = self
+            .board()
+            .withdraw(work, &by, &Remark::pull_request_closed())
+            .await;
+        match withdrawn {
+            Ok(_)
+            | Err(
+                WithdrawItemError::NotFound
+                | WithdrawItemError::HeldBy { .. }
+                | WithdrawItemError::AwaitsAnswer { .. }
+                | WithdrawItemError::AlreadyDone,
+            ) => Ok(()),
+            Err(
+                error @ (WithdrawItemError::Contended
+                | WithdrawItemError::InvalidFields(_)
+                | WithdrawItemError::ServerUnreachable(_)
+                | WithdrawItemError::BoardUnavailable
+                | WithdrawItemError::ServerMisbehaved(_)),
+            ) => Err(Trouble::server(&error)),
+        }
+    }
+
+    async fn reopen_if_open_again(&self, work: &ItemName) -> Result<(), Trouble> {
+        let item = self.read(work).await?;
+        let Some(repo) = item.brief.repo else {
+            return Ok(());
+        };
+        let Ok(source) = self.source(&repo) else {
+            return Ok(());
+        };
+        let branch = BranchName::for_item(work);
+        let state = self
+            .ports
+            .forge()
+            .pull_state(&source, &branch)
+            .await
+            .map_err(opened)?;
+        if state != PullState::Open {
+            return Ok(());
+        }
+        let pull = self
+            .ports
+            .forge()
+            .find_or_open(&source, &branch, "")
+            .await
+            .map_err(opened)?;
+        self.report_wait(work, "its pull request was reopened", &pull)
+            .await
     }
 
     pub(super) fn notice(&self, notice: String) -> Result<(), Trouble> {
