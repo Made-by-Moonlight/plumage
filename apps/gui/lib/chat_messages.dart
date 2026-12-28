@@ -2,6 +2,7 @@ import 'package:core_bridge/core_bridge.dart';
 import 'package:design_system/design_system.dart';
 import 'package:material_ui/material_ui.dart';
 
+import 'design_cards.dart';
 import 'markdown_text.dart';
 import 'project_screen.dart';
 
@@ -264,6 +265,21 @@ class MessageBody extends StatelessWidget {
                     key: Key('$pictureKey-$i'),
                     image: message.images[i],
                     size: 200,
+                  ),
+              ],
+            ),
+          ),
+        if (message.designs.isNotEmpty)
+          Padding(
+            padding: const EdgeInsets.only(top: 6),
+            child: Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: [
+                for (var i = 0; i < message.designs.length; i++)
+                  DesignCard(
+                    cardKey: '$pictureKey-design-$i',
+                    design: message.designs[i],
                   ),
               ],
             ),

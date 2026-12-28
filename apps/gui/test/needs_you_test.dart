@@ -40,6 +40,7 @@ ChatMessageDto proposing(String work, int at) => ChatMessageDto(
   day: 'Today',
   text: 'Shall I put this on the board?',
   images: const [],
+  designs: const [],
   proposals: const [ChatProposalDto(id: 'p1', considered: [], drafts: [])],
   sent: const [],
 );

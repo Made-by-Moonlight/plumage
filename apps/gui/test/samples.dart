@@ -312,6 +312,7 @@ const chatSample = ProjectDto(
       day: 'Today',
       text: 'What should a plume with no status show?',
       images: [],
+      designs: const [],
       proposals: [],
       sent: [],
     ),
@@ -325,6 +326,7 @@ const chatSample = ProjectDto(
       day: 'Today',
       text: 'The tray needs to work on a Mac.',
       images: [],
+      designs: const [],
       proposals: [],
       sent: [],
     ),
@@ -338,6 +340,7 @@ const chatSample = ProjectDto(
       day: 'Today',
       text: 'Decided: keep two status lines per item.',
       images: [],
+      designs: const [],
       proposals: [
         ChatProposalDto(
           id: 'plume-status-p1',
@@ -440,6 +443,7 @@ class FakeProjectDesk implements ProjectDesk {
           day: 'Today',
           text: text,
           images: const [],
+          designs: const [],
           proposals: [
             if (proposing)
               const ChatProposalDto(
@@ -483,6 +487,7 @@ class FakeProjectDesk implements ProjectDesk {
                   day: message.day,
                   text: message.text,
                   images: message.images,
+                  designs: message.designs,
                   proposals: message.proposals,
                   sent: message.sent,
                 )
@@ -597,6 +602,7 @@ class FakeProjectDesk implements ProjectDesk {
             day: 'Today',
             text: text,
             images: images,
+            designs: const [],
             proposals: const [],
             sent: const [],
           ),
