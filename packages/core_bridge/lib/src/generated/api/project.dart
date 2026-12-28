@@ -8,7 +8,25 @@ import '../frb_generated.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-// These functions are ignored because they are not marked as `pub`: `api_failure`, `chat_images`, `draft_dto`, `failed`, `image_failure`, `message_dto`, `project_dto`, `project_id`, `proposal_dto`, `proposal_id`, `sent_dto`, `summaries`, `summary_dto`, `work_dto`, `work_id`
+// These functions are ignored because they are not marked as `pub`: `api_failure`, `chat_designs`, `chat_images`, `design_picture_dto`, `draft_dto`, `failed`, `image_failure`, `message_dto`, `project_dto`, `project_id`, `proposal_dto`, `proposal_id`, `sent_dto`, `summaries`, `summary_dto`, `work_dto`, `work_id`
+
+class ChatDesignDto {
+  final DesignPictureDto shown;
+  final List<DesignPictureDto> earlier;
+
+  const ChatDesignDto({required this.shown, required this.earlier});
+
+  @override
+  int get hashCode => shown.hashCode ^ earlier.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is ChatDesignDto &&
+          runtimeType == other.runtimeType &&
+          shown == other.shown &&
+          earlier == other.earlier;
+}
 
 class ChatDraftDto {
   final String name;
@@ -48,6 +66,7 @@ class ChatMessageDto {
   final String day;
   final String text;
   final List<ImageDto> images;
+  final List<ChatDesignDto> designs;
   final List<ChatProposalDto> proposals;
   final List<ChatSentDto> sent;
 
@@ -61,6 +80,7 @@ class ChatMessageDto {
     required this.day,
     required this.text,
     required this.images,
+    required this.designs,
     required this.proposals,
     required this.sent,
   });
@@ -76,6 +96,7 @@ class ChatMessageDto {
       day.hashCode ^
       text.hashCode ^
       images.hashCode ^
+      designs.hashCode ^
       proposals.hashCode ^
       sent.hashCode;
 
@@ -93,6 +114,7 @@ class ChatMessageDto {
           day == other.day &&
           text == other.text &&
           images == other.images &&
+          designs == other.designs &&
           proposals == other.proposals &&
           sent == other.sent;
 }
@@ -154,6 +176,41 @@ class ChatSentDto {
           name == other.name &&
           title == other.title &&
           work == other.work;
+}
+
+class DesignPictureDto {
+  final String name;
+  final int version;
+  final ImageDto? picture;
+  final String? missingReason;
+  final String link;
+
+  const DesignPictureDto({
+    required this.name,
+    required this.version,
+    this.picture,
+    this.missingReason,
+    required this.link,
+  });
+
+  @override
+  int get hashCode =>
+      name.hashCode ^
+      version.hashCode ^
+      picture.hashCode ^
+      missingReason.hashCode ^
+      link.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is DesignPictureDto &&
+          runtimeType == other.runtimeType &&
+          name == other.name &&
+          version == other.version &&
+          picture == other.picture &&
+          missingReason == other.missingReason &&
+          link == other.link;
 }
 
 class ImageDto {

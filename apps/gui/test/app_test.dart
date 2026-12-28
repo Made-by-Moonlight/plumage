@@ -1587,6 +1587,7 @@ void main() {
           day: 'Today',
           text: 'Should the tray hide?',
           images: [],
+          designs: [],
           proposals: [],
           sent: [],
         ),
@@ -1600,6 +1601,7 @@ void main() {
           day: 'Today',
           text: 'No, it stays.',
           images: [],
+          designs: [],
           proposals: [],
           sent: [],
         ),
@@ -1623,6 +1625,83 @@ void main() {
       expect(find.textContaining('No, it stays.'), findsNWidgets(2));
     });
 
+    testWidgets(
+      'a design shows as a picture that opens full size, with earlier versions',
+      (tester) async {
+        tester.view.physicalSize = const Size(1440, 1600);
+        tester.view.devicePixelRatio = 1;
+        addTearDown(tester.view.reset);
+        DesignPictureDto drawn(int version) => DesignPictureDto(
+          name: 'board',
+          version: version,
+          picture: ImageDto(name: 'board.png', bytes: pixel),
+          link: 'plumage:design/plumage/$version/board',
+        );
+        final desk = FakeProjectDesk(
+          chat: ProjectDto(
+            id: 'plumage',
+            title: 'Plumage',
+            open: const [quietWork],
+            messages: [
+              ChatMessageDto(
+                clock: '10:00',
+                atMillis: 0,
+                day: 'Today',
+                work: 'old-design',
+                by: 'heron',
+                isMe: false,
+                ago: '1 m ago',
+                text: 'Here is the board.',
+                images: const [],
+                designs: [
+                  ChatDesignDto(shown: drawn(2), earlier: [drawn(1)]),
+                  ChatDesignDto(
+                    shown: DesignPictureDto(
+                      name: 'rail',
+                      version: 1,
+                      missingReason: 'no browser was found',
+                      link: 'plumage:design/plumage/1/rail',
+                    ),
+                    earlier: const [],
+                  ),
+                ],
+                proposals: const [],
+                sent: const [],
+              ),
+            ],
+          ),
+        );
+        await tester.pumpWidget(app(projectDesk: desk));
+        await openDesign(tester);
+
+        expect(
+          find.byKey(const Key('thread-picture-old-design-design-0-label')),
+          findsOneWidget,
+        );
+        expect(find.text('board · version 2'), findsOneWidget);
+        expect(find.text('no browser was found'), findsOneWidget);
+
+        await tester.tap(
+          find.byKey(const Key('thread-picture-old-design-design-0')),
+        );
+        await tester.pumpAndSettle();
+        expect(find.byKey(const Key('design-viewer-picture')), findsOneWidget);
+
+        await tester.tap(find.byKey(const Key('design-version-1')));
+        await tester.pumpAndSettle();
+        expect(find.text('board · version 1'), findsOneWidget);
+        expect(find.byKey(const Key('design-viewer-picture')), findsOneWidget);
+
+        await tester.tap(find.byKey(const Key('design-viewer-close')));
+        await tester.pumpAndSettle();
+        await tester.tap(
+          find.byKey(const Key('thread-picture-old-design-design-1')),
+        );
+        await tester.pumpAndSettle();
+        expect(find.byKey(const Key('design-viewer-link')), findsOneWidget);
+      },
+    );
+
     testWidgets('a picture-only message shows its picture in the thread card', (
       tester,
     ) async {
@@ -1645,6 +1724,7 @@ void main() {
               ago: '1 m ago',
               text: picturesOnly,
               images: [ImageDto(name: 'mockup.png', bytes: pixel)],
+              designs: const [],
               proposals: const [],
               sent: const [],
             ),

@@ -301,6 +301,14 @@ pub trait ProjectApi: Send + Sync {
         project: &ProjectId,
     ) -> impl Future<Output = Result<Vec<Previewed>, ProjectApiError>> + Send;
 
+    /// What was made of one version of a design: its picture, or why there is none.
+    fn read_design_preview(
+        &self,
+        project: &ProjectId,
+        name: &Line,
+        version: u32,
+    ) -> impl Future<Output = Result<DesignPreview, ProjectApiError>> + Send;
+
     /// Keeps what was made of one version of a design: its picture, or why there is none. Keeping
     /// another for the same version replaces it.
     fn keep_design_preview(

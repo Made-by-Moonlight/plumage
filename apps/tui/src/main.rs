@@ -427,6 +427,16 @@ enum ProjectCommand {
         archived: bool,
     },
     #[command(
+        about = "Print the page of a design a designer drew in a project's chat, exactly as it \
+                 was kept. Every version stays; leave out --version for the latest."
+    )]
+    Design {
+        project: ProjectId,
+        name: String,
+        #[arg(long, help = "The version to print; the latest if left out")]
+        version: Option<u32>,
+    },
+    #[command(
         about = "Say something in a project's chat without naming a thread. It starts a new \
                  thread, and the designer answers there and gives it a title."
     )]
