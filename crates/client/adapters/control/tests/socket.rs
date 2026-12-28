@@ -237,8 +237,14 @@ mod socket {
 
     fn heard() -> Transcript {
         let mut transcript = Transcript::default();
-        transcript.hear(&plumage_client_app::HarnessEvent::Text("on it".to_owned()));
-        transcript.hear(&plumage_client_app::HarnessEvent::Thought("hm".to_owned()));
+        transcript.hear(
+            &plumage_client_app::HarnessEvent::Text("on it".to_owned()),
+            UnixMillis::new(1_000),
+        );
+        transcript.hear(
+            &plumage_client_app::HarnessEvent::Thought("hm".to_owned()),
+            UnixMillis::new(2_000),
+        );
         for (number, kind) in [ToolKind::Read, ToolKind::Execute, ToolKind::Other]
             .into_iter()
             .enumerate()
@@ -250,7 +256,10 @@ mod socket {
                 status: [ToolStatus::Pending, ToolStatus::Running, ToolStatus::Failed][number],
                 output: "ok\nnot ok".to_owned(),
             };
-            transcript.hear(&plumage_client_app::HarnessEvent::ToolStarted(call));
+            transcript.hear(
+                &plumage_client_app::HarnessEvent::ToolStarted(call),
+                UnixMillis::new(3_000),
+            );
         }
         transcript
     }

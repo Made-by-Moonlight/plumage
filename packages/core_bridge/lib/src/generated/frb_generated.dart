@@ -73,7 +73,7 @@ class RustLib extends BaseEntrypoint<RustLibApi, RustLibApiImpl, RustLibWire> {
   String get codegenVersion => '2.13.0';
 
   @override
-  int get rustContentHash => 958655605;
+  int get rustContentHash => -1661445038;
 
   static const kDefaultExternalLibraryLoaderConfig =
       ExternalLibraryLoaderConfig(
@@ -253,6 +253,15 @@ abstract class RustLibApi extends BaseApi {
   });
 
   Stream<BoardPulse> crateApiBoardClientWatch({required BoardClient that});
+
+  Future<List<WatchEntryDto>> crateApiBoardClientWatchList({
+    required BoardClient that,
+  });
+
+  Future<WatchDto> crateApiBoardClientWatchPlume({
+    required BoardClient that,
+    required String plume,
+  });
 
   Future<void> crateApiBoardClientWithdraw({
     required BoardClient that,
@@ -1653,6 +1662,80 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   );
 
   @override
+  Future<List<WatchEntryDto>> crateApiBoardClientWatchList({
+    required BoardClient that,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerBoardClient(
+            that,
+            serializer,
+          );
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 37,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_list_watch_entry_dto,
+          decodeErrorData: sse_decode_board_failure,
+        ),
+        constMeta: kCrateApiBoardClientWatchListConstMeta,
+        argValues: [that],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiBoardClientWatchListConstMeta =>
+      const TaskConstMeta(
+        debugName: "BoardClient_watch_list",
+        argNames: ["that"],
+      );
+
+  @override
+  Future<WatchDto> crateApiBoardClientWatchPlume({
+    required BoardClient that,
+    required String plume,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerBoardClient(
+            that,
+            serializer,
+          );
+          sse_encode_String(plume, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 38,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_watch_dto,
+          decodeErrorData: sse_decode_board_failure,
+        ),
+        constMeta: kCrateApiBoardClientWatchPlumeConstMeta,
+        argValues: [that, plume],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiBoardClientWatchPlumeConstMeta =>
+      const TaskConstMeta(
+        debugName: "BoardClient_watch_plume",
+        argNames: ["that", "plume"],
+      );
+
+  @override
   Future<void> crateApiBoardClientWithdraw({
     required BoardClient that,
     required String name,
@@ -1671,7 +1754,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 37,
+            funcId: 39,
             port: port_,
           );
         },
@@ -1708,7 +1791,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 38,
+            funcId: 40,
             port: port_,
           );
         },
@@ -1738,7 +1821,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 39,
+            funcId: 41,
             port: port_,
           );
         },
@@ -1765,7 +1848,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 40,
+            funcId: 42,
             port: port_,
           );
         },
@@ -1793,7 +1876,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 41,
+            funcId: 43,
             port: port_,
           );
         },
@@ -1820,7 +1903,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 42,
+            funcId: 44,
             port: port_,
           );
         },
@@ -1848,7 +1931,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 43,
+            funcId: 45,
             port: port_,
           );
         },
@@ -1875,7 +1958,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 44,
+            funcId: 46,
             port: port_,
           );
         },
@@ -2093,6 +2176,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   int dco_decode_box_autoadd_u_32(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return raw as int;
+  }
+
+  @protected
+  WatchOutcomeDto dco_decode_box_autoadd_watch_outcome_dto(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return dco_decode_watch_outcome_dto(raw);
   }
 
   @protected
@@ -2530,6 +2619,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  PlatformInt64 dco_decode_i_64(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return dcoDecodeI64(raw);
+  }
+
+  @protected
   ImageDto dco_decode_image_dto(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
@@ -2889,6 +2984,18 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  List<WatchEntryDto> dco_decode_list_watch_entry_dto(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return (raw as List<dynamic>).map(dco_decode_watch_entry_dto).toList();
+  }
+
+  @protected
+  List<WatchLineDto> dco_decode_list_watch_line_dto(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return (raw as List<dynamic>).map(dco_decode_watch_line_dto).toList();
+  }
+
+  @protected
   List<WorkDto> dco_decode_list_work_dto(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return (raw as List<dynamic>).map(dco_decode_work_dto).toList();
@@ -2946,6 +3053,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   int? dco_decode_opt_box_autoadd_u_32(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return raw == null ? null : dco_decode_box_autoadd_u_32(raw);
+  }
+
+  @protected
+  WatchOutcomeDto? dco_decode_opt_box_autoadd_watch_outcome_dto(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return raw == null ? null : dco_decode_box_autoadd_watch_outcome_dto(raw);
   }
 
   @protected
@@ -3298,6 +3411,71 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  WatchDto dco_decode_watch_dto(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 6)
+      throw Exception('unexpected arr length: expect 6 but see ${arr.length}');
+    return WatchDto(
+      plume: dco_decode_String(arr[0]),
+      title: dco_decode_String(arr[1]),
+      sub: dco_decode_String(arr[2]),
+      lines: dco_decode_list_watch_line_dto(arr[3]),
+      pulse: dco_decode_watch_pulse_dto(arr[4]),
+      live: dco_decode_String(arr[5]),
+    );
+  }
+
+  @protected
+  WatchEntryDto dco_decode_watch_entry_dto(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 5)
+      throw Exception('unexpected arr length: expect 5 but see ${arr.length}');
+    return WatchEntryDto(
+      plume: dco_decode_String(arr[0]),
+      title: dco_decode_String(arr[1]),
+      doing: dco_decode_String(arr[2]),
+      isQuiet: dco_decode_bool(arr[3]),
+      here: dco_decode_bool(arr[4]),
+    );
+  }
+
+  @protected
+  WatchKindDto dco_decode_watch_kind_dto(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return WatchKindDto.values[raw as int];
+  }
+
+  @protected
+  WatchLineDto dco_decode_watch_line_dto(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 6)
+      throw Exception('unexpected arr length: expect 6 but see ${arr.length}');
+    return WatchLineDto(
+      at: dco_decode_i_64(arr[0]),
+      kind: dco_decode_watch_kind_dto(arr[1]),
+      text: dco_decode_String(arr[2]),
+      output: dco_decode_String(arr[3]),
+      outcome: dco_decode_opt_box_autoadd_watch_outcome_dto(arr[4]),
+      result: dco_decode_String(arr[5]),
+    );
+  }
+
+  @protected
+  WatchOutcomeDto dco_decode_watch_outcome_dto(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return WatchOutcomeDto.values[raw as int];
+  }
+
+  @protected
+  WatchPulseDto dco_decode_watch_pulse_dto(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return WatchPulseDto.values[raw as int];
+  }
+
+  @protected
   WithdrawnDto dco_decode_withdrawn_dto(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
@@ -3537,6 +3715,14 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   int sse_decode_box_autoadd_u_32(SseDeserializer deserializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     return (sse_decode_u_32(deserializer));
+  }
+
+  @protected
+  WatchOutcomeDto sse_decode_box_autoadd_watch_outcome_dto(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    return (sse_decode_watch_outcome_dto(deserializer));
   }
 
   @protected
@@ -3987,6 +4173,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   int sse_decode_i_32(SseDeserializer deserializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     return deserializer.buffer.getInt32();
+  }
+
+  @protected
+  PlatformInt64 sse_decode_i_64(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    return deserializer.buffer.getPlatformInt64();
   }
 
   @protected
@@ -4615,6 +4807,34 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  List<WatchEntryDto> sse_decode_list_watch_entry_dto(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    var len_ = sse_decode_i_32(deserializer);
+    var ans_ = <WatchEntryDto>[];
+    for (var idx_ = 0; idx_ < len_; ++idx_) {
+      ans_.add(sse_decode_watch_entry_dto(deserializer));
+    }
+    return ans_;
+  }
+
+  @protected
+  List<WatchLineDto> sse_decode_list_watch_line_dto(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    var len_ = sse_decode_i_32(deserializer);
+    var ans_ = <WatchLineDto>[];
+    for (var idx_ = 0; idx_ < len_; ++idx_) {
+      ans_.add(sse_decode_watch_line_dto(deserializer));
+    }
+    return ans_;
+  }
+
+  @protected
   List<WorkDto> sse_decode_list_work_dto(SseDeserializer deserializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
 
@@ -4714,6 +4934,19 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
 
     if (sse_decode_bool(deserializer)) {
       return (sse_decode_box_autoadd_u_32(deserializer));
+    } else {
+      return null;
+    }
+  }
+
+  @protected
+  WatchOutcomeDto? sse_decode_opt_box_autoadd_watch_outcome_dto(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    if (sse_decode_bool(deserializer)) {
+      return (sse_decode_box_autoadd_watch_outcome_dto(deserializer));
     } else {
       return null;
     }
@@ -5078,6 +5311,84 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  WatchDto sse_decode_watch_dto(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_plume = sse_decode_String(deserializer);
+    var var_title = sse_decode_String(deserializer);
+    var var_sub = sse_decode_String(deserializer);
+    var var_lines = sse_decode_list_watch_line_dto(deserializer);
+    var var_pulse = sse_decode_watch_pulse_dto(deserializer);
+    var var_live = sse_decode_String(deserializer);
+    return WatchDto(
+      plume: var_plume,
+      title: var_title,
+      sub: var_sub,
+      lines: var_lines,
+      pulse: var_pulse,
+      live: var_live,
+    );
+  }
+
+  @protected
+  WatchEntryDto sse_decode_watch_entry_dto(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_plume = sse_decode_String(deserializer);
+    var var_title = sse_decode_String(deserializer);
+    var var_doing = sse_decode_String(deserializer);
+    var var_isQuiet = sse_decode_bool(deserializer);
+    var var_here = sse_decode_bool(deserializer);
+    return WatchEntryDto(
+      plume: var_plume,
+      title: var_title,
+      doing: var_doing,
+      isQuiet: var_isQuiet,
+      here: var_here,
+    );
+  }
+
+  @protected
+  WatchKindDto sse_decode_watch_kind_dto(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var inner = sse_decode_i_32(deserializer);
+    return WatchKindDto.values[inner];
+  }
+
+  @protected
+  WatchLineDto sse_decode_watch_line_dto(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_at = sse_decode_i_64(deserializer);
+    var var_kind = sse_decode_watch_kind_dto(deserializer);
+    var var_text = sse_decode_String(deserializer);
+    var var_output = sse_decode_String(deserializer);
+    var var_outcome = sse_decode_opt_box_autoadd_watch_outcome_dto(
+      deserializer,
+    );
+    var var_result = sse_decode_String(deserializer);
+    return WatchLineDto(
+      at: var_at,
+      kind: var_kind,
+      text: var_text,
+      output: var_output,
+      outcome: var_outcome,
+      result: var_result,
+    );
+  }
+
+  @protected
+  WatchOutcomeDto sse_decode_watch_outcome_dto(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var inner = sse_decode_i_32(deserializer);
+    return WatchOutcomeDto.values[inner];
+  }
+
+  @protected
+  WatchPulseDto sse_decode_watch_pulse_dto(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var inner = sse_decode_i_32(deserializer);
+    return WatchPulseDto.values[inner];
+  }
+
+  @protected
   WithdrawnDto sse_decode_withdrawn_dto(SseDeserializer deserializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     var var_by = sse_decode_String(deserializer);
@@ -5323,6 +5634,15 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   void sse_encode_box_autoadd_u_32(int self, SseSerializer serializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_u_32(self, serializer);
+  }
+
+  @protected
+  void sse_encode_box_autoadd_watch_outcome_dto(
+    WatchOutcomeDto self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_watch_outcome_dto(self, serializer);
   }
 
   @protected
@@ -5666,6 +5986,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   void sse_encode_i_32(int self, SseSerializer serializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     serializer.buffer.putInt32(self);
+  }
+
+  @protected
+  void sse_encode_i_64(PlatformInt64 self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    serializer.buffer.putPlatformInt64(self);
   }
 
   @protected
@@ -6194,6 +6520,30 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  void sse_encode_list_watch_entry_dto(
+    List<WatchEntryDto> self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_i_32(self.length, serializer);
+    for (final item in self) {
+      sse_encode_watch_entry_dto(item, serializer);
+    }
+  }
+
+  @protected
+  void sse_encode_list_watch_line_dto(
+    List<WatchLineDto> self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_i_32(self.length, serializer);
+    for (final item in self) {
+      sse_encode_watch_line_dto(item, serializer);
+    }
+  }
+
+  @protected
   void sse_encode_list_work_dto(List<WorkDto> self, SseSerializer serializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_i_32(self.length, serializer);
@@ -6291,6 +6641,19 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_bool(self != null, serializer);
     if (self != null) {
       sse_encode_box_autoadd_u_32(self, serializer);
+    }
+  }
+
+  @protected
+  void sse_encode_opt_box_autoadd_watch_outcome_dto(
+    WatchOutcomeDto? self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    sse_encode_bool(self != null, serializer);
+    if (self != null) {
+      sse_encode_box_autoadd_watch_outcome_dto(self, serializer);
     }
   }
 
@@ -6585,6 +6948,65 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  void sse_encode_watch_dto(WatchDto self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_String(self.plume, serializer);
+    sse_encode_String(self.title, serializer);
+    sse_encode_String(self.sub, serializer);
+    sse_encode_list_watch_line_dto(self.lines, serializer);
+    sse_encode_watch_pulse_dto(self.pulse, serializer);
+    sse_encode_String(self.live, serializer);
+  }
+
+  @protected
+  void sse_encode_watch_entry_dto(
+    WatchEntryDto self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_String(self.plume, serializer);
+    sse_encode_String(self.title, serializer);
+    sse_encode_String(self.doing, serializer);
+    sse_encode_bool(self.isQuiet, serializer);
+    sse_encode_bool(self.here, serializer);
+  }
+
+  @protected
+  void sse_encode_watch_kind_dto(WatchKindDto self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_i_32(self.index, serializer);
+  }
+
+  @protected
+  void sse_encode_watch_line_dto(WatchLineDto self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_i_64(self.at, serializer);
+    sse_encode_watch_kind_dto(self.kind, serializer);
+    sse_encode_String(self.text, serializer);
+    sse_encode_String(self.output, serializer);
+    sse_encode_opt_box_autoadd_watch_outcome_dto(self.outcome, serializer);
+    sse_encode_String(self.result, serializer);
+  }
+
+  @protected
+  void sse_encode_watch_outcome_dto(
+    WatchOutcomeDto self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_i_32(self.index, serializer);
+  }
+
+  @protected
+  void sse_encode_watch_pulse_dto(
+    WatchPulseDto self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_i_32(self.index, serializer);
+  }
+
+  @protected
   void sse_encode_withdrawn_dto(WithdrawnDto self, SseSerializer serializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_String(self.by, serializer);
@@ -6823,6 +7245,12 @@ class BoardClientImpl extends RustOpaque implements BoardClient {
 
   Stream<BoardPulse> watch() =>
       RustLib.instance.api.crateApiBoardClientWatch(that: this);
+
+  Future<List<WatchEntryDto>> watchList() =>
+      RustLib.instance.api.crateApiBoardClientWatchList(that: this);
+
+  Future<WatchDto> watchPlume({required String plume}) => RustLib.instance.api
+      .crateApiBoardClientWatchPlume(that: this, plume: plume);
 
   Future<void> withdraw({required String name, required String reason}) =>
       RustLib.instance.api.crateApiBoardClientWithdraw(
