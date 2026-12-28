@@ -75,6 +75,33 @@ fn message_text(message: &ChatMessage, label: &str, now: UnixMillis) -> String {
     text
 }
 
+async fn sign_off<A: ProjectApi>(
+    api: &A,
+    project: &ProjectId,
+    name: &str,
+    version: Option<u32>,
+    person: Option<PlumeName>,
+) -> ExitCode {
+    let name = match Line::parse(name) {
+        Ok(name) => name,
+        Err(error) => {
+            eprintln!("plumage: name: {error}");
+            return ExitCode::FAILURE;
+        }
+    };
+    let signed = api
+        .sign_off_design(project, &name, version, &named(person))
+        .await;
+    say(signed.map(|signed| {
+        format!(
+            "{} signed off {} version {} in {project}",
+            signed.by,
+            signed.name.as_str(),
+            signed.version
+        )
+    }))
+}
+
 fn design_text(shown: &ShownDesign, project: &ProjectId) -> String {
     let version = &shown.version;
     let state = match &shown.preview {
@@ -82,8 +109,11 @@ fn design_text(shown: &ShownDesign, project: &ProjectId) -> String {
         Some(Preview::Failed(failure)) => format!("no picture: {}", failure.reason.as_str()),
         None => "no picture yet: no roost has drawn it".to_owned(),
     };
+    let signed = shown.sign_off.as_ref().map_or_else(String::new, |signed| {
+        format!("      signed off by {}\n", signed.by)
+    });
     format!(
-        "    design {} version {} ({state})\n      open it: plumage design {project} {:?} --version {} > design.html\n",
+        "    design {} version {} ({state})\n{signed}      open it: plumage design {project} {:?} --version {} > design.html\n",
         version.name.as_str(),
         version.version,
         version.name.as_str(),
@@ -355,6 +385,12 @@ pub async fn run<A: ProjectApi, R: RoostControl>(
             name,
             version,
         } => page(api, &project, &name, version).await,
+        ProjectCommand::SignOff {
+            project,
+            name,
+            version,
+            person,
+        } => sign_off(api, &project, &name, version, person).await,
         ProjectCommand::SayInProject {
             project,
             work,
@@ -428,8 +464,8 @@ mod tests {
     use plumage_client_app::ShownDesign;
     use plumage_kernel::{
         ChatImage, ChatMessage, ChatProposal, DesignVersion, DraftItem, Handled, Line, Outcome,
-        Preview, PreviewFailure, Project, Ruling, SentItem, Title, UnixMillis, Work, WorkIdeas,
-        WorkState,
+        Preview, PreviewFailure, Project, Ruling, SentItem, SignOff, Title, UnixMillis, Work,
+        WorkIdeas, WorkState,
     };
 
     use super::view_text;
@@ -629,7 +665,24 @@ mod tests {
                 at: UnixMillis::new(90_000),
             },
             preview,
+            sign_off: None,
         }
+    }
+
+    #[test]
+    fn shows_who_signed_a_version_off() {
+        let mut view = view();
+        view.messages = vec![said("tokens", "heron", "here is the board")];
+        let mut signed = drawn(1, None);
+        signed.sign_off = Some(SignOff {
+            name: Line::parse("board").unwrap(),
+            version: 1,
+            by: "tawny".parse().unwrap(),
+            at: UnixMillis::new(95_000),
+        });
+        let text = view_text(&view, &[signed, drawn(2, None)], None, false);
+        assert!(text.contains("signed off by tawny"), "{text}");
+        assert_eq!(text.matches("signed off by").count(), 1, "{text}");
     }
 
     #[test]

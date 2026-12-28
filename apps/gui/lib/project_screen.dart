@@ -6,6 +6,7 @@ import 'package:design_system/design_system.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'chat_messages.dart';
+import 'design_cards.dart';
 import 'failures.dart';
 import 'image_sources.dart';
 import 'needs_you.dart';
@@ -46,6 +47,11 @@ abstract interface class ProjectDesk {
   });
   Future<ProjectFailure?> checkImage(ImageDto image);
   Future<ProjectFailure?> removeWork(String project, String work);
+  Future<ProjectFailure?> signOffDesign(
+    String project,
+    String name,
+    int version,
+  );
   Future<ProjectFailure?> acceptProposal(String project, String proposal);
   Future<ProjectFailure?> discardProposal(String project, String proposal);
   Future<ProjectFailure?> removeProject(String project);
@@ -83,6 +89,8 @@ String projectFailureMessage(ProjectFailure failure) =>
       ProjectProblem.proposalRefused =>
         'The board refused the proposal: a name on it is taken or a repo is '
             'missing. Ask $aerieName to propose again.',
+      ProjectProblem.notAPerson =>
+        'Only a person signs off a design; a designer or a plume cannot.',
       ProjectProblem.serverMisbehaved =>
         'The server answered in a way this app does not understand.',
     };
@@ -720,6 +728,18 @@ class _ProjectScreenState extends State<ProjectScreen> {
     }
   }
 
+  Future<ProjectFailure?> signOffDesign(
+    ProjectDto current,
+    String name,
+    int version,
+  ) async {
+    final failure = await widget.desk.signOffDesign(current.id, name, version);
+    if (failure == null && mounted) {
+      await refresh();
+    }
+    return failure;
+  }
+
   Future<void> acceptProposal(ProjectDto current, String proposal) =>
       run(() => widget.desk.acceptProposal(current.id, proposal));
 
@@ -894,67 +914,73 @@ class _ProjectScreenState extends State<ProjectScreen> {
   @override
   Widget build(BuildContext context) {
     final colors = PlumageTheme.of(context);
-    return CallbackShortcuts(
-      bindings: {
-        if (thread != null)
-          const SingleActivator(LogicalKeyboardKey.escape): closeThread,
-      },
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          ProjectsList(
-            projects: projects,
-            needs: needs,
-            showsNeeds: showsNeeds,
-            onNeeds: openNeeds,
-            selected: isStarting || showsNeeds ? null : shown?.id,
-            only: thread,
-            isStarting: isStarting,
-            isPicking: isPicking,
-            picked: picked,
-            onNew: beginNew,
-            onChoose: choose,
-            onPick: pick,
-          ),
-          VerticalDivider(width: 1, color: colors.line),
-          Expanded(
-            child: LayoutBuilder(
-              builder: (context, box) {
-                final current = chat;
-                final work = openWork;
-                final main = showsNeeds
-                    ? NeedsYouPane(
-                        items: needs,
-                        openQuestion: focusedQuestion,
-                        openThread: switch ((current, work)) {
-                          (final chat?, final work?) => (chat.id, work.id),
-                          _ => null,
-                        },
-                        onOpen: (item) => unawaited(openNeed(item)),
-                        watch: watchLinks,
-                      )
-                    : chatPane();
-                if (current == null || work == null) {
-                  return main;
-                }
-                if (box.maxWidth < threadBesideChat) {
-                  return threadPane(current, work, alone: true);
-                }
-                return Row(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    Expanded(child: main),
-                    VerticalDivider(width: 1, color: colors.line),
-                    SizedBox(
-                      width: 420,
-                      child: threadPane(current, work, alone: false),
-                    ),
-                  ],
-                );
-              },
+    final signing = chat;
+    return DesignSigner(
+      sign: signing == null
+          ? null
+          : (name, version) => signOffDesign(signing, name, version),
+      child: CallbackShortcuts(
+        bindings: {
+          if (thread != null)
+            const SingleActivator(LogicalKeyboardKey.escape): closeThread,
+        },
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            ProjectsList(
+              projects: projects,
+              needs: needs,
+              showsNeeds: showsNeeds,
+              onNeeds: openNeeds,
+              selected: isStarting || showsNeeds ? null : shown?.id,
+              only: thread,
+              isStarting: isStarting,
+              isPicking: isPicking,
+              picked: picked,
+              onNew: beginNew,
+              onChoose: choose,
+              onPick: pick,
             ),
-          ),
-        ],
+            VerticalDivider(width: 1, color: colors.line),
+            Expanded(
+              child: LayoutBuilder(
+                builder: (context, box) {
+                  final current = chat;
+                  final work = openWork;
+                  final main = showsNeeds
+                      ? NeedsYouPane(
+                          items: needs,
+                          openQuestion: focusedQuestion,
+                          openThread: switch ((current, work)) {
+                            (final chat?, final work?) => (chat.id, work.id),
+                            _ => null,
+                          },
+                          onOpen: (item) => unawaited(openNeed(item)),
+                          watch: watchLinks,
+                        )
+                      : chatPane();
+                  if (current == null || work == null) {
+                    return main;
+                  }
+                  if (box.maxWidth < threadBesideChat) {
+                    return threadPane(current, work, alone: true);
+                  }
+                  return Row(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      Expanded(child: main),
+                      VerticalDivider(width: 1, color: colors.line),
+                      SizedBox(
+                        width: 420,
+                        child: threadPane(current, work, alone: false),
+                      ),
+                    ],
+                  );
+                },
+              ),
+            ),
+          ],
+        ),
       ),
     );
   }

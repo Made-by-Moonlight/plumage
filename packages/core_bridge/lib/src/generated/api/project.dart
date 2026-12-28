@@ -184,6 +184,8 @@ class DesignPictureDto {
   final ImageDto? picture;
   final String? missingReason;
   final String link;
+  final String? signedOffBy;
+  final String? signedOffClock;
 
   const DesignPictureDto({
     required this.name,
@@ -191,6 +193,8 @@ class DesignPictureDto {
     this.picture,
     this.missingReason,
     required this.link,
+    this.signedOffBy,
+    this.signedOffClock,
   });
 
   @override
@@ -199,7 +203,9 @@ class DesignPictureDto {
       version.hashCode ^
       picture.hashCode ^
       missingReason.hashCode ^
-      link.hashCode;
+      link.hashCode ^
+      signedOffBy.hashCode ^
+      signedOffClock.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -210,7 +216,9 @@ class DesignPictureDto {
           version == other.version &&
           picture == other.picture &&
           missingReason == other.missingReason &&
-          link == other.link;
+          link == other.link &&
+          signedOffBy == other.signedOffBy &&
+          signedOffClock == other.signedOffClock;
 }
 
 class ImageDto {
@@ -326,6 +334,7 @@ enum ProjectProblem {
   proposalGone,
   proposalHandled,
   proposalRefused,
+  notAPerson,
 }
 
 class ProjectSummaryDto {

@@ -34,7 +34,7 @@ pub use curation::{FieldChange, ItemEdit, ItemField, Withdrawal};
 pub use decision::{Awaited, Decision, DraftItem, Handled, Recorded, ReplyHold, Ruling, SentItem};
 pub use design::{
     Design, DesignError, DesignPreview, DesignVersion, KeptDesign, Preview, PreviewFailure,
-    Previewed,
+    Previewed, SignOff,
 };
 pub use fault::Fault;
 pub use issue_ref::{IssueRef, IssueRefError, Tracker};

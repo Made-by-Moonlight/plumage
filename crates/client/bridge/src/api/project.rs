@@ -3,8 +3,8 @@ use plumage_client_app::{
     ShownDesign, chat_notice, show_designs,
 };
 use plumage_kernel::{
-    ChatImage, ChatMessage, ChatProposal, DraftItem, ImageError, PICTURES_ONLY, Preview, ProjectId,
-    ProposalId, Prose, QuestionId, SentItem, TextError, Title, WorkId,
+    ChatImage, ChatMessage, ChatProposal, DraftItem, ImageError, Line, PICTURES_ONLY, Preview,
+    ProjectId, ProposalId, Prose, QuestionId, SentItem, TextError, Title, WorkId,
 };
 
 use super::{BoardClient, StatementDto, ago, clock, day_label, person, runtime, statement_dto};
@@ -25,6 +25,7 @@ pub enum ProjectProblem {
     ProposalGone,
     ProposalHandled,
     ProposalRefused,
+    NotAPerson,
 }
 
 fn chat_images(sent: Vec<ImageDto>) -> Result<Vec<ChatImage>, ProjectFailure> {
@@ -63,6 +64,7 @@ fn api_failure(error: &ProjectApiError) -> ProjectFailure {
         ProjectApiError::ProposalNotFound => ProjectProblem::ProposalGone,
         ProjectApiError::ProposalHandled { .. } => ProjectProblem::ProposalHandled,
         ProjectApiError::ProposalRefused(_) => ProjectProblem::ProposalRefused,
+        ProjectApiError::NotAPerson { .. } => ProjectProblem::NotAPerson,
         ProjectApiError::Unreachable(_) => ProjectProblem::ServerUnreachable,
         ProjectApiError::Contended
         | ProjectApiError::NotHeld { .. }
@@ -108,6 +110,8 @@ pub struct DesignPictureDto {
     pub picture: Option<ImageDto>,
     pub missing_reason: Option<String>,
     pub link: String,
+    pub signed_off_by: Option<String>,
+    pub signed_off_clock: Option<String>,
 }
 
 pub struct ChatDesignDto {
@@ -258,6 +262,11 @@ fn design_picture_dto(shown: &ShownDesign, project: &ProjectId) -> DesignPicture
         picture,
         missing_reason,
         link,
+        signed_off_by: shown
+            .sign_off
+            .as_ref()
+            .map(|signed| signed.by.as_str().to_owned()),
+        signed_off_clock: shown.sign_off.as_ref().map(|signed| clock(signed.at)),
     }
 }
 
@@ -463,6 +472,25 @@ impl BoardClient {
             }
         };
         said.map(|_said| ()).map_err(|error| api_failure(&error))
+    }
+
+    pub fn sign_off_design(
+        &self,
+        project: &str,
+        name: &str,
+        version: u32,
+    ) -> Result<(), ProjectFailure> {
+        let project = project_id(project)?;
+        let name = Line::parse(name).map_err(|_bad| failed(ProjectProblem::BadInput))?;
+        let runtime =
+            runtime().map_err(|_unstartable| failed(ProjectProblem::RuntimeUnavailable))?;
+        runtime
+            .block_on(
+                self.api
+                    .sign_off_design(&project, &name, Some(version), &person()),
+            )
+            .map(|_signed| ())
+            .map_err(|error| api_failure(&error))
     }
 
     pub fn accept_chat_proposal(

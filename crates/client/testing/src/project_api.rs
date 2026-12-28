@@ -10,8 +10,8 @@ use plumage_client_app::{
 use plumage_kernel::{
     Awaited, ChatFiling, ChatImage, ChatMessage, ChatProposal, Decision, DesignPreview,
     DesignVersion, DraftItem, Fault, Handled, KeptDesign, Line, PlumeName, Previewed, Project,
-    ProjectId, ProposalId, Prose, Recorded, ReplyHold, SentItem, Title, Work, WorkId, WorkIdeas,
-    WorkState,
+    ProjectId, ProposalId, Prose, Recorded, ReplyHold, SentItem, SignOff, Title, Work, WorkId,
+    WorkIdeas, WorkState,
 };
 
 use crate::FakeClock;
@@ -26,6 +26,7 @@ struct State {
     ideas: Vec<(ProjectId, WorkIdeas)>,
     designs: Vec<(ProjectId, KeptDesign)>,
     previews: Vec<(ProjectId, DesignPreview)>,
+    sign_offs: Vec<(ProjectId, SignOff)>,
 }
 
 impl State {
@@ -223,6 +224,7 @@ impl FakeProjectApi {
             ideas: Vec::new(),
             designs: Vec::new(),
             previews: Vec::new(),
+            sign_offs: Vec::new(),
         })))
     }
 
@@ -967,6 +969,62 @@ impl ProjectApi for FakeProjectApi {
             state.previews.push((project.clone(), preview.clone()));
         }
         std::future::ready(kept)
+    }
+
+    fn sign_off_design(
+        &self,
+        project: &ProjectId,
+        name: &Line,
+        version: Option<u32>,
+        by: &PlumeName,
+    ) -> impl Future<Output = Result<SignOff, ProjectApiError>> + Send {
+        let mut state = self.state();
+        let signed = state.project(project).and_then(|_| {
+            if by.is_acting_for() {
+                return Err(ProjectApiError::NotAPerson { by: by.clone() });
+            }
+            let found = state
+                .designs
+                .iter()
+                .filter(|(of, kept)| {
+                    of == project
+                        && &kept.version.name == name
+                        && version.is_none_or(|wanted| kept.version.version == wanted)
+                })
+                .map(|(_, kept)| kept.version.version)
+                .max()
+                .ok_or_else(|| ProjectApiError::InvalidFields(vec!["name".to_owned()]))?;
+            Ok(SignOff {
+                name: name.clone(),
+                version: found,
+                by: by.clone(),
+                at: state.clock.now(),
+            })
+        });
+        if let Ok(sign_off) = &signed {
+            state
+                .sign_offs
+                .retain(|(of, held)| !(of == project && &held.name == name));
+            state.sign_offs.push((project.clone(), sign_off.clone()));
+        }
+        std::future::ready(signed)
+    }
+
+    fn list_sign_offs(
+        &self,
+        project: &ProjectId,
+    ) -> impl Future<Output = Result<Vec<SignOff>, ProjectApiError>> + Send {
+        let state = self.state();
+        std::future::ready(state.project(project).map(|_| {
+            let mut found: Vec<SignOff> = state
+                .sign_offs
+                .iter()
+                .filter(|(of, _)| of == project)
+                .map(|(_, held)| held.clone())
+                .collect();
+            found.sort_by(|a, b| a.name.as_str().cmp(b.name.as_str()));
+            found
+        }))
     }
 }
 

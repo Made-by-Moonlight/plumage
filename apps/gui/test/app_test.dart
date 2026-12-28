@@ -1702,6 +1702,76 @@ void main() {
       },
     );
 
+    testWidgets('one click signs off the version shown, or says why not', (
+      tester,
+    ) async {
+      tester.view.physicalSize = const Size(1440, 1600);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      DesignPictureDto drawn(int version, {String? by}) => DesignPictureDto(
+        name: 'board',
+        version: version,
+        picture: ImageDto(name: 'board.png', bytes: pixel),
+        link: 'plumage:design/plumage/$version/board',
+        signedOffBy: by,
+        signedOffClock: by == null ? null : '10:05',
+      );
+      final desk = FakeProjectDesk(
+        chat: ProjectDto(
+          id: 'plumage',
+          title: 'Plumage',
+          open: const [quietWork],
+          messages: [
+            ChatMessageDto(
+              clock: '10:00',
+              atMillis: 0,
+              day: 'Today',
+              work: 'old-design',
+              by: 'heron',
+              isMe: false,
+              ago: '1 m ago',
+              text: 'Here is the board.',
+              images: const [],
+              designs: [
+                ChatDesignDto(
+                  shown: drawn(2),
+                  earlier: [drawn(1, by: 'tawny')],
+                ),
+              ],
+              proposals: const [],
+              sent: const [],
+            ),
+          ],
+        ),
+      );
+      await tester.pumpWidget(app(projectDesk: desk));
+      await openDesign(tester);
+
+      await tester.tap(
+        find.byKey(const Key('thread-picture-old-design-design-0')),
+      );
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('design-viewer-signed-off')), findsNothing);
+
+      await tester.tap(find.byKey(const Key('design-version-1')));
+      await tester.pumpAndSettle();
+      expect(find.text('Signed off by tawny at 10:05'), findsOneWidget);
+      expect(find.byKey(const Key('design-sign-off')), findsNothing);
+
+      await tester.tap(find.byKey(const Key('design-version-2')));
+      await tester.pumpAndSettle();
+      desk.failure = const ProjectFailure(problem: ProjectProblem.notAPerson);
+      await tester.tap(find.byKey(const Key('design-sign-off')));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('design-sign-off-refused')), findsOneWidget);
+
+      desk.failure = null;
+      await tester.tap(find.byKey(const Key('design-sign-off')));
+      await tester.pumpAndSettle();
+      expect(desk.calls, contains('sign off plumage board 2'));
+      expect(find.byKey(const Key('design-viewer')), findsNothing);
+    });
+
     testWidgets('a picture-only message shows its picture in the thread card', (
       tester,
     ) async {

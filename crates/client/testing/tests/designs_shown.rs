@@ -83,6 +83,31 @@ mod designs_shown {
     }
 
     #[test]
+    fn only_the_version_a_person_signed_off_shows_it_and_a_designer_is_refused() {
+        let api = served();
+        api.add_design(&project(), &name("board"), "<p>one</p>", &owl());
+        api.add_design(&project(), &name("board"), "<p>two</p>", &owl());
+        let tawny = PlumeName::parse("tawny").unwrap();
+
+        let refused = block_on(api.sign_off_design(&project(), &name("board"), Some(1), &owl()));
+        assert!(matches!(
+            refused,
+            Err(plumage_client_app::ProjectApiError::NotAPerson { .. })
+        ));
+        block_on(api.sign_off_design(&project(), &name("board"), None, &tawny)).unwrap();
+        let shown = block_on(show_designs(&api, &project())).unwrap();
+
+        assert_eq!(shown[0].sign_off, None);
+        let signed = shown[1].sign_off.as_ref().unwrap();
+        assert_eq!((signed.version, signed.by.clone()), (2, tawny.clone()));
+
+        block_on(api.sign_off_design(&project(), &name("board"), Some(1), &tawny)).unwrap();
+        let shown = block_on(show_designs(&api, &project())).unwrap();
+        assert!(shown[0].sign_off.is_some());
+        assert_eq!(shown[1].sign_off, None);
+    }
+
+    #[test]
     fn a_version_belongs_to_the_reply_that_made_it() {
         let api = served();
         api.add_design(&project(), &name("board"), "<p>one</p>", &owl());

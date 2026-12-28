@@ -645,6 +645,13 @@ class FakeProjectDesk implements ProjectDesk {
   }
 
   @override
+  Future<ProjectFailure?> signOffDesign(
+    String project,
+    String name,
+    int version,
+  ) => did('sign off $project $name $version');
+
+  @override
   Future<ProjectFailure?> acceptProposal(String project, String proposal) =>
       did('accept $project $proposal');
 
