@@ -40,12 +40,12 @@ proto:
 proto-breaking:
     set -euo pipefail
     for ref in origin/main main; do
-      if git rev-parse --verify --quiet "$ref" >/dev/null && git cat-file -e "$ref:proto" 2>/dev/null; then
-        buf breaking --against ".git#ref=$ref"
+      if git rev-parse --verify --quiet "$ref" >/dev/null && base=$(git merge-base HEAD "$ref") && git cat-file -e "$base:proto" 2>/dev/null; then
+        buf breaking --against ".git#ref=$base"
         exit 0
       fi
     done
-    echo "proto-breaking: no proto/ on main yet, nothing to compare against"
+    echo "proto-breaking: no proto/ where the branch began, nothing to compare against"
 
 gen:
     cd packages/core_bridge && flutter_rust_bridge_codegen generate
