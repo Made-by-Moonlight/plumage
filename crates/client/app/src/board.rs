@@ -9,7 +9,7 @@ use plumage_kernel::{
 
 use crate::{
     Asking, Assigned, Assignee, BoardApi, BoardApiError, CheckReport, ClaimAction, Draft, Edited,
-    ItemChanges, Judgement, ModelPrice, PriceChange, ProgressNote, SplitMade, Splitting,
+    ItemChanges, Judgement, ModelPrice, PriceChange, ProgressNote, Snapshot, SplitMade, Splitting,
     StatusSaid, Submission,
 };
 
@@ -651,6 +651,24 @@ pub struct BoardActions<'a, A> {
 
 impl<A: BoardApi> BoardActions<'_, A> {
     pub async fn load(&self) -> Result<BoardView, LoadBoardError> {
+        let snapshot = self.snapshot().await?;
+        Ok(BoardView::arrange(snapshot.now, snapshot.cards))
+    }
+
+    /// The board as people see it, and every card on it, including finished work it no longer
+    /// shows.
+    pub async fn load_with_cards(&self) -> Result<(BoardView, Vec<Card>), LoadBoardError> {
+        let snapshot = self.snapshot().await?;
+        let view = BoardView::arrange(snapshot.now, snapshot.cards.clone());
+        Ok((view, snapshot.cards))
+    }
+
+    /// Every card on the board, including finished work the board no longer shows.
+    pub async fn cards(&self) -> Result<Vec<Card>, LoadBoardError> {
+        Ok(self.snapshot().await?.cards)
+    }
+
+    async fn snapshot(&self) -> Result<Snapshot, LoadBoardError> {
         let snapshot = self.api.snapshot().await.map_err(|error| match error {
             BoardApiError::Unreachable(fault) => LoadBoardError::ServerUnreachable(fault),
             BoardApiError::BoardUnavailable => LoadBoardError::BoardUnavailable,
@@ -692,7 +710,7 @@ impl<A: BoardApi> BoardActions<'_, A> {
             | BoardApiError::TooLong { .. }
             | BoardApiError::QuestionOpen { .. } => LoadBoardError::ServerMisbehaved(None),
         })?;
-        Ok(BoardView::arrange(snapshot.now, snapshot.cards))
+        Ok(snapshot)
     }
 
     pub async fn show(&self, name: &ItemName) -> Result<ItemDetail, ShowItemError> {

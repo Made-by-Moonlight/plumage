@@ -945,9 +945,11 @@ fn checks_that_fail_again_open_a_rework_that_names_the_failed_check() {
     assert_eq!(world.record().duty, Duty::Free);
 }
 
-#[test]
-fn a_rework_for_failed_checks_is_built_from_the_failed_check_verified_and_the_work_then_merges() {
-    let world = World::with_item("a");
+fn rework_branch() -> BranchName {
+    BranchName::for_item(&name("a-rework-1"))
+}
+
+fn submitted_rework(world: &World) -> CommitId {
     let commit = world.built_by_someone_else();
     world.0.forge.report_ci(&commit, CiState::Failed);
     world.0.forge.rerun_ends_as(CiState::Failed);
@@ -972,11 +974,17 @@ fn a_rework_for_failed_checks_is_built_from_the_failed_check_verified_and_the_wo
     );
     assert!(built.contains("assertion failed: left == right"), "{built}");
     assert!(world.is_done("a-rework-1"));
-    let fixed = world
+    world
         .item("a-rework-1")
         .result
         .and_then(|result| result.final_commit)
-        .expect("the rework was submitted");
+        .expect("the rework was submitted")
+}
+
+#[test]
+fn a_rework_for_failed_checks_is_built_from_the_failed_check_verified_and_the_work_then_merges() {
+    let world = World::with_item("a");
+    let fixed = submitted_rework(&world);
     world.0.forge.push(&branch(), &fixed);
     world.0.forge.report_ci(&fixed, CiState::Passed);
     world.add_verification("verify-a-rework-1", Some("a-rework-1"));
@@ -986,6 +994,156 @@ fn a_rework_for_failed_checks_is_built_from_the_failed_check_verified_and_the_wo
 
     assert!(world.is_done("verify-a-rework-1"));
     assert_eq!(world.0.forge.merges().len(), 1);
+}
+
+#[test]
+fn a_rework_that_has_not_merged_closes_no_pull_request() {
+    let world = World::with_item("a");
+    submitted_rework(&world);
+
+    world.doing_after(HOUR);
+
+    assert!(world.0.forge.is_open(&branch()));
+    assert_eq!(world.0.forge.closed_with_comment(), []);
+}
+
+#[test]
+fn a_rework_that_merges_closes_the_pull_requests_of_every_attempt_it_replaces() {
+    let world = World::with_item("a");
+    let fixed = submitted_rework(&world);
+    world.0.forge.push(&rework_branch(), &fixed);
+    world.0.forge.report_ci(&fixed, CiState::Passed);
+    world.add_verification("verify-a-rework-1", Some("a-rework-1"));
+    world.0.harnesses.next_agent(judges(Verdict::Pass));
+
+    world.doing_after(HOUR);
+
+    assert_eq!(world.0.forge.merges().len(), 1);
+    assert!(!world.0.forge.is_open(&branch()));
+    let comments = world.0.forge.closed_with_comment();
+    assert_eq!(comments.len(), 1);
+    assert_eq!(comments[0].0, branch());
+    assert!(comments[0].1.contains("a-rework-1"), "{}", comments[0].1);
+    assert!(world.0.forge.pulls().iter().any(|pull| pull.merged));
+}
+
+#[test]
+fn a_rework_that_merges_closes_every_attempt_in_the_chain_it_replaces() {
+    let world = World::with_item("a");
+    let first = submitted_rework(&world);
+    let second_branch = BranchName::for_item(&name("a-rework-2"));
+    let draft = Draft {
+        name: name("a-rework-2"),
+        title: Title::parse("Rotate plume tokens daily").unwrap(),
+        verifies: None,
+        level: plumage_kernel::ItemLevel::Standard,
+        tags: Vec::new(),
+        brief: Brief {
+            outcome: Some("It works.".parse().unwrap()),
+            repo: Some(repo()),
+            ..Brief::default()
+        },
+        links: Links {
+            reworks: Some(name("a-rework-1")),
+            ..Links::default()
+        },
+    };
+    block_on(world.0.board.add(&draft)).unwrap();
+    let barn = plume("barn");
+    let submission = Submission {
+        summary: prose("Done."),
+        final_commit: Some(first.clone()),
+    };
+    block_on(world.0.board.claim(&name("a-rework-2"), &barn)).unwrap();
+    block_on(
+        world
+            .0
+            .board
+            .submit(&name("a-rework-2"), &barn, &submission),
+    )
+    .unwrap();
+    world.0.board.finish(&name("a-rework-2"));
+    for attempt in [rework_branch(), second_branch.clone()] {
+        world.0.forge.push(&attempt, &first);
+        block_on(plumage_client_app::Forge::find_or_open(
+            &world.0.forge,
+            &source(),
+            &attempt,
+            "feat: Attempt",
+        ))
+        .unwrap();
+    }
+    world.0.forge.report_ci(&first, CiState::Passed);
+    world.add_verification("verify-a-rework-2", Some("a-rework-2"));
+    world.0.harnesses.next_agent(judges(Verdict::Pass));
+
+    world.doing_after(HOUR);
+
+    assert!(!world.0.forge.is_open(&branch()));
+    assert!(!world.0.forge.is_open(&rework_branch()));
+    let closed: Vec<BranchName> = world
+        .0
+        .forge
+        .closed_with_comment()
+        .into_iter()
+        .inspect(|(_, comment)| assert!(comment.contains("a-rework-2"), "{comment}"))
+        .map(|(branch, _)| branch)
+        .collect();
+    assert!(closed.contains(&branch()), "{closed:?}");
+    assert!(closed.contains(&rework_branch()), "{closed:?}");
+}
+
+#[test]
+fn a_pull_request_plumage_did_not_open_is_left_open_when_a_rework_merges() {
+    let world = World::with_item("a");
+    let fixed = submitted_rework(&world);
+    let stranger = BranchName::parse("plumage/not-on-the-board").unwrap();
+    let person = BranchName::parse("someone/else").unwrap();
+    for branch in [&stranger, &person] {
+        world.0.forge.push(branch, &fixed);
+        block_on(plumage_client_app::Forge::find_or_open(
+            &world.0.forge,
+            &source(),
+            branch,
+            "feat: Theirs",
+        ))
+        .unwrap();
+    }
+    world.0.forge.push(&rework_branch(), &fixed);
+    world.0.forge.report_ci(&fixed, CiState::Passed);
+    world.add_verification("verify-a-rework-1", Some("a-rework-1"));
+    world.0.harnesses.next_agent(judges(Verdict::Pass));
+
+    world.doing_after(HOUR);
+
+    assert!(!world.0.forge.is_open(&branch()));
+    assert!(world.0.forge.is_open(&stranger));
+    assert!(world.0.forge.is_open(&person));
+}
+
+#[test]
+fn withdrawing_an_item_closes_its_pull_request_and_keeps_its_branch() {
+    let world = World::with_item("a");
+    world.built_by_someone_else();
+    world
+        .0
+        .workspaces
+        .change_in_every_commit(&["tools/rules.toml"], Some(GUARDED_RULES));
+    world.verify_with(Verdict::Pass);
+    assert!(world.0.forge.is_open(&branch()));
+    let actions = plumage_client_app::BoardActions {
+        api: &world.0.board,
+    };
+    let reason = Remark::parse("Not wanted any more.").unwrap();
+    block_on(actions.withdraw(&name("a"), &plume("barn"), &reason)).unwrap();
+
+    world.doing_after(HOUR);
+
+    assert!(!world.0.forge.is_open(&branch()));
+    let comments = world.0.forge.closed_with_comment();
+    assert_eq!(comments.len(), 1);
+    assert!(comments[0].1.contains("withdrawn"), "{}", comments[0].1);
+    assert_eq!(world.0.forge.pulls().len(), 1);
 }
 
 #[test]
