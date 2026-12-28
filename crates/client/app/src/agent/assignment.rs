@@ -1,6 +1,6 @@
 use std::path::PathBuf;
 
-use plumage_client_domain::{CardState, Checked, ItemDetail};
+use plumage_client_domain::{CardState, Checked, ItemDetail, LinkedIssue};
 
 use crate::{BriefBrain, Crossing, Needed};
 use plumage_kernel::{
@@ -25,6 +25,9 @@ pub struct Assignment {
     /// The decision of a piece of work that this item carries out, or that the work it verifies
     /// or puts right carries out, as it is worded now.
     pub decision: Option<Decision>,
+    /// The issues the item links, and for a verification those of the work it verifies, as their
+    /// tracker had them when the item was given. An issue that could not be read says why.
+    pub issues: Vec<LinkedIssue>,
     pub job: Job,
     /// The other repos the item reads, each checked out fresh beside the workspace.
     pub reads: Vec<ReadCheckout>,

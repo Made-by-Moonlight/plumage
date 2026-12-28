@@ -17,7 +17,7 @@ use super::chat::ChatJob;
 use super::wording;
 use crate::crossing;
 use crate::{
-    ActOnClaimError, AddItemError, AskQuestionError, Asking, AssignItemError, Assignee,
+    ActOnClaimError, AddItemError, AskQuestionError, Asking, AssignItemError, Assigned, Assignee,
     BoardActions, BoardApi, BrainApi, BrainApiError, BrainBriefQuery, BriefBrain, CheckoutError,
     ClaimAction, Clock, Draft, Freshness, JudgeItemError, Judgement, Leftovers, LoadBoardError,
     Needed, Opening, Place, PrepareError, Prepared, ProgramFinder, ProgressNote, Proposing,
@@ -739,7 +739,7 @@ impl<B: BoardApi, W: Workspaces> AgentSession<B, W> {
             .assign_item(&assignee)
             .await
             .map_err(WhoamiError::Assigning)?;
-        let Some(card) = card else {
+        let Some(Assigned { card, issues }) = card else {
             self.stage = Stage::Waiting(Standing::NoWork);
             return Ok(Whoami::NoWork);
         };
@@ -801,6 +801,7 @@ impl<B: BoardApi, W: Workspaces> AgentSession<B, W> {
             finished,
             answered,
             decision,
+            issues,
             job,
             reads: beside,
             crossings,
