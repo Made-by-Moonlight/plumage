@@ -2,12 +2,13 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use plumage_client_acp::{AcpHarnesses, ShellChecks};
 use plumage_client_api::GrpcBoardApi;
-use plumage_client_app::{Clock, Forge, HarnessDefinition, Pace, PlumageCommand, RoostPorts};
+use plumage_client_app::{
+    Clock, Forge, HarnessDefinition, Pace, PlumageCommand, ResourceGovernor, RoostPorts,
+};
 use plumage_client_browser::Browsers;
 use plumage_client_git::GitWorkspaces;
 use plumage_client_mcp::Door;
 use plumage_client_records::RecordFiles;
-use plumage_client_systemd::SystemdGovernor;
 use plumage_kernel::UnixMillis;
 
 #[derive(Clone)]
@@ -26,7 +27,7 @@ impl Clock for SystemClock {
     }
 }
 
-pub struct Outside<F> {
+pub struct Outside<F, G> {
     pub board: GrpcBoardApi,
     pub workspaces: GitWorkspaces,
     pub harnesses: AcpHarnesses,
@@ -35,14 +36,14 @@ pub struct Outside<F> {
     pub pictures: Browsers,
     pub records: RecordFiles,
     pub door: Door,
-    pub governor: SystemdGovernor,
+    pub governor: G,
     pub clock: SystemClock,
     pub definitions: Vec<HarnessDefinition>,
     pub pace: Pace,
     pub command: Option<PlumageCommand>,
 }
 
-impl<F: Forge + 'static> RoostPorts for Outside<F> {
+impl<F: Forge + 'static, G: ResourceGovernor + 'static> RoostPorts for Outside<F, G> {
     type Board = GrpcBoardApi;
     type Projects = GrpcBoardApi;
     type Workspaces = GitWorkspaces;
@@ -52,7 +53,7 @@ impl<F: Forge + 'static> RoostPorts for Outside<F> {
     type Forge = F;
     type Pictures = Browsers;
     type Door = Door;
-    type Governor = SystemdGovernor;
+    type Governor = G;
     type Clock = SystemClock;
 
     fn board(&self) -> &GrpcBoardApi {
@@ -87,7 +88,7 @@ impl<F: Forge + 'static> RoostPorts for Outside<F> {
         &self.records
     }
 
-    fn governor(&self) -> &SystemdGovernor {
+    fn governor(&self) -> &G {
         &self.governor
     }
 
