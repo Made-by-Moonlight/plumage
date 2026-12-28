@@ -7,7 +7,7 @@ use plumage_kernel::{
     ProposalId, Prose, QuestionId, SentItem, TextError, Title, UnixMillis, WorkId,
 };
 
-use super::{BoardClient, StatementDto, ago, person, runtime, statement_dto};
+use super::{BoardClient, StatementDto, ago, clock, day_label, person, runtime, statement_dto};
 
 pub enum ProjectProblem {
     RuntimeUnavailable,
@@ -91,6 +91,8 @@ pub struct LatestReplyDto {
 pub struct WaitingDto {
     pub question_id: String,
     pub item_title: String,
+    pub by: String,
+    pub clock: String,
     pub statement: StatementDto,
 }
 
@@ -104,6 +106,8 @@ pub struct ChatMessageDto {
     pub by: String,
     pub is_me: bool,
     pub ago: String,
+    pub clock: String,
+    pub day: String,
     pub text: String,
     pub images: Vec<ImageDto>,
     pub proposals: Vec<ChatProposalDto>,
@@ -155,6 +159,8 @@ fn work_dto(open: &OpenWork, now: UnixMillis) -> WorkDto {
             .map(|asked| WaitingDto {
                 question_id: asked.question.id.to_string(),
                 item_title: asked.title.as_str().to_owned(),
+                by: asked.question.opening.by.to_string(),
+                clock: clock(asked.question.opening.at),
                 statement: statement_dto(asked.question.statement()),
             })
             .collect(),
@@ -234,6 +240,8 @@ fn message_dto(index: usize, message: &ChatMessage, view: &ProjectView) -> ChatM
         by: message.by.to_string(),
         is_me: message.by == person(),
         ago: ago(view.now, message.at),
+        clock: clock(message.at),
+        day: day_label(view.now, message.at),
         text: message.text.to_string(),
         images: message
             .images

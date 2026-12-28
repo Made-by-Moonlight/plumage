@@ -39,6 +39,8 @@ class ChatMessageDto {
   final String by;
   final bool isMe;
   final String ago;
+  final String clock;
+  final String day;
   final String text;
   final List<ImageDto> images;
   final List<ChatProposalDto> proposals;
@@ -49,6 +51,8 @@ class ChatMessageDto {
     required this.by,
     required this.isMe,
     required this.ago,
+    required this.clock,
+    required this.day,
     required this.text,
     required this.images,
     required this.proposals,
@@ -61,6 +65,8 @@ class ChatMessageDto {
       by.hashCode ^
       isMe.hashCode ^
       ago.hashCode ^
+      clock.hashCode ^
+      day.hashCode ^
       text.hashCode ^
       images.hashCode ^
       proposals.hashCode ^
@@ -75,6 +81,8 @@ class ChatMessageDto {
           by == other.by &&
           isMe == other.isMe &&
           ago == other.ago &&
+          clock == other.clock &&
+          day == other.day &&
           text == other.text &&
           images == other.images &&
           proposals == other.proposals &&
@@ -282,17 +290,25 @@ class ProjectSummaryDto {
 class WaitingDto {
   final String questionId;
   final String itemTitle;
+  final String by;
+  final String clock;
   final StatementDto statement;
 
   const WaitingDto({
     required this.questionId,
     required this.itemTitle,
+    required this.by,
+    required this.clock,
     required this.statement,
   });
 
   @override
   int get hashCode =>
-      questionId.hashCode ^ itemTitle.hashCode ^ statement.hashCode;
+      questionId.hashCode ^
+      itemTitle.hashCode ^
+      by.hashCode ^
+      clock.hashCode ^
+      statement.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -301,6 +317,8 @@ class WaitingDto {
           runtimeType == other.runtimeType &&
           questionId == other.questionId &&
           itemTitle == other.itemTitle &&
+          by == other.by &&
+          clock == other.clock &&
           statement == other.statement;
 }
 

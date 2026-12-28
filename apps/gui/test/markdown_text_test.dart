@@ -1,4 +1,5 @@
 import 'package:core_bridge/core_bridge.dart';
+import 'package:plumage_gui/chat_messages.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:plumage_gui/main.dart';
@@ -155,6 +156,8 @@ void main() {
                   by: 'heron',
                   isMe: false,
                   ago: 'just now',
+                  clock: '10:00',
+                  day: 'Today',
                   text: '**Folding #158 in.** Keep `token.rs`.',
                   images: [],
                   proposals: [],

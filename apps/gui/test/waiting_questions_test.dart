@@ -14,6 +14,8 @@ WaitingDto asking(
 }) => WaitingDto(
   questionId: id,
   itemTitle: title,
+  by: 'wren',
+  clock: '14:02',
   statement: StatementDto(
     question: text,
     whyItMatters: 'Why $id matters.',
@@ -141,7 +143,7 @@ void main() {
         ]),
       ),
     );
-    expect(find.bySemanticsLabel(RegExp('Design.*2')), findsOneWidget);
+    expect(find.bySemanticsLabel(RegExp('Chat.*2')), findsOneWidget);
 
     await tester.tap(rail(Section.design));
     await tester.pumpAndSettle();
