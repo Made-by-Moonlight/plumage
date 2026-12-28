@@ -1189,6 +1189,7 @@ fn waiting_section(detail: &ItemDetail) -> Option<SectionDto> {
                 detail.waits_for_repos().map(|why| row("why", why)),
             ],
             many(each_row("given back", &detail.given_back())),
+            many(each_row("held back", &detail.held_back())),
         ]
         .concat(),
     )
@@ -1693,13 +1694,15 @@ pub fn init_app() {
 
 #[cfg(test)]
 mod tests {
-    use plumage_client_app::{Brief, Card, CardState, GaveUp, ItemDetail, Links, ProgressEntry};
+    use plumage_client_app::{
+        BoardView, Brief, Card, CardState, GaveUp, HeldBack, ItemDetail, Links, ProgressEntry,
+    };
     use plumage_kernel::{
         Choices, ItemCost, ItemKind, ItemName, Opening, PlumeName, Prose, Question, QuestionId,
         Statement, Title, UnixMillis,
     };
 
-    use super::item_dto;
+    use super::{card_dto, item_dto};
 
     fn bare() -> ItemDetail {
         ItemDetail {
@@ -1724,6 +1727,7 @@ mod tests {
                 claimed_before: false,
                 picked_up_at: None,
                 given_up: Vec::new(),
+                held_back: Vec::new(),
                 after_merge: None,
                 merge_wait: None,
                 level: plumage_kernel::ItemLevel::Standard,
@@ -1758,6 +1762,36 @@ mod tests {
                     .map(|row| (row.label, row.value))
                     .collect()
             })
+    }
+
+    #[test]
+    fn a_held_back_card_says_which_work_it_waits_for() {
+        let mut held = bare();
+        held.card.held_back = vec![HeldBack {
+            plume: PlumeName::parse("wren").unwrap(),
+            until: UnixMillis::new(120_000 + 4 * 60_000),
+            behind: vec![ItemName::parse("other").unwrap()],
+        }];
+        let view = BoardView::arrange(UnixMillis::new(120_000), vec![held.card.clone()]);
+
+        assert_eq!(card_dto(&held.card, &view).when, "waits for other to end");
+    }
+
+    #[test]
+    fn item_detail_says_which_work_a_held_back_item_waits_for() {
+        let mut held = bare();
+        held.card.held_back = vec![HeldBack {
+            plume: PlumeName::parse("wren").unwrap(),
+            until: UnixMillis::new(120_000 + 4 * 60_000),
+            behind: vec![ItemName::parse("other").unwrap()],
+        }];
+        assert_eq!(
+            waiting_rows(&held),
+            vec![(
+                "held back".to_owned(),
+                "A plume put it back because it changes the same files as other; it is not offered it until that work ends, or after 4 min more".to_owned(),
+            )]
+        );
     }
 
     #[test]

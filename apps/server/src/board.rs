@@ -429,6 +429,7 @@ where
                         board.waits_on_withdrawn.get(&item.name),
                         board.verified.contains(&item.name),
                         board.repo_gaps.get(&item.name),
+                        &board.in_progress,
                     )
                 })
                 .collect(),

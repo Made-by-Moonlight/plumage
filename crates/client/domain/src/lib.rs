@@ -17,7 +17,7 @@ mod semantic;
 pub use age::{age_label, span_label};
 pub use atlas::{Area, AreaGraph, AreaLink, FOCUS_REACH, Focus, Neighbour, PLUME_PRESENT};
 pub use board::{
-    AfterMerge, BoardView, Card, CardState, Column, ColumnKind, GaveUp, Pausing, RepoGap,
+    AfterMerge, BoardView, Card, CardState, Column, ColumnKind, GaveUp, HeldBack, Pausing, RepoGap,
 };
 pub use board_links::{CardLinks, DecisionGroup, Need, NeedState, TreeRow};
 pub use brain::{
