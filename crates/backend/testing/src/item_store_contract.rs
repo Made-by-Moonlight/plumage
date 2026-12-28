@@ -359,14 +359,12 @@ async fn keeps_history<S: ItemStore>(store: &S) -> Result<(), Breach> {
         &stale,
     )?;
     let at = replaces_results(store, &gamma, &handed_in, third).await?;
+    let (at_0, at_1_234) = (UnixMillis::new(0), UnixMillis::new(1_234));
     let released = Item {
         tags: BTreeSet::new(),
-        given_up_by: [
-            (plume("snowy")?, UnixMillis::new(0)),
-            (plume("tawny")?, UnixMillis::new(1_234)),
-        ]
-        .into(),
+        given_up_by: [(plume("snowy")?, at_0), (plume("tawny")?, at_1_234)].into(),
         built_by: [plume("barn")?, plume("tawny")?].into(),
+        held_back_by: [(plume("barn")?, UnixMillis::new(77))].into(),
         needs_person: true,
         to_explain: None,
         ..gamma
@@ -843,6 +841,7 @@ pub async fn reads_items_from_before_briefs<S: ItemStore>(store: &S) -> Result<(
                 brief: Brief::default(),
                 links: Links::default(),
                 given_up_by: BTreeMap::new(),
+                held_back_by: BTreeMap::new(),
                 ..stored.item.clone()
             },
             progress: Vec::new(),

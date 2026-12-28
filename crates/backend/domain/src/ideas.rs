@@ -219,6 +219,7 @@ fn item_from_draft(draft: &DraftItem, at: UnixMillis, defaults: &DefaultChecks) 
         added_at: at,
         state: ItemState::Open,
         given_up_by: BTreeMap::new(),
+        held_back_by: BTreeMap::new(),
         built_by: BTreeSet::new(),
         needs_person: false,
         to_explain: None,

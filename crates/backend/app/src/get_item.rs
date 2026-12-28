@@ -27,6 +27,8 @@ pub struct ItemView {
     pub repo_gap: Option<RepoGap>,
     /// True once a verification of this item has passed.
     pub verified: bool,
+    /// The work being done now, which a held-back item waits to end.
+    pub in_progress: Vec<ItemName>,
     /// Every run of a session that worked on the item, oldest first, each priced from the price
     /// table as it stands now.
     pub sessions: Vec<PricedSession>,
@@ -164,6 +166,7 @@ impl<S: ItemStore + UsageStore + ChatStore, C: Clock> GetItem<'_, S, C> {
             repos,
             repo_gap,
             verified,
+            in_progress: backlog.in_progress(),
             detail: Detail {
                 item: Item {
                     state: detail.item.state_at(now),
