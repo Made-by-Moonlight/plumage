@@ -1864,6 +1864,7 @@ mod board {
             work: "work".to_owned(),
             commit: "a".repeat(40),
             reason: pb::ReworkReason::CiFailed.into(),
+            why: "The checks failed.".to_owned(),
             by: "kite".to_owned(),
         };
         let refused = raw.open_rework(request).await.unwrap_err();
@@ -1910,6 +1911,7 @@ mod board {
             checks: Vec::new(),
             paths: Vec::new(),
             out_of_scope: Vec::new(),
+            judge: vec!["Images show in the chat".parse().unwrap()],
             reads: std::collections::BTreeSet::new(),
             needs: std::collections::BTreeSet::new(),
             issues: std::collections::BTreeSet::default(),

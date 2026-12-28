@@ -842,7 +842,7 @@ void main() {
         find.text('Should a plume with no status yet show a blank line?'),
         findsOneWidget,
       );
-      expect(find.text('plume status · waits for your answer'), findsOneWidget);
+      expect(find.text('needs your answer'), findsWidgets);
       expect(find.text('Every plume row shows it.'), findsNothing);
       await tester.tap(find.byKey(const Key('ask-more-plume-status-q1')));
       await tester.pump();
@@ -853,9 +853,9 @@ void main() {
       expect(find.text('Every plume row shows it.'), findsNothing);
       expect(find.byKey(const Key('message-me')), findsNothing);
       expect(find.text('1 reply'), findsOneWidget);
-      expect(find.text('0 replies'), findsOneWidget);
+      expect(find.text('Reply in thread'), findsOneWidget);
       expect(
-        find.textContaining('Latest: heron · 1 h ago: Decided: keep two'),
+        find.textContaining('wren, 14:02: Should a plume with no status'),
         findsOneWidget,
       );
     });
@@ -868,9 +868,10 @@ void main() {
       addTearDown(tester.view.reset);
       await tester.pumpWidget(app());
       await openDesign(tester);
+      expect(find.byKey(const Key('ask-plume-status-q1')), findsOneWidget);
       expect(
         find.byKey(const Key('thread-attention-plume-status')),
-        findsOneWidget,
+        findsNothing,
       );
       expect(
         find.byKey(const Key('thread-attention-tray-on-mac')),
@@ -901,7 +902,7 @@ void main() {
           tester
               .widget<Text>(find.byKey(const Key('thread-count-tray-on-mac')))
               .data,
-          ' · 1 message',
+          '1 message',
         );
         expect(
           find.text('What should a plume with no status show?'),
@@ -934,7 +935,7 @@ void main() {
       await tester.pumpWidget(app(projectDesk: desk));
       await openDesign(tester);
       expect(find.byKey(const Key('thread-pane')), findsNothing);
-      expect(find.textContaining('starts a new thread'), findsOneWidget);
+      expect(find.widgetWithText(TextField, 'Message Plumage'), findsOneWidget);
 
       await tester.tap(find.byKey(const Key('reply-tray-on-mac')));
       await tester.pumpAndSettle();
@@ -953,7 +954,7 @@ void main() {
         desk.calls,
         contains('say plumage tray-on-mac Start with the menu bar.'),
       );
-      expect(find.text('1 reply'), findsNWidgets(2));
+      expect(find.text('1 reply'), findsNWidgets(3));
 
       desk.arrives('tray-on-mac', 'Menu bar it is.');
       await tester.pumpWidget(app(projectDesk: desk, revision: 1));
@@ -970,7 +971,7 @@ void main() {
         find.byKey(const Key('thread-replies-tray-on-mac')),
         findsOneWidget,
       );
-      expect(find.text('2 replies'), findsOneWidget);
+      expect(find.text('2 replies'), findsNWidgets(2));
       expect(
         tester
             .widget<Text>(find.byKey(const Key('thread-latest-tray-on-mac')))
@@ -1063,7 +1064,7 @@ void main() {
       expect(
         find.descendant(
           of: find.byKey(const Key('thread-typing-tray-on-mac')),
-          matching: find.text('wren is typing…'),
+          matching: find.text('Aerie is typing…'),
         ),
         findsOneWidget,
       );
@@ -1306,6 +1307,206 @@ void main() {
       },
     );
 
+    testWidgets('every kind of message starts at the same left edge', (
+      tester,
+    ) async {
+      tester.view.physicalSize = const Size(1440, 1600);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      await tester.pumpWidget(app());
+      await openDesign(tester);
+      double left(Finder text) => tester.getTopLeft(text).dx;
+      final person = left(
+        find.text('What should a plume with no status show?'),
+      );
+      final plume = left(
+        find.text('Should a plume with no status yet show a blank line?'),
+      );
+      expect(plume, person);
+      expect(find.byKey(const Key('face-aerie')), findsNothing);
+      expect(find.byKey(const Key('face-plume-wren')), findsOneWidget);
+
+      await tester.tap(find.byKey(const Key('reply-plume-status')));
+      await tester.pumpAndSettle();
+      final pane = find.byKey(const Key('thread-pane'));
+      Finder inPane(Finder finder) =>
+          find.descendant(of: pane, matching: finder);
+      final edge = left(
+        inPane(find.text('What should a plume with no status show?')),
+      );
+      expect(
+        left(inPane(find.text('Decided: keep two status lines per item.'))),
+        edge,
+      );
+      expect(
+        left(
+          inPane(
+            find.text('Should a plume with no status yet show a blank line?'),
+          ),
+        ),
+        edge,
+      );
+      expect(inPane(find.byKey(const Key('face-aerie'))), findsOneWidget);
+      expect(inPane(find.byKey(const Key('face-plume-wren'))), findsOneWidget);
+      expect(find.text('You'), findsWidgets);
+      expect(find.text('Aerie'), findsWidgets);
+    });
+
+    testWidgets('a question is answered from its thread and then clears', (
+      tester,
+    ) async {
+      tester.view.physicalSize = const Size(1440, 1600);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      final desk = FakeProjectDesk();
+      await tester.pumpWidget(app(projectDesk: desk));
+      await openDesign(tester);
+      expect(find.text('needs your answer'), findsWidgets);
+      await tester.tap(find.byKey(const Key('answer-plume-status-q1')));
+      await tester.pumpAndSettle();
+      final pane = find.byKey(const Key('thread-pane'));
+      expect(
+        find.descendant(
+          of: pane,
+          matching: find.byKey(const Key('question-plume-status-q1')),
+        ),
+        findsOneWidget,
+      );
+      await tester.enterText(
+        find.byKey(const Key('thread-message')),
+        'Show a blank line.',
+      );
+      await tester.tap(find.byKey(const Key('thread-send')));
+      await tester.pumpAndSettle();
+      expect(
+        desk.calls,
+        contains('say plumage plume-status Show a blank line.'),
+      );
+      desk.chat = ProjectDto(
+        id: desk.chat.id,
+        title: desk.chat.title,
+        open: [quietWork, quietWork],
+        messages: desk.chat.messages,
+      );
+      await tester.pumpWidget(app(projectDesk: desk, revision: 1));
+      await tester.pumpAndSettle();
+      expect(find.text('needs your answer'), findsNothing);
+    });
+
+    testWidgets(
+      'a question stays in the chat, highlighted, beside its thread',
+      (tester) async {
+        tester.view.physicalSize = const Size(1440, 1600);
+        tester.view.devicePixelRatio = 1;
+        addTearDown(tester.view.reset);
+        await tester.pumpWidget(app());
+        await openDesign(tester);
+        await tester.tap(find.byKey(const Key('answer-plume-status-q1')));
+        await tester.pumpAndSettle();
+
+        expect(find.byKey(const Key('thread-pane')), findsOneWidget);
+        expect(find.byKey(const Key('ask-plume-status-q1')), findsOneWidget);
+        expect(
+          find.byKey(const Key('thread-attention-plume-status')),
+          findsNothing,
+        );
+        expect(find.byKey(const Key('new-line')), findsOneWidget);
+        expect(find.byKey(const Key('replies-line')), findsOneWidget);
+        expect(find.text('Close'), findsOneWidget);
+        expect(find.text('Message Plumage'), findsOneWidget);
+      },
+    );
+
+    testWidgets('Escape closes the thread and opening it focuses its reply', (
+      tester,
+    ) async {
+      tester.view.physicalSize = const Size(1440, 1600);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      await tester.pumpWidget(app());
+      await openDesign(tester);
+      await tester.tap(find.byKey(const Key('reply-tray-on-mac')));
+      await tester.pumpAndSettle();
+      final field = tester.widget<TextField>(
+        find.byKey(const Key('thread-message')),
+      );
+      expect(field.focusNode ?? FocusManager.instance.primaryFocus, isNotNull);
+      expect(
+        tester
+            .state<EditableTextState>(
+              find.descendant(
+                of: find.byKey(const Key('thread-message')),
+                matching: find.byType(EditableText),
+              ),
+            )
+            .widget
+            .focusNode
+            .hasPrimaryFocus,
+        isTrue,
+      );
+
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('thread-pane')), findsNothing);
+    });
+
+    for (final palette in PlumagePalette.values) {
+      testWidgets('the chat draws in the ${palette.label} theme', (
+        tester,
+      ) async {
+        tester.view.physicalSize = const Size(1440, 1600);
+        tester.view.devicePixelRatio = 1;
+        addTearDown(tester.view.reset);
+        await tester.pumpWidget(app(colors: palette.colors));
+        await openDesign(tester);
+        await tester.tap(find.byKey(const Key('answer-plume-status-q1')));
+        await tester.pumpAndSettle();
+
+        final plume = tester.widget<Container>(
+          find.byKey(const Key('face-plume-wren')).first,
+        );
+        expect(
+          (plume.decoration! as BoxDecoration).color,
+          palette.colors.areas.first,
+        );
+        final aerie = tester.widget<Container>(
+          find.byKey(const Key('face-aerie')).first,
+        );
+        expect(
+          (aerie.decoration! as BoxDecoration).color,
+          palette.colors.accent,
+        );
+        expect(tester.takeException(), isNull);
+      });
+    }
+
+    testWidgets('a message can be sent while another thread waits', (
+      tester,
+    ) async {
+      tester.view.physicalSize = const Size(1440, 1600);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      final desk = FakeProjectDesk();
+      await tester.pumpWidget(app(projectDesk: desk));
+      await openDesign(tester);
+      await tester.tap(find.byKey(const Key('reply-plume-status')));
+      await tester.pumpAndSettle();
+      await tester.enterText(
+        find.byKey(const Key('project-message')),
+        'Also, the tray icon is too dark.',
+      );
+      await tester.tap(find.byKey(const Key('project-send')));
+      await tester.pumpAndSettle();
+      expect(
+        desk.calls.any(
+          (call) => call.contains('Also, the tray icon is too dark.'),
+        ),
+        isTrue,
+      );
+      expect(find.byKey(const Key('thread-pane')), findsOneWidget);
+      expect(find.text('needs your answer'), findsWidgets);
+    });
+
     testWidgets('an archive warning does not follow to another thread', (
       tester,
     ) async {
@@ -1381,6 +1582,8 @@ void main() {
           by: 'ana',
           isMe: true,
           ago: '2 d ago',
+          clock: '10:00',
+          day: 'Today',
           text: 'Should the tray hide?',
           images: [],
           proposals: [],
@@ -1391,6 +1594,8 @@ void main() {
           by: 'heron',
           isMe: false,
           ago: '2 d ago',
+          clock: '10:00',
+          day: 'Today',
           text: 'No, it stays.',
           images: [],
           proposals: [],
@@ -1429,6 +1634,8 @@ void main() {
           open: const [quietWork],
           messages: [
             ChatMessageDto(
+              clock: '10:00',
+              day: 'Today',
               work: 'old-design',
               by: 'ana',
               isMe: true,
@@ -1623,6 +1830,9 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('Decision: Keep two status lines per item'), findsOne);
       expect(find.byKey(const Key('draft-two-status-lines')), findsOne);
+      expect(find.byKey(const Key('judge-two-status-lines-0')), findsOne);
+      expect(find.byKey(const Key('judge-two-status-lines-1')), findsOne);
+      expect(find.text('Judge: The second line stays short.'), findsOne);
       expect(find.textContaining('status-earlier'), findsOne);
       await tester.tap(find.byKey(const Key('sent-work-status-earlier')));
       await tester.pumpAndSettle();
@@ -1804,7 +2014,10 @@ void main() {
         await tester.pumpWidget(app(projectDesk: desk));
         await openDesign(tester);
 
-        expect(find.textContaining('starts a new thread'), findsOneWidget);
+        expect(
+          find.widgetWithText(TextField, 'Message Plumage'),
+          findsOneWidget,
+        );
         await tester.enterText(
           find.byKey(const Key('project-message')),
           'Plumes could wear hats.',

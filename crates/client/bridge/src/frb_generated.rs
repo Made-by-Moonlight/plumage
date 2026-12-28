@@ -2673,10 +2673,12 @@ impl SseDecode for crate::api::project::ChatDraftDto {
         let mut var_name = <String>::sse_decode(deserializer);
         let mut var_title = <String>::sse_decode(deserializer);
         let mut var_outcome = <String>::sse_decode(deserializer);
+        let mut var_judge = <Vec<String>>::sse_decode(deserializer);
         return crate::api::project::ChatDraftDto {
             name: var_name,
             title: var_title,
             outcome: var_outcome,
+            judge: var_judge,
         };
     }
 }
@@ -2688,6 +2690,8 @@ impl SseDecode for crate::api::project::ChatMessageDto {
         let mut var_by = <String>::sse_decode(deserializer);
         let mut var_isMe = <bool>::sse_decode(deserializer);
         let mut var_ago = <String>::sse_decode(deserializer);
+        let mut var_clock = <String>::sse_decode(deserializer);
+        let mut var_day = <String>::sse_decode(deserializer);
         let mut var_text = <String>::sse_decode(deserializer);
         let mut var_images = <Vec<crate::api::project::ImageDto>>::sse_decode(deserializer);
         let mut var_proposals =
@@ -2698,6 +2702,8 @@ impl SseDecode for crate::api::project::ChatMessageDto {
             by: var_by,
             is_me: var_isMe,
             ago: var_ago,
+            clock: var_clock,
+            day: var_day,
             text: var_text,
             images: var_images,
             proposals: var_proposals,
@@ -3025,12 +3031,12 @@ impl SseDecode for crate::api::project::LatestReplyDto {
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
         let mut var_by = <String>::sse_decode(deserializer);
         let mut var_isMe = <bool>::sse_decode(deserializer);
-        let mut var_ago = <String>::sse_decode(deserializer);
+        let mut var_clock = <String>::sse_decode(deserializer);
         let mut var_text = <String>::sse_decode(deserializer);
         return crate::api::project::LatestReplyDto {
             by: var_by,
             is_me: var_isMe,
-            ago: var_ago,
+            clock: var_clock,
             text: var_text,
         };
     }
@@ -4127,10 +4133,14 @@ impl SseDecode for crate::api::project::WaitingDto {
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
         let mut var_questionId = <String>::sse_decode(deserializer);
         let mut var_itemTitle = <String>::sse_decode(deserializer);
+        let mut var_by = <String>::sse_decode(deserializer);
+        let mut var_clock = <String>::sse_decode(deserializer);
         let mut var_statement = <crate::api::StatementDto>::sse_decode(deserializer);
         return crate::api::project::WaitingDto {
             question_id: var_questionId,
             item_title: var_itemTitle,
+            by: var_by,
+            clock: var_clock,
             statement: var_statement,
         };
     }
@@ -4783,6 +4793,7 @@ impl flutter_rust_bridge::IntoDart for crate::api::project::ChatDraftDto {
             self.name.into_into_dart().into_dart(),
             self.title.into_into_dart().into_dart(),
             self.outcome.into_into_dart().into_dart(),
+            self.judge.into_into_dart().into_dart(),
         ]
         .into_dart()
     }
@@ -4806,6 +4817,8 @@ impl flutter_rust_bridge::IntoDart for crate::api::project::ChatMessageDto {
             self.by.into_into_dart().into_dart(),
             self.is_me.into_into_dart().into_dart(),
             self.ago.into_into_dart().into_dart(),
+            self.clock.into_into_dart().into_dart(),
+            self.day.into_into_dart().into_dart(),
             self.text.into_into_dart().into_dart(),
             self.images.into_into_dart().into_dart(),
             self.proposals.into_into_dart().into_dart(),
@@ -5214,7 +5227,7 @@ impl flutter_rust_bridge::IntoDart for crate::api::project::LatestReplyDto {
         [
             self.by.into_into_dart().into_dart(),
             self.is_me.into_into_dart().into_dart(),
-            self.ago.into_into_dart().into_dart(),
+            self.clock.into_into_dart().into_dart(),
             self.text.into_into_dart().into_dart(),
         ]
         .into_dart()
@@ -5866,6 +5879,8 @@ impl flutter_rust_bridge::IntoDart for crate::api::project::WaitingDto {
         [
             self.question_id.into_into_dart().into_dart(),
             self.item_title.into_into_dart().into_dart(),
+            self.by.into_into_dart().into_dart(),
+            self.clock.into_into_dart().into_dart(),
             self.statement.into_into_dart().into_dart(),
         ]
         .into_dart()
@@ -6318,6 +6333,7 @@ impl SseEncode for crate::api::project::ChatDraftDto {
         <String>::sse_encode(self.name, serializer);
         <String>::sse_encode(self.title, serializer);
         <String>::sse_encode(self.outcome, serializer);
+        <Vec<String>>::sse_encode(self.judge, serializer);
     }
 }
 
@@ -6328,6 +6344,8 @@ impl SseEncode for crate::api::project::ChatMessageDto {
         <String>::sse_encode(self.by, serializer);
         <bool>::sse_encode(self.is_me, serializer);
         <String>::sse_encode(self.ago, serializer);
+        <String>::sse_encode(self.clock, serializer);
+        <String>::sse_encode(self.day, serializer);
         <String>::sse_encode(self.text, serializer);
         <Vec<crate::api::project::ImageDto>>::sse_encode(self.images, serializer);
         <Vec<crate::api::project::ChatProposalDto>>::sse_encode(self.proposals, serializer);
@@ -6569,7 +6587,7 @@ impl SseEncode for crate::api::project::LatestReplyDto {
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
         <String>::sse_encode(self.by, serializer);
         <bool>::sse_encode(self.is_me, serializer);
-        <String>::sse_encode(self.ago, serializer);
+        <String>::sse_encode(self.clock, serializer);
         <String>::sse_encode(self.text, serializer);
     }
 }
@@ -7457,6 +7475,8 @@ impl SseEncode for crate::api::project::WaitingDto {
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
         <String>::sse_encode(self.question_id, serializer);
         <String>::sse_encode(self.item_title, serializer);
+        <String>::sse_encode(self.by, serializer);
+        <String>::sse_encode(self.clock, serializer);
         <crate::api::StatementDto>::sse_encode(self.statement, serializer);
     }
 }

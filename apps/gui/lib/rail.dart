@@ -3,7 +3,7 @@ import 'package:material_ui/material_ui.dart';
 
 enum Section {
   atlas('Atlas', RailGlyph.atlas),
-  design('Design', RailGlyph.design),
+  design('Chat', RailGlyph.design),
   board('Board', RailGlyph.board),
   brain('Brains', RailGlyph.brain),
   settings('Settings', RailGlyph.settings);

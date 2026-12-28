@@ -78,6 +78,7 @@ struct World {
     start_takes: Duration,
     launches: Vec<SessionLaunch>,
     prompts: Vec<String>,
+    answers: Vec<String>,
     known: HashSet<SessionId>,
     usage: Option<TokenUsage>,
     sandbox: Option<FakeSandbox>,
@@ -194,6 +195,10 @@ impl FakeHarnesses {
 
     pub fn prompts(&self) -> Vec<String> {
         lock(&self.0).prompts.clone()
+    }
+
+    pub fn answers(&self) -> Vec<String> {
+        lock(&self.0).answers.clone()
     }
 
     pub fn running(&self) -> usize {
@@ -400,8 +405,10 @@ impl FakeSession {
         for step in agent.steps {
             match step {
                 FakeStep::Call(call) => {
-                    if let Some(server) = self.launch.mcp_servers.first() {
-                        tools.door.call(server, call).await;
+                    if let Some(server) = self.launch.mcp_servers.first()
+                        && let Some(answer) = tools.door.call(server, call).await
+                    {
+                        lock(&self.world).answers.push(answer.text);
                     }
                 }
                 FakeStep::Event(event) => {

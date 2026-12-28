@@ -212,6 +212,11 @@ pub fn open_rework(error: &OpenReworkError) -> Status {
         OpenReworkError::NotVerified => {
             status(Code::FailedPrecondition, ErrorReason::NotVerified, message)
         }
+        OpenReworkError::TooOften => status(
+            Code::FailedPrecondition,
+            ErrorReason::VerifiedTooOften,
+            message,
+        ),
         OpenReworkError::Contended => status(Code::Aborted, ErrorReason::Contended, message),
         OpenReworkError::Unavailable(fault) => unavailable(fault),
     }
@@ -1320,6 +1325,10 @@ mod tests {
             (
                 "OpenReworkError::NotVerified",
                 super::open_rework(&OpenReworkError::NotVerified),
+            ),
+            (
+                "OpenReworkError::TooOften",
+                super::open_rework(&OpenReworkError::TooOften),
             ),
             (
                 "OpenReworkError::Contended",

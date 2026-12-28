@@ -2282,12 +2282,13 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   ChatDraftDto dco_decode_chat_draft_dto(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 3)
-      throw Exception('unexpected arr length: expect 3 but see ${arr.length}');
+    if (arr.length != 4)
+      throw Exception('unexpected arr length: expect 4 but see ${arr.length}');
     return ChatDraftDto(
       name: dco_decode_String(arr[0]),
       title: dco_decode_String(arr[1]),
       outcome: dco_decode_String(arr[2]),
+      judge: dco_decode_list_String(arr[3]),
     );
   }
 
@@ -2295,17 +2296,19 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   ChatMessageDto dco_decode_chat_message_dto(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 8)
-      throw Exception('unexpected arr length: expect 8 but see ${arr.length}');
+    if (arr.length != 10)
+      throw Exception('unexpected arr length: expect 10 but see ${arr.length}');
     return ChatMessageDto(
       work: dco_decode_String(arr[0]),
       by: dco_decode_String(arr[1]),
       isMe: dco_decode_bool(arr[2]),
       ago: dco_decode_String(arr[3]),
-      text: dco_decode_String(arr[4]),
-      images: dco_decode_list_image_dto(arr[5]),
-      proposals: dco_decode_list_chat_proposal_dto(arr[6]),
-      sent: dco_decode_list_chat_sent_dto(arr[7]),
+      clock: dco_decode_String(arr[4]),
+      day: dco_decode_String(arr[5]),
+      text: dco_decode_String(arr[6]),
+      images: dco_decode_list_image_dto(arr[7]),
+      proposals: dco_decode_list_chat_proposal_dto(arr[8]),
+      sent: dco_decode_list_chat_sent_dto(arr[9]),
     );
   }
 
@@ -2573,7 +2576,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     return LatestReplyDto(
       by: dco_decode_String(arr[0]),
       isMe: dco_decode_bool(arr[1]),
-      ago: dco_decode_String(arr[2]),
+      clock: dco_decode_String(arr[2]),
       text: dco_decode_String(arr[3]),
     );
   }
@@ -3287,12 +3290,14 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   WaitingDto dco_decode_waiting_dto(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 3)
-      throw Exception('unexpected arr length: expect 3 but see ${arr.length}');
+    if (arr.length != 5)
+      throw Exception('unexpected arr length: expect 5 but see ${arr.length}');
     return WaitingDto(
       questionId: dco_decode_String(arr[0]),
       itemTitle: dco_decode_String(arr[1]),
-      statement: dco_decode_statement_dto(arr[2]),
+      by: dco_decode_String(arr[2]),
+      clock: dco_decode_String(arr[3]),
+      statement: dco_decode_statement_dto(arr[4]),
     );
   }
 
@@ -3749,7 +3754,13 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_name = sse_decode_String(deserializer);
     var var_title = sse_decode_String(deserializer);
     var var_outcome = sse_decode_String(deserializer);
-    return ChatDraftDto(name: var_name, title: var_title, outcome: var_outcome);
+    var var_judge = sse_decode_list_String(deserializer);
+    return ChatDraftDto(
+      name: var_name,
+      title: var_title,
+      outcome: var_outcome,
+      judge: var_judge,
+    );
   }
 
   @protected
@@ -3759,6 +3770,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_by = sse_decode_String(deserializer);
     var var_isMe = sse_decode_bool(deserializer);
     var var_ago = sse_decode_String(deserializer);
+    var var_clock = sse_decode_String(deserializer);
+    var var_day = sse_decode_String(deserializer);
     var var_text = sse_decode_String(deserializer);
     var var_images = sse_decode_list_image_dto(deserializer);
     var var_proposals = sse_decode_list_chat_proposal_dto(deserializer);
@@ -3768,6 +3781,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       by: var_by,
       isMe: var_isMe,
       ago: var_ago,
+      clock: var_clock,
+      day: var_day,
       text: var_text,
       images: var_images,
       proposals: var_proposals,
@@ -4030,12 +4045,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     // Codec=Sse (Serialization based), see doc to use other codecs
     var var_by = sse_decode_String(deserializer);
     var var_isMe = sse_decode_bool(deserializer);
-    var var_ago = sse_decode_String(deserializer);
+    var var_clock = sse_decode_String(deserializer);
     var var_text = sse_decode_String(deserializer);
     return LatestReplyDto(
       by: var_by,
       isMe: var_isMe,
-      ago: var_ago,
+      clock: var_clock,
       text: var_text,
     );
   }
@@ -5062,10 +5077,14 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     // Codec=Sse (Serialization based), see doc to use other codecs
     var var_questionId = sse_decode_String(deserializer);
     var var_itemTitle = sse_decode_String(deserializer);
+    var var_by = sse_decode_String(deserializer);
+    var var_clock = sse_decode_String(deserializer);
     var var_statement = sse_decode_statement_dto(deserializer);
     return WaitingDto(
       questionId: var_questionId,
       itemTitle: var_itemTitle,
+      by: var_by,
+      clock: var_clock,
       statement: var_statement,
     );
   }
@@ -5479,6 +5498,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_String(self.name, serializer);
     sse_encode_String(self.title, serializer);
     sse_encode_String(self.outcome, serializer);
+    sse_encode_list_String(self.judge, serializer);
   }
 
   @protected
@@ -5491,6 +5511,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_String(self.by, serializer);
     sse_encode_bool(self.isMe, serializer);
     sse_encode_String(self.ago, serializer);
+    sse_encode_String(self.clock, serializer);
+    sse_encode_String(self.day, serializer);
     sse_encode_String(self.text, serializer);
     sse_encode_list_image_dto(self.images, serializer);
     sse_encode_list_chat_proposal_dto(self.proposals, serializer);
@@ -5694,7 +5716,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_String(self.by, serializer);
     sse_encode_bool(self.isMe, serializer);
-    sse_encode_String(self.ago, serializer);
+    sse_encode_String(self.clock, serializer);
     sse_encode_String(self.text, serializer);
   }
 
@@ -6573,6 +6595,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_String(self.questionId, serializer);
     sse_encode_String(self.itemTitle, serializer);
+    sse_encode_String(self.by, serializer);
+    sse_encode_String(self.clock, serializer);
     sse_encode_statement_dto(self.statement, serializer);
   }
 

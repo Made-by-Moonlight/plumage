@@ -365,7 +365,8 @@ mod board {
                 store: &self.store,
                 clock: &self.clock,
             };
-            block_on(open.run(&name(raw), &commit(digit), reason, &plume("kite")))
+            let why = Prose::parse("The checks failed in job rust.").unwrap();
+            block_on(open.run(&name(raw), &commit(digit), reason, &why, &plume("kite")))
         }
 
         fn verify_again(&self, raw: &str, digit: &str) -> Result<ItemName, VerifyAgainError> {
@@ -1499,6 +1500,10 @@ mod board {
         let note = &rework.progress[0].note;
         assert_eq!(note.commit, Some(commit("c")));
         assert_eq!(note.done, Prose::rework_opened(ReworkReason::Conflict));
+        assert_eq!(
+            note.learned,
+            Some(Prose::parse("The checks failed in job rust.").unwrap())
+        );
 
         world.build("x-rework-1", "heron");
         let again = world.open_rework("x", "c", ReworkReason::Conflict);
@@ -1527,6 +1532,31 @@ mod board {
         assert_eq!(second.unwrap(), name("x-rework-2"));
         let note = &world.detail("x-rework-2").progress[0].note;
         assert_eq!(note.done, Prose::rework_opened(ReworkReason::CiFailed));
+    }
+
+    #[test]
+    fn work_is_reworked_for_landing_only_twice_and_then_a_person_looks_at_it() {
+        let world = World::new();
+        world.add_here("x", Task::Work);
+        world.verified("x");
+        let mut last = "x".to_owned();
+        for number in 1..=2 {
+            let rework = world
+                .open_rework(&last, "c", ReworkReason::CiFailed)
+                .unwrap();
+            assert_eq!(rework, name(&format!("x-rework-{number}")));
+            world.claim(rework.as_str(), "heron").unwrap();
+            world.submit(rework.as_str(), "heron", "Fixed.").unwrap();
+            world.report(rework.as_str(), "heron", "b", &[]).unwrap();
+            let verification = format!("verify-x-rework-{number}");
+            world.claim(&verification, "snowy").unwrap();
+            world.judge(&verification, "snowy", Verdict::Pass).unwrap();
+            last = rework.to_string();
+        }
+        assert!(matches!(
+            world.open_rework(&last, "d", ReworkReason::CiFailed),
+            Err(OpenReworkError::TooOften)
+        ));
     }
 
     #[test]

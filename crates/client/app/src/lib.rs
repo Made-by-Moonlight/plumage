@@ -36,16 +36,16 @@ pub use board::{
     ActOnClaimError, AddItemError, AllowItemError, AnswerQuestionError, AskQuestionError,
     AssignItemError, BoardActions, ClaimItemError, DeleteItemsError, EditItemError, JudgeItemError,
     ListPlumesError, ListPricesError, ListQuestionsError, LoadBoardError, OfferAgainError,
-    ReportChecksError, ReportMergeError, ReportStatusError, RequestContextError, SaveProgressError,
-    SetPriceError, ShowItemError, SplitItemError, SubmitItemError, VerifyAgainError,
-    WithdrawItemError, WithdrawQuestionError,
+    OpenReworkError, ReportChecksError, ReportMergeError, ReportStatusError, RequestContextError,
+    SaveProgressError, SetPriceError, ShowItemError, SplitItemError, SubmitItemError,
+    VerifyAgainError, WithdrawItemError, WithdrawQuestionError,
 };
 pub use brain::{
     BrainActions, BrainApi, BrainApiError, BrainAuthor, BrainBriefQuery, BrainSearch,
     BrainSearchHit, BrainWriteOutcome, BriefBrain, LoadBrainError, MOST_FOUND, MatchedBrainEntry,
     SearchEntriesError,
 };
-pub use check::{CheckEnd, CheckOrder, CheckOutcome, CheckRunner, RunCheckError};
+pub use check::{CheckEnd, CheckOrder, CheckOutcome, CheckRunner, ProgramFinder, RunCheckError};
 pub use crossing::{Crossing, crossings};
 pub use folds::{ThreadFolds, ThreadFoldsError};
 pub use forge::{

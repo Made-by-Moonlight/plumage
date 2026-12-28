@@ -521,6 +521,19 @@ mod sessions {
     }
 
     #[tokio::test]
+    async fn thoughts_arrive_as_thoughts_in_each_shape_a_harness_sends_them() {
+        let workspace = TempDir::new().unwrap();
+        let session = start(&launch(&workspace, &[])).await.unwrap();
+        session.prompt("think").await.unwrap();
+        for shape in ["one ", "two ", "three"] {
+            assert_eq!(
+                session.next_event().await,
+                Some(HarnessEvent::Thought(shape.to_owned()))
+            );
+        }
+    }
+
+    #[tokio::test]
     async fn a_harness_that_closes_its_output_ends_the_turn() {
         let workspace = TempDir::new().unwrap();
         let session = start(&launch(&workspace, &[])).await.unwrap();

@@ -457,6 +457,7 @@ pub struct WireMoment {
 #[serde(rename_all = "snake_case")]
 enum WireHeard {
     Said(String),
+    Thought(String),
     Tool {
         id: String,
         title: String,
@@ -494,6 +495,7 @@ impl WireMoment {
     fn of(moment: &Moment) -> Self {
         let heard = match &moment.heard {
             Heard::Said(said) => WireHeard::Said(said.clone()),
+            Heard::Thought(thought) => WireHeard::Thought(thought.clone()),
             Heard::Tool(call) => WireHeard::Tool {
                 id: call.id.clone(),
                 title: call.title.clone(),
@@ -527,6 +529,7 @@ impl WireMoment {
     fn parse(self) -> Moment {
         let heard = match self.heard {
             WireHeard::Said(said) => Heard::Said(said),
+            WireHeard::Thought(thought) => Heard::Thought(thought),
             WireHeard::Tool {
                 id,
                 title,

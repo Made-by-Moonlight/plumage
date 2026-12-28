@@ -30,9 +30,27 @@ impl Following {
                     if more.is_empty() {
                         continue;
                     }
+                    if self.line_open && before == 0 {
+                        out.push('\n');
+                    }
                     out.push_str(&more);
                     self.line_open = !more.ends_with('\n');
                     self.shown.insert(moment.serial, said.chars().count());
+                }
+                Heard::Thought(thought) => {
+                    let more: String = thought.chars().skip(before).collect();
+                    if more.is_empty() {
+                        continue;
+                    }
+                    if self.line_open && before == 0 {
+                        out.push('\n');
+                    }
+                    if before == 0 {
+                        out.push_str("(thinking) ");
+                    }
+                    out.push_str(&more);
+                    self.line_open = !more.ends_with('\n');
+                    self.shown.insert(moment.serial, thought.chars().count());
                 }
                 Heard::Tool(call) => {
                     let lines = tool_lines(call);
@@ -93,5 +111,18 @@ mod tests {
         transcript.hear(&HarnessEvent::ToolUpdated(done));
         insta::assert_snapshot!(following.show(&transcript), @"  -> failed");
         assert_eq!(following.show(&transcript), "");
+    }
+
+    #[test]
+    fn thoughts_are_marked_as_thinking() {
+        let mut transcript = Transcript::default();
+        let mut following = Following::default();
+        transcript.hear(&HarnessEvent::Text("Hello.".to_owned()));
+        transcript.hear(&HarnessEvent::Thought("Maybe ".to_owned()));
+        assert_eq!(following.show(&transcript), "Hello.\n(thinking) Maybe ");
+        transcript.hear(&HarnessEvent::Thought("so.".to_owned()));
+        assert_eq!(following.show(&transcript), "so.");
+        transcript.hear(&HarnessEvent::Text("Hello.".to_owned()));
+        assert_eq!(following.show(&transcript), "\nHello.");
     }
 }

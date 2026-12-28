@@ -265,6 +265,8 @@ const workSample = WorkDto(
     WaitingDto(
       questionId: 'plume-status-q1',
       itemTitle: 'Plume status',
+      by: 'wren',
+      clock: '14:02',
       statement: StatementDto(
         question: 'Should a plume with no status yet show a blank line?',
         whyItMatters: 'Every plume row shows it.',
@@ -301,6 +303,8 @@ const chatSample = ProjectDto(
       by: 'ana',
       isMe: true,
       ago: '3 h ago',
+      clock: '10:00',
+      day: 'Today',
       text: 'What should a plume with no status show?',
       images: [],
       proposals: [],
@@ -311,6 +315,8 @@ const chatSample = ProjectDto(
       by: 'ana',
       isMe: true,
       ago: '2 h ago',
+      clock: '10:00',
+      day: 'Today',
       text: 'The tray needs to work on a Mac.',
       images: [],
       proposals: [],
@@ -321,6 +327,8 @@ const chatSample = ProjectDto(
       by: 'heron',
       isMe: false,
       ago: '1 h ago',
+      clock: '14:02',
+      day: 'Today',
       text: 'Decided: keep two status lines per item.',
       images: [],
       proposals: [
@@ -334,6 +342,10 @@ const chatSample = ProjectDto(
               name: 'two-status-lines',
               title: 'Two status lines',
               outcome: 'Items show two status lines.',
+              judge: [
+                'Both lines read well at a glance.',
+                'The second line stays short.',
+              ],
             ),
           ],
         ),
@@ -398,7 +410,7 @@ class FakeProjectDesk implements ProjectDesk {
           : LatestReplyDto(
               by: latest.by,
               isMe: latest.isMe,
-              ago: latest.ago,
+              clock: latest.clock,
               text: latest.text,
             ),
     );
@@ -416,6 +428,8 @@ class FakeProjectDesk implements ProjectDesk {
           by: 'heron',
           isMe: false,
           ago: 'just now',
+          clock: '10:00',
+          day: 'Today',
           text: text,
           images: const [],
           proposals: [
@@ -456,6 +470,8 @@ class FakeProjectDesk implements ProjectDesk {
                   by: message.by,
                   isMe: message.isMe,
                   ago: message.ago,
+                  clock: message.clock,
+                  day: message.day,
                   text: message.text,
                   images: message.images,
                   proposals: message.proposals,
@@ -567,6 +583,8 @@ class FakeProjectDesk implements ProjectDesk {
             by: 'ana',
             isMe: true,
             ago: 'just now',
+            clock: '10:00',
+            day: 'Today',
             text: text,
             images: images,
             proposals: const [],

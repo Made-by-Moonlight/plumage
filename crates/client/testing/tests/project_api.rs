@@ -272,6 +272,7 @@ mod project_api {
                 checks: Vec::new(),
                 paths: Vec::new(),
                 out_of_scope: Vec::new(),
+                judge: Vec::new(),
                 reads: BTreeSet::new(),
                 needs: BTreeSet::new(),
                 issues: BTreeSet::new(),

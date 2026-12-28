@@ -1002,6 +1002,8 @@ message OpenReworkRequest {
   ReworkReason reason = 3;
   // Who asks, for the progress log.
   string by = 4;
+  // Which check failed or what conflicts, and why, as the rework's first progress note says it.
+  string why = 5;
 }
 
 message OpenReworkResponse {
