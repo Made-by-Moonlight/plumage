@@ -1,12 +1,12 @@
 use std::fmt::Display;
-use std::num::NonZeroU32;
+use std::num::{NonZeroU32, NonZeroU64};
 use std::path::PathBuf;
 use std::str::FromStr;
 
 use plumage_client_app::{
     Conversation, Duty, GitIdentity, IdentityError, KnownProcess, Offered, PlumeRecord, PlumeSetup,
-    RemoteAddress, Removal, RepoSource, Role, SessionId, SessionMarker, SessionTrace, Submission,
-    Tally, Toolchain, ToolchainError, ToolchainVariable, UnsavedWork,
+    RemoteAddress, Removal, RepoSource, ResourceLimit, Role, SessionId, SessionMarker,
+    SessionTrace, Submission, Tally, Toolchain, ToolchainError, ToolchainVariable, UnsavedWork,
 };
 use plumage_kernel::UnixMillis;
 use serde::{Deserialize, Serialize};
@@ -334,6 +334,41 @@ impl StoredToolchain {
 pub struct StoredWorkLimit {
     version: u32,
     plumes_at_work: u32,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct StoredResourceLimit {
+    version: u32,
+    cores: u32,
+    memory_mib: u64,
+}
+
+impl StoredResourceLimit {
+    pub fn of(limit: ResourceLimit) -> Self {
+        Self {
+            version: VERSION,
+            cores: limit.cores.get(),
+            memory_mib: limit.memory_mib.get(),
+        }
+    }
+
+    pub fn parse(&self) -> Result<ResourceLimit, Nonsense> {
+        if !(OLDEST..=VERSION).contains(&self.version) {
+            return Err(Nonsense::Version(self.version));
+        }
+        let above_zero = |field: &'static str, text: String| Nonsense::Field {
+            field,
+            text,
+            why: "it is not above zero".to_owned(),
+        };
+        Ok(ResourceLimit {
+            cores: NonZeroU32::new(self.cores)
+                .ok_or_else(|| above_zero("cores", self.cores.to_string()))?,
+            memory_mib: NonZeroU64::new(self.memory_mib)
+                .ok_or_else(|| above_zero("memory_mib", self.memory_mib.to_string()))?,
+        })
+    }
 }
 
 impl StoredWorkLimit {

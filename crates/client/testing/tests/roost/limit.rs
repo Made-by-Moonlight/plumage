@@ -1,6 +1,6 @@
 use std::num::NonZeroU32;
 
-use plumage_client_app::PlumeRecords as _;
+use plumage_client_app::{Enforcement, PlumeRecords as _, ResourceLimit};
 
 use super::*;
 
@@ -128,4 +128,22 @@ fn a_plume_halted_while_taking_work_does_not_keep_its_place() {
         assert!(world.is_done("a"));
         assert!(world.is_done("b"));
     });
+}
+
+#[test]
+fn the_limit_on_the_machine_is_written_down_and_shown() {
+    let world = World::with_item("a");
+    let machine = ResourceLimit {
+        cores: NonZeroU32::new(4).unwrap(),
+        memory_mib: std::num::NonZeroU64::new(8192).unwrap(),
+    };
+    world.while_running(async |roost| {
+        assert_eq!(roost.status().resource_limit, None);
+        roost.set_resource_limit(machine).unwrap();
+        roost.note_enforcement(Enforcement::Enforced);
+        let status = roost.status();
+        assert_eq!(status.resource_limit, Some(machine));
+        assert_eq!(status.enforcement, Some(Enforcement::Enforced));
+    });
+    assert_eq!(world.0.records.resource_limit().unwrap(), Some(machine));
 }

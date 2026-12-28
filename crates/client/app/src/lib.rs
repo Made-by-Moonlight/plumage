@@ -89,11 +89,12 @@ pub use project::{
 pub use reason::full_reason;
 pub use roost::{
     AdmitError, Admittance, AgentDoor, ChosenIdentity, Clock, Conversation, DiskPlan, Doing, Duty,
-    GitIdentity, Heard, IdentityError, IdentitySource, Keeper, LoadRecordError, Moment,
-    NO_IDENTITY, Offered, OfferedFolder, Pace, PlumeRecord, PlumeRecords, PlumeSetup, PlumeStatus,
-    REMOTE_CUT_OFF, Removal, Removed, Role, Roost, RoostControl, RoostControlError, RoostPorts,
-    RoostStatus, SHIM_FOLDERS, SaveRecordError, ShimFolder, Tally, Toolchain, ToolchainError,
-    ToolchainVariable, Transcript, Watcher, chat_notice, plumes_words, shim_folders,
+    Enforcement, GitIdentity, Heard, IdentityError, IdentitySource, Keeper, LoadRecordError,
+    MachineSize, Moment, NO_IDENTITY, Offered, OfferedFolder, Pace, PlumeRecord, PlumeRecords,
+    PlumeSetup, PlumeStatus, REMOTE_CUT_OFF, Removal, Removed, ResourceGovernor, ResourceLimit,
+    Role, Roost, RoostControl, RoostControlError, RoostPorts, RoostStatus, SHIM_FOLDERS,
+    SaveRecordError, ShimFolder, Tally, Toolchain, ToolchainError, ToolchainVariable, Transcript,
+    Watcher, chat_notice, plumes_words, shim_folders,
 };
 pub use sandbox::{Limit, Sandbox, SandboxError, SandboxPolicy};
 pub use top_bar::{Choice, Entry, Face, Look, Next, Panel, TopBar, Window};

@@ -12,6 +12,7 @@ mod previewing;
 mod pulling;
 mod record;
 mod removal;
+mod resources;
 mod roster;
 mod session;
 mod signal;
@@ -33,6 +34,7 @@ pub use record::{
     Conversation, Duty, LoadRecordError, Offered, PlumeRecord, PlumeRecords, PlumeSetup, Removal,
     Role, SaveRecordError, Tally,
 };
+pub use resources::{Enforcement, MachineSize, ResourceGovernor, ResourceLimit};
 pub use roster::Roost;
 pub use toolchain::{
     OfferedFolder, SHIM_FOLDERS, ShimFolder, Toolchain, ToolchainError, ToolchainVariable,

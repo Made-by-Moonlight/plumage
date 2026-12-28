@@ -1,6 +1,6 @@
 use plumage_client_app::{
-    GitIdentity, LocalServices, Machine, ProjectApi as _, Release, Reply, RoostControl,
-    RoostStatus, Transcript, Updater,
+    Enforcement, GitIdentity, LocalServices, Machine, ProjectApi as _, Release, Reply,
+    ResourceLimit, RoostControl, RoostStatus, Transcript, Updater,
 };
 use plumage_client_testing::{
     FakeBoardApi, FakeBoardBackup, FakePackages, FakeRoostControl, FakeServices, FakeUpdateNotes,
@@ -161,6 +161,13 @@ impl RoostControl for InThisRoost<'_> {
         &self,
         _: Option<NonZeroU32>,
     ) -> impl Future<Output = Result<(), RoostControlError>> {
+        ready(Err(unreachable_here()))
+    }
+
+    fn set_resource_limit(
+        &self,
+        _: ResourceLimit,
+    ) -> impl Future<Output = Result<Enforcement, RoostControlError>> {
         ready(Err(unreachable_here()))
     }
 

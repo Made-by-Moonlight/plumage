@@ -4,8 +4,8 @@ use std::num::NonZeroU32;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use plumage_client_app::{
-    Doing, GitIdentity, PlumeSetup, PlumeStatus, Removed, RepoSource, RoostControl,
-    RoostControlError, RoostStatus, Toolchain, Transcript, UnsavedWork,
+    Doing, Enforcement, GitIdentity, PlumeSetup, PlumeStatus, Removed, RepoSource, ResourceLimit,
+    RoostControl, RoostControlError, RoostStatus, Toolchain, Transcript, UnsavedWork,
 };
 use plumage_kernel::{CheckCommand, Fault, PlumeName, RepoName, UnixMillis};
 
@@ -43,6 +43,8 @@ struct State {
     identity: Option<GitIdentity>,
     repos: Vec<RepoSource>,
     work_limit: Option<NonZeroU32>,
+    resource_limit: Option<ResourceLimit>,
+    enforcement: Option<Enforcement>,
     refusals: VecDeque<RoostControlError>,
     orders: Vec<&'static str>,
     transcripts: Vec<(PlumeName, Transcript)>,
@@ -138,6 +140,8 @@ impl FakeRoostControl {
             identity: state.identity.clone(),
             repos: state.repos.clone(),
             work_limit: state.work_limit,
+            resource_limit: state.resource_limit,
+            enforcement: state.enforcement.clone(),
         })
     }
 
@@ -326,6 +330,18 @@ impl RoostControl for FakeRoostControl {
         self.order("work_limit", |state| {
             state.work_limit = limit;
             Ok(())
+        })
+    }
+
+    fn set_resource_limit(
+        &self,
+        limit: ResourceLimit,
+    ) -> impl Future<Output = Result<Enforcement, RoostControlError>> {
+        self.order("resource_limit", |state| {
+            state.resource_limit = Some(limit);
+            let enforcement = Enforcement::Enforced;
+            state.enforcement = Some(enforcement.clone());
+            Ok(enforcement)
         })
     }
 
