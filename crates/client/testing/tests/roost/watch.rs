@@ -66,3 +66,38 @@ fn only_a_plume_here_can_be_watched() {
         ));
     });
 }
+
+fn thinking(text: &str) -> FakeStep {
+    FakeStep::Event(HarnessEvent::Thought(text.to_owned()))
+}
+
+#[test]
+fn thoughts_are_watched_apart_from_what_is_said_and_a_long_think_does_not_end_the_session() {
+    let world = World::with_item("a");
+    let long_think = (0..6).flat_map(|number| {
+        [
+            thinking(&format!("idea {number} ")),
+            FakeStep::Wait(MINUTE * 3),
+        ]
+    });
+    world.0.harnesses.next_agent(agent(
+        [WHOAMI, say("starting")]
+            .into_iter()
+            .chain(long_think)
+            .chain([say("done"), FakeStep::Write("feature", "done"), submit()]),
+    ));
+    world.while_running(async |roost| {
+        world.wait(MINUTE * 10).await;
+        let heard = roost.watch(&plume("tawny")).unwrap();
+        let thoughts: Vec<&Heard> = heard
+            .moments
+            .iter()
+            .map(|moment| &moment.heard)
+            .filter(|heard| matches!(heard, Heard::Thought(_)))
+            .collect();
+        assert!(matches!(thoughts.as_slice(), [Heard::Thought(all)] if all.contains("idea 0 idea 1")));
+        assert!(heard.moments.iter().any(|moment| matches!(&moment.heard, Heard::Said(said) if said.contains("starting") && !said.contains("idea"))));
+        world.wait(MINUTE * 20).await;
+    });
+    assert_eq!(world.0.board.submissions(), 1);
+}
