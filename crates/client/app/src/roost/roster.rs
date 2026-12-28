@@ -7,7 +7,9 @@ use plumage_kernel::{CheckCommand, ItemName, PlumeName, RepoName, UnixMillis};
 use super::ledger::Ledger;
 use super::signal::{Asks, Farewell, First, Rest, race};
 use super::trouble::Trouble;
-use crate::{ChosenIdentity, GitIdentity};
+use crate::{
+    ChosenIdentity, Enforcement, GitIdentity, ResourceChoice, ResourceGovernor as _, ResourceLimit,
+};
 use crate::{
     Clock as _, Doing, Harnesses as _, Keeper, LoadRecordError, PlumeRecord, PlumeRecords as _,
     PlumeSetup, PlumeStatus, REMOTE_CUT_OFF, RemoteAddress, Removal, Removed, RepoSource, Role,
@@ -43,6 +45,8 @@ pub struct Known<P> {
     pub repos: Vec<RepoSource>,
     /// How many builder plumes may hold work at once; `None` if there is no limit.
     pub work_limit: Option<NonZeroU32>,
+    pub resource_limit: ResourceChoice,
+    pub enforcement: Option<Enforcement>,
     /// Plumes that are asking the board for work right now, so that two cannot take the last slot.
     pub asking: BTreeSet<PlumeName>,
     /// The remotes that could not be reached or refused the login when last tried, whichever
@@ -146,6 +150,7 @@ impl<P: RoostPorts> Roost<P> {
         let records = ports.records().load()?;
         let repos = ports.records().repos()?;
         let work_limit = ports.records().work_limit()?;
+        let resource_limit = ports.records().resource_limit()?;
         let mut plumes = BTreeMap::new();
         for record in records {
             let name = record.setup.plume.clone();
@@ -174,6 +179,8 @@ impl<P: RoostPorts> Roost<P> {
             machine,
             repos,
             work_limit,
+            resource_limit,
+            enforcement: None,
             asking: BTreeSet::new(),
             cut_off: Vec::new(),
             limited: BTreeMap::new(),
@@ -354,6 +361,8 @@ impl<P: RoostPorts> Roost<P> {
             identity: known.identity.clone(),
             repos: known.repos.clone(),
             work_limit: known.work_limit,
+            resource_limit: known.resource_limit.limit(),
+            enforcement: known.enforcement.clone(),
         }
     }
 
@@ -506,6 +515,49 @@ impl<P: RoostPorts> Roost<P> {
             ledger.asks.try_again();
         }
         Ok(())
+    }
+
+    /// Writes the limit down first, so that it holds after a restart, and then holds the roost to
+    /// it; `None` writes that there is no limit and lets the roost use everything.
+    pub async fn set_resource_limit(
+        &self,
+        limit: Option<ResourceLimit>,
+    ) -> Result<Enforcement, RoostControlError> {
+        {
+            let mut known = self.known();
+            self.ports
+                .records()
+                .set_resource_limit(limit)
+                .map_err(|error| RoostControlError::NotRecorded(full_reason(&error)))?;
+            known.resource_limit = ResourceChoice::from(limit);
+            known.enforcement = None;
+        }
+        let held = self.ports.governor().hold_to(limit).await;
+        self.note_enforcement(held.clone());
+        Ok(held)
+    }
+
+    /// Holds the roost to the limit written down. If nobody ever said, that is half of the
+    /// machine, written down too. `None` if the size of the machine cannot be told, in which case
+    /// nothing is held.
+    pub async fn hold_to_its_limit(&self) -> Result<Option<Enforcement>, RoostControlError> {
+        let chosen = self.known().resource_limit;
+        let limit = match chosen {
+            ResourceChoice::Limited(limit) => Some(limit),
+            ResourceChoice::Unlimited => None,
+            ResourceChoice::Unchosen => {
+                let Some(size) = self.ports.governor().machine().await else {
+                    return Ok(None);
+                };
+                Some(ResourceLimit::half_of(size))
+            }
+        };
+        self.set_resource_limit(limit).await.map(Some)
+    }
+
+    /// What the system said when the roost was held to its limit.
+    pub fn note_enforcement(&self, enforcement: Enforcement) {
+        self.known().enforcement = Some(enforcement);
     }
 
     /// Writes the identity down first, so that it holds after a restart. Without a plume it is the

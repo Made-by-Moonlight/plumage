@@ -172,7 +172,7 @@ impl<P: RoostPorts> Keeper<P> {
             let order = CheckOrder {
                 command: command.clone(),
                 folder,
-                limit: self.ports.pace().check,
+                limit: self.pace_now().check,
                 toolchain: self.toolchain(),
             };
             let scribe = Arc::new(Scribe::new(Arc::clone(&self.ledger)));

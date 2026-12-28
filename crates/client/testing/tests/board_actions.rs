@@ -503,8 +503,8 @@ mod board_actions {
         block_on(actions.add(&here)).unwrap();
         let card = block_on(actions.assign_item(&assignee())).unwrap().unwrap();
 
-        assert_eq!(card.name, here.name);
-        assert_eq!(card.holder(), Some(&tawny()));
+        assert_eq!(card.card.name, here.name);
+        assert_eq!(card.card.holder(), Some(&tawny()));
         assert_eq!(
             block_on(actions.assign_item(&assignee())).unwrap(),
             Some(card)

@@ -9,6 +9,7 @@ mod chain;
 mod cost;
 mod detail;
 mod guarded;
+mod issue;
 mod lineage;
 mod overlap;
 mod question;
@@ -34,6 +35,7 @@ pub use detail::{
     SharedDesign, ShownStatus, Split, StatusRow, Taking, WorkResult,
 };
 pub use guarded::Guarded;
+pub use issue::{IssueReading, IssueText, LinkedIssue, UnreadIssue};
 pub use lineage::{
     DecisionNode, LineageGraph, QuestionNode, ReworkLink, VerificationNode, WorkNode,
 };

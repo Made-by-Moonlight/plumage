@@ -2,7 +2,7 @@ use std::collections::BTreeMap;
 use std::future::Future;
 
 use plumage_client_domain::{
-    AskedQuestion, Brief, Card, CheckRun, ItemDetail, Links, MoneyError, parse_dollars,
+    AskedQuestion, Brief, Card, CheckRun, ItemDetail, LinkedIssue, Links, MoneyError, parse_dollars,
 };
 use plumage_kernel::{
     AnswerText, BranchName, ChatFiling, CommitId, Craft, DraftItem, Fault, ItemCost, ItemLevel,
@@ -157,6 +157,14 @@ pub struct Assignee {
     pub tags: Vec<Tag>,
     /// What the plume works with. The server records it on the item and beside the plume.
     pub craft: Option<Craft>,
+}
+
+/// The item a plume was given, with the text of the issues it links as the tracker held them when
+/// the plume was given it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Assigned {
+    pub card: Card,
+    pub issues: Vec<LinkedIssue>,
 }
 
 /// What a plume does with an item it holds.
@@ -393,7 +401,7 @@ pub trait BoardApi: Send + Sync {
     fn assign_item(
         &self,
         assignee: &Assignee,
-    ) -> impl Future<Output = Result<Option<Card>, BoardApiError>> + Send;
+    ) -> impl Future<Output = Result<Option<Assigned>, BoardApiError>> + Send;
 
     fn act(
         &self,

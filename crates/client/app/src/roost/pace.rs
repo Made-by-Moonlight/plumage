@@ -127,6 +127,23 @@ impl Default for Pace {
     }
 }
 
+impl Pace {
+    /// The same pace for a machine held back to a limit: what an agent may take without showing
+    /// anything, how long a session or a check may run and how long it may wind down all grow by
+    /// `slowdown`, so that slow work is not mistaken for stuck work.
+    #[must_use]
+    pub fn stretched(&self, slowdown: u32) -> Self {
+        Self {
+            quiet: self.quiet * slowdown,
+            quiet_in_a_tool: self.quiet_in_a_tool * slowdown,
+            session: self.session * slowdown,
+            wind_down: self.wind_down * slowdown,
+            check: self.check * slowdown,
+            ..self.clone()
+        }
+    }
+}
+
 #[derive(Debug)]
 pub struct Backoff {
     first: Duration,
@@ -195,7 +212,7 @@ mod tests {
 
     use plumage_kernel::UnixMillis;
 
-    use super::{Backoff, Watch};
+    use super::{Backoff, Pace, Watch};
 
     const fn secs(count: u64) -> Duration {
         Duration::from_secs(count)
@@ -203,6 +220,19 @@ mod tests {
 
     fn at(secs: i64) -> UnixMillis {
         UnixMillis::new(secs * 1_000)
+    }
+
+    #[test]
+    fn a_held_back_machine_is_given_more_time_before_work_counts_as_stuck() {
+        let pace = Pace::default();
+        let slow = pace.stretched(2);
+        assert_eq!(slow.quiet, pace.quiet * 2);
+        assert_eq!(slow.quiet_in_a_tool, pace.quiet_in_a_tool * 2);
+        assert_eq!(slow.session, pace.session * 2);
+        assert_eq!(slow.check, pace.check * 2);
+        assert_eq!(slow.look, pace.look);
+        assert_eq!(slow.renew, pace.renew);
+        assert_eq!(pace.stretched(1), pace);
     }
 
     #[test]
