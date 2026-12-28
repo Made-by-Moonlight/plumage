@@ -363,14 +363,12 @@ class _ProjectScreenState extends State<ProjectScreen> {
   }
 
   Future<void> openNeed(NeedsItem item) async {
-    await choose(item.project, work: item.work);
-    if (!mounted) {
-      return;
-    }
-    setState(() {
-      showsNeeds = true;
-      focusedQuestion = item.questionId;
-    });
+    await choose(
+      item.project,
+      work: item.work,
+      keepsNeeds: true,
+      question: item.questionId,
+    );
   }
 
   void openNeeds() => setState(() {
@@ -457,14 +455,19 @@ class _ProjectScreenState extends State<ProjectScreen> {
     return id == null ? null : threadOf(current, id);
   }
 
-  Future<void> choose(String project, {String? work}) async {
+  Future<void> choose(
+    String project, {
+    String? work,
+    bool keepsNeeds = false,
+    String? question,
+  }) async {
     final sameProject = project == shown?.id && !isStarting;
     setState(() {
       projectId = project;
       thread = work;
       openedAs = work;
-      focusedQuestion = null;
-      showsNeeds = false;
+      focusedQuestion = question;
+      showsNeeds = keepsNeeds;
       seen = sameProject ? seen : null;
       isStarting = false;
       chat = null;
@@ -821,7 +824,7 @@ class _ProjectScreenState extends State<ProjectScreen> {
         isBusy: isBusy,
         typed: draftFor(work.id),
         attachments: attachments(inThread: true),
-        refused: alone ? refused : null,
+        refused: alone || showsNeeds ? refused : null,
         asking: isPicking ? const [] : asking,
         onKeep: () => setState(() => asking = const []),
         onArchiveAnyway: () =>
@@ -1023,9 +1026,19 @@ class ProjectsList extends StatelessWidget {
                       ),
                     ),
                     if (needsIn(needs, project.id) > 0)
-                      CountBadge(
+                      Padding(
                         key: Key('needs-count-${project.id}'),
-                        count: needsIn(needs, project.id),
+                        padding: const EdgeInsets.symmetric(horizontal: 7),
+                        child: Text(
+                          '${needsIn(needs, project.id)}',
+                          semanticsLabel:
+                              '${needsIn(needs, project.id)} waiting',
+                          style: TextStyle(
+                            color: colors.attention,
+                            fontSize: 12,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
                       ),
                   ],
                 ),

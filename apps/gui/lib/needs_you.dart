@@ -108,9 +108,15 @@ class NeedsYouPane extends StatelessWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 14),
-          child: Row(
+        Container(
+          constraints: const BoxConstraints(minHeight: 56),
+          padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 8),
+          decoration: BoxDecoration(
+            border: Border(bottom: BorderSide(color: colors.line)),
+          ),
+          child: Wrap(
+            crossAxisAlignment: WrapCrossAlignment.center,
+            alignment: WrapAlignment.spaceBetween,
             children: [
               Text(
                 'Needs you',
@@ -120,7 +126,6 @@ class NeedsYouPane extends StatelessWidget {
                   fontWeight: FontWeight.w700,
                 ),
               ),
-              const Spacer(),
               Text(
                 'From every project, oldest first',
                 style: TextStyle(color: colors.textMuted, fontSize: 12.5),
@@ -128,7 +133,6 @@ class NeedsYouPane extends StatelessWidget {
             ],
           ),
         ),
-        Divider(height: 1, color: colors.line),
         Expanded(
           child: items.isEmpty
               ? Center(
@@ -178,7 +182,7 @@ class NeedsRow extends StatelessWidget {
     return Container(
       key: Key('needs-$id'),
       decoration: BoxDecoration(
-        color: colors.attention.withValues(alpha: isOpen ? 0.16 : 0.08),
+        color: colors.attention.withValues(alpha: 0.08),
         border: Border(left: BorderSide(color: colors.attention, width: 3)),
       ),
       padding: const EdgeInsets.fromLTRB(17, 10, 20, 10),
@@ -233,10 +237,18 @@ class NeedsRow extends StatelessWidget {
                   focusColor: colors.focus.withValues(alpha: 0.25),
                   borderRadius: BorderRadius.circular(6),
                   onTap: onOpen,
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(vertical: 4),
-                    child: Row(
-                      mainAxisSize: MainAxisSize.min,
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 8,
+                      vertical: 4,
+                    ),
+                    decoration: BoxDecoration(
+                      color: isOpen ? colors.raised : null,
+                      borderRadius: BorderRadius.circular(6),
+                    ),
+                    child: Wrap(
+                      spacing: 10,
+                      crossAxisAlignment: WrapCrossAlignment.center,
                       children: [
                         Text(
                           item.isQuestion
@@ -248,7 +260,6 @@ class NeedsRow extends StatelessWidget {
                             fontWeight: FontWeight.w600,
                           ),
                         ),
-                        const SizedBox(width: 10),
                         Text(
                           item.workLabel,
                           style: TextStyle(

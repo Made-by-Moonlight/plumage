@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:core_bridge/core_bridge.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -73,12 +75,19 @@ class TwoProjects extends FakeProjectDesk {
   Future<ProjectList> list({bool archived = false}) async =>
       (projects: [for (final id in order) summary(id)], failure: null);
 
+  Completer<void>? holdReads;
+
   @override
   Future<ProjectRead> read(
     String project, {
     String? only,
     bool archived = false,
-  }) async => (
+  }) async {
+    await holdReads?.future;
+    return readNow(project);
+  }
+
+  ProjectRead readNow(String project) => (
     project: ProjectDto(
       id: project,
       title: summary(project).title,
@@ -199,5 +208,26 @@ void main() {
       ),
       findsOneWidget,
     );
+  });
+
+  testWidgets('Needs you stays on screen while a chosen thread loads', (
+    tester,
+  ) async {
+    final desk = TwoProjects();
+    await opened(tester, desk);
+    desk.holdReads = Completer<void>();
+
+    await tester.tap(find.byKey(const Key('needs-open-status-q1')));
+    await tester.pump();
+
+    expect(find.byKey(const Key('needs-you-empty')), findsNothing);
+    expect(find.byKey(const Key('needs-status-q1')), findsOneWidget);
+    expect(find.byKey(const Key('chat-title')), findsNothing);
+
+    desk.holdReads!.complete();
+    await tester.pumpAndSettle();
+
+    expect(find.byKey(const Key('thread-pane')), findsOneWidget);
+    expect(find.byKey(const Key('needs-status-q1')), findsOneWidget);
   });
 }
