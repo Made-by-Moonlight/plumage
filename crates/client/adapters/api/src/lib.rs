@@ -8,9 +8,9 @@ use std::net::IpAddr;
 use std::time::Duration;
 
 use plumage_client_app::{
-    Asking, Assignee, BoardApi, BoardApiError, BoardChanges, CheckReport, ClaimAction, Draft,
-    Edited, ItemChanges, Judgement, ModelPrice, PriceChange, ProgressNote, Questions, RunReport,
-    Snapshot, SplitMade, Splitting, StatusSaid, Submission,
+    Asking, Assigned, Assignee, BoardApi, BoardApiError, BoardChanges, CheckReport, ClaimAction,
+    Draft, Edited, ItemChanges, Judgement, ModelPrice, PriceChange, ProgressNote, Questions,
+    RunReport, Snapshot, SplitMade, Splitting, StatusSaid, Submission,
 };
 use plumage_client_domain::{Card, CheckRun, ItemDetail};
 use plumage_kernel::{
@@ -240,19 +240,25 @@ impl BoardApi for GrpcBoardApi {
         card(response.into_inner().item)
     }
 
-    async fn assign_item(&self, assignee: &Assignee) -> Result<Option<Card>, BoardApiError> {
+    async fn assign_item(&self, assignee: &Assignee) -> Result<Option<Assigned>, BoardApiError> {
         let response = self
             .client
             .clone()
             .assign_item(wire::assign_request(assignee))
             .await
-            .map_err(status::into_api_error)?;
-        response
-            .into_inner()
-            .item
-            .map(wire::card)
-            .transpose()
-            .map_err(|error| BoardApiError::BadResponse(Fault::new(error)))
+            .map_err(status::into_api_error)?
+            .into_inner();
+        let Some(item) = response.item else {
+            return Ok(None);
+        };
+        let card = wire::card(item).map_err(unreadable)?;
+        let issues = response
+            .linked_issues
+            .into_iter()
+            .map(wire::linked_issue)
+            .collect::<Result<_, _>>()
+            .map_err(unreadable)?;
+        Ok(Some(Assigned { card, issues }))
     }
 
     async fn act(

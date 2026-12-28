@@ -8,7 +8,7 @@ use plumage_kernel::{
 };
 
 use crate::{
-    Asking, Assignee, BoardApi, BoardApiError, CheckReport, ClaimAction, Draft, Edited,
+    Asking, Assigned, Assignee, BoardApi, BoardApiError, CheckReport, ClaimAction, Draft, Edited,
     ItemChanges, Judgement, ModelPrice, PriceChange, ProgressNote, SplitMade, Splitting,
     StatusSaid, Submission,
 };
@@ -809,7 +809,10 @@ impl<A: BoardApi> BoardActions<'_, A> {
             })
     }
 
-    pub async fn assign_item(&self, assignee: &Assignee) -> Result<Option<Card>, AssignItemError> {
+    pub async fn assign_item(
+        &self,
+        assignee: &Assignee,
+    ) -> Result<Option<Assigned>, AssignItemError> {
         self.api
             .assign_item(assignee)
             .await
