@@ -483,3 +483,32 @@ pub trait RoostControl: Send + Sync {
         unsaved: UnsavedWork,
     ) -> impl Future<Output = Result<Removed, RoostControlError>> + Send;
 }
+
+impl RoostControlError {
+    /// What to tell a person on a screen who asked to pause or resume one plume and was refused.
+    /// Screens never name the roost, so this says Plumage or this computer.
+    pub fn pause_refusal_words(&self) -> String {
+        match self {
+            Self::NotRunning => "Plumage is not running on this computer.".to_owned(),
+            Self::UnknownPlume => "There is no plume with this name on this computer.".to_owned(),
+            Self::RoostPaused => {
+                "Everything on this computer is paused. Resume it first, then this plume."
+                    .to_owned()
+            }
+            Self::NotRecorded(_) => "Plumage could not write that down.".to_owned(),
+            Self::Stopping => "Plumage is stopping.".to_owned(),
+            Self::Unavailable(_) => "Plumage could not be asked just now.".to_owned(),
+            Self::AlreadyHere
+            | Self::BeingRemoved
+            | Self::UnknownHarness { .. }
+            | Self::HarnessMissing(_)
+            | Self::OtherAddress
+            | Self::UnknownRepo
+            | Self::RepoInUse { .. }
+            | Self::NotEnded(_)
+            | Self::NotSaved(_)
+            | Self::StillRunning(_)
+            | Self::ResumedMeanwhile => "Plumage could not do that just now.".to_owned(),
+        }
+    }
+}

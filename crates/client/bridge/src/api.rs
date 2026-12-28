@@ -19,9 +19,9 @@ use plumage_client_app::{
     DecisionGroup, DeleteItemsError, ItemChanges, ItemDetail, LineageGraph, ListPlumesError,
     ListQuestionsError, LoadBoardError, LoadClustersError, LoadFocusError, LoadLineageError,
     LocalServices, Machine, ModelPrice, Pace, PlumeActivity, PlumeRow, PlumesActions, PlumesView,
-    PriceChange, Pulse, QuestionsView, RequestContextError, RoostControl as _, ServiceState,
-    WatchActions, WatchedPlume, WatchedWhat, age_label, date_label, full_reason, price_dollars,
-    span_label, took_words, total_text,
+    PriceChange, Pulse, QuestionsView, RequestContextError, RoostControl as _, RoostControlError,
+    ServiceState, WatchActions, WatchedPlume, WatchedWhat, age_label, date_label, full_reason,
+    price_dollars, span_label, took_words, total_text,
 };
 use plumage_client_control::{RoostSocket, default_home};
 use plumage_client_systemd::SystemdUnits;
@@ -1871,7 +1871,7 @@ impl BoardClient {
             })?
             .block_on(roost.pause_plume(&plume))
             .map_err(|error| PauseFailure {
-                reason: full_reason(&error),
+                reason: error.pause_refusal_words(),
             })
     }
 
@@ -1883,14 +1883,14 @@ impl BoardClient {
             })?
             .block_on(roost.resume_plume(&plume))
             .map_err(|error| PauseFailure {
-                reason: full_reason(&error),
+                reason: error.pause_refusal_words(),
             })
     }
 
     fn roost_and_plume(&self, plume: &str) -> Result<(&RoostSocket, PlumeName), PauseFailure> {
         let Some(roost) = self.roost.as_ref() else {
             return Err(PauseFailure {
-                reason: "no roost runs on this computer".to_owned(),
+                reason: RoostControlError::NotRunning.pause_refusal_words(),
             });
         };
         let plume = PlumeName::parse(plume).map_err(|_unparsable| PauseFailure {

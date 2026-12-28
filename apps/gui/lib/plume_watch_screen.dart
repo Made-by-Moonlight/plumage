@@ -197,16 +197,15 @@ class _PlumeWatchScreenState extends State<PlumeWatchScreen> {
                   }
                 },
                 onClose: widget.onClose,
-                onPause: shown != null && canPause(shown.pulse)
-                    ? () => unawaited(hold(pausing: true))
-                    : null,
               ),
               Expanded(child: body(colors, shown)),
               _Foot(
                 watched: shown,
                 failed: failed,
                 refusal: refusal,
-                onResume: () => unawaited(hold(pausing: false)),
+                onHold: shown == null
+                    ? null
+                    : (pausing) => unawaited(hold(pausing: pausing)),
                 onOpenThread: () => widget.onOpenThread(shown?.thread),
               ),
             ],
@@ -334,10 +333,8 @@ class _Header extends StatelessWidget {
     required this.onlyTerminal,
     required this.onChoose,
     required this.onClose,
-    required this.onPause,
   });
 
-  final VoidCallback? onPause;
   final String title;
   final String sub;
   final bool onlyTerminal;
@@ -399,14 +396,6 @@ class _Header extends StatelessWidget {
             isOn: onlyTerminal,
             onTap: () => onChoose(true),
           ),
-          if (onPause != null) ...[
-            const SizedBox(width: 12),
-            OutlinedButton(
-              key: const Key('watch-pause'),
-              onPressed: onPause,
-              child: const Text('Pause'),
-            ),
-          ],
         ],
       ),
     );
@@ -532,9 +521,8 @@ class _Command extends StatelessWidget {
     );
     final resultColor = switch (line.outcome) {
       WatchOutcomeDto.failed => colors.areaColor(3),
-      WatchOutcomeDto.running => colors.work,
+      WatchOutcomeDto.running || WatchOutcomeDto.paused => colors.work,
       WatchOutcomeDto.waiting => colors.textMuted,
-      WatchOutcomeDto.paused => colors.accent,
       WatchOutcomeDto.passed || null => colors.textMuted,
     };
     return Container(
@@ -579,14 +567,14 @@ class _Foot extends StatelessWidget {
     required this.watched,
     required this.failed,
     required this.refusal,
-    required this.onResume,
+    required this.onHold,
     required this.onOpenThread,
   });
 
   final WatchDto? watched;
   final bool failed;
   final String? refusal;
-  final VoidCallback onResume;
+  final void Function(bool pausing)? onHold;
   final VoidCallback onOpenThread;
 
   @override
@@ -630,15 +618,61 @@ class _Foot extends StatelessWidget {
             onPressed: onOpenThread,
             child: const Text('Talk about it in its thread'),
           ),
-          if (shown?.pulse == WatchPulseDto.paused) ...[
-            const SizedBox(width: 12),
-            FilledButton(
-              key: const Key('watch-resume'),
-              onPressed: onResume,
-              child: const Text('Resume'),
+          if (shown != null && onHold != null && canPause(shown.pulse))
+            _HoldButton(
+              keyName: 'watch-pause',
+              label: 'Pause',
+              onTap: () => onHold?.call(true),
             ),
-          ],
+          if (shown?.pulse == WatchPulseDto.paused)
+            _HoldButton(
+              keyName: 'watch-resume',
+              label: 'Resume',
+              onTap: () => onHold?.call(false),
+            ),
         ],
+      ),
+    );
+  }
+}
+
+class _HoldButton extends StatelessWidget {
+  const _HoldButton({
+    required this.keyName,
+    required this.label,
+    required this.onTap,
+  });
+
+  final String keyName;
+  final String label;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = PlumageTheme.of(context);
+    return Semantics(
+      button: true,
+      child: InkWell(
+        key: Key(keyName),
+        borderRadius: BorderRadius.circular(9),
+        onTap: onTap,
+        child: Container(
+          constraints: const BoxConstraints(minHeight: 40),
+          padding: const EdgeInsets.symmetric(horizontal: 14),
+          alignment: Alignment.center,
+          decoration: BoxDecoration(
+            color: colors.raised,
+            borderRadius: BorderRadius.circular(9),
+          ),
+          child: Text(
+            label,
+            style: TextStyle(
+              color: colors.text,
+              fontSize: 14,
+              fontWeight: FontWeight.w500,
+            ),
+          ),
+        ),
       ),
     );
   }

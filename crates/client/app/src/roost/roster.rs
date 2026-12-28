@@ -689,12 +689,12 @@ impl<P: RoostPorts> Roost<P> {
             Role::Builder => known.paused.is_some(),
             Role::Designer => known.design_paused,
         };
-        ledger
-            .change(|record| record.paused = false)
-            .map_err(|error| RoostControlError::NotRecorded(full_reason(&error)))?;
         if roost_paused {
             return Err(RoostControlError::RoostPaused);
         }
+        ledger
+            .change(|record| record.paused = false)
+            .map_err(|error| RoostControlError::NotRecorded(full_reason(&error)))?;
         ledger.asks.resume();
         Ok(())
     }
