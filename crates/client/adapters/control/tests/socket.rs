@@ -97,8 +97,9 @@ mod socket {
             }),
             notices: vec!["look".to_owned()],
         })
-        .collect();
+        .collect::<Vec<PlumeStatus>>();
         RoostStatus {
+            designer: plumes.last().cloned(),
             paused: Some(UnixMillis::new(5)),
             plumes,
             advice: vec!["install one".to_owned()],
@@ -177,10 +178,6 @@ mod socket {
 
         fn pause(&self) -> impl Future<Output = Result<(), RoostControlError>> {
             ready(self.answer("pause".to_owned(), ()))
-        }
-
-        fn pause_design(&self) -> impl Future<Output = Result<(), RoostControlError>> {
-            ready(self.answer("pause_design".to_owned(), ()))
         }
 
         fn resume(&self) -> impl Future<Output = Result<(), RoostControlError>> {
@@ -333,11 +330,7 @@ mod socket {
             role: Role::Builder,
         };
         socket.spawn(&setup, Some(&plumage())).await.unwrap();
-        let designer = PlumeSetup {
-            role: Role::Designer,
-            ..setup.clone()
-        };
-        socket.spawn(&designer, None).await.unwrap();
+        socket.spawn(&setup, None).await.unwrap();
         socket
             .add_repo(&repo("design", "/srv/design.git"))
             .await
@@ -393,7 +386,7 @@ mod socket {
                     "{setup:?} {:?} Some(\"git@example.com:a/b\")",
                     Some(plumage())
                 ),
-                format!("{designer:?} None None"),
+                format!("{setup:?} None None"),
                 "add design /srv/design.git".to_owned(),
                 "remove repo design".to_owned(),
                 "checks plumage [\"just check\", \"just test\"]".to_owned(),

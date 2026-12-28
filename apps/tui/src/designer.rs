@@ -122,14 +122,18 @@ mod tests {
     fn every_command_parses_beside_the_designers_own_options() {
         use clap::CommandFactory;
         Args::command().debug_assert();
-        let spawn = Args::try_parse_from([
-            "plumage",
-            "spawn",
-            "owl",
-            "--harness",
-            "claude",
-            "--designer",
-        ]);
+        let spawn = Args::try_parse_from(["plumage", "spawn", "owl", "--harness", "claude"]);
+        assert!(
+            Args::try_parse_from([
+                "plumage",
+                "spawn",
+                "owl",
+                "--harness",
+                "claude",
+                "--designer"
+            ])
+            .is_err()
+        );
         assert!(matches!(
             spawn.unwrap().command,
             Some(Command::Plume(crate::PlumeCommand::Spawn(_)))
