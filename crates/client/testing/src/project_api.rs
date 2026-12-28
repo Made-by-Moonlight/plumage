@@ -8,9 +8,10 @@ use plumage_client_app::{
     ProjectList, ProjectOpen, ProjectView, Proposing, WorkBrief,
 };
 use plumage_kernel::{
-    Awaited, ChatFiling, ChatImage, ChatMessage, ChatProposal, Decision, DraftItem, Fault, Handled,
-    PlumeName, Project, ProjectId, ProposalId, Prose, Recorded, ReplyHold, SentItem, Title, Work,
-    WorkId, WorkIdeas, WorkState,
+    Awaited, ChatFiling, ChatImage, ChatMessage, ChatProposal, Decision, DesignPreview,
+    DesignVersion, DraftItem, Fault, Handled, KeptDesign, Line, PlumeName, Previewed, Project,
+    ProjectId, ProposalId, Prose, Recorded, ReplyHold, SentItem, Title, Work, WorkId, WorkIdeas,
+    WorkState,
 };
 
 use crate::FakeClock;
@@ -23,6 +24,8 @@ struct State {
     work: Vec<Work>,
     messages: Vec<(ProjectId, ChatMessage)>,
     ideas: Vec<(ProjectId, WorkIdeas)>,
+    designs: Vec<(ProjectId, KeptDesign)>,
+    previews: Vec<(ProjectId, DesignPreview)>,
 }
 
 impl State {
@@ -218,6 +221,8 @@ impl FakeProjectApi {
             work: Vec::new(),
             messages: Vec::new(),
             ideas: Vec::new(),
+            designs: Vec::new(),
+            previews: Vec::new(),
         })))
     }
 
@@ -235,6 +240,37 @@ impl FakeProjectApi {
     pub fn with_work(self, work: Work) -> Self {
         self.state().work.push(work);
         self
+    }
+
+    pub fn add_design(&self, project: &ProjectId, name: &Line, html: &str, by: &PlumeName) {
+        let mut state = self.state();
+        let before = state
+            .designs
+            .iter()
+            .filter(|(of, kept)| of == project && &kept.version.name == name)
+            .count();
+        let version = DesignVersion {
+            name: name.clone(),
+            version: u32::try_from(before).map_or(u32::MAX, |count| count.saturating_add(1)),
+            by: by.clone(),
+            at: state.clock.now(),
+        };
+        state.designs.push((
+            project.clone(),
+            KeptDesign {
+                version,
+                html: html.to_owned(),
+            },
+        ));
+    }
+
+    pub fn previews(&self, project: &ProjectId) -> Vec<DesignPreview> {
+        self.state()
+            .previews
+            .iter()
+            .filter(|(of, _)| of == project)
+            .map(|(_, kept)| kept.clone())
+            .collect()
     }
 
     pub fn work(&self, project: &ProjectId, id: &WorkId) -> Option<Work> {
@@ -835,6 +871,85 @@ impl ProjectApi for FakeProjectApi {
         work: &WorkId,
     ) -> impl Future<Output = Result<WorkBrief, ProjectApiError>> + Send {
         std::future::ready(self.read_work_brief_now(project, work))
+    }
+
+    fn list_designs(
+        &self,
+        project: &ProjectId,
+    ) -> impl Future<Output = Result<Vec<DesignVersion>, ProjectApiError>> + Send {
+        let state = self.state();
+        std::future::ready(state.project(project).map(|_| {
+            state
+                .designs
+                .iter()
+                .filter(|(of, _)| of == project)
+                .map(|(_, kept)| kept.version.clone())
+                .collect()
+        }))
+    }
+
+    fn read_design(
+        &self,
+        project: &ProjectId,
+        name: &Line,
+        version: u32,
+    ) -> impl Future<Output = Result<KeptDesign, ProjectApiError>> + Send {
+        let state = self.state();
+        std::future::ready(state.project(project).and_then(|_| {
+            state
+                .designs
+                .iter()
+                .find(|(of, kept)| {
+                    of == project && &kept.version.name == name && kept.version.version == version
+                })
+                .map(|(_, kept)| kept.clone())
+                .ok_or_else(|| ProjectApiError::InvalidFields(vec!["name".to_owned()]))
+        }))
+    }
+
+    fn list_previewed(
+        &self,
+        project: &ProjectId,
+    ) -> impl Future<Output = Result<Vec<Previewed>, ProjectApiError>> + Send {
+        let state = self.state();
+        std::future::ready(state.project(project).map(|_| {
+            state
+                .previews
+                .iter()
+                .filter(|(of, _)| of == project)
+                .map(|(_, kept)| Previewed {
+                    name: kept.name.clone(),
+                    version: kept.version,
+                })
+                .collect()
+        }))
+    }
+
+    fn keep_design_preview(
+        &self,
+        project: &ProjectId,
+        preview: &DesignPreview,
+    ) -> impl Future<Output = Result<(), ProjectApiError>> + Send {
+        let mut state = self.state();
+        let known = state.designs.iter().any(|(of, kept)| {
+            of == project
+                && kept.version.name == preview.name
+                && kept.version.version == preview.version
+        });
+        let kept = state.project(project).and_then(|_| {
+            if known {
+                Ok(())
+            } else {
+                Err(ProjectApiError::InvalidFields(vec!["preview".to_owned()]))
+            }
+        });
+        if kept.is_ok() {
+            state.previews.retain(|(of, held)| {
+                !(of == project && held.name == preview.name && held.version == preview.version)
+            });
+            state.previews.push((project.clone(), preview.clone()));
+        }
+        std::future::ready(kept)
     }
 }
 

@@ -773,4 +773,93 @@ mod project {
         );
         assert!(chat.read_design(read(3)).await.is_err());
     }
+
+    #[tokio::test]
+    async fn the_roost_reads_designs_and_uploads_a_picture_or_why_there_is_none() {
+        let (mut chat, api) = designer_chat().await;
+        wait_for_the_designer(&mut chat, &api).await;
+        chat.answer_chat_reply(reply(vec![
+            design("login", "<p>one</p>"),
+            design("home", "<p>home</p>"),
+        ]))
+        .await
+        .unwrap();
+        let login = plumage_kernel::Line::parse("login").unwrap();
+
+        let versions = api.list_designs(&project()).await.unwrap();
+        assert_eq!(
+            versions
+                .iter()
+                .map(|made| (made.name.as_str(), made.version))
+                .collect::<Vec<_>>(),
+            [("home", 1), ("login", 1)]
+        );
+        assert_eq!(
+            api.read_design(&project(), &login, 1).await.unwrap().html,
+            "<p>one</p>"
+        );
+        assert_eq!(api.list_previewed(&project()).await.unwrap().len(), 0);
+
+        let mut png = b"\x89PNG\r\n\x1a\n".to_vec();
+        png.extend_from_slice(&[1, 2, 3]);
+        let picture = plumage_kernel::DesignPreview {
+            name: login.clone(),
+            version: 1,
+            preview: plumage_kernel::Preview::Picture(
+                plumage_kernel::ChatImage::parse("login", png).unwrap(),
+            ),
+        };
+        let failed = plumage_kernel::DesignPreview {
+            name: plumage_kernel::Line::parse("home").unwrap(),
+            version: 1,
+            preview: plumage_kernel::Preview::Failed(plumage_kernel::PreviewFailure::new(
+                &project(),
+                &plumage_kernel::Line::parse("home").unwrap(),
+                1,
+                "no browser was found",
+            )),
+        };
+        api.keep_design_preview(&project(), &picture).await.unwrap();
+        api.keep_design_preview(&project(), &failed).await.unwrap();
+
+        let previewed = api.list_previewed(&project()).await.unwrap();
+        assert_eq!(previewed.len(), 2);
+        let read = chat
+            .read_design_preview(pb::ReadDesignPreviewRequest {
+                project: "plumage".to_owned(),
+                name: "home".to_owned(),
+                version: 1,
+            })
+            .await
+            .unwrap()
+            .into_inner();
+        let Some(pb::design_preview::Preview::Failure(failure)) = read.preview.unwrap().preview
+        else {
+            panic!("expected the failure to be kept");
+        };
+        assert_eq!(failure.reason, "no browser was found");
+        assert_eq!(failure.link, "plumage:design/plumage/1/home");
+        let picture_back = chat
+            .read_design_preview(pb::ReadDesignPreviewRequest {
+                project: "plumage".to_owned(),
+                name: "login".to_owned(),
+                version: 1,
+            })
+            .await
+            .unwrap()
+            .into_inner();
+        assert!(matches!(
+            picture_back.preview.unwrap().preview,
+            Some(pb::design_preview::Preview::Picture(_))
+        ));
+
+        let unknown = plumage_kernel::DesignPreview {
+            version: 9,
+            ..picture
+        };
+        assert!(matches!(
+            api.keep_design_preview(&project(), &unknown).await,
+            Err(ProjectApiError::InvalidFields(fields)) if fields == ["preview"]
+        ));
+    }
 }

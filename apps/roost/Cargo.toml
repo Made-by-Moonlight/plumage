@@ -10,6 +10,7 @@ publish.workspace = true
 plumage-client-acp.workspace = true
 plumage-client-api.workspace = true
 plumage-client-app.workspace = true
+plumage-client-browser.workspace = true
 plumage-client-control.workspace = true
 plumage-client-git.workspace = true
 plumage-client-github.workspace = true

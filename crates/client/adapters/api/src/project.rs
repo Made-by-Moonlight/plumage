@@ -3,9 +3,10 @@ use plumage_client_app::{
     ProjectOpen, ProjectView, Proposing, WorkBrief,
 };
 use plumage_kernel::{
-    ChatFiling, ChatImage, ChatMessage, ChatProposal, CheckCommand, DraftItem, Fault, FeatureItem,
-    Handled, Line, Outcome, PlumeName, Project, ProjectId, ProposalId, Prose, QuestionId, RepoName,
-    SentItem, Title, UnixMillis, Work, WorkId, WorkIdeas, WorkState,
+    ChatFiling, ChatImage, ChatMessage, ChatProposal, CheckCommand, DesignPreview, DesignVersion,
+    DraftItem, Fault, FeatureItem, Handled, KeptDesign, Line, Outcome, PlumeName, Preview,
+    Previewed, Project, ProjectId, ProposalId, Prose, QuestionId, RepoName, SentItem, Title,
+    UnixMillis, Work, WorkId, WorkIdeas, WorkState,
 };
 use plumage_protocol::brain::v1::FeatureItem as BrainFeatureItem;
 use plumage_protocol::project::v1 as pb;
@@ -20,6 +21,31 @@ use crate::wire::{
 
 fn unreadable(error: WireError) -> ProjectApiError {
     ProjectApiError::BadResponse(Fault::new(error))
+}
+
+fn design_version(sent: &pb::DesignVersion) -> Result<DesignVersion, WireError> {
+    Ok(DesignVersion {
+        name: text("design.name", Line::parse)(&sent.name)?,
+        version: sent.version,
+        by: plume("design.by", &sent.by)?,
+        at: UnixMillis::new(sent.at_ms),
+    })
+}
+
+fn wire_preview(preview: &DesignPreview) -> pb::DesignPreview {
+    pb::DesignPreview {
+        name: preview.name.as_str().to_owned(),
+        version: preview.version,
+        preview: Some(match &preview.preview {
+            Preview::Picture(picture) => pb::design_preview::Preview::Picture(wire_image(picture)),
+            Preview::Failed(failure) => {
+                pb::design_preview::Preview::Failure(pb::DesignPreviewFailure {
+                    reason: failure.reason.as_str().to_owned(),
+                    link: failure.link.as_str().to_owned(),
+                })
+            }
+        }),
+    }
 }
 
 fn project_id(field: &'static str, raw: &str) -> Result<ProjectId, WireError> {
@@ -592,6 +618,95 @@ impl ProjectApi for GrpcBoardApi {
             .ok_or(WireError::MissingBrief)
             .and_then(brief)
             .map_err(unreadable)
+    }
+
+    async fn list_designs(
+        &self,
+        project: &ProjectId,
+    ) -> Result<Vec<DesignVersion>, ProjectApiError> {
+        let response = self
+            .project
+            .clone()
+            .list_designs(pb::ListDesignsRequest {
+                project: project.to_string(),
+            })
+            .await
+            .map_err(into_project_error)?
+            .into_inner();
+        response
+            .designs
+            .iter()
+            .map(design_version)
+            .collect::<Result<_, _>>()
+            .map_err(unreadable)
+    }
+
+    async fn read_design(
+        &self,
+        project: &ProjectId,
+        name: &Line,
+        version: u32,
+    ) -> Result<KeptDesign, ProjectApiError> {
+        let response = self
+            .project
+            .clone()
+            .read_design(pb::ReadDesignRequest {
+                project: project.to_string(),
+                name: name.as_str().to_owned(),
+                version,
+            })
+            .await
+            .map_err(into_project_error)?
+            .into_inner();
+        let kept = response
+            .design
+            .as_ref()
+            .ok_or(WireError::MissingDesign)
+            .and_then(design_version)
+            .map_err(unreadable)?;
+        Ok(KeptDesign {
+            version: kept,
+            html: response.html,
+        })
+    }
+
+    async fn list_previewed(&self, project: &ProjectId) -> Result<Vec<Previewed>, ProjectApiError> {
+        let response = self
+            .project
+            .clone()
+            .list_previewed_designs(pb::ListPreviewedDesignsRequest {
+                project: project.to_string(),
+            })
+            .await
+            .map_err(into_project_error)?
+            .into_inner();
+        response
+            .designs
+            .iter()
+            .map(|sent| {
+                Ok(Previewed {
+                    name: text("design.name", Line::parse)(&sent.name)?,
+                    version: sent.version,
+                })
+            })
+            .collect::<Result<_, WireError>>()
+            .map_err(unreadable)
+    }
+
+    async fn keep_design_preview(
+        &self,
+        project: &ProjectId,
+        preview: &DesignPreview,
+    ) -> Result<(), ProjectApiError> {
+        self.project
+            .clone()
+            .keep_design_preview(pb::KeepDesignPreviewRequest {
+                project: project.to_string(),
+                preview: Some(wire_preview(preview)),
+            })
+            .await
+            .map_err(into_project_error)?;
+        Ok(())
     }
 }
 
