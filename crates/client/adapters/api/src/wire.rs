@@ -16,8 +16,8 @@ use plumage_kernel::{
     CommitIdError, Craft, Decision, DecisionId, EntryName, FieldChange, ImageError, IssueRef,
     IssueRefError, ItemCost, ItemEdit, ItemField, ItemKind, ItemLevel, ItemName, Line, MergeWait,
     Micros, NameError, Opening, Outcome, Phase, PlumeName, PlumePresence, PlumeRole, Prose,
-    Question, QuestionId, QuestionText, Recorded, ReleaseReason, Remark, RepoName, Ruling,
-    SessionCost, Stage, Statement, StatusSource, Step, Tag, TextError, Title, TitleError,
+    Question, QuestionId, QuestionText, Recorded, ReleaseReason, Remark, RepoName, ReworkReason,
+    Ruling, SessionCost, Stage, Statement, StatusSource, Step, Tag, TextError, Title, TitleError,
     TokenUsage, Turn, UnixMillis, Verdict, VerifyAgainReason, VerifyWhen, Withdrawal, WorkId,
 };
 use plumage_protocol::board::v1 as pb;
@@ -148,6 +148,13 @@ fn merge_wait_of(wait: &pb::MergeWait) -> Result<MergeWait, WireError> {
         why: text("merge_wait.why", Line::parse)(&wait.why)?,
         pull_request: text("merge_wait.pull_request", Line::parse)(&wait.pull_request)?,
     })
+}
+
+pub fn rework_reason(reason: ReworkReason) -> pb::ReworkReason {
+    match reason {
+        ReworkReason::Conflict => pb::ReworkReason::Conflict,
+        ReworkReason::CiFailed => pb::ReworkReason::CiFailed,
+    }
 }
 
 pub fn verify_again_reason(reason: VerifyAgainReason) -> pb::VerifyAgainReason {

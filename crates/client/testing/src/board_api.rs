@@ -18,7 +18,8 @@ use plumage_kernel::{
     AnswerText, BrainEntry, BrainField, BrainFreshness, BrainOverlap, CheckCommand, CommitId,
     Decision, EntryDraft, EntryName, Fault, FieldChange, ItemEdit, ItemField, ItemKind, ItemName,
     MergeWait, Opening, PlumeName, PlumePresence, PlumeRole, Prose, Question, QuestionId, Remark,
-    RepoName, Settled, Stage, Step, UnixMillis, Verdict, VerifyAgainReason, Withdrawal, WorkId,
+    RepoName, ReworkReason, Settled, Stage, Step, UnixMillis, Verdict, VerifyAgainReason,
+    Withdrawal, WorkId,
 };
 
 use crate::{FakeClock, InjectedFault};
@@ -883,6 +884,7 @@ fn reported(item: &ItemDetail, passed: bool) -> CheckReport {
 }
 
 pub const MOST_VERIFICATIONS: usize = 3;
+pub const MOST_REWORKS_TO_LAND: u32 = 2;
 
 impl FakeBoardApi {
     fn verify_again_now(
@@ -950,6 +952,82 @@ impl FakeBoardApi {
         let done = Prose::verification_opened_again(VerifyAgainReason::DiffChanged, commit);
         if let Some(item) = state.items.iter_mut().find(|item| item.card.name == name) {
             item.progress.push(note(by, now, done));
+        }
+        Ok(name)
+    }
+
+    fn open_rework_now(
+        &self,
+        work: &ItemName,
+        commit: &CommitId,
+        reason: ReworkReason,
+        why: &Prose,
+        by: &PlumeName,
+    ) -> Result<ItemName, BoardApiError> {
+        let mut state = self.state();
+        state.called("open_rework")?;
+        let verified = state
+            .items
+            .iter()
+            .find(|item| &item.card.name == work)
+            .cloned()
+            .ok_or(BoardApiError::NotFound)?;
+        let opened = Prose::rework_opened(reason);
+        if let Some(before) = state.items.iter().find(|item| {
+            item.links.reworks.as_ref() == Some(work)
+                && item
+                    .progress
+                    .iter()
+                    .any(|entry| entry.done == opened && entry.commit.as_ref() == Some(commit))
+        }) {
+            return Ok(before.card.name.clone());
+        }
+        let settled = matches!(verified.card.state, CardState::Done { .. })
+            && state
+                .items
+                .iter()
+                .all(|item| item.links.reworks.as_ref() != Some(work));
+        if !settled {
+            return Err(BoardApiError::NotVerified);
+        }
+        let mut root = verified.clone();
+        let mut depth = 0;
+        while let Some(earlier) = root.links.reworks.clone() {
+            root = state
+                .items
+                .iter()
+                .find(|item| item.card.name == earlier)
+                .cloned()
+                .ok_or(BoardApiError::NotFound)?;
+            depth += 1;
+        }
+        if depth >= MOST_REWORKS_TO_LAND {
+            return Err(BoardApiError::VerifiedTooOften);
+        }
+        let name = ItemName::for_rework(&root.card.name, depth + 1);
+        let draft = Draft {
+            name: name.clone(),
+            title: verified.card.title.clone(),
+            verifies: None,
+            level: verified.card.level,
+            tags: verified.card.tags.clone(),
+            brief: plumage_client_domain::Brief {
+                base_commit: Some(commit.clone()),
+                ..verified.brief.clone()
+            },
+            links: plumage_client_domain::Links {
+                reworks: Some(work.clone()),
+                ..plumage_client_domain::Links::default()
+            },
+        };
+        state.insert(&draft, false)?;
+        let now = state.clock.now();
+        if let Some(item) = state.items.iter_mut().find(|item| item.card.name == name) {
+            item.progress.push(ProgressEntry {
+                learned: Some(why.clone()),
+                commit: Some(commit.clone()),
+                ..note(by, now, opened)
+            });
         }
         Ok(name)
     }
@@ -1379,6 +1457,18 @@ impl BoardApi for FakeBoardApi {
         match reason {
             VerifyAgainReason::DiffChanged => self.verify_again_now(work, commit, by),
         }
+    }
+
+    async fn open_rework(
+        &self,
+        work: &ItemName,
+        commit: &CommitId,
+        reason: ReworkReason,
+        why: &Prose,
+        by: &PlumeName,
+    ) -> Result<ItemName, BoardApiError> {
+        self.answering().await;
+        self.open_rework_now(work, commit, reason, why, by)
     }
 
     async fn report_merge(

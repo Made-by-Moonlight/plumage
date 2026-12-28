@@ -853,15 +853,18 @@ where
         let work = reader.one("work", ItemName::parse(&request.work));
         let commit = reader.one("commit", CommitId::parse(&request.commit));
         let reason = reader.one("reason", wire::rework_reason(request.reason));
+        let why = reader.one("why", Prose::parse(&request.why));
         let by = reader.one("by", PlumeName::parse(&request.by));
-        let (Some(work), Some(commit), Some(reason), Some(by)) = (work, commit, reason, by) else {
+        let (Some(work), Some(commit), Some(reason), Some(why), Some(by)) =
+            (work, commit, reason, why, by)
+        else {
             return Err(status::invalid(&reader.violations));
         };
         let rework = OpenRework {
             store: &*self.store,
             clock: &*self.clock,
         }
-        .run(&work, &commit, reason, &by)
+        .run(&work, &commit, reason, &why, &by)
         .await
         .map_err(|error| status::open_rework(&error))?;
         Ok(Response::new(pb::OpenReworkResponse {

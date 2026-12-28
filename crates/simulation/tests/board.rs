@@ -1808,6 +1808,7 @@ mod board {
             work: "work".to_owned(),
             commit: "a".repeat(40),
             reason: pb::ReworkReason::CiFailed.into(),
+            why: "The checks failed.".to_owned(),
             by: "kite".to_owned(),
         };
         let refused = raw.open_rework(request).await.unwrap_err();

@@ -1,7 +1,8 @@
-use plumage_client_app::{CiState, MergeError, MergeMethod};
+use plumage_client_app::{CiState, FailedCheck, MergeError, MergeMethod};
 use plumage_client_domain::{AfterMerge, BoardView};
 use plumage_kernel::{
-    BranchName, CommitId, Line, Prose, UnixMillis, Verdict, VerifyAgainReason, VerifyWhen,
+    BranchName, CommitId, Line, Prose, ReworkReason, UnixMillis, Verdict, VerifyAgainReason,
+    VerifyWhen,
 };
 
 use super::*;
@@ -189,29 +190,23 @@ fn a_merge_that_hit_the_forge_but_lost_its_answer_is_not_repeated() {
 }
 
 #[test]
-fn red_checks_conflicts_and_a_moved_branch_stop_the_merge() {
-    for trouble in ["red", "conflict", "moved"] {
-        let world = World::with_item("a");
-        let commit = world.built_by_someone_else();
-        match trouble {
-            "red" => world.0.forge.report_ci(&commit, CiState::Failed),
-            "conflict" => world.0.workspaces.conflict_next_merge(&["feature"]),
-            _ => world
-                .0
-                .forge
-                .push(&branch(), &CommitId::parse(&"c".repeat(40)).unwrap()),
-        }
+fn a_moved_branch_stops_the_merge() {
+    let world = World::with_item("a");
+    world.built_by_someone_else();
+    world
+        .0
+        .forge
+        .push(&branch(), &CommitId::parse(&"c".repeat(40)).unwrap());
 
-        world.verify_with(Verdict::Pass);
+    world.verify_with(Verdict::Pass);
 
-        assert_eq!(world.0.forge.merges(), [], "{trouble}");
-        assert_eq!(world.record().duty, Duty::Free, "{trouble}");
-        assert!(
-            world.record().notices[0].contains("was not merged"),
-            "{trouble}: {:?}",
-            world.record().notices
-        );
-    }
+    assert_eq!(world.0.forge.merges(), []);
+    assert_eq!(world.record().duty, Duty::Free);
+    assert!(
+        world.record().notices[0].contains("was not merged"),
+        "{:?}",
+        world.record().notices
+    );
 }
 
 #[test]
@@ -415,13 +410,16 @@ fn work_left_for_a_person_to_merge_stops_waiting_once_its_pull_request_is_closed
 #[test]
 fn work_that_cannot_be_merged_for_another_reason_waits_for_a_person_too() {
     let world = World::with_item("a");
-    let commit = world.built_by_someone_else();
-    world.0.forge.report_ci(&commit, CiState::Failed);
+    world.built_by_someone_else();
+    world
+        .0
+        .forge
+        .push(&branch(), &CommitId::parse(&"c".repeat(40)).unwrap());
 
     world.verify_with(Verdict::Pass);
 
     let wait = world.item("a").card.merge_wait.expect("it waits");
-    assert!(wait.why.as_str().contains("checks"), "{wait:?}");
+    assert!(wait.why.as_str().contains("moved on"), "{wait:?}");
     assert_eq!(wait.pull_request.as_str(), "https://forge.test/pull/1");
 }
 
@@ -758,4 +756,82 @@ fn a_refusal_that_ended_another_way_does_not_shorten_the_wait_for_the_next_one()
 
     assert_eq!(world.record().duty, Duty::Free);
     assert_eq!(world.record().notices, Vec::<String>::new());
+}
+
+fn failed_job() -> FailedCheck {
+    FailedCheck {
+        job: "rust".to_owned(),
+        step: Some("just test".to_owned()),
+        log_tail: vec!["assertion failed: left == right".to_owned()],
+    }
+}
+
+fn reworks_of_a(world: &World) -> Vec<String> {
+    let snapshot = block_on(world.0.board.snapshot()).unwrap();
+    snapshot
+        .cards
+        .iter()
+        .filter(|card| card.name.as_str().starts_with("a-rework-"))
+        .map(|card| card.name.to_string())
+        .collect()
+}
+
+#[test]
+fn checks_that_failed_are_run_again_first_and_do_not_rework_work_that_passes_then() {
+    let world = World::with_item("a");
+    let commit = world.built_by_someone_else();
+    world.0.forge.report_ci(&commit, CiState::Failed);
+    world.0.forge.rerun_ends_as(CiState::Passed);
+
+    world.verify_with(Verdict::Pass);
+
+    assert_eq!(world.0.forge.reruns(), std::slice::from_ref(&commit));
+    assert_eq!(reworks_of_a(&world), Vec::<String>::new());
+    assert_eq!(world.0.forge.merges().len(), 1);
+}
+
+#[test]
+fn checks_that_fail_again_open_a_rework_that_names_the_failed_check() {
+    let world = World::with_item("a");
+    let commit = world.built_by_someone_else();
+    world.0.forge.report_ci(&commit, CiState::Failed);
+    world.0.forge.rerun_ends_as(CiState::Failed);
+    world.0.forge.report_failures(vec![failed_job()]);
+
+    world.verify_with(Verdict::Pass);
+
+    assert_eq!(world.0.forge.reruns(), std::slice::from_ref(&commit));
+    assert_eq!(world.0.forge.merges(), []);
+    assert_eq!(reworks_of_a(&world), ["a-rework-1"]);
+    let rework = world.item("a-rework-1");
+    assert_eq!(rework.links.reworks, Some(name("a")));
+    assert_eq!(rework.brief.base_commit, Some(commit.clone()));
+    let opened = &rework.progress[0];
+    assert_eq!(opened.done, Prose::rework_opened(ReworkReason::CiFailed));
+    assert_eq!(opened.commit, Some(commit));
+    let why = opened.learned.as_ref().expect("it says why").as_str();
+    assert!(why.contains("Failed job: rust, step: just test"), "{why}");
+    assert!(why.contains("assertion failed: left == right"), "{why}");
+    assert_eq!(world.item("a").card.merge_wait, None);
+    assert_eq!(world.record().duty, Duty::Free);
+}
+
+#[test]
+fn work_that_conflicts_with_the_default_branch_gets_a_rework_that_names_the_files() {
+    let world = World::with_item("a");
+    let commit = world.built_by_someone_else();
+    world.0.workspaces.conflict_next_merge(&["feature"]);
+
+    world.verify_with(Verdict::Pass);
+
+    assert_eq!(world.0.forge.merges(), []);
+    assert_eq!(reworks_of_a(&world), ["a-rework-1"]);
+    let opened = &world.item("a-rework-1").progress[0];
+    assert_eq!(opened.done, Prose::rework_opened(ReworkReason::Conflict));
+    assert_eq!(opened.commit, Some(commit));
+    let why = opened.learned.as_ref().expect("it says why").as_str();
+    assert!(
+        why.contains("conflicts with the default branch in: feature"),
+        "{why}"
+    );
 }
