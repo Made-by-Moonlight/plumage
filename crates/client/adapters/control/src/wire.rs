@@ -451,6 +451,8 @@ pub fn unsaved_work(delete: bool) -> UnsavedWork {
 pub struct WireMoment {
     serial: u64,
     heard: WireHeard,
+    at: i64,
+    until: i64,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -523,6 +525,8 @@ impl WireMoment {
         Self {
             serial: moment.serial,
             heard,
+            at: moment.at.get(),
+            until: moment.until.get(),
         }
     }
 
@@ -563,6 +567,8 @@ impl WireMoment {
         Moment {
             serial: self.serial,
             heard,
+            at: UnixMillis::new(self.at),
+            until: UnixMillis::new(self.until),
         }
     }
 }

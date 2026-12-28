@@ -23,9 +23,11 @@ class PlumesScreen extends StatelessWidget {
     required this.failure,
     required this.offer,
     required this.limitDesk,
+    required this.onWatch,
   });
 
   final PlumesDto? plumes;
+  final void Function(String plume) onWatch;
   final PlumeLimitDesk limitDesk;
   final BoardFailure? failure;
   final StartOffer offer;
@@ -91,7 +93,7 @@ class PlumesScreen extends StatelessWidget {
           else
             Expanded(
               child: SingleChildScrollView(
-                child: PlumesTable(rows: shown.plumes),
+                child: PlumesTable(rows: shown.plumes, onWatch: onWatch),
               ),
             ),
         ],
@@ -179,9 +181,10 @@ class _PlumeLimitRowState extends State<PlumeLimitRow> {
 }
 
 class PlumesTable extends StatelessWidget {
-  const PlumesTable({super.key, required this.rows});
+  const PlumesTable({super.key, required this.rows, required this.onWatch});
 
   final List<PlumeRowDto> rows;
+  final void Function(String plume) onWatch;
 
   @override
   Widget build(BuildContext context) {
@@ -214,12 +217,26 @@ class PlumesTable extends StatelessWidget {
                   horizontal: 8,
                   vertical: 10,
                 ),
-                child: Text(
-                  row.plume,
-                  style: TextStyle(
-                    color: colors.text,
-                    fontSize: 13,
-                    fontWeight: FontWeight.w600,
+                child: Align(
+                  alignment: Alignment.centerLeft,
+                  child: TextButton(
+                    key: Key('watch-${row.plume}'),
+                    style: TextButton.styleFrom(
+                      padding: EdgeInsets.zero,
+                      minimumSize: const Size(0, 32),
+                      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                    ),
+                    onPressed: () => onWatch(row.plume),
+                    child: Text(
+                      row.plume,
+                      style: TextStyle(
+                        color: colors.text,
+                        fontSize: 13,
+                        fontWeight: FontWeight.w600,
+                        decoration: TextDecoration.underline,
+                        decorationColor: colors.textMuted,
+                      ),
+                    ),
                   ),
                 ),
               ),

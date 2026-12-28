@@ -3,8 +3,9 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use super::signal::Asks;
 use super::trouble::Trouble;
 use crate::{
-    Doing, HarnessEvent, Harnesses as _, KnownProcess, PlumeRecord, PlumeRecords as _, PlumeStatus,
-    RoostPorts, SaveRecordError, SessionMarker, SessionTrace, SessionWitness, Transcript,
+    Clock as _, Doing, HarnessEvent, Harnesses as _, KnownProcess, PlumeRecord, PlumeRecords as _,
+    PlumeStatus, RoostPorts, SaveRecordError, SessionMarker, SessionTrace, SessionWitness,
+    Transcript,
 };
 
 const MOST_NOTICES: usize = 20;
@@ -56,7 +57,8 @@ impl<P: RoostPorts> Ledger<P> {
     }
 
     pub fn hear(&self, event: &HarnessEvent) {
-        lock(&self.transcript).hear(event);
+        let now = self.ports.clock().now();
+        lock(&self.transcript).hear(event, now);
     }
 
     pub fn begin_transcript(&self) {

@@ -12,14 +12,16 @@ use crate::brain_state::BrainState;
 use crate::frb_generated::StreamSink;
 use flutter_rust_bridge::frb;
 use plumage_client_api::{GrpcBoardApi, is_on_this_machine};
+use plumage_client_app::Outcome as CommandOutcome;
 use plumage_client_app::{
     AnswerQuestionError, Area, AreaFocus, AreaLink, AskedQuestion, AtlasActions, BoardActions,
     BoardApi, BoardChanges, BoardView, Card, CardLinks, CardState, Clusters, Column, ColumnKind,
     DecisionGroup, DeleteItemsError, ItemChanges, ItemDetail, LineageGraph, ListPlumesError,
     ListQuestionsError, LoadBoardError, LoadClustersError, LoadFocusError, LoadLineageError,
-    LocalServices, Machine, ModelPrice, PlumeActivity, PlumeRow, PlumesActions, PlumesView,
-    PriceChange, QuestionsView, RequestContextError, RoostControl as _, ServiceState, age_label,
-    date_label, full_reason, price_dollars, span_label, total_text,
+    LocalServices, Machine, ModelPrice, Pace, PlumeActivity, PlumeRow, PlumesActions, PlumesView,
+    PriceChange, Pulse, QuestionsView, RequestContextError, RoostControl as _, ServiceState,
+    WatchActions, WatchedPlume, WatchedWhat, age_label, date_label, full_reason, price_dollars,
+    span_label, took_words, total_text,
 };
 use plumage_client_control::{RoostSocket, default_home};
 use plumage_client_systemd::SystemdUnits;
@@ -1658,6 +1660,207 @@ impl BoardClient {
                 ListPlumesError::ServerMisbehaved(_) => BoardFailure::ServerMisbehaved,
             })?;
         Ok(plumes_dto(&view))
+    }
+}
+
+pub enum WatchKindDto {
+    Thought,
+    Said,
+    Command,
+}
+
+pub enum WatchOutcomeDto {
+    Waiting,
+    Running,
+    Passed,
+    Failed,
+}
+
+pub struct WatchLineDto {
+    pub at: i64,
+    pub kind: WatchKindDto,
+    pub text: String,
+    pub output: String,
+    pub outcome: Option<WatchOutcomeDto>,
+    pub result: String,
+}
+
+pub struct WatchEntryDto {
+    pub plume: String,
+    pub title: String,
+    pub doing: String,
+    pub is_quiet: bool,
+    pub here: bool,
+}
+
+pub enum WatchPulseDto {
+    Live,
+    Quiet,
+    Over,
+    Elsewhere,
+}
+
+pub struct WatchDto {
+    pub plume: String,
+    pub title: String,
+    pub sub: String,
+    pub lines: Vec<WatchLineDto>,
+    pub pulse: WatchPulseDto,
+    pub live: String,
+    pub thread: Option<String>,
+}
+
+fn watch_entry_dto(entry: &plumage_client_app::WatchEntry) -> WatchEntryDto {
+    WatchEntryDto {
+        plume: entry.plume.to_string(),
+        title: entry
+            .work
+            .clone()
+            .unwrap_or_else(|| entry.plume.to_string()),
+        doing: entry.doing.clone(),
+        is_quiet: entry.is_quiet,
+        here: entry.here,
+    }
+}
+
+fn watch_sub(opened: &WatchedPlume) -> String {
+    let Some(work) = &opened.work else {
+        return format!("{} has no work", opened.plume);
+    };
+    let mut parts = vec![format!(
+        "{} {}",
+        if work.checking {
+            "Being checked by"
+        } else {
+            "Being built by"
+        },
+        opened.plume
+    )];
+    if let Some(craft) = &work.craft {
+        parts.push(format!("on {craft}"));
+    }
+    if let Some(span) = work.for_how_long {
+        parts.push(format!("for {}", span_label(span)));
+    }
+    if let Some(cost) = &work.cost {
+        parts.push(cost.clone());
+    }
+    parts.join(", ")
+}
+
+fn watch_dto(opened: &WatchedPlume) -> WatchDto {
+    let title = opened
+        .work
+        .as_ref()
+        .map_or_else(|| opened.plume.to_string(), |work| work.title.clone());
+    let thread = opened.work.as_ref().and_then(|work| work.thread.clone());
+    let Some(session) = &opened.session else {
+        return WatchDto {
+            plume: opened.plume.to_string(),
+            title,
+            sub: format!("{}: {}", opened.plume, opened.status),
+            lines: Vec::new(),
+            pulse: WatchPulseDto::Elsewhere,
+            thread,
+            live: format!(
+                "{} works on another machine, so only its status is shown here. What a session \
+                 prints stays on the machine that runs it.",
+                opened.plume
+            ),
+        };
+    };
+    let sub = watch_sub(opened);
+    let lines = session
+        .lines
+        .iter()
+        .map(|line| match &line.what {
+            WatchedWhat::Thought(text) => WatchLineDto {
+                at: line.at.get(),
+                kind: WatchKindDto::Thought,
+                text: text.clone(),
+                output: String::new(),
+                outcome: None,
+                result: String::new(),
+            },
+            WatchedWhat::Said(text) => WatchLineDto {
+                at: line.at.get(),
+                kind: WatchKindDto::Said,
+                text: text.clone(),
+                output: String::new(),
+                outcome: None,
+                result: String::new(),
+            },
+            WatchedWhat::Command(command) => {
+                let took = took_words(command.took);
+                let (outcome, result) = match command.outcome {
+                    CommandOutcome::Waiting => (WatchOutcomeDto::Waiting, "waiting".to_owned()),
+                    CommandOutcome::Running => (WatchOutcomeDto::Running, "running".to_owned()),
+                    CommandOutcome::Passed => (WatchOutcomeDto::Passed, format!("passed, {took}")),
+                    CommandOutcome::Failed => (WatchOutcomeDto::Failed, format!("failed, {took}")),
+                };
+                WatchLineDto {
+                    at: line.at.get(),
+                    kind: WatchKindDto::Command,
+                    text: command.title.clone(),
+                    output: command.output.clone(),
+                    outcome: Some(outcome),
+                    result,
+                }
+            }
+        })
+        .collect();
+    WatchDto {
+        plume: opened.plume.to_string(),
+        title,
+        sub,
+        thread,
+        lines,
+        pulse: match session.pulse {
+            Pulse::Live => WatchPulseDto::Live,
+            Pulse::Quiet { .. } => WatchPulseDto::Quiet,
+            Pulse::Over => WatchPulseDto::Over,
+        },
+        live: session.pulse_words(),
+    }
+}
+
+impl BoardClient {
+    pub fn watch_list(&self) -> Result<Vec<WatchEntryDto>, BoardFailure> {
+        let now = now_millis();
+        let pace = Pace::default();
+        let actions = WatchActions {
+            board: &self.api,
+            roost: self.roost.as_ref(),
+            pace: &pace,
+        };
+        let entries = runtime()?
+            .block_on(actions.list(local_midnight(now), now))
+            .map_err(list_plumes_failure)?;
+        Ok(entries.iter().map(watch_entry_dto).collect())
+    }
+
+    pub fn watch_plume(&self, plume: String) -> Result<WatchDto, BoardFailure> {
+        let now = now_millis();
+        let pace = Pace::default();
+        let plume =
+            PlumeName::parse(&plume).map_err(|_unparsable| BoardFailure::BoardUnavailable)?;
+        let actions = WatchActions {
+            board: &self.api,
+            roost: self.roost.as_ref(),
+            pace: &pace,
+        };
+        let opened = runtime()?
+            .block_on(actions.open(&plume, local_midnight(now), now))
+            .map_err(list_plumes_failure)?;
+        Ok(watch_dto(&opened))
+    }
+}
+
+fn list_plumes_failure(error: ListPlumesError) -> BoardFailure {
+    match error {
+        ListPlumesError::ServerUnreachable(_) => BoardFailure::ServerUnreachable,
+        ListPlumesError::BoardUnavailable => BoardFailure::BoardUnavailable,
+        ListPlumesError::ServerMisbehaved(_) => BoardFailure::ServerMisbehaved,
     }
 }
 
