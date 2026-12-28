@@ -440,6 +440,79 @@ fn work_whose_pull_request_is_closed_is_withdrawn_and_put_back_when_it_is_reopen
 }
 
 #[test]
+fn a_pull_request_reopened_while_the_plume_holds_other_work_does_not_end_that_work() {
+    let world = World::with_item("a");
+    world.built_by_someone_else();
+    world
+        .0
+        .workspaces
+        .change_in_every_commit(&["tools/rules.toml"], Some(GUARDED_RULES));
+    world.verify_with(Verdict::Pass);
+    world.0.forge.close_pull(&branch());
+    world.doing_after(HOUR);
+    assert!(world.item("a").card.withdrawn.is_some());
+
+    world.add_checked("b", &[CHECK]);
+    world.0.checks.on(CHECK, FakeCheck::Takes(HOUR * 4));
+    world.0.harnesses.every_agent(super::checks::writes("done"));
+    world.during(HOUR, |_| world.0.forge.reopen_pull(&branch()));
+
+    assert!(world.item("a").card.merge_wait.is_some());
+    assert_eq!(
+        world.record().duty,
+        Duty::Submitted {
+            item: name("b"),
+            repo: repo()
+        }
+    );
+}
+
+#[test]
+fn done_work_waiting_to_be_merged_is_withdrawn_by_a_person_and_merged_work_is_refused() {
+    let world = World::with_item("a");
+    let commit = world.built_by_someone_else();
+    world
+        .0
+        .workspaces
+        .change_in_every_commit(&["tools/rules.toml"], Some(GUARDED_RULES));
+    world.verify_with(Verdict::Pass);
+    let actions = plumage_client_app::BoardActions {
+        api: &world.0.board,
+    };
+    let (item, person) = (name("a"), plume("barn"));
+    let reason = Remark::pull_request_closed();
+
+    let card = block_on(actions.withdraw(&item, &person, &reason)).unwrap();
+    assert_eq!(card.merge_wait, None);
+    assert!(card.withdrawn.is_some());
+    assert!(matches!(card.state, CardState::Done { .. }));
+
+    let other = World::with_item("a");
+    let merged = other.built_by_someone_else();
+    assert_eq!(merged, commit);
+    other
+        .0
+        .workspaces
+        .change_in_every_commit(&["tools/rules.toml"], Some(GUARDED_RULES));
+    other.verify_with(Verdict::Pass);
+    let pull = other.0.forge.pulls()[0].clone();
+    block_on(plumage_client_app::Forge::merge(
+        &other.0.forge,
+        &source(),
+        pull.number,
+        &merged,
+        MergeMethod::Rebase,
+    ))
+    .unwrap();
+    other.doing_after(HOUR);
+    let actions = plumage_client_app::BoardActions {
+        api: &other.0.board,
+    };
+    let refused = block_on(actions.withdraw(&item, &person, &reason)).unwrap_err();
+    assert_eq!(refused.to_string(), "this item is done and merged");
+}
+
+#[test]
 fn work_whose_pull_request_is_merged_by_a_person_is_not_withdrawn() {
     let world = World::with_item("a");
     let commit = world.built_by_someone_else();
