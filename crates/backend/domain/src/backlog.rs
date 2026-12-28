@@ -291,6 +291,9 @@ impl<'a> Backlog<'a> {
         let ItemState::Done(done) = &item.state else {
             return false;
         };
+        if item.withdrawn.is_some() {
+            return false;
+        }
         match &item.task {
             Task::Work => {
                 let mut reworks = self.reworks_of(name).peekable();

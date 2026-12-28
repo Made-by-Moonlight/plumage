@@ -15,7 +15,7 @@ pub enum WithdrawItemError {
     HeldBy { by: PlumeName },
     #[error("this item waits for a person to answer {question}")]
     AwaitsAnswer { question: QuestionId },
-    #[error("this item is done")]
+    #[error("this item is done and merged")]
     AlreadyDone,
     #[error("other plumes kept changing this item; try again")]
     Contended,
@@ -66,7 +66,8 @@ pub enum DeleteItemsError {
 }
 
 /// A person takes an item that nobody holds off the board, with a reason. It stays to be read,
-/// and whatever needs it waits. Withdrawing it again changes nothing.
+/// and whatever needs it waits. Work that is done can be withdrawn while it waits to be merged,
+/// but not once it is merged. Withdrawing it again changes nothing.
 pub struct WithdrawItem<'a, S, C> {
     pub store: &'a S,
     pub clock: &'a C,

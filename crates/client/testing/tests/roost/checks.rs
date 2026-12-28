@@ -9,7 +9,7 @@ use super::*;
 
 const CHECK: &str = "just test";
 
-fn writes(text: &'static str) -> FakeAgent {
+pub(super) fn writes(text: &'static str) -> FakeAgent {
     agent([WHOAMI, FakeStep::Write("feature", text), submit()])
 }
 
