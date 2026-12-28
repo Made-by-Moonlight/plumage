@@ -14,9 +14,9 @@ use plumage_backend_domain::{
 };
 use plumage_kernel::ItemEdit;
 use plumage_kernel::{
-    Awaited, ChatMessage, DecisionId, Design, DesignVersion, Fault, ItemName, KeptDesign, Line,
-    PlumeName, PlumePresence, Project, ProjectId, QuestionId, RepoName, UnixMillis, Work, WorkId,
-    WorkIdeas,
+    Awaited, ChatMessage, DecisionId, Design, DesignPreview, DesignVersion, Fault, ItemName,
+    KeptDesign, Line, PlumeName, PlumePresence, Previewed, Project, ProjectId, QuestionId,
+    RepoName, UnixMillis, Work, WorkId, WorkIdeas,
 };
 
 use crate::InjectedFault;
@@ -60,6 +60,7 @@ struct Chats {
     work: Vec<Work>,
     messages: Vec<(ProjectId, ChatMessage)>,
     designs: Vec<(ProjectId, KeptDesign)>,
+    previews: Vec<(ProjectId, DesignPreview)>,
     ideas: BTreeMap<(ProjectId, WorkId), WorkIdeas>,
 }
 
@@ -625,6 +626,67 @@ impl ChatStore for InMemoryItemStore {
         }))
     }
 
+    fn keep_preview(
+        &self,
+        project: &ProjectId,
+        preview: &DesignPreview,
+    ) -> impl Future<Output = Result<(), ChatWriteError>> {
+        ready(self.chat_write(|chats| {
+            let exists = chats.designs.iter().any(|(of, kept)| {
+                of == project
+                    && kept.version.name == preview.name
+                    && kept.version.version == preview.version
+            });
+            if !exists {
+                return Err(ChatWriteError::UnknownWork);
+            }
+            chats.previews.retain(|(of, kept)| {
+                !(of == project && kept.name == preview.name && kept.version == preview.version)
+            });
+            chats.previews.push((project.clone(), preview.clone()));
+            Ok(())
+        }))
+    }
+
+    fn previewed(
+        &self,
+        project: &ProjectId,
+    ) -> impl Future<Output = Result<Vec<Previewed>, ItemStoreError>> {
+        ready(self.chat_read(|chats| {
+            let mut found: Vec<Previewed> = chats
+                .previews
+                .iter()
+                .filter(|(of, _)| of == project)
+                .map(|(_, kept)| Previewed {
+                    name: kept.name.clone(),
+                    version: kept.version,
+                })
+                .collect();
+            found.sort_by(|a, b| {
+                a.name
+                    .as_str()
+                    .cmp(b.name.as_str())
+                    .then(a.version.cmp(&b.version))
+            });
+            found
+        }))
+    }
+
+    fn preview(
+        &self,
+        project: &ProjectId,
+        name: &Line,
+        version: u32,
+    ) -> impl Future<Output = Result<Option<DesignPreview>, ItemStoreError>> {
+        ready(self.chat_read(|chats| {
+            chats
+                .previews
+                .iter()
+                .find(|(of, kept)| of == project && &kept.name == name && kept.version == version)
+                .map(|(_, kept)| kept.clone())
+        }))
+    }
+
     fn refile_work(
         &self,
         project: &ProjectId,
@@ -764,6 +826,7 @@ impl ChatStore for InMemoryItemStore {
             chats.work.retain(|stored| &stored.project != project);
             chats.messages.retain(|(of, _)| of != project);
             chats.designs.retain(|(of, _)| of != project);
+            chats.previews.retain(|(of, _)| of != project);
             chats.ideas.retain(|(of, _), _| of != project);
             Ok(())
         }))

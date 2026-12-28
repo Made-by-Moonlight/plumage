@@ -14,6 +14,7 @@ mod brain_store;
 mod chat_ideas;
 mod claim_item;
 mod curate_item;
+mod design_previews;
 mod get_item;
 mod join_work;
 mod keep_chat_reply;
@@ -72,6 +73,9 @@ pub use chat_ideas::work_ideas;
 pub use claim_item::{ClaimItem, ClaimItemError};
 pub use curate_item::{
     DeleteItems, DeleteItemsError, EditItem, EditItemError, WithdrawItem, WithdrawItemError,
+};
+pub use design_previews::{
+    KeepPreview, KeepPreviewError, ListPreviewed, ListPreviewedError, ReadPreview, ReadPreviewError,
 };
 pub use get_item::{
     GetItem, GetItemError, ItemView, PricedDesign, PricedSession, RepoWanted, SharedDesign,

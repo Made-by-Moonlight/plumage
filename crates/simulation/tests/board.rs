@@ -207,6 +207,27 @@ mod board {
         ) -> Result<Option<plumage_kernel::KeptDesign>, ItemStoreError> {
             self.store.design(project, name, version).await
         }
+        async fn keep_preview(
+            &self,
+            project: &ProjectId,
+            preview: &plumage_kernel::DesignPreview,
+        ) -> Result<(), ChatWriteError> {
+            self.store.keep_preview(project, preview).await
+        }
+        async fn previewed(
+            &self,
+            project: &ProjectId,
+        ) -> Result<Vec<plumage_kernel::Previewed>, ItemStoreError> {
+            self.store.previewed(project).await
+        }
+        async fn preview(
+            &self,
+            project: &ProjectId,
+            name: &plumage_kernel::Line,
+            version: u32,
+        ) -> Result<Option<plumage_kernel::DesignPreview>, ItemStoreError> {
+            self.store.preview(project, name, version).await
+        }
         async fn refile_work(
             &self,
             project: &ProjectId,
