@@ -20,6 +20,7 @@ pub struct SystemdGovernor {
     meminfo: PathBuf,
     cpus: PathBuf,
     tasks: PathBuf,
+    process: u32,
 }
 
 impl Default for SystemdGovernor {
@@ -32,6 +33,7 @@ impl Default for SystemdGovernor {
             meminfo: PathBuf::from("/proc/meminfo"),
             cpus: PathBuf::from("/sys/devices/system/cpu/present"),
             tasks: PathBuf::from("/proc/self/task"),
+            process: std::process::id(),
         }
     }
 }
@@ -78,16 +80,18 @@ fn first_line_of(said: &[u8]) -> Option<String> {
         .map(ToOwned::to_owned)
 }
 
-fn properties(limit: Option<ResourceLimit>) -> [String; 3] {
+fn properties(limit: Option<ResourceLimit>) -> [String; 4] {
     match limit {
         Some(limit) => [
             format!("CPUQuota={}%", u64::from(limit.cores.get()) * 100),
             format!("MemoryHigh={}M", limit.memory_mib),
+            "MemoryMax=".to_owned(),
             format!("CPUWeight={LOW_CPU_WEIGHT}"),
         ],
         None => [
             "CPUQuota=".to_owned(),
             "MemoryHigh=infinity".to_owned(),
+            "MemoryMax=".to_owned(),
             "CPUWeight=".to_owned(),
         ],
     }
@@ -199,6 +203,18 @@ impl SystemdGovernor {
         }
     }
 
+    async fn is_main_process_of(&self, service: &str) -> bool {
+        let output = Command::new(&self.systemctl)
+            .args(["--user", "show", "--property=MainPID", "--value", service])
+            .output()
+            .await;
+        let Ok(output) = output else {
+            return false;
+        };
+        let said = String::from_utf8_lossy(&output.stdout);
+        output.status.success() && said.trim().parse::<u32>() == Ok(self.process)
+    }
+
     fn read_back(&self, cgroups: &str, limit: Option<ResourceLimit>) -> Result<(), NotShown> {
         let Some(path) = cgroup_path_of(cgroups) else {
             return Err(NotShown::NoGroup);
@@ -240,6 +256,14 @@ impl ResourceGovernor for SystemdGovernor {
                 )
                 .await;
         };
+        if !self.is_main_process_of(service).await {
+            return self
+                .soft(
+                    limit,
+                    "the roost is not the main process of its systemd service, so it leaves the service's limits alone",
+                )
+                .await;
+        }
         let output = Command::new(&self.systemctl)
             .args(["--user", "set-property", "--runtime", service])
             .args(properties(limit))
@@ -279,6 +303,7 @@ mod tests {
         memory_mib: NonZeroU64::new(8192).unwrap(),
     };
 
+    const MAIN: u32 = 4242;
     const GROUP: &str =
         "user.slice/user-1000.slice/user@1000.service/app.slice/plumage-roost.service";
     const IN_A_SERVICE: &str =
@@ -289,7 +314,7 @@ mod tests {
         write(
             &path,
             format!(
-                "#!/bin/sh\ncd {}\necho \"$*\" >> asked-{name}\n{body}\n",
+                "#!/bin/sh\ncd {}\ncase \"$2\" in show) echo {MAIN}; exit 0;; esac\necho \"$*\" >> asked-{name}\n{body}\n",
                 folder.display()
             ),
         )
@@ -316,6 +341,7 @@ mod tests {
             meminfo: path("meminfo"),
             cpus: path("present"),
             tasks: path("tasks"),
+            process: MAIN,
         };
         (folder, governor)
     }
@@ -339,7 +365,7 @@ mod tests {
         assert_eq!(governor.hold_to(Some(LIMIT)).await, Enforcement::Enforced);
         assert_eq!(
             asked(&folder, "systemctl"),
-            "--user set-property --runtime plumage-roost.service CPUQuota=400% MemoryHigh=8192M CPUWeight=20"
+            "--user set-property --runtime plumage-roost.service CPUQuota=400% MemoryHigh=8192M MemoryMax= CPUWeight=20"
         );
         assert!(!folder.path().join("asked-renice").exists());
     }
@@ -352,7 +378,7 @@ mod tests {
         assert_eq!(governor.hold_to(None).await, Enforcement::Unlimited);
         assert_eq!(
             asked(&folder, "systemctl"),
-            "--user set-property --runtime plumage-roost.service CPUQuota= MemoryHigh=infinity CPUWeight="
+            "--user set-property --runtime plumage-roost.service CPUQuota= MemoryHigh=infinity MemoryMax= CPUWeight="
         );
 
         show(&folder, "cpu.max", "400000 100000\n");
@@ -411,11 +437,10 @@ mod tests {
 
         let (_folder, mut nowhere) = pretend(IN_A_SERVICE, "exit 0");
         nowhere.systemctl = "/nowhere/systemctl".into();
-        let held = nowhere.hold_to(Some(LIMIT)).await;
-        assert_eq!(
-            held,
-            Enforcement::Soft("systemctl could not be run".to_owned())
-        );
+        let Enforcement::Soft(why) = nowhere.hold_to(Some(LIMIT)).await else {
+            panic!("a systemd that cannot be asked is only soft");
+        };
+        assert!(why.contains("not the main process"), "{why}");
 
         let (_folder, mut blind) = pretend(IN_A_SERVICE, "exit 0");
         blind.cgroup = "/nowhere/cgroup".into();
@@ -430,6 +455,20 @@ mod tests {
             panic!("nothing could be done");
         };
         assert!(why.contains("low priority could not be set"), "{why}");
+    }
+
+    #[tokio::test]
+    async fn leaves_a_service_alone_when_it_is_not_the_main_process() {
+        let (folder, mut governor) = pretend(IN_A_SERVICE, "exit 0");
+        governor.process = MAIN + 1;
+        let Enforcement::Soft(why) = governor.hold_to(Some(LIMIT)).await else {
+            panic!("a roost that is not the main process only holds itself softly");
+        };
+        assert!(why.contains("not the main process"), "{why}");
+        assert!(!folder.path().join("asked-systemctl").exists());
+        assert!(folder.path().join("asked-renice").exists());
+        assert_eq!(governor.hold_to(None).await, Enforcement::Unlimited);
+        assert!(!folder.path().join("asked-systemctl").exists());
     }
 
     #[tokio::test]
