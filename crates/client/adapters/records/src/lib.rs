@@ -10,8 +10,8 @@ use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 
 use plumage_client_app::{
-    GitIdentity, LoadRecordError, PlumeRecord, PlumeRecords, RepoSource, ResourceLimit,
-    SaveRecordError, Toolchain,
+    GitIdentity, LoadRecordError, PlumeRecord, PlumeRecords, RepoSource, ResourceChoice,
+    ResourceLimit, SaveRecordError, Toolchain,
 };
 use plumage_kernel::{Fault, PlumeName, UnixMillis};
 
@@ -249,11 +249,13 @@ impl PlumeRecords for RecordFiles {
         }
     }
 
-    fn resource_limit(&self) -> Result<Option<ResourceLimit>, LoadRecordError> {
+    fn resource_limit(&self) -> Result<ResourceChoice, LoadRecordError> {
         let path = self.folder.join(RESOURCE_LIMIT);
         let raw = match fs::read(&path) {
             Ok(raw) => raw,
-            Err(error) if error.kind() == ErrorKind::NotFound => return Ok(None),
+            Err(error) if error.kind() == ErrorKind::NotFound => {
+                return Ok(ResourceChoice::Unchosen);
+            }
             Err(error) => return Err(LoadRecordError::Unavailable(unusable(&path, error))),
         };
         let damaged = |why: String| LoadRecordError::Damaged {
@@ -264,11 +266,11 @@ impl PlumeRecords for RecordFiles {
             serde_json::from_slice(&raw).map_err(|error| damaged(error.to_string()))?;
         stored
             .parse()
-            .map(Some)
+            .map(ResourceChoice::from)
             .map_err(|error| damaged(error.to_string()))
     }
 
-    fn set_resource_limit(&self, limit: ResourceLimit) -> Result<(), SaveRecordError> {
+    fn set_resource_limit(&self, limit: Option<ResourceLimit>) -> Result<(), SaveRecordError> {
         let path = self.folder.join(RESOURCE_LIMIT);
         self.write(&path, &StoredResourceLimit::of(limit))
     }

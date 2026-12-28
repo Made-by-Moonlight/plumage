@@ -230,10 +230,14 @@ mod socket {
 
         fn set_resource_limit(
             &self,
-            limit: ResourceLimit,
+            limit: Option<ResourceLimit>,
         ) -> impl Future<Output = Result<Enforcement, RoostControlError>> {
-            let held = Enforcement::NotEnforced("not under systemd".to_owned());
-            ready(self.answer(format!("resource_limit {limit}"), held))
+            let held = match limit {
+                Some(_) => Enforcement::Soft("not under systemd".to_owned()),
+                None => Enforcement::Unlimited,
+            };
+            let said = limit.map_or_else(|| "none".to_owned(), |limit| limit.to_string());
+            ready(self.answer(format!("resource_limit {said}"), held))
         }
 
         fn set_toolchain(
@@ -337,11 +341,13 @@ mod socket {
         assert_eq!(socket.watch(&tawny).await.unwrap(), heard());
         socket.set_work_limit(NonZeroU32::new(3)).await.unwrap();
         socket.set_work_limit(None).await.unwrap();
-        let held = socket.set_resource_limit(resources(2, 4096)).await.unwrap();
-        assert_eq!(
-            held,
-            Enforcement::NotEnforced("not under systemd".to_owned())
-        );
+        let held = socket
+            .set_resource_limit(Some(resources(2, 4096)))
+            .await
+            .unwrap();
+        assert_eq!(held, Enforcement::Soft("not under systemd".to_owned()));
+        let held = socket.set_resource_limit(None).await.unwrap();
+        assert_eq!(held, Enforcement::Unlimited);
         socket.set_toolchain(&toolchain()).await.unwrap();
         socket.set_toolchain(&Toolchain::default()).await.unwrap();
         let kit = GitIdentity::parse("Kit", "kit@example.com").unwrap();
@@ -376,6 +382,7 @@ mod socket {
                 "work_limit Some(3)".to_owned(),
                 "work_limit None".to_owned(),
                 "resource_limit 2 cores and 4 GiB of memory".to_owned(),
+                "resource_limit none".to_owned(),
                 format!("toolchain {:?}", toolchain().folders()),
                 "toolchain []".to_owned(),
                 format!("identity None Some({kit:?})"),

@@ -335,11 +335,11 @@ impl RoostControl for FakeRoostControl {
 
     fn set_resource_limit(
         &self,
-        limit: ResourceLimit,
+        limit: Option<ResourceLimit>,
     ) -> impl Future<Output = Result<Enforcement, RoostControlError>> {
         self.order("resource_limit", |state| {
-            state.resource_limit = Some(limit);
-            let enforcement = Enforcement::Enforced;
+            state.resource_limit = limit;
+            let enforcement = limit.map_or(Enforcement::Unlimited, |_| Enforcement::Enforced);
             state.enforcement = Some(enforcement.clone());
             Ok(enforcement)
         })

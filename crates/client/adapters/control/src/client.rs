@@ -195,9 +195,11 @@ impl RoostControl for RoostSocket {
 
     async fn set_resource_limit(
         &self,
-        limit: ResourceLimit,
+        limit: Option<ResourceLimit>,
     ) -> Result<Enforcement, RoostControlError> {
-        let request = Request::ResourceLimit(wire::WireResources::of(limit));
+        let request = Request::ResourceLimit {
+            limit: limit.map(wire::WireResources::of),
+        };
         match self.ask(&request).await? {
             Reply::Enforcement(held) => Ok(held.parse()),
             Reply::Done

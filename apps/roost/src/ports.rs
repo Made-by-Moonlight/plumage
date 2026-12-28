@@ -7,6 +7,7 @@ use plumage_client_browser::Browsers;
 use plumage_client_git::GitWorkspaces;
 use plumage_client_mcp::Door;
 use plumage_client_records::RecordFiles;
+use plumage_client_systemd::SystemdGovernor;
 use plumage_kernel::UnixMillis;
 
 #[derive(Clone)]
@@ -34,6 +35,7 @@ pub struct Outside<F> {
     pub pictures: Browsers,
     pub records: RecordFiles,
     pub door: Door,
+    pub governor: SystemdGovernor,
     pub clock: SystemClock,
     pub definitions: Vec<HarnessDefinition>,
     pub pace: Pace,
@@ -50,6 +52,7 @@ impl<F: Forge + 'static> RoostPorts for Outside<F> {
     type Forge = F;
     type Pictures = Browsers;
     type Door = Door;
+    type Governor = SystemdGovernor;
     type Clock = SystemClock;
 
     fn board(&self) -> &GrpcBoardApi {
@@ -82,6 +85,10 @@ impl<F: Forge + 'static> RoostPorts for Outside<F> {
 
     fn records(&self) -> &RecordFiles {
         &self.records
+    }
+
+    fn governor(&self) -> &SystemdGovernor {
+        &self.governor
     }
 
     fn door(&self) -> &Door {

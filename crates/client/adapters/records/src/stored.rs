@@ -340,34 +340,50 @@ pub struct StoredWorkLimit {
 #[serde(deny_unknown_fields)]
 pub struct StoredResourceLimit {
     version: u32,
+    #[serde(default)]
+    unlimited: bool,
+    #[serde(default)]
     cores: u32,
+    #[serde(default)]
     memory_mib: u64,
 }
 
 impl StoredResourceLimit {
-    pub fn of(limit: ResourceLimit) -> Self {
-        Self {
-            version: VERSION,
-            cores: limit.cores.get(),
-            memory_mib: limit.memory_mib.get(),
+    pub fn of(limit: Option<ResourceLimit>) -> Self {
+        match limit {
+            Some(limit) => Self {
+                version: VERSION,
+                unlimited: false,
+                cores: limit.cores.get(),
+                memory_mib: limit.memory_mib.get(),
+            },
+            None => Self {
+                version: VERSION,
+                unlimited: true,
+                cores: 0,
+                memory_mib: 0,
+            },
         }
     }
 
-    pub fn parse(&self) -> Result<ResourceLimit, Nonsense> {
+    pub fn parse(&self) -> Result<Option<ResourceLimit>, Nonsense> {
         if !(OLDEST..=VERSION).contains(&self.version) {
             return Err(Nonsense::Version(self.version));
+        }
+        if self.unlimited {
+            return Ok(None);
         }
         let above_zero = |field: &'static str, text: String| Nonsense::Field {
             field,
             text,
             why: "it is not above zero".to_owned(),
         };
-        Ok(ResourceLimit {
+        Ok(Some(ResourceLimit {
             cores: NonZeroU32::new(self.cores)
                 .ok_or_else(|| above_zero("cores", self.cores.to_string()))?,
             memory_mib: NonZeroU64::new(self.memory_mib)
                 .ok_or_else(|| above_zero("memory_mib", self.memory_mib.to_string()))?,
-        })
+        }))
     }
 }
 

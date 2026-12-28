@@ -120,8 +120,11 @@ async fn act(request: Request, roost: &impl RoostControl) -> Result<Reply, Roost
             let limit = wire::work_limit(limit).map_err(misread)?;
             roost.set_work_limit(limit).await?;
         }
-        Request::ResourceLimit(limit) => {
-            let limit = limit.parse().map_err(misread)?;
+        Request::ResourceLimit { limit } => {
+            let limit = limit
+                .map(wire::WireResources::parse)
+                .transpose()
+                .map_err(misread)?;
             let held = roost.set_resource_limit(limit).await?;
             return Ok(Reply::Enforcement(wire::WireEnforcement::of(&held)));
         }

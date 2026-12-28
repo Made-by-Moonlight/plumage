@@ -34,7 +34,7 @@ pub use record::{
     Conversation, Duty, LoadRecordError, Offered, PlumeRecord, PlumeRecords, PlumeSetup, Removal,
     Role, SaveRecordError, Tally,
 };
-pub use resources::{Enforcement, MachineSize, ResourceGovernor, ResourceLimit};
+pub use resources::{Enforcement, MachineSize, ResourceChoice, ResourceGovernor, ResourceLimit};
 pub use roster::Roost;
 pub use toolchain::{
     OfferedFolder, SHIM_FOLDERS, ShimFolder, Toolchain, ToolchainError, ToolchainVariable,

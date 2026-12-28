@@ -73,7 +73,10 @@ pub enum Request {
         #[serde(default)]
         limit: Option<u32>,
     },
-    ResourceLimit(WireResources),
+    ResourceLimit {
+        #[serde(default)]
+        limit: Option<WireResources>,
+    },
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize)]
@@ -106,6 +109,8 @@ impl WireResources {
 #[serde(tag = "held", rename_all = "snake_case")]
 pub enum WireEnforcement {
     Enforced,
+    Soft { why: String },
+    Unlimited,
     NotEnforced { why: String },
 }
 
@@ -113,6 +118,8 @@ impl WireEnforcement {
     pub fn of(enforcement: &Enforcement) -> Self {
         match enforcement {
             Enforcement::Enforced => Self::Enforced,
+            Enforcement::Soft(why) => Self::Soft { why: why.clone() },
+            Enforcement::Unlimited => Self::Unlimited,
             Enforcement::NotEnforced(why) => Self::NotEnforced { why: why.clone() },
         }
     }
@@ -120,6 +127,8 @@ impl WireEnforcement {
     pub fn parse(self) -> Enforcement {
         match self {
             Self::Enforced => Enforcement::Enforced,
+            Self::Soft { why } => Enforcement::Soft(why),
+            Self::Unlimited => Enforcement::Unlimited,
             Self::NotEnforced { why } => Enforcement::NotEnforced(why),
         }
     }

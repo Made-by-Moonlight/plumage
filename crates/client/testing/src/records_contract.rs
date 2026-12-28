@@ -2,8 +2,8 @@ use std::num::{NonZeroU32, NonZeroU64};
 
 use plumage_client_app::{
     Conversation, Duty, GitIdentity, KnownProcess, Offered, PlumeRecord, PlumeRecords, PlumeSetup,
-    RemoteAddress, Removal, RepoSource, ResourceLimit, Role, SessionId, SessionMarker,
-    SessionTrace, Submission, Tally, Toolchain, ToolchainVariable, UnsavedWork,
+    RemoteAddress, Removal, RepoSource, ResourceChoice, ResourceLimit, Role, SessionId,
+    SessionMarker, SessionTrace, Submission, Tally, Toolchain, ToolchainVariable, UnsavedWork,
 };
 use plumage_kernel::{ItemName, NameError, TextError, UnixMillis};
 use std::path::PathBuf;
@@ -223,17 +223,35 @@ fn resource_limit<R: PlumeRecords>(records: &R) -> Result<(), Breach> {
         records.resource_limit(),
         "a new roost knows its resource limit",
     )?;
-    ensure(none.is_none(), "a new roost has no resource limit", none)?;
+    ensure(
+        none == ResourceChoice::Unchosen,
+        "a new roost has no resource limit",
+        none,
+    )?;
     let limit = ResourceLimit {
         cores: NonZeroU32::new(4).unwrap_or(NonZeroU32::MIN),
         memory_mib: NonZeroU64::new(8192).unwrap_or(NonZeroU64::MIN),
     };
     must(
-        records.set_resource_limit(limit),
+        records.set_resource_limit(Some(limit)),
         "a resource limit is written",
     )?;
     let read = must(records.resource_limit(), "a resource limit can be read")?;
-    ensure(read == Some(limit), "a resource limit comes back", read)?;
+    ensure(
+        read == ResourceChoice::Limited(limit),
+        "a resource limit comes back",
+        read,
+    )?;
+    must(
+        records.set_resource_limit(None),
+        "no resource limit is written",
+    )?;
+    let read = must(records.resource_limit(), "no limit can be read")?;
+    ensure(
+        read == ResourceChoice::Unlimited,
+        "no limit is not the same as never said",
+        read,
+    )?;
     let found = must(
         records.load(),
         "records can be read beside a resource limit",

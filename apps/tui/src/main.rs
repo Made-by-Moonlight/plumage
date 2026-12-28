@@ -319,8 +319,10 @@ enum PlumeCommand {
                  at once: plumes at work keep their items when it is lowered, and the others \
                  wait for a free place. With --cores and --memory, how much of the machine all \
                  plumes together may use, with everything they start; it holds at once and after \
-                 a restart, and starts at half the machine. Where the system cannot hold plumes \
-                 to it, this says so. With no options it prints the limits."
+                 a restart, and starts at half the machine. With --unlimited, all of the machine, \
+                 also after a restart. Where the system cannot hold plumes to a hard limit, \
+                 this says so, and plumes run at low priority with fewer build jobs instead. \
+                 With no options it prints the limits."
     )]
     Limit {
         #[arg(help = "The most plumes at work at once, above zero")]
@@ -345,6 +347,12 @@ enum PlumeCommand {
             help = "The most memory all plumes together may use, like 8G or 512M"
         )]
         memory: Option<Memory>,
+        #[arg(
+            long,
+            conflicts_with_all = ["count", "none", "cores", "memory"],
+            help = "Take the limit on cores and memory away; plumes may use the whole machine"
+        )]
+        unlimited: bool,
     },
     #[command(
         subcommand,

@@ -44,11 +44,45 @@ impl Display for ResourceLimit {
     }
 }
 
+/// What a person has said about how much of the machine plumes may use.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum ResourceChoice {
+    /// Nothing was said yet; the first start picks half of the machine.
+    #[default]
+    Unchosen,
+    /// All plumes together stay within the limit.
+    Limited(ResourceLimit),
+    /// A person took the limit away, and it stays away across restarts.
+    Unlimited,
+}
+
+impl ResourceChoice {
+    /// The limit in force, if there is one.
+    pub fn limit(self) -> Option<ResourceLimit> {
+        match self {
+            Self::Limited(limit) => Some(limit),
+            Self::Unchosen | Self::Unlimited => None,
+        }
+    }
+}
+
+impl From<Option<ResourceLimit>> for ResourceChoice {
+    fn from(limit: Option<ResourceLimit>) -> Self {
+        limit.map_or(Self::Unlimited, Self::Limited)
+    }
+}
+
 /// Whether the system keeps everything the roost starts within the limit.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Enforcement {
-    /// The system itself holds the roost and all it starts to the limit.
+    /// The system itself holds the roost and all it starts to the limit, and the control group
+    /// shows it.
     Enforced,
+    /// Nothing can hold them to a hard limit here, so they run at low priority with fewer build
+    /// jobs, for this reason. They may still use more than the limit.
+    Soft(String),
+    /// There is no limit, and nothing holds the plumes back.
+    Unlimited,
     /// Nothing holds them to it, for this reason.
     NotEnforced(String),
 }
@@ -60,6 +94,11 @@ impl Enforcement {
             Self::Enforced => {
                 "held to it by the system, with everything the plumes start".to_owned()
             }
+            Self::Soft(why) => format!(
+                "only a soft limit, not a hard one, because a hard one cannot be set here: {why}; \
+                 plumes run at low priority with fewer build jobs but may use more"
+            ),
+            Self::Unlimited => "nothing holds the plumes back".to_owned(),
             Self::NotEnforced(why) => {
                 format!("not held to it, because it cannot be done here: {why}")
             }
@@ -72,15 +111,17 @@ pub trait ResourceGovernor: Send + Sync {
     /// What this machine has; `None` if it cannot be told.
     fn machine(&self) -> impl Future<Output = Option<MachineSize>> + Send;
 
-    /// Holds the roost and everything it starts, now and until the roost ends, to the limit.
-    fn hold_to(&self, limit: ResourceLimit) -> impl Future<Output = Enforcement> + Send;
+    /// Holds the roost and everything it starts, now and until the roost ends, to the limit, or
+    /// lets them use everything for `None`. It reports what the system shows, not what it
+    /// accepted.
+    fn hold_to(&self, limit: Option<ResourceLimit>) -> impl Future<Output = Enforcement> + Send;
 }
 
 #[cfg(test)]
 mod tests {
     use std::num::{NonZeroU32, NonZeroU64};
 
-    use super::{Enforcement, MachineSize, ResourceLimit};
+    use super::{Enforcement, MachineSize, ResourceChoice, ResourceLimit};
 
     fn size(cores: u32, memory_mib: u64) -> MachineSize {
         MachineSize {
@@ -103,5 +144,16 @@ mod tests {
         assert!(words.contains("not held to it"));
         assert!(words.contains("no cgroups"));
         assert!(Enforcement::Enforced.words().starts_with("held to it"));
+        let soft = Enforcement::Soft("no cgroups".to_owned()).words();
+        assert!(soft.contains("soft limit"), "{soft}");
+        assert!(Enforcement::Unlimited.words().contains("nothing holds"));
+    }
+
+    #[test]
+    fn a_choice_knows_its_limit() {
+        let limit = ResourceLimit::half_of(size(4, 4096));
+        assert_eq!(ResourceChoice::from(Some(limit)).limit(), Some(limit));
+        assert_eq!(ResourceChoice::from(None), ResourceChoice::Unlimited);
+        assert_eq!(ResourceChoice::Unchosen.limit(), None);
     }
 }
