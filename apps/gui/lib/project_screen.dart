@@ -931,6 +931,7 @@ class _ProjectScreenState extends State<ProjectScreen> {
                           _ => null,
                         },
                         onOpen: (item) => unawaited(openNeed(item)),
+                        watch: watchLinks,
                       )
                     : chatPane();
                 if (current == null || work == null) {

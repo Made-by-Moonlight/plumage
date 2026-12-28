@@ -160,8 +160,9 @@ class WatchItLink extends StatelessWidget {
         'Watch it work',
         style: TextStyle(
           color: colors.accent,
-          fontSize: 12,
-          fontWeight: FontWeight.w600,
+          fontSize: 13,
+          decoration: TextDecoration.underline,
+          decorationColor: colors.accent,
         ),
       ),
     );
