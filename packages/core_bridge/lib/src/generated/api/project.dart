@@ -14,15 +14,18 @@ class ChatDraftDto {
   final String name;
   final String title;
   final String outcome;
+  final List<String> judge;
 
   const ChatDraftDto({
     required this.name,
     required this.title,
     required this.outcome,
+    required this.judge,
   });
 
   @override
-  int get hashCode => name.hashCode ^ title.hashCode ^ outcome.hashCode;
+  int get hashCode =>
+      name.hashCode ^ title.hashCode ^ outcome.hashCode ^ judge.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -31,7 +34,8 @@ class ChatDraftDto {
           runtimeType == other.runtimeType &&
           name == other.name &&
           title == other.title &&
-          outcome == other.outcome;
+          outcome == other.outcome &&
+          judge == other.judge;
 }
 
 class ChatMessageDto {

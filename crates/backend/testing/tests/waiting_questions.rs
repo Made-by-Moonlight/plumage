@@ -74,6 +74,7 @@ mod waiting_questions {
             why: None,
             repo: Some(RepoName::parse("plumage").unwrap()),
             checks: Vec::new(),
+            judge: Vec::new(),
             paths: Vec::new(),
             out_of_scope: Vec::new(),
             reads: BTreeSet::new(),

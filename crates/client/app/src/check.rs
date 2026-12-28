@@ -63,9 +63,18 @@ pub enum RunCheckError {
     NotEnded(#[source] StopSessionError),
 }
 
+/// Tells whether a program is one that checks can run on this machine.
+pub trait ProgramFinder: Send + Sync + std::fmt::Debug {
+    /// Whether `program`, a bare name, is found where a check looks for programs.
+    fn finds(&self, program: &str) -> bool;
+}
+
 /// Runs checks on this machine, as the user. Implemented in `client/adapters/acp`, which ends
 /// processes the same way for sessions and checks.
 pub trait CheckRunner: Send + Sync {
+    /// Finds programs where checks run with this toolchain will look for them.
+    fn programs(&self, toolchain: &Toolchain) -> Arc<dyn ProgramFinder>;
+
     /// Runs one check, and returns once it and everything it started are gone. If this is
     /// dropped, all of it is killed. What the witness wrote down is ended after a crash with
     /// [`Harnesses::end_traced`](crate::Harnesses::end_traced).

@@ -197,7 +197,7 @@ fn a_plume_from_before_repos_carries_on_its_item_after_the_upgrade() {
 }
 
 #[test]
-fn work_without_checks_gets_its_repo_s_defaults_when_claimed() {
+fn work_gets_its_repo_s_defaults_after_its_own_checks_when_claimed() {
     let world = World::new();
     let defaults: Vec<CheckCommand> = ["just check", "just test"]
         .map(|check| check.parse().unwrap())
@@ -231,5 +231,6 @@ fn work_without_checks_gets_its_repo_s_defaults_when_claimed() {
     assert_eq!(ran, defaults.iter().collect::<Vec<_>>());
     assert_eq!(a.edits[0].by, plume("tawny"));
     let b = world.item("b").brief.checks;
-    assert_eq!(b, ["cargo test".parse::<CheckCommand>().unwrap()]);
+    let own = "cargo test".parse::<CheckCommand>().unwrap();
+    assert_eq!(b, [vec![own], defaults].concat());
 }

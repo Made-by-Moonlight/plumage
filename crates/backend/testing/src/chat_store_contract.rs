@@ -661,6 +661,7 @@ fn proposal_of(ideas: &WorkIdeas, ruled: bool, names: &[&str]) -> Result<ChatPro
                 checks: Vec::new(),
                 paths: Vec::new(),
                 out_of_scope: Vec::new(),
+                judge: vec![valid(Line::parse("Images show in the chat"))?],
                 reads: BTreeSet::new(),
                 needs: BTreeSet::new(),
                 issues: BTreeSet::new(),
