@@ -114,6 +114,7 @@ impl<F: Forge + 'static, G: ResourceGovernor + 'static> Running<F, G> {
             let RoostStatus {
                 paused,
                 plumes: now,
+                designer: _,
                 advice: _,
                 toolchain,
                 identity: _,
@@ -187,10 +188,6 @@ impl<F: Forge + 'static, G: ResourceGovernor + 'static> RoostControl for Running
 
     async fn pause(&self) -> Result<(), RoostControlError> {
         self.roost.pause().await
-    }
-
-    async fn pause_design(&self) -> Result<(), RoostControlError> {
-        self.roost.pause_design().await
     }
 
     fn set_intake_closed(

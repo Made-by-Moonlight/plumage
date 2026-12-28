@@ -163,6 +163,7 @@ mod tests {
 
     fn status() -> RoostStatus {
         RoostStatus {
+            designer: None,
             paused: None,
             plumes: vec![PlumeStatus {
                 plume: "tawny".parse().unwrap(),
