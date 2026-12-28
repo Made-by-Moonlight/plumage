@@ -5,11 +5,14 @@ mod watching {
 
     use futures_executor::block_on;
     use plumage_client_app::{
-        Doing, HarnessEvent, Pace, PlumeStatus, Pulse, ToolCall, ToolKind, ToolStatus, Transcript,
-        WatchActions, WatchedWhat,
+        BoardActions, Doing, Draft, HarnessEvent, Pace, PlumeStatus, Pulse, ToolCall, ToolKind,
+        ToolStatus, Transcript, WatchActions, WatchedWhat,
     };
+    use plumage_client_domain::{Brief, Links};
     use plumage_client_testing::{FakeBoardApi, FakeClock, FakeRoostControl};
-    use plumage_kernel::{ItemName, PlumeName, PlumePresence, PlumeRole, UnixMillis};
+    use plumage_kernel::{
+        ItemLevel, ItemName, Outcome, PlumeName, PlumePresence, PlumeRole, Title, UnixMillis,
+    };
 
     fn plume(name: &str) -> PlumeName {
         PlumeName::parse(name).unwrap()
@@ -146,11 +149,78 @@ mod watching {
         assert_eq!(opened.session, None);
         assert_eq!(opened.status, "designer, seen 1 min ago");
         let entries = block_on(fixture.actions().list(at(0), at(60))).unwrap();
-        assert!(
-            entries
-                .iter()
-                .any(|entry| entry.plume == plume("heron") && !entry.here)
+        assert!(entries.iter().all(|entry| entry.plume != plume("heron")));
+    }
+
+    fn add_item(fixture: &Fixture, item: &str, title: &str) {
+        let draft = Draft {
+            name: ItemName::parse(item).unwrap(),
+            title: Title::parse(title).unwrap(),
+            verifies: None,
+            level: ItemLevel::Standard,
+            tags: Vec::new(),
+            brief: Brief {
+                outcome: Some(Outcome::parse("Tokens rotate.").unwrap()),
+                ..Brief::default()
+            },
+            links: Links::default(),
+        };
+        block_on(
+            BoardActions {
+                api: &fixture.board,
+            }
+            .add(&draft),
+        )
+        .unwrap();
+    }
+
+    #[test]
+    fn the_work_is_named_by_its_title_and_who_builds_it() {
+        let fixture = Fixture::new(vec![working("wren", "token-rotation")]);
+        add_item(&fixture, "token-rotation", "Rotate plume tokens daily");
+        fixture.roost.show(&plume("wren"), Transcript::default());
+
+        let entries = block_on(fixture.actions().list(at(0), at(5))).unwrap();
+        let opened = block_on(fixture.actions().open(&plume("wren"), at(0), at(5))).unwrap();
+
+        assert_eq!(
+            entries[0].work.as_deref(),
+            Some("Rotate plume tokens daily")
         );
+        let work = opened.work.unwrap();
+        assert_eq!(work.title, "Rotate plume tokens daily");
+        assert!(!work.checking);
+        assert_eq!(work.cost.as_deref(), Some("$0.00"));
+    }
+
+    #[test]
+    fn a_plume_on_another_machine_holding_work_is_listed_with_its_title() {
+        let fixture = Fixture::new(Vec::new());
+        add_item(&fixture, "token-rotation", "Rotate plume tokens daily");
+        block_on(
+            BoardActions {
+                api: &fixture.board,
+            }
+            .claim(&ItemName::parse("token-rotation").unwrap(), &plume("heron")),
+        )
+        .unwrap();
+        fixture.board.note_plume(PlumePresence {
+            craft: None,
+            plume: plume("heron"),
+            role: PlumeRole::Builder,
+            repos: BTreeSet::new(),
+            tags: BTreeSet::new(),
+            asked_at: at(0),
+        });
+
+        let entries = block_on(fixture.actions().list(at(0), at(60))).unwrap();
+
+        assert_eq!(entries.len(), 1);
+        assert_eq!(
+            entries[0].work.as_deref(),
+            Some("Rotate plume tokens daily")
+        );
+        assert!(!entries[0].here);
     }
 
     #[test]

@@ -87,6 +87,7 @@ class _AppShellState extends State<AppShell> {
   Set<String>? seenQuestions;
   List<QuestionDto> arrived = [];
   String? openedQuestion;
+  String? openedWork;
   int openings = 0;
   bool awaitsQuestions = false;
   String? restartWords;
@@ -140,6 +141,7 @@ class _AppShellState extends State<AppShell> {
 
   void showQuestion(String? id) {
     openedQuestion = id;
+    openedWork = null;
     if (id != null) {
       openings++;
     }
@@ -175,6 +177,7 @@ class _AppShellState extends State<AppShell> {
   void discuss(String tag) => setState(() {
     section = Section.design;
     openedQuestion = null;
+    openedWork = null;
     arrived = [];
   });
 
@@ -187,6 +190,15 @@ class _AppShellState extends State<AppShell> {
   void openDesign(String id) => setState(() {
     section = Section.design;
     openedQuestion = null;
+    openedWork = null;
+    arrived = [];
+  });
+
+  void openThread(String work) => setState(() {
+    section = Section.design;
+    openedQuestion = null;
+    openedWork = work;
+    openings++;
     arrived = [];
   });
 
@@ -207,6 +219,8 @@ class _AppShellState extends State<AppShell> {
             onSelect: (chosen) => setState(() {
               section = chosen;
               showsPlumes = false;
+              watching = null;
+              openedWork = null;
               if (chosen == Section.design) {
                 showOldestQuestion();
                 arrived = [];
@@ -265,6 +279,7 @@ class _AppShellState extends State<AppShell> {
                       failure: widget.designFailure,
                       refresh: widget.projectRefresh,
                       question: openedQuestion,
+                      work: openedWork,
                     ),
                     Section.settings =>
                       watching != null
@@ -272,11 +287,17 @@ class _AppShellState extends State<AppShell> {
                               desk: widget.watchDesk,
                               plume: watching!,
                               onClose: () => setState(() => watching = null),
-                              onOpenThread: () => setState(() {
-                                watching = null;
-                                showsPlumes = false;
-                                openDesign('');
-                              }),
+                              onOpenThread: (work) {
+                                setState(() {
+                                  watching = null;
+                                  showsPlumes = false;
+                                });
+                                if (work == null) {
+                                  openDesign('');
+                                } else {
+                                  openThread(work);
+                                }
+                              },
                             )
                           : showsPlumes
                           ? PlumesScreen(

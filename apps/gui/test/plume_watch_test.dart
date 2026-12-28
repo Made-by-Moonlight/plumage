@@ -347,6 +347,28 @@ void main() {
     await closeWatch(tester);
   });
 
+  testWidgets('choosing another section leaves the watch behind', (
+    tester,
+  ) async {
+    final desk = FakePlumeWatchDesk(
+      entries: const [wrenEntry],
+      sessions: {
+        'wren': session([said('From wren.')]),
+      },
+    );
+    await openWatch(tester, desk);
+    expect(find.text('From wren.'), findsOneWidget);
+
+    await tester.tap(
+      find.byWidgetPredicate(
+        (one) => one is RailLink && one.section == Section.settings,
+      ),
+    );
+    await tester.pump();
+    expect(find.text('From wren.'), findsNothing);
+    await closeWatch(tester);
+  });
+
   for (final (name, colors) in [
     ('Night', PlumageColors.night),
     ('Daylight', PlumageColors.daylight),
@@ -375,7 +397,7 @@ void main() {
       );
       expect(thinking.style?.color, colors.text2);
       final failed = tester.widget<Text>(find.text('failed, 3.0 s'));
-      expect(failed.style?.color, colors.attention);
+      expect(failed.style?.color, colors.areaColor(3));
       final list = tester.widget<Container>(
         find.byKey(const Key('watch-list')),
       );

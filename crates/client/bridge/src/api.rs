@@ -1707,6 +1707,7 @@ pub struct WatchDto {
     pub lines: Vec<WatchLineDto>,
     pub pulse: WatchPulseDto,
     pub live: String,
+    pub thread: Option<String>,
 }
 
 fn watch_entry_dto(entry: &plumage_client_app::WatchEntry) -> WatchEntryDto {
@@ -1722,11 +1723,37 @@ fn watch_entry_dto(entry: &plumage_client_app::WatchEntry) -> WatchEntryDto {
     }
 }
 
+fn watch_sub(opened: &WatchedPlume) -> String {
+    let Some(work) = &opened.work else {
+        return format!("{} has no work", opened.plume);
+    };
+    let mut parts = vec![format!(
+        "{} {}",
+        if work.checking {
+            "Being checked by"
+        } else {
+            "Being built by"
+        },
+        opened.plume
+    )];
+    if let Some(craft) = &work.craft {
+        parts.push(format!("on {craft}"));
+    }
+    if let Some(span) = work.for_how_long {
+        parts.push(format!("for {}", span_label(span)));
+    }
+    if let Some(cost) = &work.cost {
+        parts.push(cost.clone());
+    }
+    parts.join(", ")
+}
+
 fn watch_dto(opened: &WatchedPlume) -> WatchDto {
     let title = opened
         .work
-        .clone()
-        .unwrap_or_else(|| opened.plume.to_string());
+        .as_ref()
+        .map_or_else(|| opened.plume.to_string(), |work| work.title.clone());
+    let thread = opened.work.as_ref().and_then(|work| work.thread.clone());
     let Some(session) = &opened.session else {
         return WatchDto {
             plume: opened.plume.to_string(),
@@ -1734,6 +1761,7 @@ fn watch_dto(opened: &WatchedPlume) -> WatchDto {
             sub: format!("{}: {}", opened.plume, opened.status),
             lines: Vec::new(),
             pulse: WatchPulseDto::Elsewhere,
+            thread,
             live: format!(
                 "{} works on another machine, so only its status is shown here. What a session \
                  prints stays on the machine that runs it.",
@@ -1741,10 +1769,7 @@ fn watch_dto(opened: &WatchedPlume) -> WatchDto {
             ),
         };
     };
-    let harness = opened
-        .harness
-        .as_ref()
-        .map_or_else(String::new, |harness| format!(", on {harness}"));
+    let sub = watch_sub(opened);
     let lines = session
         .lines
         .iter()
@@ -1787,7 +1812,8 @@ fn watch_dto(opened: &WatchedPlume) -> WatchDto {
     WatchDto {
         plume: opened.plume.to_string(),
         title,
-        sub: format!("Worked by {}{harness}", opened.plume),
+        sub,
+        thread,
         lines,
         pulse: match session.pulse {
             Pulse::Live => WatchPulseDto::Live,

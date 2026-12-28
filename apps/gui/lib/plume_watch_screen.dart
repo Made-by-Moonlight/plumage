@@ -29,7 +29,7 @@ class PlumeWatchScreen extends StatefulWidget {
   final PlumeWatchDesk desk;
   final String plume;
   final VoidCallback onClose;
-  final VoidCallback onOpenThread;
+  final ValueChanged<String?> onOpenThread;
   final Duration refresh;
 
   @override
@@ -172,14 +172,19 @@ class _PlumeWatchScreenState extends State<PlumeWatchScreen> {
                 title: shown?.title ?? plume,
                 sub: shown?.sub ?? '',
                 onlyTerminal: onlyTerminal,
-                onChoose: (only) => setState(() => onlyTerminal = only),
+                onChoose: (only) {
+                  setState(() => onlyTerminal = only);
+                  if (follows) {
+                    goToEnd();
+                  }
+                },
                 onClose: widget.onClose,
               ),
               Expanded(child: body(colors, shown)),
               _Foot(
                 watched: shown,
                 failed: failed,
-                onOpenThread: widget.onOpenThread,
+                onOpenThread: () => widget.onOpenThread(shown?.thread),
               ),
             ],
           ),
@@ -493,7 +498,7 @@ class _Command extends StatelessWidget {
       height: 1.6,
     );
     final resultColor = switch (line.outcome) {
-      WatchOutcomeDto.failed => colors.attention,
+      WatchOutcomeDto.failed => colors.areaColor(3),
       WatchOutcomeDto.running => colors.work,
       WatchOutcomeDto.waiting => colors.textMuted,
       WatchOutcomeDto.passed || null => colors.textMuted,

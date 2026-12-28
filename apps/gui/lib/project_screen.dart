@@ -114,12 +114,14 @@ class ProjectScreen extends StatefulWidget {
     required this.failure,
     this.refresh,
     this.question,
+    this.work,
     this.imageSources = const SystemImageSources(),
   });
 
   final ImageSources imageSources;
   final Duration? refresh;
   final String? question;
+  final String? work;
   final ProjectDesk desk;
   final int revision;
   final BoardFailure? failure;
@@ -185,12 +187,14 @@ class _ProjectScreenState extends State<ProjectScreen> {
   ProjectFailure? refused;
   Timer? polling;
   String? seeking;
+  String? seekingWork;
   String? focusedQuestion;
 
   @override
   void initState() {
     super.initState();
     seeking = widget.question;
+    seekingWork = widget.work;
     unawaited(refresh());
     final every = widget.refresh;
     if (every != null) {
@@ -318,6 +322,11 @@ class _ProjectScreenState extends State<ProjectScreen> {
       if (target != null) {
         gotoQuestion(all, target);
       }
+      final wanted = seekingWork;
+      seekingWork = null;
+      if (wanted != null) {
+        gotoWork(all, wanted);
+      }
     });
     final current = shown;
     if (current == null) {
@@ -338,6 +347,19 @@ class _ProjectScreenState extends State<ProjectScreen> {
         }
         noteSeen(read.project);
       });
+    }
+  }
+
+  void gotoWork(List<ProjectSummaryDto> all, String id) {
+    for (final project in all) {
+      if (project.open.any((work) => work.id == id)) {
+        projectId = project.id;
+        thread = id;
+        openedAs = id;
+        focusedQuestion = null;
+        isStarting = false;
+        return;
+      }
     }
   }
 

@@ -4297,6 +4297,7 @@ impl SseDecode for crate::api::WatchDto {
         let mut var_lines = <Vec<crate::api::WatchLineDto>>::sse_decode(deserializer);
         let mut var_pulse = <crate::api::WatchPulseDto>::sse_decode(deserializer);
         let mut var_live = <String>::sse_decode(deserializer);
+        let mut var_thread = <Option<String>>::sse_decode(deserializer);
         return crate::api::WatchDto {
             plume: var_plume,
             title: var_title,
@@ -4304,6 +4305,7 @@ impl SseDecode for crate::api::WatchDto {
             lines: var_lines,
             pulse: var_pulse,
             live: var_live,
+            thread: var_thread,
         };
     }
 }
@@ -6150,6 +6152,7 @@ impl flutter_rust_bridge::IntoDart for crate::api::WatchDto {
             self.lines.into_into_dart().into_dart(),
             self.pulse.into_into_dart().into_dart(),
             self.live.into_into_dart().into_dart(),
+            self.thread.into_into_dart().into_dart(),
         ]
         .into_dart()
     }
@@ -7884,6 +7887,7 @@ impl SseEncode for crate::api::WatchDto {
         <Vec<crate::api::WatchLineDto>>::sse_encode(self.lines, serializer);
         <crate::api::WatchPulseDto>::sse_encode(self.pulse, serializer);
         <String>::sse_encode(self.live, serializer);
+        <Option<String>>::sse_encode(self.thread, serializer);
     }
 }
 

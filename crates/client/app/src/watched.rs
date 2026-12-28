@@ -1,10 +1,11 @@
 use std::time::Duration;
 
-use plumage_client_domain::span_label;
-use plumage_kernel::{PlumeName, UnixMillis};
+use plumage_client_domain::{BoardView, Card, CardState, span_label, total_text};
+use plumage_kernel::{ItemKind, PlumeName, UnixMillis};
 
 use crate::{
-    BoardApi, Heard, ListPlumesError, Pace, PlumesActions, RoostControl, ToolStatus, Transcript,
+    BoardActions, BoardApi, Heard, ListPlumesError, Pace, PlumeRow, PlumesActions, RoostControl,
+    ToolStatus, Transcript,
 };
 
 const QUIET_NOTICED_AFTER: Duration = Duration::from_mins(1);
@@ -159,12 +160,28 @@ pub struct WatchEntry {
     pub here: bool,
 }
 
+/// The work a watched plume is at, as the board knows it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WatchedWork {
+    /// What a person calls the work.
+    pub title: String,
+    /// Whether the plume checks the work, not builds it.
+    pub checking: bool,
+    /// The harness and model it runs on.
+    pub craft: Option<String>,
+    /// How long it has been at it, if the board knows when it began.
+    pub for_how_long: Option<Duration>,
+    /// What it has cost so far, if the board could say.
+    pub cost: Option<String>,
+    /// The work whose thread a person talks in.
+    pub thread: Option<String>,
+}
+
 /// A plume opened for watching.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct WatchedPlume {
     pub plume: PlumeName,
-    pub work: Option<String>,
-    pub harness: Option<String>,
+    pub work: Option<WatchedWork>,
     /// Its status line, which is all there is for a plume that works on another machine.
     pub status: String,
     /// Its session, if it runs on this machine.
@@ -193,24 +210,31 @@ impl<A: BoardApi, R: RoostControl> WatchActions<'_, A, R> {
         }
         .load(since, now)
         .await?;
+        let board = self.board_cards().await;
         let mut entries = Vec::new();
         for row in view.plumes {
             if row.running_on.is_none() {
-                entries.push(WatchEntry {
-                    plume: row.plume,
-                    work: None,
-                    doing: row.doing,
-                    is_quiet: false,
-                    here: false,
-                });
+                if let Some(card) = held_by(&board, &row.plume) {
+                    entries.push(WatchEntry {
+                        plume: row.plume,
+                        work: Some(card.title.as_str().to_owned()),
+                        doing: row.doing,
+                        is_quiet: false,
+                        here: false,
+                    });
+                }
             } else if row.at_work_here
                 && let Some(local) = self.roost
                 && let Ok(transcript) = local.watch(&row.plume).await
             {
                 let watched = Watched::of(&transcript, now, self.pace, true);
+                let title = row.work.as_ref().map(|slug| {
+                    named(&board, slug)
+                        .map_or_else(|| slug.clone(), |card| card.title.as_str().to_owned())
+                });
                 entries.push(WatchEntry {
                     plume: row.plume,
-                    work: row.work,
+                    work: title,
                     is_quiet: matches!(watched.pulse, Pulse::Quiet { .. }),
                     doing: watched.doing,
                     here: true,
@@ -234,6 +258,24 @@ impl<A: BoardApi, R: RoostControl> WatchActions<'_, A, R> {
         .load(since, now)
         .await?;
         let row = view.plumes.into_iter().find(|row| row.plume == *plume);
+        let board = self.board_cards().await;
+        let card = row
+            .as_ref()
+            .and_then(|row| row.work.as_deref())
+            .and_then(|slug| named(&board, slug))
+            .or_else(|| held_by(&board, plume));
+        let work = match (card, row.as_ref().and_then(|row| row.work.clone())) {
+            (Some(card), _) => Some(self.work_of(card, row.as_ref(), now).await),
+            (None, Some(slug)) => Some(WatchedWork {
+                title: slug,
+                checking: false,
+                craft: row.as_ref().and_then(|row| row.running_on.clone()),
+                for_how_long: None,
+                cost: None,
+                thread: None,
+            }),
+            (None, None) => None,
+        };
         let session = match (
             row.as_ref().is_some_and(|row| row.running_on.is_some()),
             self.roost,
@@ -249,12 +291,64 @@ impl<A: BoardApi, R: RoostControl> WatchActions<'_, A, R> {
         };
         Ok(WatchedPlume {
             plume: plume.clone(),
-            work: row.as_ref().and_then(|row| row.work.clone()),
-            harness: row.as_ref().and_then(|row| row.running_on.clone()),
+            work,
             status: row.map_or_else(|| "not known".to_owned(), |row| row.doing),
             session,
         })
     }
+}
+
+impl<A: BoardApi, R: RoostControl> WatchActions<'_, A, R> {
+    async fn board_cards(&self) -> Vec<Card> {
+        match (BoardActions { api: self.board }).load().await {
+            Ok(view) => every_card(&view).cloned().collect(),
+            Err(_board_unavailable) => Vec::new(),
+        }
+    }
+
+    async fn work_of(&self, card: &Card, row: Option<&PlumeRow>, now: UnixMillis) -> WatchedWork {
+        let cost = (BoardActions { api: self.board })
+            .show(&card.name)
+            .await
+            .map_or_else(
+                |_cost_unknown| None,
+                |detail| Some(total_text(&detail.cost)),
+            );
+        let craft = match card.craft() {
+            Some(craft) => Some(match &craft.model {
+                Some(model) => format!("{} {model}", craft.harness),
+                None => craft.harness.to_string(),
+            }),
+            None => row.and_then(|row| row.running_on.clone()),
+        };
+        WatchedWork {
+            title: card.title.as_str().to_owned(),
+            checking: card.kind == ItemKind::Verification,
+            craft,
+            for_how_long: card.picked_up_at.map(|began| now.since(began)),
+            cost,
+            thread: card.decided_in.as_ref().map(|id| id.work().to_string()),
+        }
+    }
+}
+
+fn every_card(board: &BoardView) -> impl Iterator<Item = &Card> {
+    board
+        .waiting
+        .cards
+        .iter()
+        .chain(board.columns.iter().flat_map(|column| &column.cards))
+        .chain(&board.withdrawn.cards)
+}
+
+fn named<'b>(cards: &'b [Card], slug: &str) -> Option<&'b Card> {
+    cards.iter().find(|card| card.name.as_str() == slug)
+}
+
+fn held_by<'b>(cards: &'b [Card], plume: &PlumeName) -> Option<&'b Card> {
+    cards.iter().find(
+        |card| matches!(&card.state, CardState::Claimed { plume: holder, .. } if holder == plume),
+    )
 }
 
 fn limit_words(limit: Duration) -> String {

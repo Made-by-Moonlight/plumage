@@ -3418,8 +3418,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   WatchDto dco_decode_watch_dto(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 6)
-      throw Exception('unexpected arr length: expect 6 but see ${arr.length}');
+    if (arr.length != 7)
+      throw Exception('unexpected arr length: expect 7 but see ${arr.length}');
     return WatchDto(
       plume: dco_decode_String(arr[0]),
       title: dco_decode_String(arr[1]),
@@ -3427,6 +3427,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       lines: dco_decode_list_watch_line_dto(arr[3]),
       pulse: dco_decode_watch_pulse_dto(arr[4]),
       live: dco_decode_String(arr[5]),
+      thread: dco_decode_opt_String(arr[6]),
     );
   }
 
@@ -5331,6 +5332,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_lines = sse_decode_list_watch_line_dto(deserializer);
     var var_pulse = sse_decode_watch_pulse_dto(deserializer);
     var var_live = sse_decode_String(deserializer);
+    var var_thread = sse_decode_opt_String(deserializer);
     return WatchDto(
       plume: var_plume,
       title: var_title,
@@ -5338,6 +5340,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       lines: var_lines,
       pulse: var_pulse,
       live: var_live,
+      thread: var_thread,
     );
   }
 
@@ -6972,6 +6975,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_list_watch_line_dto(self.lines, serializer);
     sse_encode_watch_pulse_dto(self.pulse, serializer);
     sse_encode_String(self.live, serializer);
+    sse_encode_opt_String(self.thread, serializer);
   }
 
   @protected
