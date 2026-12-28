@@ -5,6 +5,7 @@ mod clock;
 mod contract;
 mod door;
 mod forge;
+mod governor;
 pub mod harness_contract;
 mod harnesses;
 mod pictures;
@@ -24,6 +25,7 @@ pub use checks::{FakeCheck, FakeChecks};
 pub use clock::FakeClock;
 pub use door::{FakeAdmitted, FakeDoor};
 pub use forge::{FakeForge, FakeMerge};
+pub use governor::FakeGovernor;
 pub use harnesses::{
     FakeAgent, FakeEnding, FakeHarnesses, FakeSession, FakeStep, FakeTurn, login_needed,
 };

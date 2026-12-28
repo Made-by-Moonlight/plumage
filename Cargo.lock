@@ -2991,6 +2991,7 @@ dependencies = [
  "plumage-client-github",
  "plumage-client-mcp",
  "plumage-client-records",
+ "plumage-client-systemd",
  "plumage-kernel",
  "tempfile",
  "thiserror 2.0.21",
