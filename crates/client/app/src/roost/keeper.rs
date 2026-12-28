@@ -10,19 +10,20 @@ use plumage_kernel::{
 };
 
 use super::ledger::{Ledger, Scribe};
-use super::pace::Backoff;
+use super::pace::{Backoff, Pace};
 use super::roster::{Known, SetAside, Slot};
 use super::session::{Ending, PROMPT, PROMPT_AGAIN, permissions};
 use super::signal::{First, Order, race};
+use super::sweeping::{HELD_BACK_SLOWDOWN, with_build_jobs};
 use super::trouble::Trouble;
 use crate::agent::{Files, checks_failed, failed_checks, failing_checks};
 use crate::{
-    ActOnClaimError, Admittance as _, AgentDoor as _, AgentSession, BoardActions, BoardApi as _,
-    BoardApiError, CardState, CheckRun, ClaimAction, ClaimItemError, Clock as _, Conversation,
-    Doing, Duty, FilesKept, GiveBackError, HarnessDefinition, HarnessMissing, HarnessSession,
-    Harnesses, ItemChanges, ItemDetail, Leftovers, Offered, Place, PlumeRecord, PlumeSetup,
-    RemoteAddress, RepoSource, Role, RoostPorts, RunReport, Seat, SessionId, SessionLaunch,
-    Standing, StartSessionError, Tally, Toolchain, Workspaces as _, full_reason,
+    ActOnClaimError, Admittance as _, AgentDoor as _, AgentSession, Assigned, BoardActions,
+    BoardApi as _, BoardApiError, CardState, CheckRun, ClaimAction, ClaimItemError, Clock as _,
+    Conversation, Doing, Duty, FilesKept, GiveBackError, HarnessDefinition, HarnessMissing,
+    HarnessSession, Harnesses, ItemChanges, ItemDetail, Leftovers, Offered, Place, PlumeRecord,
+    PlumeSetup, RemoteAddress, RepoSource, Role, RoostPorts, RunReport, Seat, SessionId,
+    SessionLaunch, Standing, StartSessionError, Tally, Toolchain, Workspaces as _, full_reason,
 };
 use crate::{Crossing, crossing, crossings};
 use crate::{GitIdentity, NO_IDENTITY};
@@ -201,10 +202,25 @@ impl<P: RoostPorts> Keeper<P> {
         own.ok_or_else(|| Trouble::Workspace(format!("{} names no repo", item.card.name)))
     }
 
-    /// What sessions and checks started now find first on `PATH`.
+    /// What sessions and checks started now find first on `PATH`, and the build jobs they may run
+    /// at once while the machine is held to a limit.
     pub(super) fn toolchain(&self) -> Toolchain {
         let known = self.known.lock().unwrap_or_else(PoisonError::into_inner);
-        self.with_shared_cache(known.toolchain.clone())
+        let toolchain = self.with_shared_cache(known.toolchain.clone());
+        with_build_jobs(toolchain, known.resource_limit.limit())
+    }
+
+    /// The pace for now: stretched while the machine is held to a limit.
+    pub(super) fn pace_now(&self) -> Pace {
+        let limited = self
+            .known
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .resource_limit
+            .limit()
+            .is_some();
+        let slowdown = if limited { HELD_BACK_SLOWDOWN } else { 1 };
+        self.ports.pace().stretched(slowdown)
     }
 
     /// Every plume of this roost, this one included.
@@ -745,7 +761,7 @@ impl<P: RoostPorts> Keeper<P> {
         let assignee = setup.assignee(repos);
         self.may_hold = true;
         let offered = self.board().assign_item(&assignee).await;
-        let Some(card) = offered.map_err(|error| Trouble::server(&error))? else {
+        let Some(Assigned { card, .. }) = offered.map_err(|error| Trouble::server(&error))? else {
             self.may_hold = false;
             return Ok(Found::Nothing);
         };

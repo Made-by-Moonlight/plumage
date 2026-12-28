@@ -69,17 +69,18 @@ pub use plumage_client_domain::{
     Card, CardLinks, CardState, CheckRun, Checked, ClusterBy, Column, ColumnKind, DEFAULT_HOPS,
     DecisionGroup, DecisionNode, EntryKind, FOCUS_REACH, Filter as BrainFilter, Focus, Footprint,
     Found as BrainFound, Freshness as BrainFreshness, GaveUp, Graph as BrainGraph, HeldBack,
-    How as BrainHow, ItemDetail, Layout as BrainLayout, LineageGraph, Links, MOST_HOPS, MoneyError,
-    Neighbour, Overlap, PLUME_PRESENT, Pausing, ProgressEntry, QuestionNode, QuestionsView,
-    ROOST_SILENT, RepoWanted, ReworkLink, Row as BrainRow, RunCost, Scope as BrainScope,
-    SharedDesign, ShownStatus, Split, StatusRow, Taking, VerificationNode, Weight, WorkNode,
-    WorkResult, age_label, build_graph, date_label, dollars, overlap, parse_dollars, price_dollars,
-    span_label, tokens_label, total_text,
+    How as BrainHow, IssueReading, IssueText, ItemDetail, Layout as BrainLayout, LineageGraph,
+    LinkedIssue, Links, MOST_HOPS, MoneyError, Neighbour, Overlap, PLUME_PRESENT, Pausing,
+    ProgressEntry, QuestionNode, QuestionsView, ROOST_SILENT, RepoWanted, ReworkLink,
+    Row as BrainRow, RunCost, Scope as BrainScope, SharedDesign, ShownStatus, Split, StatusRow,
+    Taking, UnreadIssue, VerificationNode, Weight, WorkNode, WorkResult, age_label, build_graph,
+    date_label, dollars, overlap, parse_dollars, price_dollars, span_label, tokens_label,
+    total_text,
 };
 pub use plumes::{PlumeActivity, PlumeRow, PlumesActions, PlumesView};
 pub use port::{
-    Asking, Assignee, BoardApi, BoardApiError, BoardChanges, CheckReport, ClaimAction, Draft,
-    Edited, ItemChanges, Judgement, ModelPrice, PriceChange, PriceTextError, ProgressNote,
+    Asking, Assigned, Assignee, BoardApi, BoardApiError, BoardChanges, CheckReport, ClaimAction,
+    Draft, Edited, ItemChanges, Judgement, ModelPrice, PriceChange, PriceTextError, ProgressNote,
     Questions, Reply, RunReport, Snapshot, SplitMade, Splitting, StatusSaid, Submission,
 };
 pub use project::{
@@ -89,11 +90,12 @@ pub use project::{
 pub use reason::full_reason;
 pub use roost::{
     AdmitError, Admittance, AgentDoor, ChosenIdentity, Clock, Conversation, DiskPlan, Doing, Duty,
-    GitIdentity, Heard, IdentityError, IdentitySource, Keeper, LoadRecordError, Moment,
-    NO_IDENTITY, Offered, OfferedFolder, Pace, PlumeRecord, PlumeRecords, PlumeSetup, PlumeStatus,
-    REMOTE_CUT_OFF, Removal, Removed, Role, Roost, RoostControl, RoostControlError, RoostPorts,
-    RoostStatus, SHIM_FOLDERS, SaveRecordError, ShimFolder, Tally, Toolchain, ToolchainError,
-    ToolchainVariable, Transcript, Watcher, chat_notice, plumes_words, shim_folders,
+    Enforcement, GitIdentity, Heard, IdentityError, IdentitySource, Keeper, LoadRecordError,
+    MachineSize, Moment, NO_IDENTITY, Offered, OfferedFolder, Pace, PlumeRecord, PlumeRecords,
+    PlumeSetup, PlumeStatus, REMOTE_CUT_OFF, Removal, Removed, ResourceChoice, ResourceGovernor,
+    ResourceLimit, Role, Roost, RoostControl, RoostControlError, RoostPorts, RoostStatus,
+    SHIM_FOLDERS, SaveRecordError, ShimFolder, Tally, Toolchain, ToolchainError, ToolchainVariable,
+    Transcript, Watcher, chat_notice, plumes_words, shim_folders,
 };
 pub use sandbox::{Limit, Sandbox, SandboxError, SandboxPolicy};
 pub use top_bar::{Choice, Entry, Face, Look, Next, Panel, TopBar, Window};

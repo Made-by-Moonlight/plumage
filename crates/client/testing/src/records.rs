@@ -5,7 +5,8 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use plumage_client_app::{
-    GitIdentity, LoadRecordError, PlumeRecord, PlumeRecords, RepoSource, SaveRecordError, Toolchain,
+    GitIdentity, LoadRecordError, PlumeRecord, PlumeRecords, RepoSource, ResourceChoice,
+    ResourceLimit, SaveRecordError, Toolchain,
 };
 use plumage_kernel::{Fault, PlumeName, UnixMillis};
 
@@ -28,6 +29,7 @@ struct State {
     identity: Option<GitIdentity>,
     repos: Vec<RepoSource>,
     work_limit: Option<NonZeroU32>,
+    resource_limit: ResourceChoice,
     damaged: Option<String>,
     failures: usize,
     writes: usize,
@@ -136,6 +138,14 @@ impl PlumeRecords for FakeRecords {
 
     fn set_work_limit(&self, limit: Option<NonZeroU32>) -> Result<(), SaveRecordError> {
         self.write(|state| state.work_limit = limit)
+    }
+
+    fn resource_limit(&self) -> Result<ResourceChoice, LoadRecordError> {
+        Ok(self.state().resource_limit)
+    }
+
+    fn set_resource_limit(&self, limit: Option<ResourceLimit>) -> Result<(), SaveRecordError> {
+        self.write(|state| state.resource_limit = ResourceChoice::from(limit))
     }
 
     fn identity(&self) -> Result<Option<GitIdentity>, LoadRecordError> {
