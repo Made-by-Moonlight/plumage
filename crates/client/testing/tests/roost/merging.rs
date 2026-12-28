@@ -1028,6 +1028,72 @@ fn a_rework_that_merges_closes_the_pull_requests_of_every_attempt_it_replaces() 
 }
 
 #[test]
+fn a_rework_that_merges_closes_every_attempt_in_the_chain_it_replaces() {
+    let world = World::with_item("a");
+    let first = submitted_rework(&world);
+    let second_branch = BranchName::for_item(&name("a-rework-2"));
+    let draft = Draft {
+        name: name("a-rework-2"),
+        title: Title::parse("Rotate plume tokens daily").unwrap(),
+        verifies: None,
+        level: plumage_kernel::ItemLevel::Standard,
+        tags: Vec::new(),
+        brief: Brief {
+            outcome: Some("It works.".parse().unwrap()),
+            repo: Some(repo()),
+            ..Brief::default()
+        },
+        links: Links {
+            reworks: Some(name("a-rework-1")),
+            ..Links::default()
+        },
+    };
+    block_on(world.0.board.add(&draft)).unwrap();
+    let barn = plume("barn");
+    let submission = Submission {
+        summary: prose("Done."),
+        final_commit: Some(first.clone()),
+    };
+    block_on(world.0.board.claim(&name("a-rework-2"), &barn)).unwrap();
+    block_on(
+        world
+            .0
+            .board
+            .submit(&name("a-rework-2"), &barn, &submission),
+    )
+    .unwrap();
+    world.0.board.finish(&name("a-rework-2"));
+    for attempt in [rework_branch(), second_branch.clone()] {
+        world.0.forge.push(&attempt, &first);
+        block_on(plumage_client_app::Forge::find_or_open(
+            &world.0.forge,
+            &source(),
+            &attempt,
+            "feat: Attempt",
+        ))
+        .unwrap();
+    }
+    world.0.forge.report_ci(&first, CiState::Passed);
+    world.add_verification("verify-a-rework-2", Some("a-rework-2"));
+    world.0.harnesses.next_agent(judges(Verdict::Pass));
+
+    world.doing_after(HOUR);
+
+    assert!(!world.0.forge.is_open(&branch()));
+    assert!(!world.0.forge.is_open(&rework_branch()));
+    let closed: Vec<BranchName> = world
+        .0
+        .forge
+        .closed_with_comment()
+        .into_iter()
+        .inspect(|(_, comment)| assert!(comment.contains("a-rework-2"), "{comment}"))
+        .map(|(branch, _)| branch)
+        .collect();
+    assert!(closed.contains(&branch()), "{closed:?}");
+    assert!(closed.contains(&rework_branch()), "{closed:?}");
+}
+
+#[test]
 fn a_pull_request_plumage_did_not_open_is_left_open_when_a_rework_merges() {
     let world = World::with_item("a");
     let fixed = submitted_rework(&world);

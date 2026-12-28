@@ -76,7 +76,8 @@ impl<P: RoostPorts> Keeper<P> {
                 );
                 let mut attempt = rework.reworks.clone();
                 let mut seen = vec![rework.name.clone()];
-                while let Some(replaced) = attempt {
+                while let Some(named) = attempt {
+                    let replaced = work_judged_by(&named, by_name);
                     if seen.contains(&replaced) {
                         break;
                     }
@@ -119,4 +120,11 @@ fn replaces_another(card: &Card) -> bool {
     card.reworks.is_some()
         && card.merge_wait.is_none()
         && matches!(card.state, CardState::Done { .. })
+}
+
+fn work_judged_by(named: &ItemName, by_name: &BTreeMap<&ItemName, &Card>) -> ItemName {
+    by_name
+        .get(named)
+        .and_then(|card| card.verifies.clone())
+        .unwrap_or_else(|| named.clone())
 }
