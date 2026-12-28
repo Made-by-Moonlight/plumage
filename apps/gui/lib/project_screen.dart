@@ -381,6 +381,19 @@ class _ProjectScreenState extends State<ProjectScreen> {
     return watch == null ? null : WatchLinks(working: working, onWatch: watch);
   }
 
+  void gotoWork(List<ProjectSummaryDto> all, String id) {
+    for (final project in all) {
+      if (project.open.any((work) => work.id == id)) {
+        projectId = project.id;
+        thread = id;
+        openedAs = id;
+        focusedQuestion = null;
+        isStarting = false;
+        return;
+      }
+    }
+  }
+
   Future<void> gatherAll(List<ProjectSummaryDto> all) async {
     final chats = <String, ProjectDto>{};
     for (final project in all) {
@@ -415,19 +428,6 @@ class _ProjectScreenState extends State<ProjectScreen> {
     picked = {};
     isPicking = false;
   });
-
-  void gotoWork(List<ProjectSummaryDto> all, String id) {
-    for (final project in all) {
-      if (project.open.any((work) => work.id == id)) {
-        projectId = project.id;
-        thread = id;
-        openedAs = id;
-        focusedQuestion = null;
-        isStarting = false;
-        return;
-      }
-    }
-  }
 
   void gotoQuestion(List<ProjectSummaryDto> all, String question) {
     for (final project in all) {
