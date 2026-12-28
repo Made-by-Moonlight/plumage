@@ -334,6 +334,10 @@ const chatSample = ProjectDto(
               name: 'two-status-lines',
               title: 'Two status lines',
               outcome: 'Items show two status lines.',
+              judge: [
+                'Both lines read well at a glance.',
+                'The second line stays short.',
+              ],
             ),
           ],
         ),

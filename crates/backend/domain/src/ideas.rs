@@ -192,13 +192,14 @@ pub fn discard(
 }
 
 fn item_from_draft(draft: &DraftItem, at: UnixMillis, defaults: &DefaultChecks) -> Item {
-    let brief = defaults.fill(Brief {
+    let brief = defaults.fill_besides(Brief {
         outcome: Some(draft.outcome.clone()),
         why: draft.why.clone(),
         repo: draft.repo.clone(),
         checks: draft.checks.clone(),
         paths: draft.paths.clone(),
         out_of_scope: draft.out_of_scope.clone(),
+        judge: draft.judge.clone(),
         reads: draft.reads.clone(),
         ..Brief::default()
     });
@@ -282,6 +283,7 @@ mod tests {
             checks: Vec::new(),
             paths: Vec::new(),
             out_of_scope: Vec::new(),
+            judge: vec![Line::parse("Images show in the chat").unwrap()],
             reads: BTreeSet::new(),
             needs: needs.iter().map(|raw| name(raw)).collect(),
             issues: BTreeSet::new(),
@@ -396,6 +398,7 @@ mod tests {
         assert_eq!(decision.id.to_string(), "tokens-d1");
         assert_eq!(decision.first.by, ethan());
         assert_eq!(accepted.items.len(), 2);
+        assert_eq!(accepted.items[0].brief.judge.len(), 1);
         assert!(accepted.items.iter().all(|item| {
             item.links.decided_in.as_ref() == Some(&decision.id) && item.task == Task::Work
         }));

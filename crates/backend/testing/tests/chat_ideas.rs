@@ -99,6 +99,7 @@ mod chat_ideas {
             checks: Vec::new(),
             paths: Vec::new(),
             out_of_scope: Vec::new(),
+            judge: Vec::new(),
             reads: BTreeSet::new(),
             needs: needs.iter().map(|raw| name(raw)).collect(),
             issues: BTreeSet::new(),

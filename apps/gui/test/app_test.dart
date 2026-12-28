@@ -1623,6 +1623,9 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('Decision: Keep two status lines per item'), findsOne);
       expect(find.byKey(const Key('draft-two-status-lines')), findsOne);
+      expect(find.byKey(const Key('judge-two-status-lines-0')), findsOne);
+      expect(find.byKey(const Key('judge-two-status-lines-1')), findsOne);
+      expect(find.text('Judge: The second line stays short.'), findsOne);
       expect(find.textContaining('status-earlier'), findsOne);
       await tester.tap(find.byKey(const Key('sent-work-status-earlier')));
       await tester.pumpAndSettle();
