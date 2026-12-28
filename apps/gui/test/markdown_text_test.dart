@@ -3,7 +3,6 @@ import 'package:plumage_gui/chat_messages.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:plumage_gui/main.dart';
-import 'package:plumage_gui/project_screen.dart';
 import 'package:plumage_gui/markdown_text.dart';
 
 const reply = '''
