@@ -3,7 +3,8 @@ use std::collections::BTreeMap;
 use plumage_client_domain::{BoardView, Card, CheckRun, ItemDetail, QuestionsView};
 use plumage_kernel::{
     AnswerText, CheckCommand, CheckOutput, CommitId, Fault, ItemCost, ItemName, MergeWait,
-    PlumeName, PlumePresence, Question, QuestionId, Remark, UnixMillis, VerifyAgainReason,
+    PlumeName, PlumePresence, Prose, Question, QuestionId, Remark, ReworkReason, UnixMillis,
+    VerifyAgainReason,
 };
 
 use crate::{
@@ -317,6 +318,28 @@ pub enum VerifyAgainError {
     #[error("this work was verified again as often as it may be")]
     TooOften,
     #[error("other plumes kept changing this item; try again")]
+    Contended,
+    #[error("the server rejected {}", .0.join(", "))]
+    InvalidFields(Vec<String>),
+    #[error("could not reach the server")]
+    ServerUnreachable(#[source] Fault),
+    #[error("the server cannot reach its board")]
+    BoardUnavailable,
+    #[error("the server answered in a way this client does not understand")]
+    ServerMisbehaved(#[source] Option<Fault>),
+}
+
+/// Opening a rework on verified work that cannot land failed.
+#[derive(Debug, thiserror::Error)]
+pub enum OpenReworkError {
+    #[error("there is no item with this name")]
+    NotFound,
+    #[error("this is not work that was verified and left as it was")]
+    NotVerified,
+    /// The work was reworked as often as it may be, so a person looks at it instead.
+    #[error("this work was reworked as often as it may be")]
+    TooOften,
+    #[error("other plumes kept changing the board; try again")]
     Contended,
     #[error("the server rejected {}", .0.join(", "))]
     InvalidFields(Vec<String>),
@@ -1116,6 +1139,20 @@ impl<A: BoardApi> BoardActions<'_, A> {
             .verify_again(work, commit, reason, by)
             .await
             .map_err(not_verified_again)
+    }
+
+    pub async fn open_rework(
+        &self,
+        work: &ItemName,
+        commit: &CommitId,
+        reason: ReworkReason,
+        why: &Prose,
+        by: &PlumeName,
+    ) -> Result<ItemName, OpenReworkError> {
+        self.api
+            .open_rework(work, commit, reason, why, by)
+            .await
+            .map_err(not_reworked)
     }
 
     /// Says that verified work waits for a person to merge it, or, with `None`, that its pull
@@ -2037,6 +2074,50 @@ fn not_verified_again(error: BoardApiError) -> VerifyAgainError {
         | BoardApiError::NeededBy { .. }
         | BoardApiError::TooLong { .. }
         | BoardApiError::QuestionOpen { .. } => VerifyAgainError::ServerMisbehaved(None),
+    }
+}
+
+fn not_reworked(error: BoardApiError) -> OpenReworkError {
+    match error {
+        BoardApiError::NotFound => OpenReworkError::NotFound,
+        BoardApiError::NotVerified => OpenReworkError::NotVerified,
+        BoardApiError::VerifiedTooOften => OpenReworkError::TooOften,
+        BoardApiError::Contended => OpenReworkError::Contended,
+        BoardApiError::InvalidFields(fields) => OpenReworkError::InvalidFields(fields),
+        BoardApiError::Unreachable(fault) => OpenReworkError::ServerUnreachable(fault),
+        BoardApiError::BoardUnavailable => OpenReworkError::BoardUnavailable,
+        BoardApiError::BadResponse(fault) => OpenReworkError::ServerMisbehaved(Some(fault)),
+        BoardApiError::AlreadyExists
+        | BoardApiError::UnknownVerifiedItem
+        | BoardApiError::VerifiesAVerification
+        | BoardApiError::MissingOutcome
+        | BoardApiError::UnknownLinkedItem(_)
+        | BoardApiError::ClaimedByOther { .. }
+        | BoardApiError::ItemDone
+        | BoardApiError::NeedsPerson
+        | BoardApiError::MissingVerdict
+        | BoardApiError::VerdictOnWork
+        | BoardApiError::MissingCommit
+        | BoardApiError::WorkNotBuilt
+        | BoardApiError::OtherCommit
+        | BoardApiError::ChecksOnVerification
+        | BoardApiError::NotSubmitted
+        | BoardApiError::ChecksDiffer
+        | BoardApiError::SplitRefused(_)
+        | BoardApiError::NotClaimed
+        | BoardApiError::LeaseExpired
+        | BoardApiError::AwaitsAnswer { .. }
+        | BoardApiError::QuestionNotFound
+        | BoardApiError::AlreadyAnswered { .. }
+        | BoardApiError::QuestionWithdrawn { .. }
+        | BoardApiError::ContextAlreadyWanted { .. }
+        | BoardApiError::Withdrawn { .. }
+        | BoardApiError::NeedsItself
+        | BoardApiError::OutcomeOnVerification
+        | BoardApiError::HasHistory { .. }
+        | BoardApiError::NeededBy { .. }
+        | BoardApiError::TooLong { .. }
+        | BoardApiError::QuestionOpen { .. } => OpenReworkError::ServerMisbehaved(None),
     }
 }
 

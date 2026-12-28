@@ -1,8 +1,9 @@
 ---
 source: apps/server/src/status.rs
-expression: "table(&[(\"OpenReworkError::NotFound\",\nsuper::open_rework(&OpenReworkError::NotFound),),\n(\"OpenReworkError::NotVerified\",\nsuper::open_rework(&OpenReworkError::NotVerified),),\n(\"OpenReworkError::Contended\",\nsuper::open_rework(&OpenReworkError::Contended),),\n(\"OpenReworkError::Unavailable\",\nsuper::open_rework(&OpenReworkError::Unavailable(fault())),),])"
+expression: "table(&[(\"OpenReworkError::NotFound\",\nsuper::open_rework(&OpenReworkError::NotFound),),\n(\"OpenReworkError::NotVerified\",\nsuper::open_rework(&OpenReworkError::NotVerified),),\n(\"OpenReworkError::TooOften\",\nsuper::open_rework(&OpenReworkError::TooOften),),\n(\"OpenReworkError::Contended\",\nsuper::open_rework(&OpenReworkError::Contended),),\n(\"OpenReworkError::Unavailable\",\nsuper::open_rework(&OpenReworkError::Unavailable(fault())),),])"
 ---
 OpenReworkError::NotFound              NotFound             ERROR_REASON_ITEM_NOT_FOUND            []
 OpenReworkError::NotVerified           FailedPrecondition   ERROR_REASON_NOT_VERIFIED              []
+OpenReworkError::TooOften              FailedPrecondition   ERROR_REASON_VERIFIED_TOO_OFTEN        []
 OpenReworkError::Contended             Aborted              ERROR_REASON_CONTENDED                 []
 OpenReworkError::Unavailable           Unavailable          ERROR_REASON_BOARD_UNAVAILABLE         []
