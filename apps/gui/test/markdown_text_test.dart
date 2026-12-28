@@ -156,6 +156,7 @@ void main() {
                   isMe: false,
                   ago: 'just now',
                   clock: '10:00',
+                  atMillis: 0,
                   day: 'Today',
                   text: '**Folding #158 in.** Keep `token.rs`.',
                   images: [],

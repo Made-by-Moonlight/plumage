@@ -93,6 +93,7 @@ pub struct WaitingDto {
     pub item_title: String,
     pub by: String,
     pub clock: String,
+    pub at_millis: i64,
     pub statement: StatementDto,
 }
 
@@ -107,6 +108,7 @@ pub struct ChatMessageDto {
     pub is_me: bool,
     pub ago: String,
     pub clock: String,
+    pub at_millis: i64,
     pub day: String,
     pub text: String,
     pub images: Vec<ImageDto>,
@@ -162,6 +164,7 @@ fn work_dto(open: &OpenWork) -> WorkDto {
                 item_title: asked.title.as_str().to_owned(),
                 by: asked.question.opening.by.to_string(),
                 clock: clock(asked.question.opening.at),
+                at_millis: asked.question.opening.at.get(),
                 statement: statement_dto(asked.question.statement()),
             })
             .collect(),
@@ -243,6 +246,7 @@ fn message_dto(index: usize, message: &ChatMessage, view: &ProjectView) -> ChatM
         is_me: message.by == person(),
         ago: ago(view.now, message.at),
         clock: clock(message.at),
+        at_millis: message.at.get(),
         day: day_label(view.now, message.at),
         text: message.text.to_string(),
         images: message
