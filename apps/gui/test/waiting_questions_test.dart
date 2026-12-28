@@ -16,6 +16,7 @@ WaitingDto asking(
   itemTitle: title,
   by: 'wren',
   clock: '14:02',
+  atMillis: 0,
   statement: StatementDto(
     question: text,
     whyItMatters: 'Why $id matters.',
