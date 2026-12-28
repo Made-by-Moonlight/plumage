@@ -193,6 +193,7 @@ impl Seen {
                     }
                 }
             }
+            HarnessEvent::Thought(_) => {}
             HarnessEvent::Text(text) => {
                 self.last_words.push_str(&text);
                 let excess = self

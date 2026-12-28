@@ -238,6 +238,7 @@ mod socket {
     fn heard() -> Transcript {
         let mut transcript = Transcript::default();
         transcript.hear(&plumage_client_app::HarnessEvent::Text("on it".to_owned()));
+        transcript.hear(&plumage_client_app::HarnessEvent::Thought("hm".to_owned()));
         for (number, kind) in [ToolKind::Read, ToolKind::Execute, ToolKind::Other]
             .into_iter()
             .enumerate()
