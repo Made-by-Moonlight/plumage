@@ -372,6 +372,31 @@ impl RoostControl for FakeRoostControl {
         )
     }
 
+    fn pause_plume(
+        &self,
+        plume: &PlumeName,
+    ) -> impl Future<Output = Result<(), RoostControlError>> {
+        self.order("pause_plume", |state| {
+            let plume = known(state, plume)?;
+            plume.doing = Doing::Paused {
+                item: None,
+                untold: None,
+            };
+            Ok(())
+        })
+    }
+
+    fn resume_plume(
+        &self,
+        plume: &PlumeName,
+    ) -> impl Future<Output = Result<(), RoostControlError>> {
+        self.order("resume_plume", |state| {
+            let plume = known(state, plume)?;
+            plume.doing = Doing::LookingForWork;
+            Ok(())
+        })
+    }
+
     fn retry(&self, plume: &PlumeName) -> impl Future<Output = Result<(), RoostControlError>> {
         self.order("retry", |state| {
             let plume = known(state, plume)?;

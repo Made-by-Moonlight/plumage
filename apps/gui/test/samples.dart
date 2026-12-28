@@ -8,6 +8,7 @@ import 'package:plumage_gui/app_shell.dart';
 import 'package:plumage_gui/atlas_screen.dart';
 import 'package:plumage_gui/brain_desk.dart';
 import 'package:plumage_gui/image_sources.dart';
+import 'package:plumage_gui/plume_watch_screen.dart';
 import 'package:plumage_gui/project_screen.dart';
 import 'package:plumage_gui/failures.dart';
 import 'package:plumage_gui/item_sheet.dart';
@@ -205,6 +206,7 @@ PlumageApp app({
   AtlasDesk? atlasDesk,
   PricesDesk? pricesDesk,
   PlumeLimitDesk? limitDesk,
+  PlumeWatchDesk? watchDesk,
   BrainDesk? brainDesk,
   UpdatesDesk? updatesDesk,
   PlumageColors colors = PlumageColors.night,
@@ -236,6 +238,7 @@ PlumageApp app({
     atlasDesk: atlasDesk ?? FakeAtlasDesk(),
     pricesDesk: pricesDesk ?? FakePricesDesk(),
     limitDesk: limitDesk ?? FakePlumeLimitDesk(),
+    watchDesk: watchDesk ?? FakePlumeWatchDesk(),
     brainDesk: brainDesk ?? FakeBrainDesk(),
     updatesDesk: updatesDesk,
     offer: StartOffer(
@@ -1112,6 +1115,39 @@ const boardFocus = FocusDto(
   neighbours: [],
   links: [],
 );
+
+class FakePlumeWatchDesk implements PlumeWatchDesk {
+  FakePlumeWatchDesk({this.entries = const [], Map<String, WatchDto>? sessions})
+    : sessions = sessions ?? {};
+
+  List<WatchEntryDto>? entries;
+  final Map<String, WatchDto> sessions;
+  final List<String> opened = [];
+  final List<String> paused = [];
+  final List<String> resumed = [];
+  String? refusal;
+
+  @override
+  Future<List<WatchEntryDto>?> list() async => entries;
+
+  @override
+  Future<String?> pause(String plume) async {
+    paused.add(plume);
+    return refusal;
+  }
+
+  @override
+  Future<String?> resume(String plume) async {
+    resumed.add(plume);
+    return refusal;
+  }
+
+  @override
+  Future<WatchDto?> open(String plume) async {
+    opened.add(plume);
+    return sessions[plume];
+  }
+}
 
 class FakePlumeLimitDesk implements PlumeLimitDesk {
   FakePlumeLimitDesk({this.failure});

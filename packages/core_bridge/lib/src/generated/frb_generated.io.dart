@@ -114,6 +114,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   int dco_decode_box_autoadd_u_32(dynamic raw);
 
   @protected
+  WatchOutcomeDto dco_decode_box_autoadd_watch_outcome_dto(dynamic raw);
+
+  @protected
   WithdrawnDto dco_decode_box_autoadd_withdrawn_dto(dynamic raw);
 
   @protected
@@ -366,6 +369,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<WaitingDto> dco_decode_list_waiting_dto(dynamic raw);
 
   @protected
+  List<WatchEntryDto> dco_decode_list_watch_entry_dto(dynamic raw);
+
+  @protected
+  List<WatchLineDto> dco_decode_list_watch_line_dto(dynamic raw);
+
+  @protected
   List<WorkDto> dco_decode_list_work_dto(dynamic raw);
 
   @protected
@@ -393,6 +402,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   int? dco_decode_opt_box_autoadd_u_32(dynamic raw);
 
   @protected
+  WatchOutcomeDto? dco_decode_opt_box_autoadd_watch_outcome_dto(dynamic raw);
+
+  @protected
   WithdrawnDto? dco_decode_opt_box_autoadd_withdrawn_dto(dynamic raw);
 
   @protected
@@ -400,6 +412,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   List<PlumeCraftDto>? dco_decode_opt_list_plume_craft_dto(dynamic raw);
+
+  @protected
+  PauseFailure dco_decode_pause_failure(dynamic raw);
 
   @protected
   PlumeActivityDto dco_decode_plume_activity_dto(dynamic raw);
@@ -493,6 +508,24 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   WaitingDto dco_decode_waiting_dto(dynamic raw);
+
+  @protected
+  WatchDto dco_decode_watch_dto(dynamic raw);
+
+  @protected
+  WatchEntryDto dco_decode_watch_entry_dto(dynamic raw);
+
+  @protected
+  WatchKindDto dco_decode_watch_kind_dto(dynamic raw);
+
+  @protected
+  WatchLineDto dco_decode_watch_line_dto(dynamic raw);
+
+  @protected
+  WatchOutcomeDto dco_decode_watch_outcome_dto(dynamic raw);
+
+  @protected
+  WatchPulseDto dco_decode_watch_pulse_dto(dynamic raw);
 
   @protected
   WithdrawnDto dco_decode_withdrawn_dto(dynamic raw);
@@ -591,6 +624,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   int sse_decode_box_autoadd_u_32(SseDeserializer deserializer);
+
+  @protected
+  WatchOutcomeDto sse_decode_box_autoadd_watch_outcome_dto(
+    SseDeserializer deserializer,
+  );
 
   @protected
   WithdrawnDto sse_decode_box_autoadd_withdrawn_dto(
@@ -885,6 +923,16 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<WaitingDto> sse_decode_list_waiting_dto(SseDeserializer deserializer);
 
   @protected
+  List<WatchEntryDto> sse_decode_list_watch_entry_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  List<WatchLineDto> sse_decode_list_watch_line_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   List<WorkDto> sse_decode_list_work_dto(SseDeserializer deserializer);
 
   @protected
@@ -920,6 +968,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   int? sse_decode_opt_box_autoadd_u_32(SseDeserializer deserializer);
 
   @protected
+  WatchOutcomeDto? sse_decode_opt_box_autoadd_watch_outcome_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   WithdrawnDto? sse_decode_opt_box_autoadd_withdrawn_dto(
     SseDeserializer deserializer,
   );
@@ -931,6 +984,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<PlumeCraftDto>? sse_decode_opt_list_plume_craft_dto(
     SseDeserializer deserializer,
   );
+
+  @protected
+  PauseFailure sse_decode_pause_failure(SseDeserializer deserializer);
 
   @protected
   PlumeActivityDto sse_decode_plume_activity_dto(SseDeserializer deserializer);
@@ -1026,6 +1082,24 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   WaitingDto sse_decode_waiting_dto(SseDeserializer deserializer);
+
+  @protected
+  WatchDto sse_decode_watch_dto(SseDeserializer deserializer);
+
+  @protected
+  WatchEntryDto sse_decode_watch_entry_dto(SseDeserializer deserializer);
+
+  @protected
+  WatchKindDto sse_decode_watch_kind_dto(SseDeserializer deserializer);
+
+  @protected
+  WatchLineDto sse_decode_watch_line_dto(SseDeserializer deserializer);
+
+  @protected
+  WatchOutcomeDto sse_decode_watch_outcome_dto(SseDeserializer deserializer);
+
+  @protected
+  WatchPulseDto sse_decode_watch_pulse_dto(SseDeserializer deserializer);
 
   @protected
   WithdrawnDto sse_decode_withdrawn_dto(SseDeserializer deserializer);
@@ -1146,6 +1220,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_box_autoadd_u_32(int self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_box_autoadd_watch_outcome_dto(
+    WatchOutcomeDto self,
+    SseSerializer serializer,
+  );
 
   @protected
   void sse_encode_box_autoadd_withdrawn_dto(
@@ -1520,6 +1600,18 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_list_watch_entry_dto(
+    List<WatchEntryDto> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_watch_line_dto(
+    List<WatchLineDto> self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_list_work_dto(List<WorkDto> self, SseSerializer serializer);
 
   @protected
@@ -1562,6 +1654,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_opt_box_autoadd_u_32(int? self, SseSerializer serializer);
 
   @protected
+  void sse_encode_opt_box_autoadd_watch_outcome_dto(
+    WatchOutcomeDto? self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_opt_box_autoadd_withdrawn_dto(
     WithdrawnDto? self,
     SseSerializer serializer,
@@ -1575,6 +1673,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
     List<PlumeCraftDto>? self,
     SseSerializer serializer,
   );
+
+  @protected
+  void sse_encode_pause_failure(PauseFailure self, SseSerializer serializer);
 
   @protected
   void sse_encode_plume_activity_dto(
@@ -1683,6 +1784,27 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_waiting_dto(WaitingDto self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_watch_dto(WatchDto self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_watch_entry_dto(WatchEntryDto self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_watch_kind_dto(WatchKindDto self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_watch_line_dto(WatchLineDto self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_watch_outcome_dto(
+    WatchOutcomeDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_watch_pulse_dto(WatchPulseDto self, SseSerializer serializer);
 
   @protected
   void sse_encode_withdrawn_dto(WithdrawnDto self, SseSerializer serializer);

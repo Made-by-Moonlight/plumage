@@ -5,8 +5,8 @@ use std::time::Duration;
 
 use plumage_client_app::{
     Clock, Enforcement, Forge, GitIdentity, Keeper, PlumeSetup, PlumeStatus, Removed, RepoSource,
-    ResourceLimit, Roost, RoostControl, RoostControlError, RoostStatus, Toolchain, Transcript,
-    UnsavedWork, full_reason,
+    ResourceGovernor, ResourceLimit, Roost, RoostControl, RoostControlError, RoostStatus,
+    Toolchain, Transcript, UnsavedWork, full_reason,
 };
 use plumage_kernel::{CheckCommand, PlumeName, RepoName};
 use tokio::task::JoinSet;
@@ -14,16 +14,16 @@ use tokio::task::JoinSet;
 use crate::ports::{Outside, SystemClock};
 use crate::surroundings::Surroundings;
 
-pub struct Running<F: Forge + 'static> {
-    roost: Roost<Outside<F>>,
+pub struct Running<F: Forge + 'static, G: ResourceGovernor + 'static> {
+    roost: Roost<Outside<F, G>>,
     keepers: Mutex<Option<JoinSet<()>>>,
     surroundings: Surroundings,
 }
 
-impl<F: Forge + 'static> Running<F> {
+impl<F: Forge + 'static, G: ResourceGovernor + 'static> Running<F, G> {
     pub fn start(
-        roost: Roost<Outside<F>>,
-        keepers: Vec<Keeper<Outside<F>>>,
+        roost: Roost<Outside<F, G>>,
+        keepers: Vec<Keeper<Outside<F, G>>>,
         surroundings: Surroundings,
     ) -> Self {
         let mut running = JoinSet::new();
@@ -156,7 +156,7 @@ impl<F: Forge + 'static> Running<F> {
     }
 }
 
-impl<F: Forge + 'static> RoostControl for Running<F> {
+impl<F: Forge + 'static, G: ResourceGovernor + 'static> RoostControl for Running<F, G> {
     fn spawn(
         &self,
         setup: &PlumeSetup,
@@ -232,6 +232,17 @@ impl<F: Forge + 'static> RoostControl for Running<F> {
         plume: &PlumeName,
     ) -> impl Future<Output = Result<Transcript, RoostControlError>> {
         ready(self.roost.watch(plume))
+    }
+
+    async fn pause_plume(&self, plume: &PlumeName) -> Result<(), RoostControlError> {
+        self.roost.pause_plume(plume).await
+    }
+
+    fn resume_plume(
+        &self,
+        plume: &PlumeName,
+    ) -> impl Future<Output = Result<(), RoostControlError>> {
+        ready(self.roost.resume_plume(plume))
     }
 
     fn retry(&self, plume: &PlumeName) -> impl Future<Output = Result<(), RoostControlError>> {

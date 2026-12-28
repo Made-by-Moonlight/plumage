@@ -6,6 +6,7 @@ use plumage_client_acp::{BadDefinitions, shipped_definitions};
 use plumage_client_app::{Pace, full_reason};
 use plumage_client_control::default_home;
 use plumage_client_github::GithubForge;
+use plumage_client_systemd::SystemdGovernor;
 use plumage_roost::{Options, RunError, run};
 use tokio::signal::unix::{Signal, SignalKind, signal};
 
@@ -106,9 +107,14 @@ fn start(args: Args) -> Result<(), StartError> {
             interrupt: listen(SignalKind::interrupt())?,
             hang_up: listen(SignalKind::hangup())?,
         };
-        run(options, GithubForge::new(), asked.any())
-            .await
-            .map_err(StartError::Run)
+        run(
+            options,
+            GithubForge::new(),
+            SystemdGovernor::default(),
+            asked.any(),
+        )
+        .await
+        .map_err(StartError::Run)
     })
 }
 

@@ -42,6 +42,12 @@ pub enum Request {
     Pause,
     PauseDesign,
     Resume,
+    PausePlume {
+        plume: String,
+    },
+    ResumePlume {
+        plume: String,
+    },
     CloseIntake,
     OpenIntake,
     CloseDesign,
@@ -339,6 +345,7 @@ pub enum Refusal {
     NotEnded(String),
     NotSaved(String),
     StillRunning(String),
+    RoostPaused,
     ResumedMeanwhile,
     Stopping,
     Failed(String),
@@ -451,6 +458,8 @@ pub fn unsaved_work(delete: bool) -> UnsavedWork {
 pub struct WireMoment {
     serial: u64,
     heard: WireHeard,
+    at: i64,
+    until: i64,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -523,6 +532,8 @@ impl WireMoment {
         Self {
             serial: moment.serial,
             heard,
+            at: moment.at.get(),
+            until: moment.until.get(),
         }
     }
 
@@ -563,6 +574,8 @@ impl WireMoment {
         Moment {
             serial: self.serial,
             heard,
+            at: UnixMillis::new(self.at),
+            until: UnixMillis::new(self.until),
         }
     }
 }
@@ -759,6 +772,7 @@ impl Refusal {
             RoostControlError::NotEnded(why) => Self::NotEnded(why),
             RoostControlError::NotSaved(why) => Self::NotSaved(why),
             RoostControlError::StillRunning(why) => Self::StillRunning(why),
+            RoostControlError::RoostPaused => Self::RoostPaused,
             RoostControlError::ResumedMeanwhile => Self::ResumedMeanwhile,
             RoostControlError::Stopping => Self::Stopping,
             error @ (RoostControlError::NotRunning | RoostControlError::Unavailable(_)) => {
@@ -792,6 +806,7 @@ impl Refusal {
             Self::NotEnded(why) => RoostControlError::NotEnded(why),
             Self::NotSaved(why) => RoostControlError::NotSaved(why),
             Self::StillRunning(why) => RoostControlError::StillRunning(why),
+            Self::RoostPaused => RoostControlError::RoostPaused,
             Self::ResumedMeanwhile => RoostControlError::ResumedMeanwhile,
             Self::Stopping => RoostControlError::Stopping,
             Self::Failed(why) => {

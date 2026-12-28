@@ -208,6 +208,20 @@ mod socket {
             ready(self.answer(format!("watch {plume}"), heard()))
         }
 
+        fn pause_plume(
+            &self,
+            plume: &PlumeName,
+        ) -> impl Future<Output = Result<(), RoostControlError>> {
+            ready(self.answer(format!("pause plume {plume}"), ()))
+        }
+
+        fn resume_plume(
+            &self,
+            plume: &PlumeName,
+        ) -> impl Future<Output = Result<(), RoostControlError>> {
+            ready(self.answer(format!("resume plume {plume}"), ()))
+        }
+
         fn retry(&self, plume: &PlumeName) -> impl Future<Output = Result<(), RoostControlError>> {
             ready(self.answer(format!("retry {plume}"), ()))
         }
@@ -258,8 +272,14 @@ mod socket {
 
     fn heard() -> Transcript {
         let mut transcript = Transcript::default();
-        transcript.hear(&plumage_client_app::HarnessEvent::Text("on it".to_owned()));
-        transcript.hear(&plumage_client_app::HarnessEvent::Thought("hm".to_owned()));
+        transcript.hear(
+            &plumage_client_app::HarnessEvent::Text("on it".to_owned()),
+            UnixMillis::new(1_000),
+        );
+        transcript.hear(
+            &plumage_client_app::HarnessEvent::Thought("hm".to_owned()),
+            UnixMillis::new(2_000),
+        );
         for (number, kind) in [ToolKind::Read, ToolKind::Execute, ToolKind::Other]
             .into_iter()
             .enumerate()
@@ -271,7 +291,10 @@ mod socket {
                 status: [ToolStatus::Pending, ToolStatus::Running, ToolStatus::Failed][number],
                 output: "ok\nnot ok".to_owned(),
             };
-            transcript.hear(&plumage_client_app::HarnessEvent::ToolStarted(call));
+            transcript.hear(
+                &plumage_client_app::HarnessEvent::ToolStarted(call),
+                UnixMillis::new(3_000),
+            );
         }
         transcript
     }
@@ -333,6 +356,11 @@ mod socket {
         assert_eq!(socket.status().await.unwrap(), status());
         socket.pause().await.unwrap();
         socket.resume().await.unwrap();
+        socket.pause_plume(&"tawny".parse().unwrap()).await.unwrap();
+        socket
+            .resume_plume(&"tawny".parse().unwrap())
+            .await
+            .unwrap();
         socket.set_intake_closed(true).await.unwrap();
         socket.set_intake_closed(false).await.unwrap();
         socket.set_design_closed(true).await.unwrap();
@@ -373,6 +401,8 @@ mod socket {
                 "plumes".to_owned(),
                 "pause".to_owned(),
                 "resume".to_owned(),
+                "pause plume tawny".to_owned(),
+                "resume plume tawny".to_owned(),
                 "intake closed true".to_owned(),
                 "intake closed false".to_owned(),
                 "design closed true".to_owned(),
@@ -419,9 +449,10 @@ mod socket {
             || RoostControlError::NotEnded("[7]".to_owned()),
             || RoostControlError::NotSaved("no space".to_owned()),
             || RoostControlError::StillRunning("tawny: [7]".to_owned()),
+            || RoostControlError::RoostPaused,
             || RoostControlError::ResumedMeanwhile,
             || RoostControlError::Stopping,
-        ] as [fn() -> RoostControlError; 14]
+        ] as [fn() -> RoostControlError; 15]
         {
             *roost.refusal.lock().unwrap() = Some(refusal());
             let error = socket.retry(&"tawny".parse().unwrap()).await.unwrap_err();

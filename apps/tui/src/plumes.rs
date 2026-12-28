@@ -474,6 +474,40 @@ fn limit_changed_words(count: Option<NonZeroU32>) -> String {
     }
 }
 
+async fn pausing(
+    roost: &impl RoostControl,
+    name: Option<&PlumeName>,
+    design: bool,
+) -> Result<String, Refused> {
+    let refused = Refused::Roost;
+    match (name, design) {
+        (Some(name), _) => {
+            roost.pause_plume(name).await.map_err(refused)?;
+            Ok(format!("{name} is paused; its work is kept\n"))
+        }
+        (None, false) => {
+            roost.pause().await.map_err(refused)?;
+            Ok("paused; builds stop, designers go on answering\n".to_owned())
+        }
+        (None, true) => {
+            roost.pause().await.map_err(refused)?;
+            roost.pause_design().await.map_err(refused)?;
+            Ok("paused; nothing is running\n".to_owned())
+        }
+    }
+}
+
+async fn resuming(roost: &impl RoostControl, name: Option<&PlumeName>) -> Result<String, Refused> {
+    let refused = Refused::Roost;
+    if let Some(name) = name {
+        roost.resume_plume(name).await.map_err(refused)?;
+        Ok(format!("{name} carries on\n"))
+    } else {
+        roost.resume().await.map_err(refused)?;
+        Ok("every plume carries on\n".to_owned())
+    }
+}
+
 async fn act(
     roost: &impl RoostControl,
     board: &impl BoardApi,
@@ -509,19 +543,8 @@ async fn act(
             let transcript = roost.watch(&name).await.map_err(refused)?;
             Ok(Following::default().show(&transcript))
         }
-        PlumeCommand::Pause { design: false } => {
-            roost.pause().await.map_err(refused)?;
-            Ok("paused; builds stop, designers go on answering\n".to_owned())
-        }
-        PlumeCommand::Pause { design: true } => {
-            roost.pause().await.map_err(refused)?;
-            roost.pause_design().await.map_err(refused)?;
-            Ok("paused; nothing is running\n".to_owned())
-        }
-        PlumeCommand::Resume => {
-            roost.resume().await.map_err(refused)?;
-            Ok("every plume carries on\n".to_owned())
-        }
+        PlumeCommand::Pause { name, design } => pausing(roost, name.as_ref(), design).await,
+        PlumeCommand::Resume { name } => resuming(roost, name.as_ref()).await,
         PlumeCommand::Retry { name } => {
             roost.retry(&name).await.map_err(refused)?;
             let offered = BoardActions { api: board }.offer_again(&name).await;

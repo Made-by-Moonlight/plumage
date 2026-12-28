@@ -25,6 +25,13 @@ pub struct PlumeRow {
     pub activity: PlumeActivity,
     pub doing: String,
     pub running_on: Option<String>,
+    /// What it works on, when it is at work on something.
+    pub work: Option<String>,
+    /// Whether it is in a session on this machine that a person can watch.
+    pub at_work_here: bool,
+    /// Whether it holds work that is paused on this machine, with the session it had still to
+    /// be seen.
+    pub paused_here: bool,
     /// Whether the plume is waiting for work, not stopped, paused or busy.
     pub awaiting_work: bool,
     /// What this plume spent since local midnight, or `None` when costs could not be loaded.
@@ -70,6 +77,9 @@ impl PlumesView {
                     activity: PlumeActivity::Idle,
                     doing: "not running".to_owned(),
                     running_on: None,
+                    work: None,
+                    at_work_here: false,
+                    paused_here: false,
                     awaiting_work: false,
                     today: Some(*cost),
                 });
@@ -156,6 +166,9 @@ fn from_roost(
         activity: activity_of(&status.doing),
         doing: status.doing.short_words(now),
         running_on: Some(status.harness.clone()),
+        work: status.doing.work_name(),
+        at_work_here: status.doing.is_at_work(),
+        paused_here: matches!(status.doing, Doing::Paused { item: Some(_), .. }),
         awaiting_work: matches!(status.doing, Doing::Idle),
         today: costs.map(|by_plume| by_plume.get(&status.plume).copied().unwrap_or_default()),
     }
@@ -175,6 +188,9 @@ fn from_presence(
             age_label(now, seen.asked_at)
         ),
         running_on: None,
+        work: None,
+        at_work_here: false,
+        paused_here: false,
         awaiting_work: false,
         today: costs.map(|by_plume| by_plume.get(&seen.plume).copied().unwrap_or_default()),
     }

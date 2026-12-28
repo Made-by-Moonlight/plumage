@@ -20,6 +20,7 @@ mod roost;
 mod sandbox;
 mod top_bar;
 mod update;
+mod watched;
 mod workspace;
 
 pub use agent::{
@@ -103,6 +104,10 @@ pub use update::{
     Backup, BoardBackup, BoardBackupError, COMING_UP, FAILED_LOOKS_BEFORE_SAYING,
     InstallUpdateError, LookForUpdateError, Packages, PackagesError, Release, UpdateNotes,
     UpdateNotesError, UpdateOutcome, UpdateWatch, Updater, UpdatesView,
+};
+pub use watched::{
+    Outcome, Presence, Pulse, WatchActions, WatchEntry, Watched, WatchedCommand, WatchedLine,
+    WatchedPlume, WatchedWhat, WatchedWork, took_words,
 };
 pub use workspace::{
     Changes, CheckoutError, CheckoutOrder, CleanError, DeleteBranchError, DiscardError, Freshness,
