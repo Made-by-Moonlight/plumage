@@ -80,6 +80,7 @@ impl<P: RoostPorts> Keeper<P> {
         };
         match self.land(&source, &commit, &pull).await? {
             Landing::Merged(_) => {
+                self.close_pulls_after_a_merge().await?;
                 self.finished()?;
                 Ok(Rest::No)
             }
@@ -278,9 +279,9 @@ impl<P: RoostPorts> Keeper<P> {
             return Ok(());
         }
         self.merges_looked_at = Some(now);
-        let board = self
+        let (board, cards) = self
             .board()
-            .load()
+            .load_with_cards()
             .await
             .map_err(|error| Trouble::server(&error))?;
         let waiting: Vec<ItemName> = board
@@ -327,7 +328,7 @@ impl<P: RoostPorts> Keeper<P> {
                 PullState::Closed => self.let_go(&work).await?,
             }
         }
-        Ok(())
+        self.close_pulls_of_withdrawn_and_replaced(&cards).await
     }
 
     async fn merge_settled(&self, work: &ItemName) -> Result<(), Trouble> {

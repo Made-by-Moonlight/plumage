@@ -1,4 +1,5 @@
 mod checking;
+mod closing;
 mod control;
 mod designing;
 mod identity;

@@ -133,6 +133,15 @@ pub trait Forge: Send + Sync {
         branch: &BranchName,
     ) -> impl Future<Output = Result<PullState, OpenPullRequestError>> + Send;
 
+    /// Closes the open pull request of the branch with `comment` on it, and leaves the branch.
+    /// Nothing happens where the branch has no open pull request.
+    fn close(
+        &self,
+        repo: &RepoSource,
+        branch: &BranchName,
+        comment: &str,
+    ) -> impl Future<Output = Result<(), OpenPullRequestError>> + Send;
+
     /// What the checks say about exactly this commit, whatever else the branch holds.
     fn ci_at(
         &self,

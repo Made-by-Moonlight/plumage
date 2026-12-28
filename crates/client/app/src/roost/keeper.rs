@@ -111,6 +111,9 @@ pub struct Keeper<P: RoostPorts> {
     /// The commit whose merge the forge refuses with both methods, and since when.
     pub(super) refused_since: Option<(CommitId, UnixMillis)>,
     pub(super) merges_looked_at: Option<UnixMillis>,
+    /// The items whose pull requests were seen to need nothing more from the sweep that closes
+    /// pull requests of withdrawn and replaced work.
+    pub(super) pulls_swept: BTreeSet<ItemName>,
     /// What the next session of the plume has to hear about its pull request.
     pub(super) pull_news: Option<String>,
     /// When a plume that gave back too many items tries another. A restart starts the wait anew.
@@ -150,6 +153,7 @@ impl<P: RoostPorts> Keeper<P> {
             updated: None,
             refused_since: None,
             merges_looked_at: None,
+            pulls_swept: BTreeSet::new(),
             pull_news: None,
             next_trial: None,
         }

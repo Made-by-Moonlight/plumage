@@ -307,6 +307,53 @@ mod forge {
     }
 
     #[tokio::test]
+    async fn close_comments_on_and_closes_only_the_open_pull_request_and_leaves_the_branch() {
+        let list = format!(
+            "[{},{}]",
+            pr_json(17, "open", None, &sha("a")),
+            pr_json(12, "closed", Some("2026-12-19T22:00:00Z"), &sha("b"))
+        );
+        let fake = FakeGh::replaying(&[
+            RecordedReply::ok(&list),
+            RecordedReply::ok("{}"),
+            RecordedReply::ok("{}"),
+        ]);
+
+        fake.forge
+            .close(&repo(), &branch(), "Replaced by x.")
+            .await
+            .unwrap();
+
+        let calls = fake.calls();
+        assert_eq!(calls.len(), 3);
+        assert!(calls[1].contains(&"repos/plumage-dev/plumage/issues/17/comments".to_owned()));
+        assert!(calls[1].contains(&"body=Replaced by x.".to_owned()));
+        assert!(calls[2].contains(&"repos/plumage-dev/plumage/pulls/17".to_owned()));
+        assert!(calls[2].contains(&"state=closed".to_owned()));
+        assert!(
+            calls
+                .iter()
+                .all(|call| !call.contains(&"DELETE".to_owned()))
+        );
+    }
+
+    #[tokio::test]
+    async fn close_does_nothing_where_no_pull_request_is_open() {
+        let merged = format!(
+            "[{}]",
+            pr_json(12, "closed", Some("2026-12-19T22:00:00Z"), &sha("b"))
+        );
+        let fake = FakeGh::replaying(&[RecordedReply::ok(&merged)]);
+
+        fake.forge
+            .close(&repo(), &branch(), "Replaced by x.")
+            .await
+            .unwrap();
+
+        assert_eq!(fake.calls().len(), 1);
+    }
+
+    #[tokio::test]
     async fn find_or_open_reads_merge_commit_only_for_merged_pull_requests() {
         let open = format!(
             r#"[{{"number":17,"state":"open","merged_at":null,"merge_commit_sha":"{}","head":{{"ref":"plumage/token-rotation","sha":"{}"}}}}]"#,
