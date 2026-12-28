@@ -114,6 +114,7 @@ pub struct ChatDraftDto {
     pub name: String,
     pub title: String,
     pub outcome: String,
+    pub judge: Vec<String>,
 }
 
 pub struct ChatProposalDto {
@@ -174,6 +175,7 @@ fn draft_dto(draft: &DraftItem) -> ChatDraftDto {
         name: draft.name.to_string(),
         title: draft.title.as_str().to_owned(),
         outcome: draft.outcome.to_string(),
+        judge: draft.judge.iter().map(ToString::to_string).collect(),
     }
 }
 
