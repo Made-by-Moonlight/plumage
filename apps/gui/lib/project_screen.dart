@@ -9,6 +9,7 @@ import 'chat_messages.dart';
 import 'failures.dart';
 import 'image_sources.dart';
 import 'needs_you.dart';
+import 'plume_watch_screen.dart';
 
 typedef ProjectList = ({
   List<ProjectSummaryDto>? projects,
@@ -117,9 +118,13 @@ class ProjectScreen extends StatefulWidget {
     this.question,
     this.work,
     this.imageSources = const SystemImageSources(),
+    this.watchDesk,
+    this.onWatch,
   });
 
   final ImageSources imageSources;
+  final PlumeWatchDesk? watchDesk;
+  final ValueChanged<String>? onWatch;
   final Duration? refresh;
   final String? question;
   final String? work;
@@ -192,6 +197,7 @@ class _ProjectScreenState extends State<ProjectScreen> {
   String? focusedQuestion;
   bool showsNeeds = false;
   List<NeedsItem> needs = const [];
+  Set<String> working = const {};
 
   @override
   void initState() {
@@ -332,6 +338,7 @@ class _ProjectScreenState extends State<ProjectScreen> {
       }
     });
     await gatherAll(all);
+    await gatherWorking();
     if (!mounted) {
       return;
     }
@@ -355,6 +362,23 @@ class _ProjectScreenState extends State<ProjectScreen> {
         noteSeen(read.project);
       });
     }
+  }
+
+  Future<void> gatherWorking() async {
+    final entries = await widget.watchDesk?.list();
+    if (mounted && entries != null) {
+      setState(() {
+        working = {
+          for (final entry in entries)
+            if (entry.here) entry.plume,
+        };
+      });
+    }
+  }
+
+  WatchLinks? get watchLinks {
+    final watch = widget.onWatch;
+    return watch == null ? null : WatchLinks(working: working, onWatch: watch);
   }
 
   Future<void> gatherAll(List<ProjectSummaryDto> all) async {
@@ -835,6 +859,7 @@ class _ProjectScreenState extends State<ProjectScreen> {
       onFold: foldThread,
       onRemoveProject: () => unawaited(removeProject(chat!)),
       onSend: () => unawaited(send()),
+      watch: watchLinks,
     ),
   );
 
@@ -863,6 +888,7 @@ class _ProjectScreenState extends State<ProjectScreen> {
             unawaited(discardProposal(current, proposal)),
         onWork: (work) => unawaited(reply(work)),
         focused: focusedQuestion,
+        watch: watchLinks,
       );
 
   @override
@@ -1166,6 +1192,7 @@ class ChatPane extends StatelessWidget {
     required this.onFold,
     required this.onRemoveProject,
     required this.onSend,
+    this.watch,
   });
 
   final ProjectDto? chat;
@@ -1192,6 +1219,7 @@ class ChatPane extends StatelessWidget {
   final void Function(String work) onFold;
   final VoidCallback onRemoveProject;
   final VoidCallback onSend;
+  final WatchLinks? watch;
 
   bool isArchived(ProjectDto current, String work) =>
       current.open.any((open) => open.id == work && open.archived);
@@ -1331,6 +1359,7 @@ class ChatPane extends StatelessWidget {
                   folded: folded,
                   onFold: onFold,
                   onReply: onReply,
+                  watch: watch,
                 ),
         ),
         if (current != null &&
@@ -1387,6 +1416,7 @@ class ThreadPane extends StatelessWidget {
     required this.onDiscardProposal,
     required this.onWork,
     required this.focused,
+    this.watch,
   });
 
   final ProjectDto chat;
@@ -1408,6 +1438,7 @@ class ThreadPane extends StatelessWidget {
   final void Function(String proposal) onAcceptProposal;
   final void Function(String proposal) onDiscardProposal;
   final void Function(String work) onWork;
+  final WatchLinks? watch;
 
   @override
   Widget build(BuildContext context) {
@@ -1514,6 +1545,7 @@ class ThreadPane extends StatelessWidget {
             isBusy: isBusy,
             onAcceptProposal: onAcceptProposal,
             onDiscardProposal: onDiscardProposal,
+            watch: watch,
           ),
         ),
         if (asking.isNotEmpty)
