@@ -1,0 +1,1 @@
+ALTER TABLE chat_drafts ADD COLUMN judge TEXT NOT NULL DEFAULT '';

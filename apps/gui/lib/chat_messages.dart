@@ -706,7 +706,7 @@ class ProposalBlock extends StatelessWidget {
                 style: TextStyle(color: colors.textMuted, fontSize: 13),
               ),
           ],
-          for (final draft in proposal.drafts)
+          for (final draft in proposal.drafts) ...[
             Padding(
               padding: const EdgeInsets.only(top: 4),
               child: Text(
@@ -715,6 +715,13 @@ class ProposalBlock extends StatelessWidget {
                 style: TextStyle(color: colors.text2, fontSize: 14),
               ),
             ),
+            for (final (index, point) in draft.judge.indexed)
+              Text(
+                'Judge: $point',
+                key: Key('judge-${draft.name}-$index'),
+                style: TextStyle(color: colors.textMuted, fontSize: 13),
+              ),
+          ],
           const SizedBox(height: 8),
           Wrap(
             spacing: 8,
