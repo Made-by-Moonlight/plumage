@@ -14,8 +14,8 @@ use plumage_client_app::{
 };
 use plumage_client_domain::{Card, CheckRun, ItemDetail};
 use plumage_kernel::{
-    AnswerText, CommitId, Fault, ItemCost, ItemName, MergeWait, PlumeName, PlumePresence, Question,
-    QuestionId, Remark, UnixMillis, VerifyAgainReason, WorkId,
+    AnswerText, CommitId, Fault, ItemCost, ItemName, MergeWait, PlumeName, PlumePresence, Prose,
+    Question, QuestionId, Remark, ReworkReason, UnixMillis, VerifyAgainReason, WorkId,
 };
 use plumage_protocol::board::v1 as pb;
 use plumage_protocol::board::v1::board_service_client::BoardServiceClient;
@@ -354,6 +354,29 @@ impl BoardApi for GrpcBoardApi {
             .await
             .map_err(status::into_api_error)?;
         wire::maybe_name("rework", &response.into_inner().rework).map_err(unreadable)
+    }
+
+    async fn open_rework(
+        &self,
+        work: &ItemName,
+        commit: &CommitId,
+        reason: ReworkReason,
+        why: &Prose,
+        by: &PlumeName,
+    ) -> Result<ItemName, BoardApiError> {
+        let response = self
+            .client
+            .clone()
+            .open_rework(pb::OpenReworkRequest {
+                work: work.to_string(),
+                commit: commit.to_string(),
+                reason: wire::rework_reason(reason).into(),
+                why: why.to_string(),
+                by: by.to_string(),
+            })
+            .await
+            .map_err(status::into_api_error)?;
+        wire::name("rework", &response.into_inner().rework).map_err(unreadable)
     }
 
     async fn verify_again(
