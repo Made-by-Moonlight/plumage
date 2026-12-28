@@ -19,6 +19,8 @@ pub struct Board {
     /// For each open item no plume can be offered for want of a repo, what is missing: it names no
     /// repo, or no roost asked for work lately in some repo it needs.
     pub repo_gaps: BTreeMap<ItemName, RepoGap>,
+    /// The work being done now, which held-back items wait to end.
+    pub in_progress: Vec<ItemName>,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -89,6 +91,7 @@ impl<S: ItemStore, C: Clock> ListBoard<'_, S, C> {
             waits_on_withdrawn,
             verified,
             repo_gaps,
+            in_progress: backlog.in_progress(),
         })
     }
 }

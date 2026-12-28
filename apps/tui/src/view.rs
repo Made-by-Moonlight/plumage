@@ -213,6 +213,7 @@ mod tests {
     fn card(name: &str, kind: ItemKind, state: CardState) -> Card {
         Card {
             given_up: Vec::new(),
+            held_back: Vec::new(),
             after_merge: None,
             merge_wait: None,
             name: ItemName::parse(name).unwrap(),
@@ -381,6 +382,21 @@ mod tests {
         let with = crate::commands::board_text(&board, true);
         assert!(with.contains("Withdrawn (1)\n"), "{with}");
         assert!(with.contains("Withdrawn: Not needed."), "{with}");
+    }
+
+    #[test]
+    fn shows_which_work_a_held_back_card_waits_for() {
+        let mut held = card("x", ItemKind::Work, CardState::Open);
+        held.held_back = vec![plumage_client_app::HeldBack {
+            plume: PlumeName::parse("ethan-tawny").unwrap(),
+            until: UnixMillis::new(600_000),
+            behind: vec![ItemName::parse("other").unwrap()],
+        }];
+        let board = BoardView::arrange(UnixMillis::new(120_000), vec![held]);
+
+        let text = crate::commands::board_text(&board, false);
+
+        assert!(text.contains("waits for other to end"), "{text}");
     }
 
     #[test]

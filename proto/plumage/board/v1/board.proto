@@ -178,6 +178,9 @@ message Item {
   bool names_no_repo = 25;
   // The repos an open item needs that no roost asked for work in lately, so no plume is offered it.
   repeated string unserved_repos = 26;
+  // The plumes that put the item back because it changes the same files as work in progress, and
+  // are not offered it until that work ends or the wait lapses, ordered by name.
+  repeated HeldBack held_back = 27;
 }
 
 message MergeWait {
@@ -202,6 +205,14 @@ message GaveUp {
   string plume = 1;
   int64 at_ms = 2;
   int64 until_ms = 3;
+}
+
+message HeldBack {
+  string plume = 1;
+  int64 at_ms = 2;
+  int64 until_ms = 3;
+  // The work in progress it waits for. Only set where the server lists the board or one item.
+  repeated string behind = 4;
 }
 
 message Withdrawal {
