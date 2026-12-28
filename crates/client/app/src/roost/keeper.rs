@@ -17,12 +17,12 @@ use super::signal::{First, Order, race};
 use super::trouble::Trouble;
 use crate::agent::{Files, checks_failed, failed_checks, failing_checks};
 use crate::{
-    ActOnClaimError, Admittance as _, AgentDoor as _, AgentSession, BoardActions, BoardApi as _,
-    BoardApiError, CardState, CheckRun, ClaimAction, ClaimItemError, Clock as _, Conversation,
-    Doing, Duty, FilesKept, GiveBackError, HarnessDefinition, HarnessMissing, HarnessSession,
-    Harnesses, ItemChanges, ItemDetail, Leftovers, Offered, Place, PlumeRecord, PlumeSetup,
-    RemoteAddress, RepoSource, Role, RoostPorts, RunReport, Seat, SessionId, SessionLaunch,
-    Standing, StartSessionError, Tally, Toolchain, Workspaces as _, full_reason,
+    ActOnClaimError, Admittance as _, AgentDoor as _, AgentSession, Assigned, BoardActions,
+    BoardApi as _, BoardApiError, CardState, CheckRun, ClaimAction, ClaimItemError, Clock as _,
+    Conversation, Doing, Duty, FilesKept, GiveBackError, HarnessDefinition, HarnessMissing,
+    HarnessSession, Harnesses, ItemChanges, ItemDetail, Leftovers, Offered, Place, PlumeRecord,
+    PlumeSetup, RemoteAddress, RepoSource, Role, RoostPorts, RunReport, Seat, SessionId,
+    SessionLaunch, Standing, StartSessionError, Tally, Toolchain, Workspaces as _, full_reason,
 };
 use crate::{Crossing, crossing, crossings};
 use crate::{GitIdentity, NO_IDENTITY};
@@ -745,7 +745,7 @@ impl<P: RoostPorts> Keeper<P> {
         let assignee = setup.assignee(repos);
         self.may_hold = true;
         let offered = self.board().assign_item(&assignee).await;
-        let Some(card) = offered.map_err(|error| Trouble::server(&error))? else {
+        let Some(Assigned { card, .. }) = offered.map_err(|error| Trouble::server(&error))? else {
             self.may_hold = false;
             return Ok(Found::Nothing);
         };

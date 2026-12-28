@@ -8,8 +8,8 @@ use plumage_client_app::{
 };
 use plumage_client_domain::{
     AfterMerge, AskedQuestion, Brief, Card, CardState, CheckRun, Checked, GaveUp, HeldBack,
-    ItemDetail, Links, Pausing, ProgressEntry, RepoGap, RepoWanted, RunCost, SharedDesign,
-    ShownStatus, Split, Taking, WorkResult,
+    IssueReading, IssueText, ItemDetail, LinkedIssue, Links, Pausing, ProgressEntry, RepoGap,
+    RepoWanted, RunCost, SharedDesign, ShownStatus, Split, Taking, UnreadIssue, WorkResult,
 };
 use plumage_kernel::{
     AnswerText, BranchName, CheckCommand, CheckOutput, Choice, Choices, ChoicesError, CommitId,
@@ -352,6 +352,31 @@ pub(crate) fn craft_to_wire(craft: &Craft) -> pb::Craft {
             .as_ref()
             .map_or_else(Default::default, ToString::to_string),
     }
+}
+
+pub fn linked_issue(linked: pb::LinkedIssue) -> Result<LinkedIssue, WireError> {
+    let issue = IssueRef::parse(&linked.issue).map_err(|source| WireError::BadIssue {
+        field: "linked_issues.issue",
+        source,
+    })?;
+    let reading = match linked.reading {
+        Some(pb::linked_issue::Reading::Found(found)) => IssueReading::Found(IssueText {
+            title: found.title,
+            state: found.state,
+            body: found.body,
+        }),
+        Some(pb::linked_issue::Reading::Unread(note)) => IssueReading::Unread(
+            match pb::IssueUnread::try_from(note.reason).unwrap_or(pb::IssueUnread::Unspecified) {
+                pb::IssueUnread::NotFound => UnreadIssue::NotFound,
+                pb::IssueUnread::NoAccess => UnreadIssue::NoAccess,
+                pb::IssueUnread::Unavailable | pb::IssueUnread::Unspecified => {
+                    UnreadIssue::Unavailable
+                }
+            },
+        ),
+        None => IssueReading::Unread(UnreadIssue::Unavailable),
+    };
+    Ok(LinkedIssue { issue, reading })
 }
 
 pub fn card(item: pb::Item) -> Result<Card, WireError> {

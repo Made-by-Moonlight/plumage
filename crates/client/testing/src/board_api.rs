@@ -3,16 +3,16 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use plumage_client_app::{
-    Asking, Assignee, BoardApi, BoardApiError, BoardChanges, BrainApi, BrainApiError, BrainAuthor,
-    BrainBriefQuery, BrainSearch, BrainSearchHit, BrainWriteOutcome, BriefBrain, CheckReport,
-    ClaimAction, Clock as _, Draft, Edited, ItemChanges, Judgement, MatchedBrainEntry, ModelPrice,
-    PriceChange, ProgressNote, Questions, RunReport, Snapshot, SplitMade, Splitting, StatusSaid,
-    Submission,
+    Asking, Assigned, Assignee, BoardApi, BoardApiError, BoardChanges, BrainApi, BrainApiError,
+    BrainAuthor, BrainBriefQuery, BrainSearch, BrainSearchHit, BrainWriteOutcome, BriefBrain,
+    CheckReport, ClaimAction, Clock as _, Draft, Edited, ItemChanges, Judgement, MatchedBrainEntry,
+    ModelPrice, PriceChange, ProgressNote, Questions, RunReport, Snapshot, SplitMade, Splitting,
+    StatusSaid, Submission,
 };
 use plumage_client_domain::{
     AfterMerge, AskedQuestion, BrainEntry as BrainViewEntry, BrainView, BrokenPage, Card,
-    CardState, CheckRun, Checked, Freshness, ItemDetail, Pausing, ProgressEntry, RepoWanted,
-    WorkResult,
+    CardState, CheckRun, Checked, Freshness, ItemDetail, LinkedIssue, Pausing, ProgressEntry,
+    RepoWanted, WorkResult,
 };
 use plumage_kernel::{
     AnswerText, BrainEntry, BrainField, BrainFreshness, BrainOverlap, CheckCommand, CommitId,
@@ -107,6 +107,7 @@ struct State {
     lost_questions: usize,
     given_up: Vec<(ItemName, PlumeName)>,
     items: Vec<ItemDetail>,
+    issues: BTreeMap<ItemName, Vec<LinkedIssue>>,
     planned: VecDeque<Option<BoardApiError>>,
     heard: VecDeque<Result<(), BoardApiError>>,
     calls: Vec<&'static str>,
@@ -297,6 +298,10 @@ impl FakeBoardApi {
                 item.decision = Some(decision.clone());
             }
         }
+    }
+
+    pub fn set_linked_issues(&self, name: &ItemName, issues: Vec<LinkedIssue>) {
+        self.state().issues.insert(name.clone(), issues);
     }
 
     pub fn submissions(&self) -> usize {
@@ -787,7 +792,7 @@ impl FakeBoardApi {
         self.change("claim", name, free, |now, state| claimed(plume, now, state))
     }
 
-    fn assign_item_now(&self, assignee: &Assignee) -> Result<Option<Card>, BoardApiError> {
+    fn assign_item_now(&self, assignee: &Assignee) -> Result<Option<Assigned>, BoardApiError> {
         let mut state = self.state();
         state.called("assign_item")?;
         let now = state.clock.now();
@@ -815,10 +820,14 @@ impl FakeBoardApi {
             .iter()
             .find(|card| matches!(&card.state, CardState::Claimed { plume: by, .. } if by == plume))
         {
-            return Ok(Some(held.clone()));
+            let issues = state.issues.get(&held.name).cloned().unwrap_or_default();
+            return Ok(Some(Assigned {
+                card: held.clone(),
+                issues,
+            }));
         }
         let given_up = state.given_up.clone();
-        Ok(state
+        let taken = state
             .items
             .iter_mut()
             .zip(seen)
@@ -844,7 +853,11 @@ impl FakeBoardApi {
                 }
                 item.card.claimed_before = true;
                 item.card.clone()
-            }))
+            });
+        Ok(taken.map(|card| Assigned {
+            issues: state.issues.get(&card.name).cloned().unwrap_or_default(),
+            card,
+        }))
     }
 
     fn act_now(
@@ -1350,7 +1363,7 @@ impl BoardApi for FakeBoardApi {
         self.claim_now(name, plume)
     }
 
-    async fn assign_item(&self, assignee: &Assignee) -> Result<Option<Card>, BoardApiError> {
+    async fn assign_item(&self, assignee: &Assignee) -> Result<Option<Assigned>, BoardApiError> {
         self.answering().await;
         self.assign_item_now(assignee)
     }
