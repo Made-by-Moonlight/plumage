@@ -42,6 +42,7 @@ mod save_progress;
 mod say_in_project;
 mod search_brain;
 mod sign_off_design;
+mod signed_designs;
 mod split_item;
 mod start_project;
 mod submit_item;

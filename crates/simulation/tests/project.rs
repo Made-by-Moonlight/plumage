@@ -824,6 +824,56 @@ mod project {
     }
 
     #[tokio::test]
+    async fn an_item_waiting_for_a_design_is_offered_only_after_a_person_signs_it_off() {
+        let (mut chat, api) = designer_chat().await;
+        wait_for_the_designer(&mut chat, &api).await;
+        chat.answer_chat_reply(reply(vec![design("login", "<p>one</p>")]))
+            .await
+            .unwrap();
+        let login = Line::parse("login").unwrap();
+        let waiting = plumage_client_app::Draft {
+            name: ItemName::parse("build-login").unwrap(),
+            title: Title::parse("Build the login").unwrap(),
+            verifies: None,
+            level: ItemLevel::Standard,
+            tags: Vec::new(),
+            brief: plumage_client_app::Brief {
+                outcome: Some(Outcome::parse("The login works as drawn.").unwrap()),
+                repo: Some(RepoName::parse("plumage").unwrap()),
+                ..plumage_client_app::Brief::default()
+            },
+            links: plumage_client_app::Links {
+                design: Some(plumage_kernel::DesignWait {
+                    project: project(),
+                    name: login.clone(),
+                }),
+                ..plumage_client_app::Links::default()
+            },
+        };
+        api.add(&waiting).await.unwrap();
+        let assignee = plumage_client_app::Assignee {
+            plume: PlumeName::parse("tawny").unwrap(),
+            repos: vec![RepoName::parse("plumage").unwrap()],
+            tags: Vec::new(),
+            craft: None,
+        };
+
+        assert!(api.assign_item(&assignee).await.unwrap().is_none());
+        let board = api.snapshot().await.unwrap().cards;
+        let shown = board[0].design.as_ref().unwrap();
+        assert_eq!(shown.wait.name, login);
+        assert!(!shown.signed_off);
+
+        let sam = PlumeName::parse("sam").unwrap();
+        api.sign_off_design(&project(), &login, Some(1), &sam)
+            .await
+            .unwrap();
+
+        let offered = api.assign_item(&assignee).await.unwrap().unwrap();
+        assert_eq!(offered.card.name.as_str(), "build-login");
+    }
+
+    #[tokio::test]
     async fn the_roost_reads_designs_and_uploads_a_picture_or_why_there_is_none() {
         let (mut chat, api) = designer_chat().await;
         wait_for_the_designer(&mut chat, &api).await;

@@ -118,6 +118,20 @@ struct AddArgs {
     parent: Option<ItemName>,
     #[arg(long = "needs", help = "An item to finish before this one")]
     needs: Vec<ItemName>,
+    #[arg(
+        long = "waits-for-design",
+        value_name = "NAME",
+        requires = "design_project",
+        help = "A design to wait for: no plume is offered this until a person signs off a version"
+    )]
+    design: Option<Line>,
+    #[arg(
+        long = "design-project",
+        value_name = "PROJECT",
+        requires = "design",
+        help = "The project the design is in"
+    )]
+    design_project: Option<ProjectId>,
     #[arg(long, help = "The item whose failed verification this puts right")]
     reworks: Option<ItemName>,
     #[arg(long, help = "Where the decision behind this is written down")]

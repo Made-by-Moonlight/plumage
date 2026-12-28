@@ -172,6 +172,7 @@ impl State {
                     verified: false,
                 }),
             merge_wait: None,
+            design: None,
         };
         let now = self.clock.now();
         self.items.push(ItemDetail {
