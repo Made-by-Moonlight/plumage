@@ -233,13 +233,22 @@ enum PlumeCommand {
     )]
     Pause {
         #[arg(
+            conflicts_with = "design",
+            help = "Pause only this plume: its session ends, its work is kept, and the others \
+                    carry on"
+        )]
+        name: Option<PlumeName>,
+        #[arg(
             long,
             help = "Stop the designers too, so that nothing answers in projects' chat"
         )]
         design: bool,
     },
-    #[command(about = "Have every plume on this machine carry on after `plumage pause`.")]
-    Resume,
+    #[command(
+        about = "Have every plume on this machine carry on after `plumage pause`, or only the \
+                 plume named."
+    )]
+    Resume { name: Option<PlumeName> },
     #[command(
         about = "Watch a plume's session as it happens: what it says, its tool calls and what \
                  they print. Read only: nothing typed here reaches the plume, and closing it \

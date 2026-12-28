@@ -53,6 +53,8 @@ pub struct Stored {
     removal: Option<StoredRemoval>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     identity: Option<StoredIdentity>,
+    #[serde(default)]
+    paused: bool,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -436,6 +438,7 @@ impl Stored {
             notices,
             removal,
             identity,
+            paused,
         } = record;
         Self {
             version: VERSION,
@@ -479,6 +482,7 @@ impl Stored {
                 delete_unsaved_work: removal.unsaved == UnsavedWork::Delete,
             }),
             identity: identity.as_ref().map(StoredIdentity::of),
+            paused: *paused,
         }
     }
 
@@ -571,6 +575,7 @@ impl Stored {
                 },
             }),
             identity: self.identity.map(StoredIdentity::parse).transpose()?,
+            paused: self.paused,
         };
         Ok(Loaded { record, legacy })
     }

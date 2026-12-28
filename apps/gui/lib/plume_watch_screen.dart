@@ -7,6 +7,8 @@ import 'package:material_ui/material_ui.dart';
 abstract interface class PlumeWatchDesk {
   Future<List<WatchEntryDto>?> list();
   Future<WatchDto?> open(String plume);
+  Future<String?> pause(String plume);
+  Future<String?> resume(String plume);
 }
 
 String clockWords(int millis) {
@@ -15,6 +17,9 @@ String clockWords(int millis) {
   final minute = at.minute.toString().padLeft(2, '0');
   return '$hour:$minute';
 }
+
+bool canPause(WatchPulseDto pulse) =>
+    pulse == WatchPulseDto.live || pulse == WatchPulseDto.quiet;
 
 class PlumeWatchScreen extends StatefulWidget {
   const PlumeWatchScreen({
@@ -46,6 +51,7 @@ class _PlumeWatchScreenState extends State<PlumeWatchScreen> {
   bool failed = false;
   bool onlyTerminal = false;
   bool follows = true;
+  String? refusal;
   Timer? timer;
   int looks = 0;
 
@@ -100,9 +106,21 @@ class _PlumeWatchScreenState extends State<PlumeWatchScreen> {
     });
   }
 
+  Future<void> hold({required bool pausing}) async {
+    final refused = await (pausing
+        ? widget.desk.pause(plume)
+        : widget.desk.resume(plume));
+    if (!mounted) {
+      return;
+    }
+    setState(() => refusal = refused);
+    await look();
+  }
+
   void choose(String chosen) {
     setState(() {
       plume = chosen;
+      refusal = null;
       watched = null;
       follows = true;
     });
@@ -179,11 +197,16 @@ class _PlumeWatchScreenState extends State<PlumeWatchScreen> {
                   }
                 },
                 onClose: widget.onClose,
+                onPause: shown != null && canPause(shown.pulse)
+                    ? () => unawaited(hold(pausing: true))
+                    : null,
               ),
               Expanded(child: body(colors, shown)),
               _Foot(
                 watched: shown,
                 failed: failed,
+                refusal: refusal,
+                onResume: () => unawaited(hold(pausing: false)),
                 onOpenThread: () => widget.onOpenThread(shown?.thread),
               ),
             ],
@@ -311,8 +334,10 @@ class _Header extends StatelessWidget {
     required this.onlyTerminal,
     required this.onChoose,
     required this.onClose,
+    required this.onPause,
   });
 
+  final VoidCallback? onPause;
   final String title;
   final String sub;
   final bool onlyTerminal;
@@ -374,6 +399,14 @@ class _Header extends StatelessWidget {
             isOn: onlyTerminal,
             onTap: () => onChoose(true),
           ),
+          if (onPause != null) ...[
+            const SizedBox(width: 12),
+            OutlinedButton(
+              key: const Key('watch-pause'),
+              onPressed: onPause,
+              child: const Text('Pause'),
+            ),
+          ],
         ],
       ),
     );
@@ -501,6 +534,7 @@ class _Command extends StatelessWidget {
       WatchOutcomeDto.failed => colors.areaColor(3),
       WatchOutcomeDto.running => colors.work,
       WatchOutcomeDto.waiting => colors.textMuted,
+      WatchOutcomeDto.paused => colors.accent,
       WatchOutcomeDto.passed || null => colors.textMuted,
     };
     return Container(
@@ -544,11 +578,15 @@ class _Foot extends StatelessWidget {
   const _Foot({
     required this.watched,
     required this.failed,
+    required this.refusal,
+    required this.onResume,
     required this.onOpenThread,
   });
 
   final WatchDto? watched;
   final bool failed;
+  final String? refusal;
+  final VoidCallback onResume;
   final VoidCallback onOpenThread;
 
   @override
@@ -558,6 +596,7 @@ class _Foot extends StatelessWidget {
     final dot = switch (shown?.pulse) {
       WatchPulseDto.live => colors.done,
       WatchPulseDto.quiet => colors.attention,
+      WatchPulseDto.paused => colors.edge,
       WatchPulseDto.over || WatchPulseDto.elsewhere || null => colors.edge,
     };
     return Container(
@@ -576,11 +615,12 @@ class _Foot extends StatelessWidget {
           const SizedBox(width: 9),
           Expanded(
             child: Text(
-              failed
-                  ? 'Cannot look in just now.'
-                  : (shown?.pulse == WatchPulseDto.elsewhere
-                        ? ''
-                        : shown?.live ?? ''),
+              refusal ??
+                  (failed
+                      ? 'Cannot look in just now.'
+                      : (shown?.pulse == WatchPulseDto.elsewhere
+                            ? ''
+                            : shown?.live ?? '')),
               key: const Key('watch-live'),
               style: TextStyle(color: colors.text2, fontSize: 13.5),
             ),
@@ -590,6 +630,14 @@ class _Foot extends StatelessWidget {
             onPressed: onOpenThread,
             child: const Text('Talk about it in its thread'),
           ),
+          if (shown?.pulse == WatchPulseDto.paused) ...[
+            const SizedBox(width: 12),
+            FilledButton(
+              key: const Key('watch-resume'),
+              onPressed: onResume,
+              child: const Text('Resume'),
+            ),
+          ],
         ],
       ),
     );

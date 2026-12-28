@@ -1674,6 +1674,7 @@ pub enum WatchOutcomeDto {
     Running,
     Passed,
     Failed,
+    Paused,
 }
 
 pub struct WatchLineDto {
@@ -1690,12 +1691,14 @@ pub struct WatchEntryDto {
     pub title: String,
     pub doing: String,
     pub is_quiet: bool,
+    pub is_paused: bool,
     pub here: bool,
 }
 
 pub enum WatchPulseDto {
     Live,
     Quiet,
+    Paused,
     Over,
     Elsewhere,
 }
@@ -1719,6 +1722,7 @@ fn watch_entry_dto(entry: &plumage_client_app::WatchEntry) -> WatchEntryDto {
             .unwrap_or_else(|| entry.plume.to_string()),
         doing: entry.doing.clone(),
         is_quiet: entry.is_quiet,
+        is_paused: entry.is_paused,
         here: entry.here,
     }
 }
@@ -1797,6 +1801,7 @@ fn watch_dto(opened: &WatchedPlume) -> WatchDto {
                     CommandOutcome::Running => (WatchOutcomeDto::Running, "running".to_owned()),
                     CommandOutcome::Passed => (WatchOutcomeDto::Passed, format!("passed, {took}")),
                     CommandOutcome::Failed => (WatchOutcomeDto::Failed, format!("failed, {took}")),
+                    CommandOutcome::Paused => (WatchOutcomeDto::Paused, "paused".to_owned()),
                 };
                 WatchLineDto {
                     at: line.at.get(),
@@ -1818,6 +1823,7 @@ fn watch_dto(opened: &WatchedPlume) -> WatchDto {
         pulse: match session.pulse {
             Pulse::Live => WatchPulseDto::Live,
             Pulse::Quiet { .. } => WatchPulseDto::Quiet,
+            Pulse::Paused => WatchPulseDto::Paused,
             Pulse::Over => WatchPulseDto::Over,
         },
         live: session.pulse_words(),
@@ -1854,6 +1860,48 @@ impl BoardClient {
             .map_err(list_plumes_failure)?;
         Ok(watch_dto(&opened))
     }
+}
+
+impl BoardClient {
+    pub fn pause_plume(&self, plume: String) -> Result<(), PauseFailure> {
+        let (roost, plume) = self.roost_and_plume(&plume)?;
+        runtime()
+            .map_err(|_unstartable| PauseFailure {
+                reason: "the app has no async runtime".to_owned(),
+            })?
+            .block_on(roost.pause_plume(&plume))
+            .map_err(|error| PauseFailure {
+                reason: full_reason(&error),
+            })
+    }
+
+    pub fn resume_plume(&self, plume: String) -> Result<(), PauseFailure> {
+        let (roost, plume) = self.roost_and_plume(&plume)?;
+        runtime()
+            .map_err(|_unstartable| PauseFailure {
+                reason: "the app has no async runtime".to_owned(),
+            })?
+            .block_on(roost.resume_plume(&plume))
+            .map_err(|error| PauseFailure {
+                reason: full_reason(&error),
+            })
+    }
+
+    fn roost_and_plume(&self, plume: &str) -> Result<(&RoostSocket, PlumeName), PauseFailure> {
+        let Some(roost) = self.roost.as_ref() else {
+            return Err(PauseFailure {
+                reason: "no roost runs on this computer".to_owned(),
+            });
+        };
+        let plume = PlumeName::parse(plume).map_err(|_unparsable| PauseFailure {
+            reason: "that is not a plume's name".to_owned(),
+        })?;
+        Ok((roost, plume))
+    }
+}
+
+pub struct PauseFailure {
+    pub reason: String,
 }
 
 fn list_plumes_failure(error: ListPlumesError) -> BoardFailure {

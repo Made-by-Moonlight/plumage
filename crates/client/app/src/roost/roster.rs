@@ -157,7 +157,9 @@ impl<P: RoostPorts> Roost<P> {
             let ledger = Ledger::new(Arc::clone(&ports), record);
             if ledger.record().removal.is_some() {
                 ledger.asks.leave();
-            } else if paused.is_some() && ledger.record().setup.role == Role::Builder {
+            } else if ledger.record().paused
+                || (paused.is_some() && ledger.record().setup.role == Role::Builder)
+            {
                 ledger.asks.pause();
             }
             plumes.insert(name, Arc::new(ledger));
@@ -656,8 +658,44 @@ impl<P: RoostPorts> Roost<P> {
         }
         known.design_paused = false;
         for ledger in known.plumes.values().filter(|one| one.asks.paused()) {
+            ledger
+                .change(|record| record.paused = false)
+                .map_err(|error| RoostControlError::NotRecorded(full_reason(&error)))?;
             ledger.asks.resume();
         }
+        Ok(())
+    }
+
+    /// Writes down that a person paused the plume before anything is ended, so that a roost
+    /// killed meanwhile comes back with it paused. Returns once nothing of it is running.
+    pub async fn pause_plume(&self, plume: &PlumeName) -> Result<(), RoostControlError> {
+        let ledger = self.find(plume)?;
+        ledger
+            .change(|record| record.paused = true)
+            .map_err(|error| RoostControlError::NotRecorded(full_reason(&error)))?;
+        ledger.asks.pause();
+        Self::settle(&[(plume.clone(), ledger)]).await
+    }
+
+    /// The plume carries on from where it was, unless the whole roost is paused, which only
+    /// resuming the roost ends.
+    pub fn resume_plume(&self, plume: &PlumeName) -> Result<(), RoostControlError> {
+        let known = self.known();
+        let ledger = known
+            .plumes
+            .get(plume)
+            .ok_or(RoostControlError::UnknownPlume)?;
+        let roost_paused = match ledger.record().setup.role {
+            Role::Builder => known.paused.is_some(),
+            Role::Designer => known.design_paused,
+        };
+        ledger
+            .change(|record| record.paused = false)
+            .map_err(|error| RoostControlError::NotRecorded(full_reason(&error)))?;
+        if roost_paused {
+            return Err(RoostControlError::RoostPaused);
+        }
+        ledger.asks.resume();
         Ok(())
     }
 

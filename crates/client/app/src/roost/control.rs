@@ -333,6 +333,9 @@ pub enum RoostControlError {
     /// The roost is paused and starts nothing, but this is left over. It goes on trying to end it.
     #[error("the roost is paused, but some sessions could not be ended: {0}")]
     StillRunning(String),
+    /// Resuming one plume does not end a pause of the whole roost.
+    #[error("the whole roost is paused; resume it with `plumage resume`")]
+    RoostPaused,
     #[error("the roost was told to resume before everything had ended")]
     ResumedMeanwhile,
     #[error("the roost is stopping")]
@@ -409,6 +412,21 @@ pub trait RoostControl: Send + Sync {
 
     /// Has every plume carry on. It is fine if the roost was not paused.
     fn resume(&self) -> impl Future<Output = Result<(), RoostControlError>> + Send;
+
+    /// Ends what this one plume runs and starts nothing for it until
+    /// [`resume_plume`](Self::resume_plume), also after the roost restarts. Its workspace and its
+    /// claim stay as they are, up to the server's limit, and the other plumes carry on. Returns
+    /// once nothing of it is running. It is fine if it was paused already.
+    fn pause_plume(
+        &self,
+        plume: &PlumeName,
+    ) -> impl Future<Output = Result<(), RoostControlError>> + Send;
+
+    /// Has this one plume carry on from where it was. It is fine if it was not paused.
+    fn resume_plume(
+        &self,
+        plume: &PlumeName,
+    ) -> impl Future<Output = Result<(), RoostControlError>> + Send;
 
     /// Puts these folders in front of `PATH` for every session and check started from now on, in
     /// place of the ones set before. Empty puts none there.

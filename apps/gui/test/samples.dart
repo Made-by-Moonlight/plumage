@@ -1123,9 +1123,24 @@ class FakePlumeWatchDesk implements PlumeWatchDesk {
   List<WatchEntryDto>? entries;
   final Map<String, WatchDto> sessions;
   final List<String> opened = [];
+  final List<String> paused = [];
+  final List<String> resumed = [];
+  String? refusal;
 
   @override
   Future<List<WatchEntryDto>?> list() async => entries;
+
+  @override
+  Future<String?> pause(String plume) async {
+    paused.add(plume);
+    return refusal;
+  }
+
+  @override
+  Future<String?> resume(String plume) async {
+    resumed.add(plume);
+    return refusal;
+  }
 
   @override
   Future<WatchDto?> open(String plume) async {

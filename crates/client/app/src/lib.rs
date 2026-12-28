@@ -106,8 +106,8 @@ pub use update::{
     UpdateNotesError, UpdateOutcome, UpdateWatch, Updater, UpdatesView,
 };
 pub use watched::{
-    Outcome, Pulse, WatchActions, WatchEntry, Watched, WatchedCommand, WatchedLine, WatchedPlume,
-    WatchedWhat, WatchedWork, took_words,
+    Outcome, Presence, Pulse, WatchActions, WatchEntry, Watched, WatchedCommand, WatchedLine,
+    WatchedPlume, WatchedWhat, WatchedWork, took_words,
 };
 pub use workspace::{
     Changes, CheckoutError, CheckoutOrder, CleanError, DeleteBranchError, DiscardError, Freshness,
