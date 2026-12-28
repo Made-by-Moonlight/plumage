@@ -9,7 +9,7 @@ import 'frb_generated.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-// These functions are ignored because they are not marked as `pub`: `ago`, `all`, `area_dto`, `atlas_failed`, `atlas_runtime`, `bad_text`, `board_dto`, `card_dto`, `card_level`, `changes_in`, `claim_section`, `clock`, `clusters_dto`, `column_dto`, `cost_section`, `count`, `curate_refused`, `curate_runtime`, `day_label`, `day_start_utc`, `decision_group_dto`, `decision_section`, `each_row`, `edits_section`, `field_label`, `focus_dto`, `goal_and_scope`, `item_dto`, `item_level`, `item_name`, `joined_lines`, `lineage_dto`, `link_dto`, `links_section`, `listed`, `local_midnight`, `local_time`, `local`, `machine`, `many`, `named_words`, `not_answered`, `now_millis`, `person`, `plume_row_dto`, `plumes_dto`, `price_dto`, `price_refused`, `price_runtime`, `progress_section`, `question_dto`, `question_id_in`, `questions_dto`, `questions_section`, `refused_answer`, `refused_request`, `result_section`, `roost_socket`, `row`, `ruling_dto`, `runtime`, `section`, `settled`, `statement_dto`, `status_of`, `status_section`, `taking_section`, `turn_dto`, `unreadable`, `waiting_section`
+// These functions are ignored because they are not marked as `pub`: `ago`, `all`, `area_dto`, `atlas_failed`, `atlas_runtime`, `bad_text`, `board_dto`, `card_dto`, `card_level`, `changes_in`, `claim_section`, `clock`, `clusters_dto`, `column_dto`, `cost_section`, `count`, `curate_refused`, `curate_runtime`, `day_label`, `day_start_utc`, `decision_group_dto`, `decision_section`, `each_row`, `edits_section`, `field_label`, `focus_dto`, `goal_and_scope`, `item_dto`, `item_level`, `item_name`, `joined_lines`, `lineage_dto`, `link_dto`, `links_section`, `list_plumes_failure`, `listed`, `local_midnight`, `local_time`, `local`, `machine`, `many`, `named_words`, `not_answered`, `now_millis`, `person`, `plume_row_dto`, `plumes_dto`, `price_dto`, `price_refused`, `price_runtime`, `progress_section`, `question_dto`, `question_id_in`, `questions_dto`, `questions_section`, `refused_answer`, `refused_request`, `result_section`, `roost_socket`, `row`, `ruling_dto`, `runtime`, `section`, `settled`, `statement_dto`, `status_of`, `status_section`, `taking_section`, `turn_dto`, `unreadable`, `waiting_section`, `watch_dto`, `watch_entry_dto`, `watch_sub`
 // These types are ignored because they are neither used by any `pub` functions nor (for structs and enums) marked `#[frb(unignore)]`: `Local`
 // These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`
 
@@ -128,6 +128,10 @@ abstract class BoardClient implements RustOpaqueInterface {
   Future<ProjectSummaryDto> startProject({required String title});
 
   Stream<BoardPulse> watch();
+
+  Future<List<WatchEntryDto>> watchList();
+
+  Future<WatchDto> watchPlume({required String plume});
 
   Future<void> withdraw({required String name, required String reason});
 }
@@ -1256,6 +1260,129 @@ class TurnDto {
 }
 
 enum TurnKind { asked, explained, moreWanted, answered, withdrawn }
+
+class WatchDto {
+  final String plume;
+  final String title;
+  final String sub;
+  final List<WatchLineDto> lines;
+  final WatchPulseDto pulse;
+  final String live;
+  final String? thread;
+
+  const WatchDto({
+    required this.plume,
+    required this.title,
+    required this.sub,
+    required this.lines,
+    required this.pulse,
+    required this.live,
+    this.thread,
+  });
+
+  @override
+  int get hashCode =>
+      plume.hashCode ^
+      title.hashCode ^
+      sub.hashCode ^
+      lines.hashCode ^
+      pulse.hashCode ^
+      live.hashCode ^
+      thread.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is WatchDto &&
+          runtimeType == other.runtimeType &&
+          plume == other.plume &&
+          title == other.title &&
+          sub == other.sub &&
+          lines == other.lines &&
+          pulse == other.pulse &&
+          live == other.live &&
+          thread == other.thread;
+}
+
+class WatchEntryDto {
+  final String plume;
+  final String title;
+  final String doing;
+  final bool isQuiet;
+  final bool here;
+
+  const WatchEntryDto({
+    required this.plume,
+    required this.title,
+    required this.doing,
+    required this.isQuiet,
+    required this.here,
+  });
+
+  @override
+  int get hashCode =>
+      plume.hashCode ^
+      title.hashCode ^
+      doing.hashCode ^
+      isQuiet.hashCode ^
+      here.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is WatchEntryDto &&
+          runtimeType == other.runtimeType &&
+          plume == other.plume &&
+          title == other.title &&
+          doing == other.doing &&
+          isQuiet == other.isQuiet &&
+          here == other.here;
+}
+
+enum WatchKindDto { thought, said, command }
+
+class WatchLineDto {
+  final PlatformInt64 at;
+  final WatchKindDto kind;
+  final String text;
+  final String output;
+  final WatchOutcomeDto? outcome;
+  final String result;
+
+  const WatchLineDto({
+    required this.at,
+    required this.kind,
+    required this.text,
+    required this.output,
+    this.outcome,
+    required this.result,
+  });
+
+  @override
+  int get hashCode =>
+      at.hashCode ^
+      kind.hashCode ^
+      text.hashCode ^
+      output.hashCode ^
+      outcome.hashCode ^
+      result.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is WatchLineDto &&
+          runtimeType == other.runtimeType &&
+          at == other.at &&
+          kind == other.kind &&
+          text == other.text &&
+          output == other.output &&
+          outcome == other.outcome &&
+          result == other.result;
+}
+
+enum WatchOutcomeDto { waiting, running, passed, failed }
+
+enum WatchPulseDto { live, quiet, over, elsewhere }
 
 class WithdrawnDto {
   final String by;
