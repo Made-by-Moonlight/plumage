@@ -34,6 +34,8 @@ clean_up() {
   if [[ $(uname) == Darwin ]]; then
     pkill -x Plumage
     brew uninstall --cask --zap --force "$tap/plumage-app"
+    brew services stop "$tap/plumage-tray"
+    brew uninstall --force "$tap/plumage-tray"
   else
     [[ -z ${screen:-} ]] || kill "$screen"
     brew services stop "$tap/plumage-tray"
@@ -77,13 +79,13 @@ brew style "$tap"
 brew audit --strict --formula "$tap/plumage" "$tap/plumage-server" "$tap/plumage-claude" "$tap/plumage-codex"
 if [[ $(uname) == Darwin ]]; then
   brew audit --strict --cask "$tap/plumage-app"
+  brew audit --strict --formula "$tap/plumage-tray"
 else
   brew audit --strict --formula "$tap/plumage-tray" "$tap/plumage-desktop"
 fi
 
 step "Install and test"
-together=("$tap/plumage" "$tap/plumage-server")
-[[ $(uname) == Darwin ]] || together+=("$tap/plumage-tray")
+together=("$tap/plumage" "$tap/plumage-server" "$tap/plumage-tray")
 brew install --include-test "${together[@]}"
 brew test "${together[@]}"
 started=$(brew services list --json | jq -r '.[] | select((.name | startswith("plumage")) and .status != "none") | .name')
@@ -150,11 +152,15 @@ try_harness claude tawny
 last_found "harnesses: claude, codex$"
 until_it_works says "^coot .*\(claude\|codex\) is not logged in"
 
-if [[ $(uname) != Darwin ]]; then
-  step "Run the top bar entry, which finds the roost and the server"
-  brew services run "$tap/plumage-tray"
-  until_it_works grep "the roost answers" "$logs/plumage-tray.log"
-  until_it_works grep "the board's server answers" "$logs/plumage-tray.log"
+step "Run the top bar entry, which finds the roost and the server"
+brew services run "$tap/plumage-tray"
+until_it_works pgrep -x plumage-tray
+until_it_works grep "the roost answers" "$logs/plumage-tray.log"
+until_it_works grep "the board's server answers" "$logs/plumage-tray.log"
+if [[ $(uname) == Darwin ]]; then
+  pgrep -x plumage-tray
+  brew services stop "$tap/plumage-tray"
+else
   until_it_works grep "waits for one\|shown in the desktop's bar\|no session bus" "$logs/plumage-tray.log"
 fi
 
