@@ -15,6 +15,7 @@ class NeedsItem {
     required this.atMillis,
     required this.text,
     required this.questionId,
+    this.design,
   });
 
   final String project;
@@ -26,6 +27,7 @@ class NeedsItem {
   final int atMillis;
   final String text;
   final String? questionId;
+  final String? design;
 
   bool get isQuestion => questionId != null;
 }
@@ -58,6 +60,29 @@ List<NeedsItem> gatherNeeds(
             atMillis: waiting.atMillis,
             text: waiting.statement.question,
             questionId: waiting.questionId,
+          ),
+        );
+      }
+    }
+    for (final work in project.open) {
+      if (work.archived) {
+        continue;
+      }
+      for (final awaiting in work.awaitingSignOff) {
+        items.add(
+          NeedsItem(
+            project: project.id,
+            projectTitle: project.title,
+            work: work.id,
+            workLabel: work.label,
+            by: awaiting.by,
+            clock: awaiting.clock,
+            atMillis: awaiting.atMillis,
+            text:
+                'Design ${awaiting.name}, version ${awaiting.version}, '
+                'waits for your sign-off.',
+            questionId: null,
+            design: '${awaiting.name}-${awaiting.version}',
           ),
         );
       }
@@ -185,7 +210,12 @@ class NeedsRow extends StatelessWidget {
     final colors = PlumageTheme.of(context);
     final speaker = item.isQuestion ? Speaker.plume : Speaker.aerie;
     final name = item.isQuestion ? item.by : aerieName;
-    final id = item.questionId ?? 'proposal-${item.work}-${item.atMillis}';
+    final design = item.design;
+    final id =
+        item.questionId ??
+        (design == null
+            ? 'proposal-${item.work}-${item.atMillis}'
+            : 'design-${item.work}-$design');
     return Container(
       key: Key('needs-$id'),
       decoration: BoxDecoration(
@@ -267,6 +297,8 @@ class NeedsRow extends StatelessWidget {
                         Text(
                           item.isQuestion
                               ? 'Answer in thread'
+                              : item.design != null
+                              ? 'Sign off in thread'
                               : 'Review in thread',
                           style: TextStyle(
                             color: colors.accent,

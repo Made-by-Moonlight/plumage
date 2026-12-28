@@ -75,6 +75,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   AtlasProblem dco_decode_atlas_problem(dynamic raw);
 
   @protected
+  AwaitingDesignDto dco_decode_awaiting_design_dto(dynamic raw);
+
+  @protected
   BoardDto dco_decode_board_dto(dynamic raw);
 
   @protected
@@ -274,6 +277,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   List<AreaLinkDto> dco_decode_list_area_link_dto(dynamic raw);
+
+  @protected
+  List<AwaitingDesignDto> dco_decode_list_awaiting_design_dto(dynamic raw);
 
   @protected
   List<BrainCountDto> dco_decode_list_brain_count_dto(dynamic raw);
@@ -596,6 +602,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   AtlasProblem sse_decode_atlas_problem(SseDeserializer deserializer);
 
   @protected
+  AwaitingDesignDto sse_decode_awaiting_design_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   BoardDto sse_decode_board_dto(SseDeserializer deserializer);
 
   @protected
@@ -811,6 +822,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   List<AreaLinkDto> sse_decode_list_area_link_dto(SseDeserializer deserializer);
+
+  @protected
+  List<AwaitingDesignDto> sse_decode_list_awaiting_design_dto(
+    SseDeserializer deserializer,
+  );
 
   @protected
   List<BrainCountDto> sse_decode_list_brain_count_dto(
@@ -1196,6 +1212,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_atlas_problem(AtlasProblem self, SseSerializer serializer);
 
   @protected
+  void sse_encode_awaiting_design_dto(
+    AwaitingDesignDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_board_dto(BoardDto self, SseSerializer serializer);
 
   @protected
@@ -1456,6 +1478,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_list_area_link_dto(
     List<AreaLinkDto> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_awaiting_design_dto(
+    List<AwaitingDesignDto> self,
     SseSerializer serializer,
   );
 

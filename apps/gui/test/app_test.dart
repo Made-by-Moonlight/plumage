@@ -1043,6 +1043,7 @@ void main() {
               WorkDto(
                 id: work.id,
                 label: work.label,
+                awaitingSignOff: const [],
                 archived: work.archived,
                 waiting: work.waiting,
                 replies: work.replies,

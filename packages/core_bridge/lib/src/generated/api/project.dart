@@ -10,6 +10,41 @@ import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
 // These functions are ignored because they are not marked as `pub`: `api_failure`, `chat_designs`, `chat_images`, `design_picture_dto`, `draft_dto`, `failed`, `image_failure`, `message_dto`, `project_dto`, `project_id`, `proposal_dto`, `proposal_id`, `sent_dto`, `summaries`, `summary_dto`, `work_dto`, `work_id`
 
+class AwaitingDesignDto {
+  final String name;
+  final int version;
+  final String by;
+  final String clock;
+  final PlatformInt64 atMillis;
+
+  const AwaitingDesignDto({
+    required this.name,
+    required this.version,
+    required this.by,
+    required this.clock,
+    required this.atMillis,
+  });
+
+  @override
+  int get hashCode =>
+      name.hashCode ^
+      version.hashCode ^
+      by.hashCode ^
+      clock.hashCode ^
+      atMillis.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is AwaitingDesignDto &&
+          runtimeType == other.runtimeType &&
+          name == other.name &&
+          version == other.version &&
+          by == other.by &&
+          clock == other.clock &&
+          atMillis == other.atMillis;
+}
+
 class ChatDesignDto {
   final DesignPictureDto shown;
   final List<DesignPictureDto> earlier;
@@ -408,6 +443,7 @@ class WorkDto {
   final int replies;
   final LatestReplyDto? latestReply;
   final String? designer;
+  final List<AwaitingDesignDto> awaitingSignOff;
 
   const WorkDto({
     required this.id,
@@ -417,6 +453,7 @@ class WorkDto {
     required this.replies,
     this.latestReply,
     this.designer,
+    required this.awaitingSignOff,
   });
 
   @override
@@ -427,7 +464,8 @@ class WorkDto {
       waiting.hashCode ^
       replies.hashCode ^
       latestReply.hashCode ^
-      designer.hashCode;
+      designer.hashCode ^
+      awaitingSignOff.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -440,5 +478,6 @@ class WorkDto {
           waiting == other.waiting &&
           replies == other.replies &&
           latestReply == other.latestReply &&
-          designer == other.designer;
+          designer == other.designer &&
+          awaitingSignOff == other.awaitingSignOff;
 }

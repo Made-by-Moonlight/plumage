@@ -188,6 +188,11 @@ fn open_work(sent: &pb::OpenWork) -> Result<OpenWork, WireError> {
         replies: sent.replies,
         latest_reply: sent.latest_reply.as_ref().map(message).transpose()?,
         designer: given(&sent.designer, |raw| plume("designer", raw))?,
+        awaiting_sign_off: sent
+            .awaiting_sign_off
+            .iter()
+            .map(design_version)
+            .collect::<Result<_, _>>()?,
     })
 }
 

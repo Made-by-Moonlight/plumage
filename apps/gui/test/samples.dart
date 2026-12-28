@@ -262,6 +262,7 @@ final longQuestion = question(
 const workSample = WorkDto(
   id: 'plume-status',
   label: 'plume status',
+  awaitingSignOff: [],
   archived: false,
   replies: 0,
   waiting: [
@@ -286,6 +287,7 @@ const workSample = WorkDto(
 const quietWork = WorkDto(
   id: 'tray-on-mac',
   label: 'tray on Mac',
+  awaitingSignOff: [],
   archived: false,
   waiting: [],
   replies: 0,
@@ -411,6 +413,7 @@ class FakeProjectDesk implements ProjectDesk {
     return WorkDto(
       id: work.id,
       label: work.label,
+      awaitingSignOff: const [],
       archived: archivedWork.contains(work.id),
       waiting: work.waiting,
       designer: work.designer,
@@ -469,6 +472,7 @@ class FakeProjectDesk implements ProjectDesk {
         WorkDto(
           id: to,
           label: label,
+          awaitingSignOff: const [],
           archived: false,
           waiting: const [],
           replies: 0,
