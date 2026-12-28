@@ -1,6 +1,6 @@
 use std::num::NonZeroU32;
 
-use plumage_client_app::{Enforcement, PlumeRecords as _, ResourceLimit};
+use plumage_client_app::{Enforcement, PlumeRecords as _, ResourceChoice, ResourceLimit};
 
 use super::*;
 
@@ -130,20 +130,116 @@ fn a_plume_halted_while_taking_work_does_not_keep_its_place() {
     });
 }
 
+fn share(cores: u32, memory_mib: u64) -> ResourceLimit {
+    ResourceLimit {
+        cores: NonZeroU32::new(cores).unwrap(),
+        memory_mib: std::num::NonZeroU64::new(memory_mib).unwrap(),
+    }
+}
+
 #[test]
-fn the_limit_on_the_machine_is_written_down_and_shown() {
+fn the_first_start_holds_everything_to_half_of_the_machine_and_writes_it_down() {
     let world = World::with_item("a");
-    let machine = ResourceLimit {
-        cores: NonZeroU32::new(4).unwrap(),
-        memory_mib: std::num::NonZeroU64::new(8192).unwrap(),
-    };
+    let half = share(8, 16384);
     world.while_running(async |roost| {
         assert_eq!(roost.status().resource_limit, None);
-        roost.set_resource_limit(machine).unwrap();
-        roost.note_enforcement(Enforcement::Enforced);
+        assert_eq!(
+            roost.hold_to_its_limit().await.unwrap(),
+            Some(Enforcement::Enforced)
+        );
         let status = roost.status();
-        assert_eq!(status.resource_limit, Some(machine));
+        assert_eq!(status.resource_limit, Some(half));
         assert_eq!(status.enforcement, Some(Enforcement::Enforced));
     });
-    assert_eq!(world.0.records.resource_limit().unwrap(), Some(machine));
+    assert_eq!(world.0.governor.held(), [Some(half)]);
+    assert_eq!(
+        world.0.records.resource_limit().unwrap(),
+        ResourceChoice::Limited(half)
+    );
+}
+
+#[test]
+fn a_machine_of_unknown_size_is_left_alone() {
+    let world = World::with_item("a");
+    world.0.governor.knows_no_size();
+    world.while_running(async |roost| {
+        assert_eq!(roost.hold_to_its_limit().await.unwrap(), None);
+    });
+    assert_eq!(world.0.governor.held().len(), 0);
+    assert_eq!(
+        world.0.records.resource_limit().unwrap(),
+        ResourceChoice::Unchosen
+    );
+}
+
+#[test]
+fn the_limit_changes_at_once_while_plumes_work_and_ends_nothing() {
+    let world = two_plumes_and_two_items();
+    let (small, smaller) = (share(4, 8192), share(2, 4096));
+    world.while_running(async |roost| {
+        roost.hold_to_its_limit().await.unwrap();
+        world.wait(MINUTE).await;
+        assert_eq!(world.0.harnesses.running(), 2);
+
+        let held = roost.set_resource_limit(Some(small)).await.unwrap();
+        assert_eq!(held, Enforcement::Enforced);
+        assert_eq!(roost.status().resource_limit, Some(small));
+        let held = roost.set_resource_limit(Some(smaller)).await.unwrap();
+        assert_eq!(held, Enforcement::Enforced);
+        world.wait(MINUTE).await;
+        assert_eq!(world.0.harnesses.running(), 2, "nothing was interrupted");
+
+        let held = roost.set_resource_limit(None).await.unwrap();
+        assert_eq!(held, Enforcement::Unlimited);
+        let status = roost.status();
+        assert_eq!(status.resource_limit, None);
+        assert_eq!(status.enforcement, Some(Enforcement::Unlimited));
+
+        world.wait(HOUR).await;
+        assert!(world.is_done("a"));
+        assert!(world.is_done("b"));
+    });
+    assert_eq!(
+        world.0.governor.held(),
+        [Some(share(8, 16384)), Some(small), Some(smaller), None]
+    );
+}
+
+#[test]
+fn the_limit_is_kept_across_restarts_and_no_limit_is_not_the_first_start() {
+    let world = World::new();
+    let chosen = share(3, 6144);
+    let (roost, _) = block_on(Roost::open(world.0.clone())).unwrap();
+    block_on(roost.set_resource_limit(Some(chosen))).unwrap();
+    let (reopened, _) = block_on(Roost::open(world.0.clone())).unwrap();
+    assert_eq!(reopened.status().resource_limit, Some(chosen));
+    block_on(reopened.hold_to_its_limit()).unwrap();
+    assert_eq!(world.0.governor.held().last(), Some(&Some(chosen)));
+
+    block_on(reopened.set_resource_limit(None)).unwrap();
+    let (again, _) = block_on(Roost::open(world.0.clone())).unwrap();
+    assert_eq!(again.status().resource_limit, None);
+    assert_eq!(
+        block_on(again.hold_to_its_limit()).unwrap(),
+        Some(Enforcement::Unlimited)
+    );
+    assert_eq!(world.0.governor.held().last(), Some(&None));
+    assert_eq!(
+        world.0.records.resource_limit().unwrap(),
+        ResourceChoice::Unlimited
+    );
+}
+
+#[test]
+fn where_no_hard_limit_is_possible_the_soft_one_is_reported() {
+    let world = World::with_item("a");
+    world.0.governor.cannot_hold("no cgroups");
+    world.while_running(async |roost| {
+        let held = roost
+            .set_resource_limit(Some(share(2, 2048)))
+            .await
+            .unwrap();
+        assert_eq!(held, Enforcement::Soft("no cgroups".to_owned()));
+        assert_eq!(roost.status().enforcement, Some(held));
+    });
 }

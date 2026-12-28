@@ -10,10 +10,11 @@ use plumage_kernel::{
 };
 
 use super::ledger::{Ledger, Scribe};
-use super::pace::Backoff;
+use super::pace::{Backoff, Pace};
 use super::roster::{Known, SetAside, Slot};
 use super::session::{Ending, PROMPT, PROMPT_AGAIN, permissions};
 use super::signal::{First, Order, race};
+use super::sweeping::{HELD_BACK_SLOWDOWN, with_build_jobs};
 use super::trouble::Trouble;
 use crate::agent::{Files, checks_failed, failed_checks, failing_checks};
 use crate::{
@@ -201,10 +202,25 @@ impl<P: RoostPorts> Keeper<P> {
         own.ok_or_else(|| Trouble::Workspace(format!("{} names no repo", item.card.name)))
     }
 
-    /// What sessions and checks started now find first on `PATH`.
+    /// What sessions and checks started now find first on `PATH`, and the build jobs they may run
+    /// at once while the machine is held to a limit.
     pub(super) fn toolchain(&self) -> Toolchain {
         let known = self.known.lock().unwrap_or_else(PoisonError::into_inner);
-        self.with_shared_cache(known.toolchain.clone())
+        let toolchain = self.with_shared_cache(known.toolchain.clone());
+        with_build_jobs(toolchain, known.resource_limit.limit())
+    }
+
+    /// The pace for now: stretched while the machine is held to a limit.
+    pub(super) fn pace_now(&self) -> Pace {
+        let limited = self
+            .known
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .resource_limit
+            .limit()
+            .is_some();
+        let slowdown = if limited { HELD_BACK_SLOWDOWN } else { 1 };
+        self.ports.pace().stretched(slowdown)
     }
 
     /// Every plume of this roost, this one included.

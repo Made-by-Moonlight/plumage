@@ -442,21 +442,26 @@ fn resources_words(status: &RoostStatus) -> String {
 
 async fn set_resources(
     roost: &impl RoostControl,
-    cores: NonZeroU32,
-    memory: Memory,
+    share: Option<(NonZeroU32, Memory)>,
 ) -> Result<String, Refused> {
-    let limit = ResourceLimit {
+    let limit = share.map(|(cores, memory)| ResourceLimit {
         cores,
         memory_mib: memory.mib,
-    };
+    });
     let held = roost
         .set_resource_limit(limit)
         .await
         .map_err(Refused::Roost)?;
-    Ok(format!(
-        "all plumes together use at most {limit}, {}\n",
-        held.words()
-    ))
+    Ok(match limit {
+        Some(limit) => format!(
+            "all plumes together use at most {limit}, {}\n",
+            held.words()
+        ),
+        None => format!(
+            "no limit on how much of the machine all plumes use: {}\n",
+            held.words()
+        ),
+    })
 }
 
 fn limit_changed_words(count: Option<NonZeroU32>) -> String {
@@ -558,8 +563,10 @@ async fn act(
             none,
             cores,
             memory,
+            unlimited,
         } => match cores.zip(memory) {
-            Some((cores, memory)) => set_resources(roost, cores, memory).await,
+            Some((cores, memory)) => set_resources(roost, Some((cores, memory))).await,
+            None if unlimited => set_resources(roost, None).await,
             None => set_limit(roost, count, none).await,
         },
         PlumeCommand::Toolchain {
@@ -1097,7 +1104,7 @@ mod tests {
     async fn sets_and_shows_what_all_plumes_together_may_use() {
         let roost = FakeRoostControl::default();
         let memory: Memory = "8G".parse().unwrap();
-        let said = set_resources(&roost, NonZeroU32::new(4).unwrap(), memory)
+        let said = set_resources(&roost, Some((NonZeroU32::new(4).unwrap(), memory)))
             .await
             .unwrap();
         assert_eq!(
@@ -1107,6 +1114,21 @@ mod tests {
         let shown = set_limit(&roost, None, false).await.unwrap();
         assert!(
             shown.contains("all plumes together use at most 4 cores and 8 GiB of memory"),
+            "{shown}"
+        );
+    }
+
+    #[tokio::test]
+    async fn takes_the_limit_on_the_machine_away() {
+        let roost = FakeRoostControl::default();
+        let said = set_resources(&roost, None).await.unwrap();
+        assert_eq!(
+            said,
+            "no limit on how much of the machine all plumes use: nothing holds the plumes back\n"
+        );
+        let shown = set_limit(&roost, None, false).await.unwrap();
+        assert!(
+            shown.contains("no limit on how much of the machine all plumes use"),
             "{shown}"
         );
     }

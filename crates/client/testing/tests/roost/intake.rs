@@ -166,7 +166,7 @@ impl RoostControl for InThisRoost<'_> {
 
     fn set_resource_limit(
         &self,
-        _: ResourceLimit,
+        _: Option<ResourceLimit>,
     ) -> impl Future<Output = Result<Enforcement, RoostControlError>> {
         ready(Err(unreachable_here()))
     }

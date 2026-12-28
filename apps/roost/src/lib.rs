@@ -16,6 +16,7 @@ use plumage_client_control::{SOCKET, run_folder, serve};
 use plumage_client_git::{GitWorkspaces, Identity, Limits};
 use plumage_client_mcp::{Door, OpenDoorError, PrivateFolder};
 use plumage_client_records::RecordFiles;
+use plumage_client_systemd::SystemdGovernor;
 
 use ports::{Outside, SystemClock};
 use running::Running;
@@ -135,6 +136,7 @@ pub async fn run<F: Forge + 'static>(
         ),
         records: RecordFiles::new(home.join("records")),
         door,
+        governor: SystemdGovernor::default(),
         clock: SystemClock,
         definitions,
         pace,

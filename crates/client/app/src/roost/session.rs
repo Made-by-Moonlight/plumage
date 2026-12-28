@@ -297,7 +297,9 @@ impl<P: RoostPorts> Keeper<P> {
         S: HarnessSession,
         A: Admittance<P::Board, P::Workspaces>,
     {
-        let (clock, pace) = (self.ports.clock(), self.ports.pace());
+        let clock = self.ports.clock();
+        let stretched = self.pace_now();
+        let pace = &stretched;
         self.ledger.begin_transcript();
         let mut turn = Box::pin(running.prompt(prompt));
         let mut idle = Idle {
@@ -451,11 +453,12 @@ impl<P: RoostPorts> Keeper<P> {
         let Duty::Working { item, .. } = self.ledger.record().duty else {
             return false;
         };
+        let pace = self.pace_now();
         let looks = Looks {
             quiet: watch.quiet,
             ran: watch.ran,
             patience,
-            pace: self.ports.pace(),
+            pace: &pace,
         };
         if let Ok(said) = seen.observed(&looks) {
             match self

@@ -411,11 +411,11 @@ pub trait RoostControl: Send + Sync {
     ) -> impl Future<Output = Result<(), RoostControlError>> + Send;
 
     /// Sets how much of the machine all plumes together may use, cores and memory, with everything
-    /// they start. It holds at once and after a restart. The answer says whether the system holds
+    /// they start, or with `None` no limit at all. It holds at once and after a restart. The answer says whether the system holds
     /// them to it.
     fn set_resource_limit(
         &self,
-        limit: ResourceLimit,
+        limit: Option<ResourceLimit>,
     ) -> impl Future<Output = Result<Enforcement, RoostControlError>> + Send;
 
     /// What the plume's current session has done lately: what it said, its tool calls and what they
