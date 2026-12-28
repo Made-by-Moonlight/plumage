@@ -95,12 +95,14 @@ class NeedsYouPane extends StatelessWidget {
     required this.openQuestion,
     required this.openThread,
     required this.onOpen,
+    this.watch,
   });
 
   final List<NeedsItem> items;
   final String? openQuestion;
   final (String, String)? openThread;
   final void Function(NeedsItem item) onOpen;
+  final WatchLinks? watch;
 
   @override
   Widget build(BuildContext context) {
@@ -152,6 +154,9 @@ class NeedsYouPane extends StatelessWidget {
                             (item.questionId == null ||
                                 item.questionId == openQuestion),
                         onOpen: () => onOpen(item),
+                        onWatch: item.isQuestion
+                            ? watch?.linkFor(item.by)
+                            : null,
                       ),
                   ],
                 ),
@@ -167,11 +172,13 @@ class NeedsRow extends StatelessWidget {
     required this.item,
     required this.isOpen,
     required this.onOpen,
+    this.onWatch,
   });
 
   final NeedsItem item;
   final bool isOpen;
   final VoidCallback onOpen;
+  final VoidCallback? onWatch;
 
   @override
   Widget build(BuildContext context) {
@@ -220,6 +227,13 @@ class NeedsRow extends StatelessWidget {
                         fontWeight: FontWeight.w600,
                       ),
                     ),
+                    switch (onWatch) {
+                      final watch? => WatchItLink(
+                        key: Key('needs-watch-$id'),
+                        onTap: watch,
+                      ),
+                      _ => const SizedBox.shrink(),
+                    },
                   ],
                 ),
                 const SizedBox(height: 2),

@@ -134,6 +134,37 @@ void main() {
     await tester.pumpAndSettle();
   }
 
+  testWidgets('a question from a plume working here links to its watch view '
+      'in Needs you', (tester) async {
+    tester.view.physicalSize = const Size(1440, 1600);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final watch = FakePlumeWatchDesk(
+      entries: const [
+        WatchEntryDto(
+          plume: 'wren',
+          title: 'plume-status',
+          doing: 'Thinking',
+          isQuiet: false,
+          isPaused: false,
+          here: true,
+        ),
+      ],
+    );
+    await tester.pumpWidget(app(projectDesk: TwoProjects(), watchDesk: watch));
+    await tester.tap(rail(Section.design));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('needs-you')));
+    await tester.pumpAndSettle();
+
+    expect(find.byKey(const Key('needs-watch-status-q1')), findsOneWidget);
+    expect(find.byKey(const Key('needs-watch-panes-q1')), findsNothing);
+    await tester.tap(find.byKey(const Key('needs-watch-status-q1')));
+    await tester.pumpAndSettle();
+
+    expect(watch.opened, contains('wren'));
+  });
+
   double top(WidgetTester tester, String key) =>
       tester.getTopLeft(find.byKey(Key(key))).dy;
 
