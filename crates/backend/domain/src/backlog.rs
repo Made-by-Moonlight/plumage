@@ -15,6 +15,8 @@ pub const REWORKS_WITHOUT_NEWS: usize = 1;
 
 pub const MOST_VERIFICATIONS: usize = 3;
 
+pub const MOST_REWORKS_TO_LAND: usize = 2;
+
 pub const GIVING_UP_LASTS: Duration = Duration::from_hours(1);
 
 pub const HELD_BACK_LASTS: Duration = Duration::from_mins(5);
@@ -545,18 +547,26 @@ impl<'a> Backlog<'a> {
             })
     }
 
+    pub fn reworks_too_often(&self, work: &Item) -> bool {
+        self.next_rework(work, None).1 >= MOST_REWORKS_TO_LAND
+    }
+
     pub fn rework_after(
         &self,
         verified: &Item,
         commit: &CommitId,
         reason: ReworkReason,
+        why: &Prose,
         by: &PlumeName,
     ) -> (Item, ProgressEntry) {
         let (rework, _) = self.next_rework(verified, Some(commit.clone()));
         let entry = ProgressEntry {
             by: by.clone(),
             at: self.now,
-            note: Self::rework_note(commit, reason),
+            note: ProgressNote {
+                learned: Some(why.clone()),
+                ..Self::rework_note(commit, reason)
+            },
         };
         (rework, entry)
     }

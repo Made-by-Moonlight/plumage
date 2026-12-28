@@ -7,8 +7,8 @@ use plumage_client_domain::{
 use plumage_kernel::{
     AnswerText, BranchName, ChatFiling, CommitId, Craft, DraftItem, Fault, ItemCost, ItemLevel,
     ItemName, MergeWait, Micros, Phase, PlumeName, PlumePresence, Prose, Question, QuestionId,
-    ReleaseReason, Remark, RepoName, Ruling, Statement, StatusSource, Tag, Title, TokenUsage,
-    UnixMillis, Verdict, VerifyAgainReason, WorkId,
+    ReleaseReason, Remark, RepoName, ReworkReason, Ruling, Statement, StatusSource, Tag, Title,
+    TokenUsage, UnixMillis, Verdict, VerifyAgainReason, WorkId,
 };
 use plumage_kernel::{CheckCommand, ItemEdit, Line, Outcome};
 
@@ -444,6 +444,18 @@ pub trait BoardApi: Send + Sync {
         work: &ItemName,
         commit: &CommitId,
         reason: VerifyAgainReason,
+        by: &PlumeName,
+    ) -> impl Future<Output = Result<ItemName, BoardApiError>> + Send;
+
+    /// Opens a rework on verified work that cannot land, from `commit`, and returns it. `why` says
+    /// which check failed or what conflicts and is the rework's first progress note. Asking again
+    /// for the same commit and reason returns the one opened before.
+    fn open_rework(
+        &self,
+        work: &ItemName,
+        commit: &CommitId,
+        reason: ReworkReason,
+        why: &Prose,
         by: &PlumeName,
     ) -> impl Future<Output = Result<ItemName, BoardApiError>> + Send;
 

@@ -1,15 +1,16 @@
 use plumage_client_domain::Guarded;
 use plumage_kernel::{
-    BranchName, CommitId, ItemName, Line, MergeWait, RepoName, Verdict, VerifyAgainReason,
+    BranchName, CommitId, ItemName, Line, MergeWait, PlumeName, Prose, RepoName, ReworkReason,
+    Verdict, VerifyAgainReason,
 };
 
 use super::keeper::{Keeper, Rest};
-use super::pulling::{merging, opened};
+use super::pulling::{merging, opened, read};
 use super::trouble::Trouble;
 use crate::{
     CiState, Clock as _, Duty, Forge as _, MergeError, MergeMethod, Mergeability,
-    MergeabilityError, OpenPullRequestError, PullRequest, RepoSource, ReportMergeError, RoostPorts,
-    VerifyAgainError, Workspaces as _, full_reason,
+    MergeabilityError, OpenPullRequestError, OpenReworkError, PullRequest, RepoSource,
+    ReportMergeError, RoostPorts, VerifyAgainError, Workspaces as _, full_reason,
 };
 
 const MOST_LINE: usize = 500;
@@ -25,6 +26,10 @@ pub(super) enum Landing {
     /// Its branch moved on to this commit, which changes more than the default branch brought in
     /// since the verified one, for the reason given.
     Changed(CommitId, String),
+    /// Its checks failed, and failed again when they were run once more. These facts say which.
+    ChecksFailed(Vec<String>),
+    /// It conflicts with the default branch, in the way given.
+    Conflicts(String),
     /// It cannot be merged as it is.
     Blocked(String),
 }
@@ -87,6 +92,24 @@ impl<P: RoostPorts> Keeper<P> {
                 self.waits_for_a_person(&work, &why, &pull).await
             }
             Landing::Changed(head, why) => self.verify_again(&work, &head, &why, &pull).await,
+            Landing::ChecksFailed(facts) => {
+                let headline = format!(
+                    "the checks of pull request #{} failed at commit {}",
+                    pull.number, pull.head
+                );
+                self.rework(&work, ReworkReason::CiFailed, &headline, &facts, &pull)
+                    .await
+            }
+            Landing::Conflicts(why) => {
+                self.rework(
+                    &work,
+                    ReworkReason::Conflict,
+                    &why,
+                    std::slice::from_ref(&why),
+                    &pull,
+                )
+                .await
+            }
             Landing::Blocked(why) => {
                 self.notice(format!("{work} is verified but was not merged: {why}"))?;
                 self.waits_for_a_person(&work, &why, &pull).await
@@ -135,6 +158,55 @@ impl<P: RoostPorts> Keeper<P> {
                 | VerifyAgainError::ServerUnreachable(_)
                 | VerifyAgainError::BoardUnavailable
                 | VerifyAgainError::ServerMisbehaved(_)),
+            ) => Err(Trouble::server(&error)),
+        }
+    }
+
+    /// Has verified work that cannot land put right by a rework, whose first note says why, which
+    /// is verified and merged in its turn. Work is reworked only a few times, so work that keeps
+    /// failing is left for a person.
+    async fn rework(
+        &self,
+        work: &ItemName,
+        reason: ReworkReason,
+        headline: &str,
+        facts: &[String],
+        pull: &PullRequest,
+    ) -> Result<Rest, Trouble> {
+        let by: PlumeName = self.ledger.record().setup.plume;
+        let Ok(why) = Prose::parse(&facts.join("\n")).or_else(|_| Prose::parse(headline)) else {
+            return self.not_merged(work, headline, pull).await;
+        };
+        let asked = self
+            .board()
+            .open_rework(work, &pull.head, reason, &why, &by)
+            .await;
+        match asked {
+            Ok(rework) => {
+                self.notice(format!(
+                    "{work} is verified but cannot land: {headline}. {rework} puts it right, and \
+                     it is verified and merged once that is done"
+                ))?;
+                self.finished()?;
+                Ok(Rest::No)
+            }
+            Err(OpenReworkError::TooOften) => {
+                self.not_merged(
+                    work,
+                    &format!("{headline}, and it was reworked as often as it may be"),
+                    pull,
+                )
+                .await
+            }
+            Err(OpenReworkError::NotFound | OpenReworkError::NotVerified) => {
+                self.not_merged(work, headline, pull).await
+            }
+            Err(
+                error @ (OpenReworkError::Contended
+                | OpenReworkError::InvalidFields(_)
+                | OpenReworkError::ServerUnreachable(_)
+                | OpenReworkError::BoardUnavailable
+                | OpenReworkError::ServerMisbehaved(_)),
             ) => Err(Trouble::server(&error)),
         }
     }
@@ -305,11 +377,19 @@ impl<P: RoostPorts> Keeper<P> {
         match self.checks_at(repo, commit).await? {
             CiState::Passed | CiState::Absent => {}
             CiState::Pending | CiState::Unreported => return Ok(Landing::Waiting),
+            CiState::Failed if self.rerun.as_ref() != Some(commit) => {
+                self.ports
+                    .forge()
+                    .rerun_failed(repo, commit)
+                    .await
+                    .map_err(read)?;
+                self.rerun = Some(commit.clone());
+                return Ok(Landing::Waiting);
+            }
             CiState::Failed => {
-                return Ok(Landing::Blocked(format!(
-                    "the checks of pull request #{} failed at commit {commit}",
-                    pull.number
-                )));
+                return Ok(Landing::ChecksFailed(
+                    self.failed_again(repo, commit, pull.number).await,
+                ));
             }
         }
         let mergeable = self
@@ -323,7 +403,7 @@ impl<P: RoostPorts> Keeper<P> {
                 .iter()
                 .map(|file| file.display().to_string())
                 .collect();
-            return Ok(Landing::Blocked(format!(
+            return Ok(Landing::Conflicts(format!(
                 "pull request #{} conflicts with the default branch in: {}",
                 pull.number,
                 files.join(", ")
@@ -369,7 +449,7 @@ impl<P: RoostPorts> Keeper<P> {
                 };
                 Ok(Landing::Merged(landed))
             }
-            Err(MergeError::Conflict) => Ok(Landing::Blocked(format!(
+            Err(MergeError::Conflict) => Ok(Landing::Conflicts(format!(
                 "pull request #{} conflicts with the default branch",
                 pull.number
             ))),
