@@ -145,6 +145,7 @@ void main() {
           title: 'plume-status',
           doing: 'Thinking',
           isQuiet: false,
+          isPaused: false,
           here: true,
         ),
       ],

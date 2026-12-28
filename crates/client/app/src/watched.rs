@@ -17,6 +17,8 @@ pub enum Outcome {
     Running,
     Passed,
     Failed,
+    /// It was under way when the plume was paused.
+    Paused,
 }
 
 /// A command as a person watching sees it.
@@ -54,8 +56,19 @@ pub enum Pulse {
         quiet_for: Duration,
         stops_after: Duration,
     },
+    /// A person paused the plume. What is shown is where it stopped, and it carries on from
+    /// there.
+    Paused,
     /// The plume is not in that session any more; what is shown is where it ended.
     Over,
+}
+
+/// Where the plume stands towards the session that is shown.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Presence {
+    Working,
+    Paused,
+    Gone,
 }
 
 /// A plume's current session, shaped for a person who only looks. It is built from a transcript,
@@ -68,8 +81,7 @@ pub struct Watched {
 }
 
 impl Watched {
-    /// `working` is whether the plume is still in this session.
-    pub fn of(transcript: &Transcript, now: UnixMillis, pace: &Pace, working: bool) -> Self {
+    pub fn of(transcript: &Transcript, now: UnixMillis, pace: &Pace, standing: Presence) -> Self {
         let lines: Vec<WatchedLine> = transcript
             .moments
             .iter()
@@ -82,6 +94,11 @@ impl Watched {
                         title: call.title.clone(),
                         output: call.output.clone(),
                         outcome: match call.status {
+                            ToolStatus::Pending | ToolStatus::Running
+                                if standing == Presence::Paused =>
+                            {
+                                Outcome::Paused
+                            }
                             ToolStatus::Pending => Outcome::Waiting,
                             ToolStatus::Running => Outcome::Running,
                             ToolStatus::Succeeded => Outcome::Passed,
@@ -100,8 +117,10 @@ impl Watched {
         } else {
             pace.quiet
         };
-        let pulse = if !working {
+        let pulse = if standing == Presence::Gone {
             Pulse::Over
+        } else if standing == Presence::Paused {
+            Pulse::Paused
         } else if quiet_for >= QUIET_NOTICED_AFTER {
             Pulse::Quiet {
                 quiet_for,
@@ -112,6 +131,7 @@ impl Watched {
         };
         let doing = match (pulse, lines.last()) {
             (Pulse::Quiet { quiet_for, .. }, _) => format!("Quiet for {}", span_label(quiet_for)),
+            (Pulse::Paused, _) => "Paused by you".to_owned(),
             (Pulse::Over, _) => "Not in a session".to_owned(),
             (Pulse::Live, None) => "Starting".to_owned(),
             (Pulse::Live, Some(line)) => match &line.what {
@@ -119,7 +139,9 @@ impl Watched {
                 WatchedWhat::Said(_) => "Writing".to_owned(),
                 WatchedWhat::Command(command) => match command.outcome {
                     Outcome::Waiting | Outcome::Running => format!("Running {}", command.title),
-                    Outcome::Passed | Outcome::Failed => "Between steps".to_owned(),
+                    Outcome::Passed | Outcome::Failed | Outcome::Paused => {
+                        "Between steps".to_owned()
+                    }
                 },
             },
         };
@@ -142,6 +164,7 @@ impl Watched {
                 span_label(quiet_for),
                 limit_words(stops_after)
             ),
+            Pulse::Paused => "Paused. It carries on from here when you resume it.".to_owned(),
             Pulse::Over => "This session has ended. What is shown is where it ended.".to_owned(),
         }
     }
@@ -156,6 +179,7 @@ pub struct WatchEntry {
     /// What it is doing, or how long it has been quiet.
     pub doing: String,
     pub is_quiet: bool,
+    pub is_paused: bool,
     /// Whether its session runs on this machine. Otherwise only its status is known.
     pub here: bool,
 }
@@ -220,14 +244,20 @@ impl<A: BoardApi, R: RoostControl> WatchActions<'_, A, R> {
                         work: Some(card.title.as_str().to_owned()),
                         doing: row.doing,
                         is_quiet: false,
+                        is_paused: false,
                         here: false,
                     });
                 }
-            } else if row.at_work_here
+            } else if (row.at_work_here || row.paused_here)
                 && let Some(local) = self.roost
                 && let Ok(transcript) = local.watch(&row.plume).await
             {
-                let watched = Watched::of(&transcript, now, self.pace, true);
+                let standing = if row.paused_here {
+                    Presence::Paused
+                } else {
+                    Presence::Working
+                };
+                let watched = Watched::of(&transcript, now, self.pace, standing);
                 let title = row.work.as_ref().map(|slug| {
                     named(&board, slug)
                         .map_or_else(|| slug.clone(), |card| card.title.as_str().to_owned())
@@ -236,6 +266,7 @@ impl<A: BoardApi, R: RoostControl> WatchActions<'_, A, R> {
                     plume: row.plume,
                     work: title,
                     is_quiet: matches!(watched.pulse, Pulse::Quiet { .. }),
+                    is_paused: row.paused_here,
                     doing: watched.doing,
                     here: true,
                 });
@@ -282,8 +313,12 @@ impl<A: BoardApi, R: RoostControl> WatchActions<'_, A, R> {
         ) {
             (true, Some(local)) => match local.watch(plume).await {
                 Ok(transcript) => {
-                    let working = row.as_ref().is_some_and(|row| row.at_work_here);
-                    Some(Watched::of(&transcript, now, self.pace, working))
+                    let standing = match row.as_ref() {
+                        Some(row) if row.paused_here => Presence::Paused,
+                        Some(row) if row.at_work_here => Presence::Working,
+                        Some(_) | None => Presence::Gone,
+                    };
+                    Some(Watched::of(&transcript, now, self.pace, standing))
                 }
                 Err(_gone_meanwhile) => None,
             },
@@ -400,7 +435,9 @@ mod tests {
     use plumage_client_domain::{Card, CardState};
     use plumage_kernel::{DecisionId, ItemKind, ItemLevel, ItemName, Title, UnixMillis};
 
-    use super::{Outcome, Pulse, Watched, WatchedWhat, limit_words, thread_of, took_words};
+    use super::{
+        Outcome, Presence, Pulse, Watched, WatchedWhat, limit_words, thread_of, took_words,
+    };
     use crate::{HarnessEvent, Pace, ToolCall, ToolKind, ToolStatus, Transcript};
 
     fn card(name: &str, verifies: Option<&str>, decided_in: Option<&str>) -> Card {
@@ -475,7 +512,7 @@ mod tests {
         transcript.hear(&HarnessEvent::Text("ok".to_owned()), at(1));
         transcript.hear(&HarnessEvent::ToolStarted(call(ToolStatus::Running)), at(2));
         transcript.hear(&HarnessEvent::ToolUpdated(call(ToolStatus::Failed)), at(11));
-        let watched = Watched::of(&transcript, at(12), &Pace::default(), true);
+        let watched = Watched::of(&transcript, at(12), &Pace::default(), Presence::Working);
         assert_eq!(watched.lines.len(), 3);
         assert_eq!(watched.lines[0].what, WatchedWhat::Thought("hm".to_owned()));
         assert_eq!(watched.lines[1].what, WatchedWhat::Said("ok".to_owned()));
@@ -493,19 +530,41 @@ mod tests {
         let mut transcript = Transcript::default();
         let pace = Pace::default();
         assert_eq!(
-            Watched::of(&transcript, at(0), &pace, true).doing,
+            Watched::of(&transcript, at(0), &pace, Presence::Working).doing,
             "Starting"
         );
         transcript.hear(&HarnessEvent::Thought("hm".to_owned()), at(0));
         assert_eq!(
-            Watched::of(&transcript, at(1), &pace, true).doing,
+            Watched::of(&transcript, at(1), &pace, Presence::Working).doing,
             "Thinking"
         );
         transcript.hear(&HarnessEvent::ToolStarted(call(ToolStatus::Running)), at(1));
         assert_eq!(
-            Watched::of(&transcript, at(2), &pace, true).doing,
+            Watched::of(&transcript, at(2), &pace, Presence::Working).doing,
             "Running just test"
         );
+    }
+
+    #[test]
+    fn a_paused_plume_keeps_where_it_stopped_and_says_it_carries_on() {
+        let mut transcript = Transcript::default();
+        transcript.hear(&HarnessEvent::ToolStarted(call(ToolStatus::Running)), at(0));
+        let paused = Watched::of(
+            &transcript,
+            at(3 * 3600),
+            &Pace::default(),
+            Presence::Paused,
+        );
+        assert_eq!(paused.pulse, Pulse::Paused);
+        assert_eq!(paused.doing, "Paused by you");
+        assert_eq!(
+            paused.pulse_words(),
+            "Paused. It carries on from here when you resume it."
+        );
+        let WatchedWhat::Command(command) = &paused.lines[0].what else {
+            panic!("a command was heard");
+        };
+        assert_eq!(command.outcome, Outcome::Paused);
     }
 
     #[test]
@@ -513,7 +572,7 @@ mod tests {
         let mut transcript = Transcript::default();
         let pace = Pace::default();
         transcript.hear(&HarnessEvent::Text("hi".to_owned()), at(0));
-        let quiet = Watched::of(&transcript, at(10 * 60), &pace, true);
+        let quiet = Watched::of(&transcript, at(10 * 60), &pace, Presence::Working);
         assert_eq!(
             quiet.pulse,
             Pulse::Quiet {
@@ -530,7 +589,7 @@ mod tests {
             &HarnessEvent::ToolStarted(call(ToolStatus::Running)),
             at(11 * 60),
         );
-        let in_a_tool = Watched::of(&transcript, at(45 * 60), &pace, true);
+        let in_a_tool = Watched::of(&transcript, at(45 * 60), &pace, Presence::Working);
         assert_eq!(
             in_a_tool.pulse_words(),
             "Nothing new for 34 min. After an hour Plumage stops it and tries again."
@@ -543,7 +602,12 @@ mod tests {
         for minute in 0..30 {
             transcript.hear(&HarnessEvent::Thought(".".to_owned()), at(minute * 60));
         }
-        let watched = Watched::of(&transcript, at(29 * 60 + 5), &Pace::default(), true);
+        let watched = Watched::of(
+            &transcript,
+            at(29 * 60 + 5),
+            &Pace::default(),
+            Presence::Working,
+        );
         assert_eq!(watched.pulse, Pulse::Live);
     }
 
@@ -551,7 +615,7 @@ mod tests {
     fn a_plume_out_of_its_session_is_over_not_quiet() {
         let mut transcript = Transcript::default();
         transcript.hear(&HarnessEvent::Text("hi".to_owned()), at(0));
-        let watched = Watched::of(&transcript, at(3600), &Pace::default(), false);
+        let watched = Watched::of(&transcript, at(3600), &Pace::default(), Presence::Gone);
         assert_eq!(watched.pulse, Pulse::Over);
         assert_eq!(watched.doing, "Not in a session");
     }

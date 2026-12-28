@@ -87,6 +87,14 @@ async fn act(request: Request, roost: &impl RoostControl) -> Result<Reply, Roost
         Request::Pause => roost.pause().await?,
         Request::PauseDesign => roost.pause_design().await?,
         Request::Resume => roost.resume().await?,
+        Request::PausePlume { plume } => {
+            let plume = wire::parse("plume", &plume).map_err(misread)?;
+            roost.pause_plume(&plume).await?;
+        }
+        Request::ResumePlume { plume } => {
+            let plume = wire::parse("plume", &plume).map_err(misread)?;
+            roost.resume_plume(&plume).await?;
+        }
         Request::CloseIntake => roost.set_intake_closed(true).await?,
         Request::OpenIntake => roost.set_intake_closed(false).await?,
         Request::CloseDesign => roost.set_design_closed(true).await?,

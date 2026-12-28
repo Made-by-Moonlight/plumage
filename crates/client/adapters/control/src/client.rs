@@ -232,6 +232,16 @@ impl RoostControl for RoostSocket {
         }
     }
 
+    async fn pause_plume(&self, plume: &PlumeName) -> Result<(), RoostControlError> {
+        let plume = plume.to_string();
+        self.order(&Request::PausePlume { plume }).await
+    }
+
+    async fn resume_plume(&self, plume: &PlumeName) -> Result<(), RoostControlError> {
+        let plume = plume.to_string();
+        self.order(&Request::ResumePlume { plume }).await
+    }
+
     async fn retry(&self, plume: &PlumeName) -> Result<(), RoostControlError> {
         let plume = plume.to_string();
         self.order(&Request::Retry { plume }).await

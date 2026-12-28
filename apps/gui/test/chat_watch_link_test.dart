@@ -10,6 +10,7 @@ const wrenHere = WatchEntryDto(
   title: 'token-rotation',
   doing: 'Thinking',
   isQuiet: false,
+  isPaused: false,
   here: true,
 );
 
@@ -18,6 +19,7 @@ const wrenElsewhere = WatchEntryDto(
   title: 'token-rotation',
   doing: 'Working on another machine',
   isQuiet: false,
+  isPaused: false,
   here: false,
 );
 

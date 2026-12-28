@@ -69,6 +69,7 @@ const wrenEntry = WatchEntryDto(
   title: 'token-rotation',
   doing: 'Thinking',
   isQuiet: false,
+  isPaused: false,
   here: true,
 );
 
@@ -262,6 +263,7 @@ void main() {
       title: 'token-rotation',
       doing: 'Quiet for 34 min',
       isQuiet: true,
+      isPaused: false,
       here: true,
     );
     final desk = FakePlumeWatchDesk(
@@ -315,6 +317,53 @@ void main() {
     await closeWatch(tester);
   });
 
+  testWidgets('a live plume is paused and a paused one is resumed', (
+    tester,
+  ) async {
+    final desk = FakePlumeWatchDesk(
+      entries: const [wrenEntry],
+      sessions: {
+        'wren': session([said('Working.')]),
+      },
+    );
+    await openWatch(tester, desk);
+    expect(find.byKey(const Key('watch-resume')), findsNothing);
+    await tester.tap(find.byKey(const Key('watch-pause')));
+    await settle(tester);
+    expect(desk.paused, ['wren']);
+
+    desk.sessions['wren'] = session(
+      [command('flutter test', 'paused', outcome: WatchOutcomeDto.paused)],
+      pulse: WatchPulseDto.paused,
+      live: 'Paused. It carries on from here when you resume it.',
+    );
+    await tester.pump(const Duration(seconds: 3));
+    await settle(tester);
+    expect(find.byKey(const Key('watch-pause')), findsNothing);
+    expect(
+      find.text('Paused. It carries on from here when you resume it.'),
+      findsOneWidget,
+    );
+    await tester.tap(find.byKey(const Key('watch-resume')));
+    await settle(tester);
+    expect(desk.resumed, ['wren']);
+    await closeWatch(tester);
+  });
+
+  testWidgets('a refused pause is said in the foot', (tester) async {
+    final desk = FakePlumeWatchDesk(
+      entries: const [wrenEntry],
+      sessions: {
+        'wren': session([said('Working.')]),
+      },
+    )..refusal = 'no roost runs on this computer';
+    await openWatch(tester, desk);
+    await tester.tap(find.byKey(const Key('watch-pause')));
+    await settle(tester);
+    expect(find.text('no roost runs on this computer'), findsOneWidget);
+    await closeWatch(tester);
+  });
+
   testWidgets('another plume is chosen from the list and back returns', (
     tester,
   ) async {
@@ -323,6 +372,7 @@ void main() {
       title: 'search-the-brain',
       doing: 'Thinking',
       isQuiet: false,
+      isPaused: false,
       here: true,
     );
     final desk = FakePlumeWatchDesk(

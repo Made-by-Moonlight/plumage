@@ -234,6 +234,17 @@ impl<F: Forge + 'static, G: ResourceGovernor + 'static> RoostControl for Running
         ready(self.roost.watch(plume))
     }
 
+    async fn pause_plume(&self, plume: &PlumeName) -> Result<(), RoostControlError> {
+        self.roost.pause_plume(plume).await
+    }
+
+    fn resume_plume(
+        &self,
+        plume: &PlumeName,
+    ) -> impl Future<Output = Result<(), RoostControlError>> {
+        ready(self.roost.resume_plume(plume))
+    }
+
     fn retry(&self, plume: &PlumeName) -> impl Future<Output = Result<(), RoostControlError>> {
         ready(self.roost.retry(plume))
     }

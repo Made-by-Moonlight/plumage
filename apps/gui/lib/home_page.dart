@@ -607,6 +607,35 @@ class ClientPlumeWatchDesk implements PlumeWatchDesk {
       return null;
     }
   }
+
+  @override
+  Future<String?> pause(String plume) async {
+    final current = client();
+    if (current == null) {
+      return 'Plumage is not connected.';
+    }
+    return _ClientPausing.run(() => current.pausePlume(plume: plume));
+  }
+
+  @override
+  Future<String?> resume(String plume) async {
+    final current = client();
+    if (current == null) {
+      return 'Plumage is not connected.';
+    }
+    return _ClientPausing.run(() => current.resumePlume(plume: plume));
+  }
+}
+
+class _ClientPausing {
+  static Future<String?> run(Future<void> Function() ask) async {
+    try {
+      await ask();
+      return null;
+    } on PauseFailure catch (failure) {
+      return failure.reason;
+    }
+  }
 }
 
 class ClientUpdatesDesk implements UpdatesDesk {

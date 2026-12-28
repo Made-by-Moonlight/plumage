@@ -214,6 +214,7 @@ impl<R: RoostControl, B: BoardApi, C: Clock, S: ServiceManager> TopBar<R, B, C, 
                     | RoostControlError::NotEnded(_)
                     | RoostControlError::NotSaved(_)
                     | RoostControlError::StillRunning(_)
+                    | RoostControlError::RoostPaused
                     | RoostControlError::ResumedMeanwhile
                     | RoostControlError::Stopping
                     | RoostControlError::Unavailable(_) => Absent::Silent,

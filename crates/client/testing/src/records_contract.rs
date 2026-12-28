@@ -80,6 +80,7 @@ fn full(name: &str) -> Result<PlumeRecord, Breach> {
             GitIdentity::parse("Plume Wren", "wren@example.com"),
             "a plume can have an identity of its own",
         )?),
+        paused: true,
     })
 }
 
