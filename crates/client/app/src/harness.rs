@@ -302,6 +302,9 @@ pub enum HarnessEvent {
     ToolUpdated(ToolCall),
     /// The next piece of what the agent is saying.
     Text(String),
+    /// The next piece of what the agent is thinking. It is kept for people who watch and goes
+    /// nowhere else.
+    Thought(String),
 }
 
 /// How a turn ended.
