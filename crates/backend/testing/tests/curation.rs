@@ -368,5 +368,43 @@ mod curation {
             world.edit("first", "kit", &checks("x")),
             Err(EditItemError::AlreadyDone)
         ));
+        assert_eq!(
+            WithdrawItemError::AlreadyDone.to_string(),
+            "this item is done and merged"
+        );
+    }
+
+    #[test]
+    fn done_work_that_waits_to_be_merged_can_be_withdrawn_and_keeps_its_history() {
+        let world = World::new();
+        world.add("first", &[]);
+        let mut stored = block_on(world.store.get(&name("first"))).unwrap().unwrap();
+        stored.item.state =
+            plumage_backend_domain::ItemState::Done(plumage_backend_domain::Completion {
+                craft: None,
+                by: plume("tawny"),
+                at: UnixMillis::new(1),
+                verdict: None,
+            });
+        stored.item.claimed_before = true;
+        stored.item.merge_wait = Some(Box::new(plumage_kernel::MergeWait {
+            why: "guarded".parse().unwrap(),
+            pull_request: "https://forge.test/pull/1".parse().unwrap(),
+        }));
+        block_on(world.store.update(&stored.item, stored.revision)).unwrap();
+
+        world.withdraw("first", "kit").unwrap();
+
+        let after = block_on(world.store.get(&name("first")))
+            .unwrap()
+            .unwrap()
+            .item;
+        assert!(matches!(
+            after.state,
+            plumage_backend_domain::ItemState::Done(_)
+        ));
+        assert!(after.claimed_before);
+        assert_eq!(after.merge_wait, None);
+        assert_eq!(after.withdrawn.unwrap().by, plume("kit"));
     }
 }

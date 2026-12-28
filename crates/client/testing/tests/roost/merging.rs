@@ -1,8 +1,8 @@
 use plumage_client_app::{CiState, FailedCheck, MergeError, MergeMethod};
-use plumage_client_domain::{AfterMerge, BoardView};
+use plumage_client_domain::{AfterMerge, BoardView, CardState};
 use plumage_kernel::{
-    BranchName, CommitId, Line, Prose, ReworkReason, UnixMillis, Verdict, VerifyAgainReason,
-    VerifyWhen,
+    BranchName, CommitId, Line, Prose, Remark, ReworkReason, UnixMillis, Verdict,
+    VerifyAgainReason, VerifyWhen,
 };
 
 use super::*;
@@ -405,6 +405,62 @@ fn work_left_for_a_person_to_merge_stops_waiting_once_its_pull_request_is_closed
     world.doing_after(HOUR);
 
     assert_eq!(world.item("a").card.merge_wait, None);
+}
+
+#[test]
+fn work_whose_pull_request_is_closed_is_withdrawn_and_put_back_when_it_is_reopened() {
+    let world = World::with_item("a");
+    world.built_by_someone_else();
+    world
+        .0
+        .workspaces
+        .change_in_every_commit(&["tools/rules.toml"], Some(GUARDED_RULES));
+    world.verify_with(Verdict::Pass);
+
+    world.0.forge.close_pull(&branch());
+    world.doing_after(HOUR);
+
+    let card = world.item("a").card;
+    assert_eq!(card.merge_wait, None);
+    assert_eq!(
+        card.withdrawn.as_ref().map(|withdrawal| &withdrawal.reason),
+        Some(&Remark::pull_request_closed())
+    );
+    assert!(matches!(card.state, CardState::Done { .. }));
+    let view = BoardView::arrange(UnixMillis::new(0), vec![card]);
+    assert_eq!(view.withdrawn.cards.len(), 1);
+    assert_eq!(view.waiting.cards.len(), 0);
+
+    world.0.forge.reopen_pull(&branch());
+    world.doing_after(HOUR);
+
+    let card = world.item("a").card;
+    assert_eq!(card.withdrawn, None);
+    assert!(card.merge_wait.is_some());
+}
+
+#[test]
+fn work_whose_pull_request_is_merged_by_a_person_is_not_withdrawn() {
+    let world = World::with_item("a");
+    let commit = world.built_by_someone_else();
+    world
+        .0
+        .workspaces
+        .change_in_every_commit(&["tools/rules.toml"], Some(GUARDED_RULES));
+    world.verify_with(Verdict::Pass);
+    let pull = world.0.forge.pulls()[0].clone();
+    block_on(plumage_client_app::Forge::merge(
+        &world.0.forge,
+        &source(),
+        pull.number,
+        &commit,
+        MergeMethod::Rebase,
+    ))
+    .unwrap();
+
+    world.doing_after(HOUR);
+
+    assert_eq!(world.item("a").card.withdrawn, None);
 }
 
 #[test]
