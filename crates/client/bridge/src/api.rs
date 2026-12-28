@@ -252,6 +252,38 @@ fn local_midnight(now: UnixMillis) -> UnixMillis {
     }
 }
 
+fn local_time(at: UnixMillis) -> Option<jiff::ZonedDateTime> {
+    match jiff::Timestamp::from_millisecond(at.get()) {
+        Ok(instant) => Some(jiff::ZonedDateTime::new(
+            instant,
+            jiff::tz::TimeZone::system(),
+        )),
+        Err(_unrepresentable) => None,
+    }
+}
+
+pub(crate) fn clock(at: UnixMillis) -> String {
+    match local_time(at) {
+        Some(zoned) => zoned.strftime("%H:%M").to_string(),
+        None => String::new(),
+    }
+}
+
+pub(crate) fn day_label(now: UnixMillis, at: UnixMillis) -> String {
+    let midnight = local_midnight(now).get();
+    const MILLIS_PER_DAY: i64 = 86_400_000;
+    if at.get() >= midnight {
+        return "Today".to_owned();
+    }
+    if at.get() >= midnight - MILLIS_PER_DAY {
+        return "Yesterday".to_owned();
+    }
+    match local_time(at) {
+        Some(zoned) => zoned.strftime("%a %-d %b").to_string(),
+        None => String::new(),
+    }
+}
+
 pub(crate) fn runtime() -> Result<&'static Runtime, BoardFailure> {
     static RUNTIME: OnceLock<std::io::Result<Runtime>> = OnceLock::new();
     match RUNTIME.get_or_init(Runtime::new) {
