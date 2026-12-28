@@ -8,7 +8,7 @@ use std::time::Duration;
 
 use plumage_client_app::{
     CiState, FailedCheck, Forge, MergeError, MergeMethod, OpenPullRequestError, PullRequest,
-    ReadCiError, RepoSource,
+    PullState, ReadCiError, RepoSource,
 };
 use plumage_client_domain::is_semantic;
 use plumage_kernel::{BranchName, CommitId, Fault};
@@ -530,14 +530,22 @@ impl Forge for GithubForge {
         self.create_pull(&parsed, branch, &base, title).await
     }
 
-    async fn has_open_pull(
+    async fn pull_state(
         &self,
         repo: &RepoSource,
         branch: &BranchName,
-    ) -> Result<bool, OpenPullRequestError> {
+    ) -> Result<PullState, OpenPullRequestError> {
         let parsed = Repository::parse(&repo.remote).map_err(open_unavailable)?;
         let pulls = self.pulls_of(&parsed, branch).await?;
-        Ok(pulls.iter().any(PullRequestSummary::is_open))
+        if pulls.iter().any(PullRequestSummary::is_open) {
+            Ok(PullState::Open)
+        } else if pulls.iter().any(PullRequestSummary::is_merged) {
+            Ok(PullState::Merged)
+        } else if pulls.is_empty() {
+            Ok(PullState::Missing)
+        } else {
+            Ok(PullState::Closed)
+        }
     }
 
     async fn ci_at(&self, repo: &RepoSource, commit: &CommitId) -> Result<CiState, ReadCiError> {

@@ -5,8 +5,8 @@ mod forge {
     use std::time::Duration;
 
     use plumage_client_app::{
-        CiState, Forge, MergeError, MergeMethod, OpenPullRequestError, PullRequest, ReadCiError,
-        RemoteAddress, RepoSource,
+        CiState, Forge, MergeError, MergeMethod, OpenPullRequestError, PullRequest, PullState,
+        ReadCiError, RemoteAddress, RepoSource,
     };
     use plumage_client_github::GithubForge;
     use plumage_kernel::{BranchName, CommitId, RepoName};
@@ -284,7 +284,7 @@ mod forge {
     }
 
     #[tokio::test]
-    async fn a_pull_request_is_open_only_while_it_is_neither_merged_nor_closed() {
+    async fn a_pull_request_is_open_merged_closed_or_missing() {
         let open = format!("[{}]", pr_json(17, "open", None, &sha("a")));
         let merged = format!(
             "[{}]",
@@ -293,14 +293,14 @@ mod forge {
         let closed = format!("[{}]", pr_json(13, "closed", None, &sha("a")));
 
         for (reply, expected) in [
-            (open, true),
-            (merged, false),
-            (closed, false),
-            ("[]".to_owned(), false),
+            (open, PullState::Open),
+            (merged, PullState::Merged),
+            (closed, PullState::Closed),
+            ("[]".to_owned(), PullState::Missing),
         ] {
             let fake = FakeGh::replaying(&[RecordedReply::ok(&reply)]);
 
-            let found = fake.forge.has_open_pull(&repo(), &branch()).await.unwrap();
+            let found = fake.forge.pull_state(&repo(), &branch()).await.unwrap();
 
             assert_eq!(found, expected, "{reply}");
         }

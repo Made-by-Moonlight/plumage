@@ -573,7 +573,14 @@ impl FakeBoardApi {
     ) -> Result<Card, BoardApiError> {
         let mut state = self.state();
         state.called("withdraw")?;
-        Self::unheld(&state, name)?;
+        let merging = state.items.iter().any(|item| {
+            &item.card.name == name
+                && matches!(item.card.state, CardState::Done { .. })
+                && (item.card.merge_wait.is_some() || item.card.withdrawn.is_some())
+        });
+        if !merging {
+            Self::unheld(&state, name)?;
+        }
         let now = state.clock.now();
         let card = state
             .items
@@ -581,7 +588,10 @@ impl FakeBoardApi {
             .map(|item| &mut item.card)
             .find(|card| &card.name == name)
             .ok_or(BoardApiError::NotFound)?;
-        card.state = CardState::Open;
+        if !merging {
+            card.state = CardState::Open;
+        }
+        card.merge_wait = None;
         card.withdrawn.get_or_insert_with(|| Withdrawal {
             by: by.clone(),
             at: now,
@@ -1487,6 +1497,9 @@ impl BoardApi for FakeBoardApi {
             .ok_or(BoardApiError::NotFound)?;
         if wait.is_some() && !matches!(item.card.state, CardState::Done { .. }) {
             return Err(BoardApiError::NotVerified);
+        }
+        if wait.is_some() {
+            item.card.withdrawn = None;
         }
         item.card.merge_wait = wait.cloned();
         Ok(())

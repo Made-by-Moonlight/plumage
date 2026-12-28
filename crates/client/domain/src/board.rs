@@ -334,7 +334,9 @@ impl BoardView {
         let mut withdrawn = Vec::new();
         for card in cards {
             match &card.state {
-                CardState::Open if card.withdrawn.is_some() => withdrawn.push(card),
+                CardState::Open | CardState::Done { .. } if card.withdrawn.is_some() => {
+                    withdrawn.push(card);
+                }
                 CardState::Claimed { .. } => in_progress.push(card),
                 CardState::Open => open.push(card),
                 CardState::Waiting(_) => waiting.push(card),
