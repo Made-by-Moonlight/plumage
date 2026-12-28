@@ -548,6 +548,38 @@ impl Forge for GithubForge {
         }
     }
 
+    async fn close(
+        &self,
+        repo: &RepoSource,
+        branch: &BranchName,
+        comment: &str,
+    ) -> Result<(), OpenPullRequestError> {
+        let parsed = Repository::parse(&repo.remote).map_err(open_unavailable)?;
+        let pulls = self.pulls_of(&parsed, branch).await?;
+        for pull in pulls.iter().filter(|pull| pull.is_open()) {
+            let said = format!("{}/issues/{}/comments", parsed.api_prefix(), pull.number);
+            let body = format!("body={comment}");
+            self.gh
+                .api(
+                    &parsed.host,
+                    &said,
+                    ["-X", "POST", said.as_str(), "-f", body.as_str()],
+                )
+                .await
+                .map_err(map_open_failure)?;
+            let endpoint = format!("{}/pulls/{}", parsed.api_prefix(), pull.number);
+            self.gh
+                .api(
+                    &parsed.host,
+                    &endpoint,
+                    ["-X", "PATCH", endpoint.as_str(), "-f", "state=closed"],
+                )
+                .await
+                .map_err(map_open_failure)?;
+        }
+        Ok(())
+    }
+
     async fn ci_at(&self, repo: &RepoSource, commit: &CommitId) -> Result<CiState, ReadCiError> {
         let parsed = Repository::parse(&repo.remote).map_err(ci_unavailable)?;
         let check_runs = self.read_check_runs(&parsed, commit).await?.into_runs();

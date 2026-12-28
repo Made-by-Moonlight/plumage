@@ -155,7 +155,7 @@ impl State {
             waits_on_withdrawn: Vec::new(),
             repo_gap: None,
             needs: Vec::new(),
-            reworks: None,
+            reworks: draft.links.reworks.clone(),
             decided_in: None,
             decision: None,
             claimed_before: false,
