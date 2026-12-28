@@ -472,6 +472,7 @@ mod project {
                             why: None,
                             repo: Some(RepoName::parse("made-by-moonlight/plumage").unwrap()),
                             checks: Vec::new(),
+                            judge: Vec::new(),
                             paths: Vec::new(),
                             out_of_scope: Vec::new(),
                             reads: BTreeSet::new(),
