@@ -234,6 +234,17 @@ impl<P: RoostPorts> Keeper<P> {
         why: &str,
         pull: &PullRequest,
     ) -> Result<Rest, Trouble> {
+        self.report_wait(work, why, pull).await?;
+        self.finished()?;
+        Ok(Rest::No)
+    }
+
+    async fn report_wait(
+        &self,
+        work: &ItemName,
+        why: &str,
+        pull: &PullRequest,
+    ) -> Result<(), Trouble> {
         let link = if pull.url.is_empty() {
             format!("pull request #{}", pull.number)
         } else {
@@ -244,10 +255,7 @@ impl<P: RoostPorts> Keeper<P> {
             pull_request: one_line(&link),
         };
         match self.board().report_merge(work, Some(&wait)).await {
-            Ok(()) | Err(ReportMergeError::NotFound | ReportMergeError::NotDoneWork) => {
-                self.finished()?;
-                Ok(Rest::No)
-            }
+            Ok(()) | Err(ReportMergeError::NotFound | ReportMergeError::NotDoneWork) => Ok(()),
             Err(
                 error @ (ReportMergeError::Contended
                 | ReportMergeError::InvalidFields(_)
@@ -383,9 +391,8 @@ impl<P: RoostPorts> Keeper<P> {
             .find_or_open(&source, &branch, "")
             .await
             .map_err(opened)?;
-        self.waits_for_a_person(work, "its pull request was reopened", &pull)
+        self.report_wait(work, "its pull request was reopened", &pull)
             .await
-            .map(|_| ())
     }
 
     pub(super) fn notice(&self, notice: String) -> Result<(), Trouble> {
