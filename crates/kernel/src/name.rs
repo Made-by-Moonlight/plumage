@@ -370,6 +370,12 @@ impl PlumeName {
         Self::parse(name.trim_end_matches('-')).unwrap_or_else(|_unusable| Self("person".into()))
     }
 
+    /// Whether this is what a plume goes by when it acts on a person's request, as `acting_for`
+    /// makes it.
+    pub fn is_acting_for(&self) -> bool {
+        self.0.contains("-for-")
+    }
+
     /// What a plume that acts on a person's request goes by, such as `kite-for-tawny`: its own name
     /// first, so the change is never taken for the person's own. The person's name is cut short
     /// to fit.

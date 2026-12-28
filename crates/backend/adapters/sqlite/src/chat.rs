@@ -4,7 +4,7 @@ use plumage_backend_app::{Change, ChatStore, ChatWriteError, IdeasWrite, ItemSto
 use plumage_kernel::{
     Awaited, ChatImage, ChatMessage, Design, DesignPreview, DesignVersion, Fault, KeptDesign, Line,
     PlumeName, Preview, PreviewFailure, Previewed, Project, ProjectId, Prose, QuestionId,
-    ReplyHold, TextError, Title, UnixMillis, Work, WorkId, WorkIdeas, WorkState,
+    ReplyHold, SignOff, TextError, Title, UnixMillis, Work, WorkId, WorkIdeas, WorkState,
 };
 use sqlx::SqliteConnection;
 
@@ -715,6 +715,56 @@ impl ChatStore for SqliteItemStore {
             .map_err(corrupt)
     }
 
+    async fn sign_off(
+        &self,
+        project: &ProjectId,
+        sign_off: &SignOff,
+    ) -> Result<(), ChatWriteError> {
+        let made = sqlx::query(
+            "INSERT INTO design_sign_offs (project, name, version, by_name, at) \
+             SELECT ?1, ?2, ?3, ?4, ?5 FROM chat_designs \
+             WHERE project = ?1 AND name = ?2 AND version = ?3 \
+             ON CONFLICT (project, name) DO UPDATE SET \
+                 version = excluded.version, by_name = excluded.by_name, at = excluded.at",
+        )
+        .bind(project.as_str())
+        .bind(sign_off.name.as_str())
+        .bind(i64::from(sign_off.version))
+        .bind(sign_off.by.as_str())
+        .bind(sign_off.at.get())
+        .execute(&self.pool)
+        .await
+        .map_err(unwritable_chat)?;
+        if made.rows_affected() == 0 {
+            return Err(ChatWriteError::UnknownWork);
+        }
+        Ok(())
+    }
+
+    async fn sign_offs(&self, project: &ProjectId) -> Result<Vec<SignOff>, ItemStoreError> {
+        let rows: Vec<DesignRow> = sqlx::query_as(
+            "SELECT name, version, by_name, at FROM design_sign_offs \
+             WHERE project = ?1 ORDER BY name",
+        )
+        .bind(project.as_str())
+        .fetch_all(&self.pool)
+        .await
+        .map_err(unreadable)?;
+        rows.into_iter()
+            .map(|row| {
+                design_version(project, &row.name, row.version, &row.by_name, row.at).map(
+                    |signed| SignOff {
+                        name: signed.name,
+                        version: signed.version,
+                        by: signed.by,
+                        at: signed.at,
+                    },
+                )
+            })
+            .collect::<Result<_, _>>()
+            .map_err(corrupt)
+    }
+
     async fn refile_work(
         &self,
         project: &ProjectId,
@@ -911,6 +961,11 @@ impl ChatStore for SqliteItemStore {
             .await
             .map_err(unwritable_chat)?;
         sqlx::query("DELETE FROM chat_work WHERE project = ?1")
+            .bind(project.as_str())
+            .execute(&mut *transaction)
+            .await
+            .map_err(unwritable_chat)?;
+        sqlx::query("DELETE FROM design_sign_offs WHERE project = ?1")
             .bind(project.as_str())
             .execute(&mut *transaction)
             .await

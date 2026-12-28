@@ -73,7 +73,7 @@ class RustLib extends BaseEntrypoint<RustLibApi, RustLibApiImpl, RustLibWire> {
   String get codegenVersion => '2.13.0';
 
   @override
-  int get rustContentHash => -1245014553;
+  int get rustContentHash => 1894549722;
 
   static const kDefaultExternalLibraryLoaderConfig =
       ExternalLibraryLoaderConfig(
@@ -253,6 +253,13 @@ abstract class RustLibApi extends BaseApi {
   Future<PriceDto> crateApiBoardClientSetPrice({
     required BoardClient that,
     required PriceInput input,
+  });
+
+  Future<void> crateApiBoardClientSignOffDesign({
+    required BoardClient that,
+    required String project,
+    required String name,
+    required int version,
   });
 
   Future<void> crateApiBoardClientStartPlumage({required BoardClient that});
@@ -1638,6 +1645,48 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       );
 
   @override
+  Future<void> crateApiBoardClientSignOffDesign({
+    required BoardClient that,
+    required String project,
+    required String name,
+    required int version,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerBoardClient(
+            that,
+            serializer,
+          );
+          sse_encode_String(project, serializer);
+          sse_encode_String(name, serializer);
+          sse_encode_u_32(version, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 36,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_unit,
+          decodeErrorData: sse_decode_project_failure,
+        ),
+        constMeta: kCrateApiBoardClientSignOffDesignConstMeta,
+        argValues: [that, project, name, version],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiBoardClientSignOffDesignConstMeta =>
+      const TaskConstMeta(
+        debugName: "BoardClient_sign_off_design",
+        argNames: ["that", "project", "name", "version"],
+      );
+
+  @override
   Future<void> crateApiBoardClientStartPlumage({required BoardClient that}) {
     return handler.executeNormal(
       NormalTask(
@@ -1650,7 +1699,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 36,
+            funcId: 37,
             port: port_,
           );
         },
@@ -1688,7 +1737,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 37,
+            funcId: 38,
             port: port_,
           );
         },
@@ -1725,7 +1774,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
             pdeCallFfi(
               generalizedFrbRustBinding,
               serializer,
-              funcId: 38,
+              funcId: 39,
               port: port_,
             );
           },
@@ -1762,7 +1811,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 39,
+            funcId: 40,
             port: port_,
           );
         },
@@ -1800,7 +1849,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 40,
+            funcId: 41,
             port: port_,
           );
         },
@@ -1840,7 +1889,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 41,
+            funcId: 42,
             port: port_,
           );
         },
@@ -1877,7 +1926,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 42,
+            funcId: 43,
             port: port_,
           );
         },
@@ -1907,7 +1956,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 43,
+            funcId: 44,
             port: port_,
           );
         },
@@ -1934,7 +1983,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 44,
+            funcId: 45,
             port: port_,
           );
         },
@@ -1962,7 +2011,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 45,
+            funcId: 46,
             port: port_,
           );
         },
@@ -1989,7 +2038,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 46,
+            funcId: 47,
             port: port_,
           );
         },
@@ -2017,7 +2066,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 47,
+            funcId: 48,
             port: port_,
           );
         },
@@ -2044,7 +2093,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 48,
+            funcId: 49,
             port: port_,
           );
         },
@@ -2601,14 +2650,16 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   DesignPictureDto dco_decode_design_picture_dto(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 5)
-      throw Exception('unexpected arr length: expect 5 but see ${arr.length}');
+    if (arr.length != 7)
+      throw Exception('unexpected arr length: expect 7 but see ${arr.length}');
     return DesignPictureDto(
       name: dco_decode_String(arr[0]),
       version: dco_decode_u_32(arr[1]),
       picture: dco_decode_opt_box_autoadd_image_dto(arr[2]),
       missingReason: dco_decode_opt_String(arr[3]),
       link: dco_decode_String(arr[4]),
+      signedOffBy: dco_decode_opt_String(arr[5]),
+      signedOffClock: dco_decode_opt_String(arr[6]),
     );
   }
 
@@ -4220,12 +4271,16 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_picture = sse_decode_opt_box_autoadd_image_dto(deserializer);
     var var_missingReason = sse_decode_opt_String(deserializer);
     var var_link = sse_decode_String(deserializer);
+    var var_signedOffBy = sse_decode_opt_String(deserializer);
+    var var_signedOffClock = sse_decode_opt_String(deserializer);
     return DesignPictureDto(
       name: var_name,
       version: var_version,
       picture: var_picture,
       missingReason: var_missingReason,
       link: var_link,
+      signedOffBy: var_signedOffBy,
+      signedOffClock: var_signedOffClock,
     );
   }
 
@@ -6155,6 +6210,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_opt_box_autoadd_image_dto(self.picture, serializer);
     sse_encode_opt_String(self.missingReason, serializer);
     sse_encode_String(self.link, serializer);
+    sse_encode_opt_String(self.signedOffBy, serializer);
+    sse_encode_opt_String(self.signedOffClock, serializer);
   }
 
   @protected
@@ -7553,6 +7610,17 @@ class BoardClientImpl extends RustOpaque implements BoardClient {
 
   Future<PriceDto> setPrice({required PriceInput input}) => RustLib.instance.api
       .crateApiBoardClientSetPrice(that: this, input: input);
+
+  Future<void> signOffDesign({
+    required String project,
+    required String name,
+    required int version,
+  }) => RustLib.instance.api.crateApiBoardClientSignOffDesign(
+    that: this,
+    project: project,
+    name: name,
+    version: version,
+  );
 
   Future<void> startPlumage() =>
       RustLib.instance.api.crateApiBoardClientStartPlumage(that: this);

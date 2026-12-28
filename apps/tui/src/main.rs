@@ -437,6 +437,18 @@ enum ProjectCommand {
         version: Option<u32>,
     },
     #[command(
+        about = "Sign off one version of a design, or pick it from several. Only a person can; \
+                 designers and plumes are refused. Leave out --version for the latest."
+    )]
+    SignOff {
+        project: ProjectId,
+        name: String,
+        #[arg(long, help = "The version to sign off; the latest if left out")]
+        version: Option<u32>,
+        #[arg(long = "as", help = AS_PERSON)]
+        person: Option<PlumeName>,
+    },
+    #[command(
         about = "Say something in a project's chat without naming a thread. It starts a new \
                  thread, and the designer answers there and gives it a title."
     )]

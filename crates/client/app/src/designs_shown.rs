@@ -1,4 +1,4 @@
-use plumage_kernel::{ChatMessage, DesignVersion, Preview, ProjectId};
+use plumage_kernel::{ChatMessage, DesignVersion, Preview, ProjectId, SignOff};
 
 use crate::{ProjectApi, ProjectApiError};
 
@@ -8,6 +8,9 @@ pub struct ShownDesign {
     pub version: DesignVersion,
     /// Its picture, or why there is none. Not set while no roost has drawn it yet.
     pub preview: Option<Preview>,
+    /// Who signed this version off or picked it, and when. Only the version signed off last of its
+    /// design has it.
+    pub sign_off: Option<SignOff>,
 }
 
 impl ShownDesign {
@@ -25,6 +28,7 @@ pub async fn show_designs<A: ProjectApi>(
 ) -> Result<Vec<ShownDesign>, ProjectApiError> {
     let versions = api.list_designs(project).await?;
     let previewed = api.list_previewed(project).await?;
+    let sign_offs = api.list_sign_offs(project).await?;
     let mut shown = Vec::with_capacity(versions.len());
     for version in versions {
         let has_preview = previewed
@@ -39,7 +43,15 @@ pub async fn show_designs<A: ProjectApi>(
         } else {
             None
         };
-        shown.push(ShownDesign { version, preview });
+        let sign_off = sign_offs
+            .iter()
+            .find(|signed| signed.name == version.name && signed.version == version.version)
+            .cloned();
+        shown.push(ShownDesign {
+            version,
+            preview,
+            sign_off,
+        });
     }
     Ok(shown)
 }

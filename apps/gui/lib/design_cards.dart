@@ -4,6 +4,31 @@ import 'package:core_bridge/core_bridge.dart';
 import 'package:design_system/design_system.dart';
 import 'package:material_ui/material_ui.dart';
 
+import 'project_screen.dart';
+
+typedef SignOff = Future<ProjectFailure?> Function(String name, int version);
+
+class DesignSigner extends InheritedWidget {
+  const DesignSigner({super.key, required this.sign, required super.child});
+
+  final SignOff? sign;
+
+  static SignOff? maybeOf(BuildContext context) =>
+      context.dependOnInheritedWidgetOfExactType<DesignSigner>()?.sign;
+
+  @override
+  bool updateShouldNotify(DesignSigner oldWidget) => sign != oldWidget.sign;
+}
+
+String signedOffLabel(DesignPictureDto design) {
+  final by = design.signedOffBy;
+  if (by == null) {
+    return '';
+  }
+  final clock = design.signedOffClock;
+  return clock == null ? 'Signed off by $by' : 'Signed off by $by at $clock';
+}
+
 const double designCardWidth = 240;
 const double designCardPictureHeight = 150;
 
@@ -21,12 +46,13 @@ class DesignCard extends StatelessWidget {
     final colors = PlumageTheme.of(context);
     final shown = design.shown;
     final picture = shown.picture;
+    final sign = DesignSigner.maybeOf(context);
     return InkWell(
       key: Key(cardKey),
       borderRadius: BorderRadius.circular(8),
       onTap: () => showDialog<void>(
         context: context,
-        builder: (context) => DesignViewer(design: design),
+        builder: (context) => DesignViewer(design: design, sign: sign),
       ),
       child: Container(
         width: designCardWidth,
@@ -60,6 +86,15 @@ class DesignCard extends StatelessWidget {
                 style: TextStyle(color: colors.text, fontSize: 13),
               ),
             ),
+            if (shown.signedOffBy != null)
+              Padding(
+                padding: const EdgeInsets.fromLTRB(8, 0, 8, 8),
+                child: Text(
+                  signedOffLabel(shown),
+                  key: Key('$cardKey-signed-off'),
+                  style: TextStyle(color: colors.text, fontSize: 12),
+                ),
+              ),
           ],
         ),
       ),
@@ -104,9 +139,10 @@ class MissingPicture extends StatelessWidget {
 }
 
 class DesignViewer extends StatefulWidget {
-  const DesignViewer({super.key, required this.design});
+  const DesignViewer({super.key, required this.design, this.sign});
 
   final ChatDesignDto design;
+  final SignOff? sign;
 
   @override
   State<DesignViewer> createState() => _DesignViewerState();
@@ -114,6 +150,31 @@ class DesignViewer extends StatefulWidget {
 
 class _DesignViewerState extends State<DesignViewer> {
   late DesignPictureDto showing = widget.design.shown;
+  String? refusal;
+  bool isSigning = false;
+
+  Future<void> signOff() async {
+    final sign = widget.sign;
+    if (sign == null) {
+      return;
+    }
+    setState(() {
+      isSigning = true;
+      refusal = null;
+    });
+    final failure = await sign(showing.name, showing.version);
+    if (!mounted) {
+      return;
+    }
+    if (failure == null) {
+      Navigator.of(context).pop();
+      return;
+    }
+    setState(() {
+      isSigning = false;
+      refusal = projectFailureMessage(failure);
+    });
+  }
 
   List<DesignPictureDto> get versions => [
     ...widget.design.earlier,
@@ -165,6 +226,32 @@ class _DesignViewerState extends State<DesignViewer> {
                       onSelected: (_) => setState(() => showing = version),
                     ),
                 ],
+              ),
+            const SizedBox(height: 8),
+            if (showing.signedOffBy != null)
+              Text(
+                signedOffLabel(showing),
+                key: const Key('design-viewer-signed-off'),
+                style: TextStyle(color: colors.text, fontSize: 13),
+              )
+            else if (widget.sign != null)
+              Align(
+                alignment: Alignment.centerLeft,
+                child: FilledButton(
+                  key: const Key('design-sign-off'),
+                  onPressed: isSigning ? null : signOff,
+                  child: Text(
+                    versions.length > 1
+                        ? 'Pick this version'
+                        : 'Sign off this version',
+                  ),
+                ),
+              ),
+            if (refusal != null)
+              Text(
+                refusal!,
+                key: const Key('design-sign-off-refused'),
+                style: TextStyle(color: colors.text, fontSize: 12),
               ),
             const SizedBox(height: 12),
             Flexible(

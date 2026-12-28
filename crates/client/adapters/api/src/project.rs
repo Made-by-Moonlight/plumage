@@ -6,7 +6,7 @@ use plumage_kernel::{
     ChatFiling, ChatImage, ChatMessage, ChatProposal, CheckCommand, DesignPreview, DesignVersion,
     DraftItem, Fault, FeatureItem, Handled, KeptDesign, Line, Outcome, PlumeName, Preview,
     PreviewFailure, Previewed, Project, ProjectId, ProposalId, Prose, QuestionId, RepoName,
-    SentItem, Title, UnixMillis, Work, WorkId, WorkIdeas, WorkState,
+    SentItem, SignOff, Title, UnixMillis, Work, WorkId, WorkIdeas, WorkState,
 };
 use plumage_protocol::brain::v1::FeatureItem as BrainFeatureItem;
 use plumage_protocol::project::v1 as pb;
@@ -62,6 +62,15 @@ fn kept_preview(sent: &pb::DesignPreview) -> Result<DesignPreview, WireError> {
         name: text("preview.name", Line::parse)(&sent.name)?,
         version: sent.version,
         preview,
+    })
+}
+
+fn signed_off(sent: &pb::DesignSignOff) -> Result<SignOff, WireError> {
+    Ok(SignOff {
+        name: text("sign_off.name", Line::parse)(&sent.name)?,
+        version: sent.version,
+        by: wire::plume("sign_off.by", &sent.by)?,
+        at: UnixMillis::new(sent.at_ms),
     })
 }
 
@@ -732,6 +741,51 @@ impl ProjectApi for GrpcBoardApi {
             .as_ref()
             .ok_or(WireError::MissingPreview)
             .and_then(kept_preview)
+            .map_err(unreadable)
+    }
+
+    async fn sign_off_design(
+        &self,
+        project: &ProjectId,
+        name: &Line,
+        version: Option<u32>,
+        by: &PlumeName,
+    ) -> Result<SignOff, ProjectApiError> {
+        let response = self
+            .project
+            .clone()
+            .sign_off_design(pb::SignOffDesignRequest {
+                project: project.to_string(),
+                name: name.as_str().to_owned(),
+                version: version.unwrap_or_default(),
+                by: by.to_string(),
+            })
+            .await
+            .map_err(into_project_error)?
+            .into_inner();
+        response
+            .sign_off
+            .as_ref()
+            .ok_or(WireError::MissingSignOff)
+            .and_then(signed_off)
+            .map_err(unreadable)
+    }
+
+    async fn list_sign_offs(&self, project: &ProjectId) -> Result<Vec<SignOff>, ProjectApiError> {
+        let response = self
+            .project
+            .clone()
+            .list_design_sign_offs(pb::ListDesignSignOffsRequest {
+                project: project.to_string(),
+            })
+            .await
+            .map_err(into_project_error)?
+            .into_inner();
+        response
+            .sign_offs
+            .iter()
+            .map(signed_off)
+            .collect::<Result<_, _>>()
             .map_err(unreadable)
     }
 
