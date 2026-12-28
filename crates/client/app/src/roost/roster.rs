@@ -7,7 +7,7 @@ use plumage_kernel::{CheckCommand, ItemName, PlumeName, RepoName, UnixMillis};
 use super::ledger::Ledger;
 use super::signal::{Asks, Farewell, First, Rest, race};
 use super::trouble::Trouble;
-use crate::{ChosenIdentity, GitIdentity};
+use crate::{ChosenIdentity, Enforcement, GitIdentity, ResourceLimit};
 use crate::{
     Clock as _, Doing, Harnesses as _, Keeper, LoadRecordError, PlumeRecord, PlumeRecords as _,
     PlumeSetup, PlumeStatus, REMOTE_CUT_OFF, RemoteAddress, Removal, Removed, RepoSource, Role,
@@ -43,6 +43,8 @@ pub struct Known<P> {
     pub repos: Vec<RepoSource>,
     /// How many builder plumes may hold work at once; `None` if there is no limit.
     pub work_limit: Option<NonZeroU32>,
+    pub resource_limit: Option<ResourceLimit>,
+    pub enforcement: Option<Enforcement>,
     /// Plumes that are asking the board for work right now, so that two cannot take the last slot.
     pub asking: BTreeSet<PlumeName>,
     /// The remotes that could not be reached or refused the login when last tried, whichever
@@ -146,6 +148,7 @@ impl<P: RoostPorts> Roost<P> {
         let records = ports.records().load()?;
         let repos = ports.records().repos()?;
         let work_limit = ports.records().work_limit()?;
+        let resource_limit = ports.records().resource_limit()?;
         let mut plumes = BTreeMap::new();
         for record in records {
             let name = record.setup.plume.clone();
@@ -174,6 +177,8 @@ impl<P: RoostPorts> Roost<P> {
             machine,
             repos,
             work_limit,
+            resource_limit,
+            enforcement: None,
             asking: BTreeSet::new(),
             cut_off: Vec::new(),
             limited: BTreeMap::new(),
@@ -354,6 +359,8 @@ impl<P: RoostPorts> Roost<P> {
             identity: known.identity.clone(),
             repos: known.repos.clone(),
             work_limit: known.work_limit,
+            resource_limit: known.resource_limit,
+            enforcement: known.enforcement.clone(),
         }
     }
 
@@ -506,6 +513,23 @@ impl<P: RoostPorts> Roost<P> {
             ledger.asks.try_again();
         }
         Ok(())
+    }
+
+    /// Writes the limit down first, so that it holds after a restart.
+    pub fn set_resource_limit(&self, limit: ResourceLimit) -> Result<(), RoostControlError> {
+        let mut known = self.known();
+        self.ports
+            .records()
+            .set_resource_limit(limit)
+            .map_err(|error| RoostControlError::NotRecorded(full_reason(&error)))?;
+        known.resource_limit = Some(limit);
+        known.enforcement = None;
+        Ok(())
+    }
+
+    /// What the system said when the roost was held to its limit.
+    pub fn note_enforcement(&self, enforcement: Enforcement) {
+        self.known().enforcement = Some(enforcement);
     }
 
     /// Writes the identity down first, so that it holds after a restart. Without a plume it is the

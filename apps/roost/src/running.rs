@@ -4,9 +4,11 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use plumage_client_app::{
-    Clock, Forge, GitIdentity, Keeper, PlumeSetup, PlumeStatus, Removed, RepoSource, Roost,
-    RoostControl, RoostControlError, RoostStatus, Toolchain, Transcript, UnsavedWork,
+    Clock, Enforcement, Forge, GitIdentity, Keeper, PlumeSetup, PlumeStatus, Removed, RepoSource,
+    ResourceGovernor as _, ResourceLimit, Roost, RoostControl, RoostControlError, RoostStatus,
+    Toolchain, Transcript, UnsavedWork, full_reason,
 };
+use plumage_client_systemd::SystemdGovernor;
 use plumage_kernel::{CheckCommand, PlumeName, RepoName};
 use tokio::task::JoinSet;
 
@@ -17,6 +19,7 @@ pub struct Running<F: Forge + 'static> {
     roost: Roost<Outside<F>>,
     keepers: Mutex<Option<JoinSet<()>>>,
     surroundings: Surroundings,
+    governor: SystemdGovernor,
 }
 
 impl<F: Forge + 'static> Running<F> {
@@ -34,6 +37,38 @@ impl<F: Forge + 'static> Running<F> {
             roost,
             keepers: Mutex::new(Some(running)),
             surroundings,
+            governor: SystemdGovernor::default(),
+        }
+    }
+
+    async fn hold_to(&self, limit: ResourceLimit) -> Enforcement {
+        let held = self.governor.hold_to(limit).await;
+        self.roost.note_enforcement(held.clone());
+        eprintln!(
+            "plumage-roost: at most {limit} for all plumes, {}",
+            held.words()
+        );
+        held
+    }
+
+    pub async fn hold_to_its_limit(&self) {
+        if let Some(limit) = self.roost.status().resource_limit {
+            self.hold_to(limit).await;
+            return;
+        }
+        let Some(size) = self.governor.machine().await else {
+            eprintln!("plumage-roost: the size of this machine is unknown, so plumes use it all");
+            return;
+        };
+        let limit = ResourceLimit::half_of(size);
+        match self.roost.set_resource_limit(limit) {
+            Ok(()) => {
+                self.hold_to(limit).await;
+            }
+            Err(error) => eprintln!(
+                "plumage-roost: the limit on the machine could not be kept: {}",
+                full_reason(&error)
+            ),
         }
     }
 
@@ -90,6 +125,8 @@ impl<F: Forge + 'static> Running<F> {
                 identity: _,
                 repos: _,
                 work_limit: _,
+                resource_limit: _,
+                enforcement: _,
             } = self.status_here();
             let harnesses_now = self.surroundings.harnesses(&toolchain);
             if harnesses != harnesses_now {
@@ -219,6 +256,14 @@ impl<F: Forge + 'static> RoostControl for Running<F> {
             }
         }
         ready(set)
+    }
+
+    async fn set_resource_limit(
+        &self,
+        limit: ResourceLimit,
+    ) -> Result<Enforcement, RoostControlError> {
+        self.roost.set_resource_limit(limit)?;
+        Ok(self.hold_to(limit).await)
     }
 
     fn set_toolchain(

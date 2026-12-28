@@ -10,14 +10,16 @@ use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 
 use plumage_client_app::{
-    GitIdentity, LoadRecordError, PlumeRecord, PlumeRecords, RepoSource, SaveRecordError, Toolchain,
+    GitIdentity, LoadRecordError, PlumeRecord, PlumeRecords, RepoSource, ResourceLimit,
+    SaveRecordError, Toolchain,
 };
 use plumage_kernel::{Fault, PlumeName, UnixMillis};
 
 use serde::Serialize;
 
 use stored::{
-    Loaded, Stored, StoredPause, StoredRepos, StoredRoostIdentity, StoredToolchain, StoredWorkLimit,
+    Loaded, Stored, StoredPause, StoredRepos, StoredResourceLimit, StoredRoostIdentity,
+    StoredToolchain, StoredWorkLimit,
 };
 
 pub use folds::{FOLDS, FoldFile};
@@ -28,6 +30,7 @@ pub const TOOLCHAIN: &str = "_toolchain.settings";
 pub const IDENTITY: &str = "_identity.settings";
 pub const REPOS: &str = "_repos.settings";
 pub const WORK_LIMIT: &str = "_work_limit.settings";
+pub const RESOURCE_LIMIT: &str = "_resource_limit.settings";
 
 #[derive(Debug, Clone)]
 pub struct RecordFiles {
@@ -244,6 +247,30 @@ impl PlumeRecords for RecordFiles {
             Some(limit) => self.write(&path, &StoredWorkLimit::of(limit)),
             None => self.delete(&path),
         }
+    }
+
+    fn resource_limit(&self) -> Result<Option<ResourceLimit>, LoadRecordError> {
+        let path = self.folder.join(RESOURCE_LIMIT);
+        let raw = match fs::read(&path) {
+            Ok(raw) => raw,
+            Err(error) if error.kind() == ErrorKind::NotFound => return Ok(None),
+            Err(error) => return Err(LoadRecordError::Unavailable(unusable(&path, error))),
+        };
+        let damaged = |why: String| LoadRecordError::Damaged {
+            path: path.clone(),
+            why,
+        };
+        let stored: StoredResourceLimit =
+            serde_json::from_slice(&raw).map_err(|error| damaged(error.to_string()))?;
+        stored
+            .parse()
+            .map(Some)
+            .map_err(|error| damaged(error.to_string()))
+    }
+
+    fn set_resource_limit(&self, limit: ResourceLimit) -> Result<(), SaveRecordError> {
+        let path = self.folder.join(RESOURCE_LIMIT);
+        self.write(&path, &StoredResourceLimit::of(limit))
     }
 
     fn identity(&self) -> Result<Option<GitIdentity>, LoadRecordError> {

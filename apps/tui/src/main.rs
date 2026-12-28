@@ -3,6 +3,7 @@ mod designer;
 mod detail;
 mod interactive;
 mod markdown;
+mod memory;
 mod plumes;
 mod project;
 mod questions;
@@ -16,6 +17,7 @@ use std::process::ExitCode;
 
 use clap::{Args as ClapArgs, Parser, Subcommand, ValueEnum};
 use designer::Designer;
+use memory::Memory;
 use plumage_client_api::GrpcBoardApi;
 use plumage_client_app::{ASKED_BY_VARIABLE, DESIGNER_VARIABLE, parse_dollars};
 use plumage_client_control::{RoostSocket, default_home};
@@ -313,19 +315,36 @@ enum PlumeCommand {
         clear: bool,
     },
     #[command(
-        about = "Print or set how many plumes on this machine may work at once. Plumes that are at \
-                 work keep their items when it is lowered; the others wait for a free place. With \
-                 no options it prints the limit."
+        about = "Print or set what plumes on this machine may use. With a count, how many may work \
+                 at once: plumes at work keep their items when it is lowered, and the others \
+                 wait for a free place. With --cores and --memory, how much of the machine all \
+                 plumes together may use, with everything they start; it holds at once and after \
+                 a restart, and starts at half the machine. Where the system cannot hold plumes \
+                 to it, this says so. With no options it prints the limits."
     )]
     Limit {
         #[arg(help = "The most plumes at work at once, above zero")]
         count: Option<NonZeroU32>,
         #[arg(
             long,
-            conflicts_with = "count",
-            help = "Take the limit away; every plume may work"
+            conflicts_with_all = ["count", "cores", "memory"],
+            help = "Take the limit on plumes at work away; every plume may work"
         )]
         none: bool,
+        #[arg(
+            long,
+            requires = "memory",
+            conflicts_with = "count",
+            help = "The most cores all plumes together may use"
+        )]
+        cores: Option<NonZeroU32>,
+        #[arg(
+            long,
+            requires = "cores",
+            conflicts_with = "count",
+            help = "The most memory all plumes together may use, like 8G or 512M"
+        )]
+        memory: Option<Memory>,
     },
     #[command(
         subcommand,

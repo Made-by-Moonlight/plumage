@@ -4,8 +4,8 @@ use std::path::PathBuf;
 use plumage_kernel::{Craft, Fault, ItemName, PlumeName, RepoName, Tag, UnixMillis};
 
 use crate::{
-    Assignee, GitIdentity, ItemDetail, RepoSource, SessionId, SessionTrace, Submission, Toolchain,
-    UnsavedWork,
+    Assignee, GitIdentity, ItemDetail, RepoSource, ResourceLimit, SessionId, SessionTrace,
+    Submission, Toolchain, UnsavedWork,
 };
 
 /// What a person decides about a plume when adding it.
@@ -227,6 +227,11 @@ pub trait PlumeRecords: Send + Sync {
     fn work_limit(&self) -> Result<Option<NonZeroU32>, LoadRecordError>;
 
     fn set_work_limit(&self, limit: Option<NonZeroU32>) -> Result<(), SaveRecordError>;
+
+    /// How much of the machine all plumes may use; `None` if none was ever set.
+    fn resource_limit(&self) -> Result<Option<ResourceLimit>, LoadRecordError>;
+
+    fn set_resource_limit(&self, limit: ResourceLimit) -> Result<(), SaveRecordError>;
 
     /// The identity commits carry in every plume that has none of its own; `None` if none was ever
     /// set.

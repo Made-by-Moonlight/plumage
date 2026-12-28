@@ -76,6 +76,8 @@ async fn act(request: Request, roost: &impl RoostControl) -> Result<Reply, Roost
                 identity: status.identity.as_ref().map(wire::WireIdentity::of),
                 repos: status.repos.iter().map(wire::WireRepo::of).collect(),
                 work_limit: status.work_limit.map(NonZeroU32::get),
+                resource_limit: status.resource_limit.map(wire::WireResources::of),
+                enforcement: status.enforcement.as_ref().map(wire::WireEnforcement::of),
             });
         }
         Request::Watch { plume } => {
@@ -117,6 +119,11 @@ async fn act(request: Request, roost: &impl RoostControl) -> Result<Reply, Roost
         Request::WorkLimit { limit } => {
             let limit = wire::work_limit(limit).map_err(misread)?;
             roost.set_work_limit(limit).await?;
+        }
+        Request::ResourceLimit(limit) => {
+            let limit = limit.parse().map_err(misread)?;
+            let held = roost.set_resource_limit(limit).await?;
+            return Ok(Reply::Enforcement(wire::WireEnforcement::of(&held)));
         }
         Request::Toolchain(stored) => {
             let toolchain = stored.parse().map_err(misread)?;
