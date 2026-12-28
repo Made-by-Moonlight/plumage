@@ -5,7 +5,8 @@ use plumage_kernel::{Fault, UnixMillis};
 
 use crate::{
     AgentSession, BoardApi, BrainApi, CheckRunner, DesignPictures, Forge, HarnessDefinition,
-    Harnesses, McpServer, Pace, PlumageCommand, PlumeRecords, ProjectApi, Standing, Workspaces,
+    Harnesses, McpServer, Pace, PlumageCommand, PlumeRecords, ProjectApi, ResourceGovernor,
+    Standing, Workspaces,
 };
 
 /// The time on this machine. It may jump, for example when the machine wakes up.
@@ -55,6 +56,7 @@ pub trait RoostPorts: Send + Sync + 'static {
     type Forge: Forge;
     type Pictures: DesignPictures;
     type Door: AgentDoor<Self::Board, Self::Workspaces>;
+    type Governor: ResourceGovernor;
     type Clock: Clock + Clone + 'static;
 
     fn board(&self) -> &Self::Board;
@@ -66,6 +68,7 @@ pub trait RoostPorts: Send + Sync + 'static {
     fn forge(&self) -> &Self::Forge;
     fn pictures(&self) -> &Self::Pictures;
     fn door(&self) -> &Self::Door;
+    fn governor(&self) -> &Self::Governor;
     fn clock(&self) -> &Self::Clock;
     /// Every harness a plume can run on.
     fn definitions(&self) -> &[HarnessDefinition];

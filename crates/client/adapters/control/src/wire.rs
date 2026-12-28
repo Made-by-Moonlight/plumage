@@ -1,13 +1,14 @@
 use std::fmt::Display;
 use std::io;
-use std::num::NonZeroU32;
+use std::num::{NonZeroU32, NonZeroU64};
 use std::path::PathBuf;
 use std::str::FromStr;
 
 use plumage_client_app::{
-    ChosenIdentity, Doing, GitIdentity, HarnessMissing, IdentityError, IdentitySource, PlumeSetup,
-    PlumeStatus, RemoteAddress, Removed, RepoSource, Role, RoostControlError, ToolCall, ToolKind,
-    ToolStatus, Toolchain, ToolchainError, ToolchainVariable, Transcript, UnsavedWork, full_reason,
+    ChosenIdentity, Doing, Enforcement, GitIdentity, HarnessMissing, IdentityError, IdentitySource,
+    PlumeSetup, PlumeStatus, RemoteAddress, Removed, RepoSource, ResourceLimit, Role,
+    RoostControlError, ToolCall, ToolKind, ToolStatus, Toolchain, ToolchainError,
+    ToolchainVariable, Transcript, UnsavedWork, full_reason,
 };
 use plumage_client_app::{Heard, Moment};
 use plumage_kernel::{CheckCommand, PlumeName, RepoName, UnixMillis};
@@ -72,6 +73,65 @@ pub enum Request {
         #[serde(default)]
         limit: Option<u32>,
     },
+    ResourceLimit {
+        #[serde(default)]
+        limit: Option<WireResources>,
+    },
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
+pub struct WireResources {
+    cores: u32,
+    memory_mib: u64,
+}
+
+impl WireResources {
+    pub fn of(limit: ResourceLimit) -> Self {
+        Self {
+            cores: limit.cores.get(),
+            memory_mib: limit.memory_mib.get(),
+        }
+    }
+
+    pub fn parse(self) -> Result<ResourceLimit, WireError> {
+        let above_zero = |field: &'static str| WireError::Field {
+            field,
+            why: "it is not above zero".to_owned(),
+        };
+        Ok(ResourceLimit {
+            cores: NonZeroU32::new(self.cores).ok_or_else(|| above_zero("cores"))?,
+            memory_mib: NonZeroU64::new(self.memory_mib).ok_or_else(|| above_zero("memory_mib"))?,
+        })
+    }
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(tag = "held", rename_all = "snake_case")]
+pub enum WireEnforcement {
+    Enforced,
+    Soft { why: String },
+    Unlimited,
+    NotEnforced { why: String },
+}
+
+impl WireEnforcement {
+    pub fn of(enforcement: &Enforcement) -> Self {
+        match enforcement {
+            Enforcement::Enforced => Self::Enforced,
+            Enforcement::Soft(why) => Self::Soft { why: why.clone() },
+            Enforcement::Unlimited => Self::Unlimited,
+            Enforcement::NotEnforced(why) => Self::NotEnforced { why: why.clone() },
+        }
+    }
+
+    pub fn parse(self) -> Enforcement {
+        match self {
+            Self::Enforced => Enforcement::Enforced,
+            Self::Soft { why } => Enforcement::Soft(why),
+            Self::Unlimited => Enforcement::Unlimited,
+            Self::NotEnforced { why } => Enforcement::NotEnforced(why),
+        }
+    }
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -132,7 +192,12 @@ pub enum Reply {
         repos: Vec<WireRepo>,
         #[serde(default)]
         work_limit: Option<u32>,
+        #[serde(default)]
+        resource_limit: Option<WireResources>,
+        #[serde(default)]
+        enforcement: Option<WireEnforcement>,
     },
+    Enforcement(WireEnforcement),
     Watching {
         moments: Vec<WireMoment>,
     },

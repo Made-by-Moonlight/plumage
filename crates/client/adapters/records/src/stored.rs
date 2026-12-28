@@ -1,12 +1,12 @@
 use std::fmt::Display;
-use std::num::NonZeroU32;
+use std::num::{NonZeroU32, NonZeroU64};
 use std::path::PathBuf;
 use std::str::FromStr;
 
 use plumage_client_app::{
     Conversation, Duty, GitIdentity, IdentityError, KnownProcess, Offered, PlumeRecord, PlumeSetup,
-    RemoteAddress, Removal, RepoSource, Role, SessionId, SessionMarker, SessionTrace, Submission,
-    Tally, Toolchain, ToolchainError, ToolchainVariable, UnsavedWork,
+    RemoteAddress, Removal, RepoSource, ResourceLimit, Role, SessionId, SessionMarker,
+    SessionTrace, Submission, Tally, Toolchain, ToolchainError, ToolchainVariable, UnsavedWork,
 };
 use plumage_kernel::UnixMillis;
 use serde::{Deserialize, Serialize};
@@ -334,6 +334,57 @@ impl StoredToolchain {
 pub struct StoredWorkLimit {
     version: u32,
     plumes_at_work: u32,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct StoredResourceLimit {
+    version: u32,
+    #[serde(default)]
+    unlimited: bool,
+    #[serde(default)]
+    cores: u32,
+    #[serde(default)]
+    memory_mib: u64,
+}
+
+impl StoredResourceLimit {
+    pub fn of(limit: Option<ResourceLimit>) -> Self {
+        match limit {
+            Some(limit) => Self {
+                version: VERSION,
+                unlimited: false,
+                cores: limit.cores.get(),
+                memory_mib: limit.memory_mib.get(),
+            },
+            None => Self {
+                version: VERSION,
+                unlimited: true,
+                cores: 0,
+                memory_mib: 0,
+            },
+        }
+    }
+
+    pub fn parse(&self) -> Result<Option<ResourceLimit>, Nonsense> {
+        if !(OLDEST..=VERSION).contains(&self.version) {
+            return Err(Nonsense::Version(self.version));
+        }
+        if self.unlimited {
+            return Ok(None);
+        }
+        let above_zero = |field: &'static str, text: String| Nonsense::Field {
+            field,
+            text,
+            why: "it is not above zero".to_owned(),
+        };
+        Ok(Some(ResourceLimit {
+            cores: NonZeroU32::new(self.cores)
+                .ok_or_else(|| above_zero("cores", self.cores.to_string()))?,
+            memory_mib: NonZeroU64::new(self.memory_mib)
+                .ok_or_else(|| above_zero("memory_mib", self.memory_mib.to_string()))?,
+        }))
+    }
 }
 
 impl StoredWorkLimit {

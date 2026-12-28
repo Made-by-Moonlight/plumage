@@ -177,6 +177,8 @@ mod tests {
             identity: None,
             repos: Vec::new(),
             work_limit: None,
+            resource_limit: None,
+            enforcement: None,
         }
     }
 

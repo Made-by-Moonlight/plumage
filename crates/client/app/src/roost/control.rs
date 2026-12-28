@@ -4,8 +4,8 @@ use std::num::NonZeroU32;
 use plumage_kernel::{CheckCommand, Fault, ItemName, PlumeName, RepoName, UnixMillis, WorkId};
 
 use crate::{
-    ChosenIdentity, GitIdentity, HarnessMissing, PlumeSetup, RepoSource, Toolchain, Transcript,
-    UnsavedWork, age_label,
+    ChosenIdentity, Enforcement, GitIdentity, HarnessMissing, PlumeSetup, RepoSource,
+    ResourceLimit, Toolchain, Transcript, UnsavedWork, age_label,
 };
 
 /// What a plume is busy with.
@@ -271,6 +271,10 @@ pub struct RoostStatus {
     pub repos: Vec<RepoSource>,
     /// How many builder plumes may hold work at once; `None` if there is no limit.
     pub work_limit: Option<NonZeroU32>,
+    /// How much of the machine all plumes together may use; `None` until the roost has set one.
+    pub resource_limit: Option<ResourceLimit>,
+    /// Whether that limit is held by the system; `None` until it was tried.
+    pub enforcement: Option<Enforcement>,
 }
 
 /// How far the removal of a plume got while the person waited.
@@ -429,6 +433,14 @@ pub trait RoostControl: Send + Sync {
         &self,
         limit: Option<NonZeroU32>,
     ) -> impl Future<Output = Result<(), RoostControlError>> + Send;
+
+    /// Sets how much of the machine all plumes together may use, cores and memory, with everything
+    /// they start, or with `None` no limit at all. It holds at once and after a restart. The answer says whether the system holds
+    /// them to it.
+    fn set_resource_limit(
+        &self,
+        limit: Option<ResourceLimit>,
+    ) -> impl Future<Output = Result<Enforcement, RoostControlError>> + Send;
 
     /// What the plume's current session has done lately: what it said, its tool calls and what they
     /// printed. This only reads. Nothing a person does with it reaches the session, and asking
