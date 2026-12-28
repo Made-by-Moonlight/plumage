@@ -10,6 +10,8 @@ const MOST_CHARS: usize = 8_000;
 pub enum Heard {
     /// What the agent said, in the order it said it.
     Said(String),
+    /// What the agent thought, apart from what it said.
+    Thought(String),
     /// A tool call as it stands now, with what it printed.
     Tool(ToolCall),
 }
@@ -61,6 +63,20 @@ impl Transcript {
                     self.push(Heard::Said(said));
                 }
             }
+            HarnessEvent::Thought(more) => {
+                if let Some(Moment {
+                    heard: Heard::Thought(thought),
+                    ..
+                }) = self.moments.back_mut()
+                {
+                    thought.push_str(more);
+                    tail(thought);
+                } else {
+                    let mut thought = more.clone();
+                    tail(&mut thought);
+                    self.push(Heard::Thought(thought));
+                }
+            }
             HarnessEvent::ToolStarted(call) | HarnessEvent::ToolUpdated(call) => {
                 let mut call = call.clone();
                 tail(&mut call.output);
@@ -70,7 +86,7 @@ impl Transcript {
                         .rev()
                         .find_map(|moment| match &mut moment.heard {
                             Heard::Tool(known) if known.id == call.id => Some(known),
-                            Heard::Tool(_) | Heard::Said(_) => None,
+                            Heard::Tool(_) | Heard::Said(_) | Heard::Thought(_) => None,
                         });
                 match known {
                     Some(known) => *known = call,
@@ -114,6 +130,25 @@ mod tests {
         transcript.hear(&HarnessEvent::Text("lo".to_owned()));
         assert_eq!(transcript.moments.len(), 1);
         assert_eq!(transcript.moments[0].heard, Heard::Said("hello".to_owned()));
+    }
+
+    #[test]
+    fn thoughts_are_kept_apart_from_what_is_said() {
+        let mut transcript = Transcript::default();
+        transcript.hear(&HarnessEvent::Thought("hm".to_owned()));
+        transcript.hear(&HarnessEvent::Thought("mm".to_owned()));
+        transcript.hear(&HarnessEvent::Text("ok".to_owned()));
+        transcript.hear(&HarnessEvent::Thought("again".to_owned()));
+        assert_eq!(transcript.moments.len(), 3);
+        assert_eq!(
+            transcript.moments[0].heard,
+            Heard::Thought("hmmm".to_owned())
+        );
+        assert_eq!(transcript.moments[1].heard, Heard::Said("ok".to_owned()));
+        assert_eq!(
+            transcript.moments[2].heard,
+            Heard::Thought("again".to_owned())
+        );
     }
 
     #[test]
