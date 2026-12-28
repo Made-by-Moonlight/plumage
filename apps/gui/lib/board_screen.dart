@@ -17,8 +17,10 @@ class BoardScreen extends StatefulWidget {
     required this.offer,
     required this.onOpenQuestion,
     required this.desk,
+    this.isPaused = false,
   });
 
+  final bool isPaused;
   final BoardDto? board;
   final BoardFailure? failure;
   final StartOffer offer;
@@ -109,6 +111,7 @@ class _BoardScreenState extends State<BoardScreen> {
                 if (view == BoardView.decisions)
                   Expanded(
                     child: DecisionTree(
+                      isPaused: widget.isPaused,
                       groups: shown.decisions,
                       chain: marked,
                       selected: selected,
@@ -135,6 +138,7 @@ class _BoardScreenState extends State<BoardScreen> {
                   ],
                   Expanded(
                     child: BoardColumns(
+                      isPaused: widget.isPaused,
                       board: shown,
                       showWithdrawn: showWithdrawn,
                       chain: marked,
@@ -502,6 +506,7 @@ class ColumnHeading extends StatelessWidget {
 class BoardColumns extends StatelessWidget {
   const BoardColumns({
     super.key,
+    required this.isPaused,
     required this.board,
     required this.showWithdrawn,
     required this.chain,
@@ -510,6 +515,7 @@ class BoardColumns extends StatelessWidget {
     required this.onOpen,
   });
 
+  final bool isPaused;
   final BoardDto board;
   final bool showWithdrawn;
   final Set<String>? chain;
@@ -530,6 +536,7 @@ class BoardColumns extends StatelessWidget {
           if (index > 0) const SizedBox(width: 16),
           Expanded(
             child: BoardColumn(
+              isPaused: isPaused,
               column: column,
               chain: chain,
               selected: selected,
@@ -546,6 +553,7 @@ class BoardColumns extends StatelessWidget {
 class BoardColumn extends StatelessWidget {
   const BoardColumn({
     super.key,
+    required this.isPaused,
     required this.column,
     required this.chain,
     required this.selected,
@@ -553,6 +561,7 @@ class BoardColumn extends StatelessWidget {
     required this.onOpen,
   });
 
+  final bool isPaused;
   final ColumnDto column;
   final Set<String>? chain;
   final String? selected;
@@ -579,6 +588,7 @@ class BoardColumn extends StatelessWidget {
                 child: ChainKeys(
                   onSelect: () => onSelect(card.name),
                   child: BoardCard(
+                    isPaused: isPaused,
                     card: card,
                     selected: selected == card.name,
                     inChain: chain?.contains(card.name) ?? false,
@@ -603,8 +613,10 @@ class BoardCard extends StatelessWidget {
     this.inChain = false,
     this.onTap,
     this.onSelect,
+    this.isPaused = false,
   });
 
+  final bool isPaused;
   final CardDto card;
   final bool selected;
   final bool inChain;
@@ -619,12 +631,12 @@ class BoardCard extends StatelessWidget {
       CardKind.verification => (MarkShape.openSquare, 'Verification item'),
     };
     final holderColor = switch (card.status) {
-      CardStatus.inProgress => colors.working,
+      CardStatus.inProgress => isPaused ? colors.attention : colors.working,
       CardStatus.done => colors.done,
       CardStatus.open || CardStatus.waiting =>
         card.withdrawn ? colors.attention : colors.textMuted,
     };
-    final holderName = _stateName(card);
+    final holderName = _stateName(card, isPaused);
     final holderCraft = card.holderCraft;
     final holder = holderCraft == null
         ? holderName
@@ -773,6 +785,7 @@ class CardBody extends StatelessWidget {
 class DecisionTree extends StatelessWidget {
   const DecisionTree({
     super.key,
+    required this.isPaused,
     required this.groups,
     required this.chain,
     required this.selected,
@@ -780,6 +793,7 @@ class DecisionTree extends StatelessWidget {
     required this.onOpen,
   });
 
+  final bool isPaused;
   final List<DecisionGroupDto> groups;
   final Set<String>? chain;
   final String? selected;
@@ -833,6 +847,7 @@ class DecisionTree extends StatelessWidget {
                   child: ChainKeys(
                     onSelect: () => onSelect(row.card.name),
                     child: DecisionRow(
+                      isPaused: isPaused,
                       row: row,
                       selected: selected == row.card.name,
                       onOpen: () => onOpen(row.card.name),
@@ -851,12 +866,14 @@ class DecisionTree extends StatelessWidget {
 class DecisionRow extends StatelessWidget {
   const DecisionRow({
     super.key,
+    required this.isPaused,
     required this.row,
     required this.selected,
     required this.onOpen,
     required this.onSelect,
   });
 
+  final bool isPaused;
   final TreeRowDto row;
   final bool selected;
   final VoidCallback onOpen;
@@ -866,7 +883,7 @@ class DecisionRow extends StatelessWidget {
   Widget build(BuildContext context) {
     final colors = PlumageTheme.of(context);
     final card = row.card;
-    final state = _stateName(card);
+    final state = _stateName(card, isPaused);
     final summary = card.waitsSummary;
     return Padding(
       padding: EdgeInsets.only(left: row.depth * 20.0),
@@ -906,9 +923,12 @@ class DecisionRow extends StatelessWidget {
   }
 }
 
-String _stateName(CardDto card) {
+String _stateName(CardDto card, bool isPaused) {
   if (card.holder != null) {
-    return card.status == CardStatus.done ? 'done' : 'in progress';
+    if (card.status == CardStatus.done) {
+      return 'done';
+    }
+    return isPaused ? 'paused' : 'in progress';
   }
   return card.withdrawn ? 'withdrawn' : 'unclaimed';
 }

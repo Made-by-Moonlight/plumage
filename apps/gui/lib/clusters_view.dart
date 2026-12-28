@@ -1312,11 +1312,13 @@ class ClustersInspector extends StatelessWidget {
     required this.onSelect,
     required this.onFocusArea,
     this.building = const {},
+    this.isPaused = false,
     this.checks = const {},
     this.recent = const {},
     this.onOpenItem,
   });
 
+  final bool isPaused;
   final Map<String, CardDto> building;
   final Map<String, ({int done, int total})> checks;
   final Map<String, List<CardDto>> recent;
@@ -1580,7 +1582,9 @@ class ClustersInspector extends StatelessWidget {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(
-                  'Building ${card.name}: ${card.subtitle}',
+                  isPaused
+                      ? 'Paused, keeping ${card.name}: ${card.subtitle}'
+                      : 'Building ${card.name}: ${card.subtitle}',
                   style: TextStyle(
                     color: colors.text,
                     fontSize: 15,
@@ -1596,7 +1600,7 @@ class ClustersInspector extends StatelessWidget {
                           ? 0
                           : progress.done / progress.total,
                       minHeight: 6,
-                      color: colors.working,
+                      color: isPaused ? colors.textMuted : colors.working,
                       backgroundColor: colors.line,
                     ),
                   ),

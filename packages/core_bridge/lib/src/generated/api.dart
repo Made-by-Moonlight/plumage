@@ -113,6 +113,8 @@ abstract class BoardClient implements RustOpaqueInterface {
 
   Future<void> resumePlume({required String plume});
 
+  Future<void> resumeRoost();
+
   Future<void> sayInProject({
     required String project,
     String? work,

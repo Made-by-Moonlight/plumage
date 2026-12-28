@@ -219,6 +219,7 @@ PlumageApp app({
   ImageSources? imageSources,
   int revision = 0,
   OpenLink? linkOpener,
+  Future<String?> Function()? onResume,
 }) => PlumageApp(
   colors: colors,
   linkOpener: linkOpener ?? (_) async {},
@@ -241,6 +242,7 @@ PlumageApp app({
     watchDesk: watchDesk ?? FakePlumeWatchDesk(),
     brainDesk: brainDesk ?? FakeBrainDesk(),
     updatesDesk: updatesDesk,
+    onResume: onResume,
     offer: StartOffer(
       server: server,
       isStarting: isStarting,

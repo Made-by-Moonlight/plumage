@@ -87,8 +87,10 @@ class AtlasScreen extends StatefulWidget {
     required this.desk,
     this.onOpenDesign,
     this.onOpenQuestion,
+    this.isPaused = false,
   });
 
+  final bool isPaused;
   final ClustersDto? clusters;
   final BoardFailure? failure;
   final StartOffer offer;
@@ -480,6 +482,7 @@ class _AtlasScreenState extends State<AtlasScreen> {
           onSelect: _selectInClusters,
           onFocusArea: _focusArea,
           building: _building(),
+          isPaused: widget.isPaused,
           checks: _checks(),
           recent: _recent(),
           onOpenItem: widget.onShowItems,
