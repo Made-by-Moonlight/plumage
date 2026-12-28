@@ -155,6 +155,30 @@ impl Doing {
         }
     }
 
+    /// What the plume's work is called: the item, or the work whose chat it answers in.
+    pub fn work_name(&self) -> Option<String> {
+        match self {
+            Self::Starting { item }
+            | Self::Working { item }
+            | Self::AwaitingCheck { item }
+            | Self::Checking { item, .. }
+            | Self::Paused {
+                item: Some(item), ..
+            } => Some(item.to_string()),
+            Self::Answering { work } => Some(work.to_string()),
+            Self::ClearingUp
+            | Self::LookingForWork
+            | Self::Idle
+            | Self::Paused { item: None, .. }
+            | Self::WaitingForUpdate
+            | Self::WaitingForPlace { .. }
+            | Self::Held { .. }
+            | Self::Faulty { .. }
+            | Self::Removing { .. }
+            | Self::Stopped => None,
+        }
+    }
+
     /// Whether an item is being worked on or checked right now.
     pub fn is_at_work(&self) -> bool {
         match self {
