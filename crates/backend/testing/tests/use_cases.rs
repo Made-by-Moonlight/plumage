@@ -605,6 +605,10 @@ mod board {
             decision: None,
             decided_in: None,
             issues: std::collections::BTreeSet::default(),
+            design: Some(plumage_kernel::DesignWait {
+                project: plumage_kernel::ProjectId::parse("shop").unwrap(),
+                name: plumage_kernel::Line::parse("checkout").unwrap(),
+            }),
         };
         let added = world.add_new(linked("y", links.clone())).unwrap();
         assert_eq!(added.links, links);

@@ -1186,6 +1186,7 @@ mod board {
                 ]
                 .map(|raw| raw.parse().unwrap())
                 .into(),
+                design: None,
             },
             ..draft("token-rotation", None)
         };

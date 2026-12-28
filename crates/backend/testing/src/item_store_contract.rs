@@ -15,8 +15,8 @@ use plumage_backend_domain::{
 };
 use plumage_kernel::{
     AnswerText, BranchName, CheckCommand, CheckOutput, Choice, Choices, CommitId, DecisionId,
-    ItemName, Line, MergeWait, Outcome, Phase, PlumeName, Prose, QuestionId, QuestionText, Remark,
-    RepoName, Tag, TextError, Title, UnixMillis, Verdict, VerifyWhen,
+    DesignWait, ItemName, Line, MergeWait, Outcome, Phase, PlumeName, ProjectId, Prose, QuestionId,
+    QuestionText, Remark, RepoName, Tag, TextError, Title, UnixMillis, Verdict, VerifyWhen,
 };
 use plumage_kernel::{Craft, FieldChange, IssueRef, ItemEdit, ItemField};
 
@@ -104,6 +104,10 @@ fn links() -> Result<Links, Breach> {
             "fixture ids are valid",
         )?),
         issues: issue_refs()?,
+        design: Some(DesignWait {
+            project: must(ProjectId::parse("shop"), "fixture ids are valid")?,
+            name: text(Line::parse("checkout"))?,
+        }),
     })
 }
 

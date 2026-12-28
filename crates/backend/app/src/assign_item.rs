@@ -1,7 +1,10 @@
 use plumage_backend_domain::{Assignee, Backlog, Item, Lease};
 use plumage_kernel::{Fault, PlumePresence, PlumeRole};
 
-use crate::{Clock, ItemStore, ItemStoreError, MAX_ATTEMPTS, PresenceStore, TakeError, WorkAsked};
+use crate::signed_designs::signed_off_designs;
+use crate::{
+    ChatStore, Clock, ItemStore, ItemStoreError, MAX_ATTEMPTS, PresenceStore, TakeError, WorkAsked,
+};
 
 #[derive(Debug, thiserror::Error)]
 pub enum AssignItemError {
@@ -24,7 +27,7 @@ pub struct AssignItem<'a, S, C> {
     pub lease: Lease,
 }
 
-impl<S: ItemStore + PresenceStore, C: Clock> AssignItem<'_, S, C> {
+impl<S: ItemStore + PresenceStore + ChatStore, C: Clock> AssignItem<'_, S, C> {
     pub async fn run(&self, assignee: &Assignee) -> Result<Option<Item>, AssignItemError> {
         let at = self.clock.now();
         let asked: Vec<WorkAsked> = assignee
@@ -56,7 +59,14 @@ impl<S: ItemStore + PresenceStore, C: Clock> AssignItem<'_, S, C> {
                 ItemStoreError::Unavailable(fault) => AssignItemError::Unavailable(fault),
             })?;
             let now = self.clock.now();
-            let backlog = Backlog::new(stored.iter().map(|stored| &stored.item), now);
+            let signed_off = Box::pin(signed_off_designs(
+                self.store,
+                stored.iter().map(|stored| &stored.item),
+            ))
+            .await
+            .map_err(|ItemStoreError::Unavailable(fault)| AssignItemError::Unavailable(fault))?;
+            let backlog = Backlog::new(stored.iter().map(|stored| &stored.item), now)
+                .with_signed_off(signed_off);
             if let Some(held) = backlog.held_by(&assignee.plume) {
                 return Ok(Some(held.clone()));
             }
