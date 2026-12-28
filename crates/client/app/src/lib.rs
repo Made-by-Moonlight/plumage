@@ -7,6 +7,7 @@ mod board;
 mod brain;
 mod check;
 mod crossing;
+mod designs_shown;
 mod folds;
 mod forge;
 mod harness;
@@ -48,6 +49,7 @@ pub use brain::{
 };
 pub use check::{CheckEnd, CheckOrder, CheckOutcome, CheckRunner, ProgramFinder, RunCheckError};
 pub use crossing::{Crossing, crossings};
+pub use designs_shown::{ShownDesign, show_designs};
 pub use folds::{ThreadFolds, ThreadFoldsError};
 pub use forge::{
     CiState, FailedCheck, Forge, MergeError, MergeMethod, OpenPullRequestError, PullRequest,

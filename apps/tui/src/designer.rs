@@ -88,6 +88,7 @@ impl Designer {
                 ProjectCommand::Projects { .. }
                 | ProjectCommand::StartProject { .. }
                 | ProjectCommand::Project { .. }
+                | ProjectCommand::Design { .. }
                 | ProjectCommand::ArchiveWork { .. }
                 | ProjectCommand::RestoreWork { .. }
                 | ProjectCommand::JoinWork { .. }

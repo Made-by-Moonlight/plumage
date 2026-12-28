@@ -165,6 +165,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   CardStatus dco_decode_card_status(dynamic raw);
 
   @protected
+  ChatDesignDto dco_decode_chat_design_dto(dynamic raw);
+
+  @protected
   ChatDraftDto dco_decode_chat_draft_dto(dynamic raw);
 
   @protected
@@ -193,6 +196,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   DecisionGroupDto dco_decode_decision_group_dto(dynamic raw);
+
+  @protected
+  DesignPictureDto dco_decode_design_picture_dto(dynamic raw);
 
   @protected
   EditInput dco_decode_edit_input(dynamic raw);
@@ -288,6 +294,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<CardDto> dco_decode_list_card_dto(dynamic raw);
 
   @protected
+  List<ChatDesignDto> dco_decode_list_chat_design_dto(dynamic raw);
+
+  @protected
   List<ChatDraftDto> dco_decode_list_chat_draft_dto(dynamic raw);
 
   @protected
@@ -307,6 +316,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   List<DecisionGroupDto> dco_decode_list_decision_group_dto(dynamic raw);
+
+  @protected
+  List<DesignPictureDto> dco_decode_list_design_picture_dto(dynamic raw);
 
   @protected
   List<GraphEdgeDto> dco_decode_list_graph_edge_dto(dynamic raw);
@@ -385,6 +397,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   CardLevel? dco_decode_opt_box_autoadd_card_level(dynamic raw);
+
+  @protected
+  ImageDto? dco_decode_opt_box_autoadd_image_dto(dynamic raw);
 
   @protected
   LatestReplyDto? dco_decode_opt_box_autoadd_latest_reply_dto(dynamic raw);
@@ -683,6 +698,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   CardStatus sse_decode_card_status(SseDeserializer deserializer);
 
   @protected
+  ChatDesignDto sse_decode_chat_design_dto(SseDeserializer deserializer);
+
+  @protected
   ChatDraftDto sse_decode_chat_draft_dto(SseDeserializer deserializer);
 
   @protected
@@ -711,6 +729,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   DecisionGroupDto sse_decode_decision_group_dto(SseDeserializer deserializer);
+
+  @protected
+  DesignPictureDto sse_decode_design_picture_dto(SseDeserializer deserializer);
 
   @protected
   EditInput sse_decode_edit_input(SseDeserializer deserializer);
@@ -818,6 +839,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<CardDto> sse_decode_list_card_dto(SseDeserializer deserializer);
 
   @protected
+  List<ChatDesignDto> sse_decode_list_chat_design_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   List<ChatDraftDto> sse_decode_list_chat_draft_dto(
     SseDeserializer deserializer,
   );
@@ -843,6 +869,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   List<DecisionGroupDto> sse_decode_list_decision_group_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  List<DesignPictureDto> sse_decode_list_design_picture_dto(
     SseDeserializer deserializer,
   );
 
@@ -945,6 +976,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   CardLevel? sse_decode_opt_box_autoadd_card_level(
     SseDeserializer deserializer,
   );
+
+  @protected
+  ImageDto? sse_decode_opt_box_autoadd_image_dto(SseDeserializer deserializer);
 
   @protected
   LatestReplyDto? sse_decode_opt_box_autoadd_latest_reply_dto(
@@ -1282,6 +1316,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_card_status(CardStatus self, SseSerializer serializer);
 
   @protected
+  void sse_encode_chat_design_dto(ChatDesignDto self, SseSerializer serializer);
+
+  @protected
   void sse_encode_chat_draft_dto(ChatDraftDto self, SseSerializer serializer);
 
   @protected
@@ -1317,6 +1354,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_decision_group_dto(
     DecisionGroupDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_design_picture_dto(
+    DesignPictureDto self,
     SseSerializer serializer,
   );
 
@@ -1450,6 +1493,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_list_card_dto(List<CardDto> self, SseSerializer serializer);
 
   @protected
+  void sse_encode_list_chat_design_dto(
+    List<ChatDesignDto> self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_list_chat_draft_dto(
     List<ChatDraftDto> self,
     SseSerializer serializer,
@@ -1488,6 +1537,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_list_decision_group_dto(
     List<DecisionGroupDto> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_design_picture_dto(
+    List<DesignPictureDto> self,
     SseSerializer serializer,
   );
 
@@ -1623,6 +1678,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_opt_box_autoadd_card_level(
     CardLevel? self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_opt_box_autoadd_image_dto(
+    ImageDto? self,
     SseSerializer serializer,
   );
 

@@ -925,6 +925,23 @@ impl ProjectApi for FakeProjectApi {
         }))
     }
 
+    fn read_design_preview(
+        &self,
+        project: &ProjectId,
+        name: &Line,
+        version: u32,
+    ) -> impl Future<Output = Result<DesignPreview, ProjectApiError>> + Send {
+        let state = self.state();
+        std::future::ready(state.project(project).and_then(|_| {
+            state
+                .previews
+                .iter()
+                .find(|(of, held)| of == project && &held.name == name && held.version == version)
+                .map(|(_, held)| held.clone())
+                .ok_or_else(|| ProjectApiError::InvalidFields(vec!["name".to_owned()]))
+        }))
+    }
+
     fn keep_design_preview(
         &self,
         project: &ProjectId,

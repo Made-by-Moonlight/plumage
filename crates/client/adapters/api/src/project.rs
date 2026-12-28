@@ -5,8 +5,8 @@ use plumage_client_app::{
 use plumage_kernel::{
     ChatFiling, ChatImage, ChatMessage, ChatProposal, CheckCommand, DesignPreview, DesignVersion,
     DraftItem, Fault, FeatureItem, Handled, KeptDesign, Line, Outcome, PlumeName, Preview,
-    Previewed, Project, ProjectId, ProposalId, Prose, QuestionId, RepoName, SentItem, Title,
-    UnixMillis, Work, WorkId, WorkIdeas, WorkState,
+    PreviewFailure, Previewed, Project, ProjectId, ProposalId, Prose, QuestionId, RepoName,
+    SentItem, Title, UnixMillis, Work, WorkId, WorkIdeas, WorkState,
 };
 use plumage_protocol::brain::v1::FeatureItem as BrainFeatureItem;
 use plumage_protocol::project::v1 as pb;
@@ -46,6 +46,23 @@ fn wire_preview(preview: &DesignPreview) -> pb::DesignPreview {
             }
         }),
     }
+}
+
+fn kept_preview(sent: &pb::DesignPreview) -> Result<DesignPreview, WireError> {
+    let preview = match sent.preview.as_ref().ok_or(WireError::MissingPreview)? {
+        pb::design_preview::Preview::Picture(picture) => Preview::Picture(
+            ChatImage::parse(&picture.name, picture.data.clone()).map_err(WireError::Image)?,
+        ),
+        pb::design_preview::Preview::Failure(failure) => Preview::Failed(PreviewFailure {
+            reason: prose("preview.reason", &failure.reason)?,
+            link: prose("preview.link", &failure.link)?,
+        }),
+    };
+    Ok(DesignPreview {
+        name: text("preview.name", Line::parse)(&sent.name)?,
+        version: sent.version,
+        preview,
+    })
 }
 
 fn project_id(field: &'static str, raw: &str) -> Result<ProjectId, WireError> {
@@ -690,6 +707,31 @@ impl ProjectApi for GrpcBoardApi {
                 })
             })
             .collect::<Result<_, WireError>>()
+            .map_err(unreadable)
+    }
+
+    async fn read_design_preview(
+        &self,
+        project: &ProjectId,
+        name: &Line,
+        version: u32,
+    ) -> Result<DesignPreview, ProjectApiError> {
+        let response = self
+            .project
+            .clone()
+            .read_design_preview(pb::ReadDesignPreviewRequest {
+                project: project.to_string(),
+                name: name.as_str().to_owned(),
+                version,
+            })
+            .await
+            .map_err(into_project_error)?
+            .into_inner();
+        response
+            .preview
+            .as_ref()
+            .ok_or(WireError::MissingPreview)
+            .and_then(kept_preview)
             .map_err(unreadable)
     }
 
