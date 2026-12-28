@@ -354,7 +354,7 @@ mod project {
     }
 
     #[tokio::test]
-    async fn removing_without_merged_work_is_refused_and_removes_nothing() {
+    async fn removing_without_merged_work_still_removes_the_project() {
         let store = InMemoryItemStore::new();
         store
             .add_project(&Project {
@@ -365,11 +365,8 @@ mod project {
             .await
             .unwrap();
         let api = serve(store);
-        assert!(matches!(
-            api.remove_project(&project()).await,
-            Err(ProjectApiError::BrainRefused)
-        ));
-        assert_eq!(api.list_projects(false).await.unwrap().projects.len(), 1);
+        api.remove_project(&project()).await.unwrap();
+        assert_eq!(api.list_projects(false).await.unwrap().projects.len(), 0);
     }
 
     async fn asked(store: &InMemoryItemStore, raw: &str, text: &str) {
