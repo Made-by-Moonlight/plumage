@@ -138,7 +138,7 @@ mod watching {
         fixture.board.note_plume(PlumePresence {
             craft: None,
             plume: plume("heron"),
-            role: PlumeRole::Designer,
+            role: PlumeRole::Builder,
             repos: BTreeSet::new(),
             tags: BTreeSet::new(),
             asked_at: at(0),
@@ -147,7 +147,7 @@ mod watching {
         let opened = block_on(fixture.actions().open(&plume("heron"), at(0), at(60))).unwrap();
 
         assert_eq!(opened.session, None);
-        assert_eq!(opened.status, "designer, seen 1 min ago");
+        assert_eq!(opened.status, "builder, seen 1 min ago");
         let entries = block_on(fixture.actions().list(at(0), at(60))).unwrap();
         assert!(entries.iter().all(|entry| entry.plume != plume("heron")));
     }

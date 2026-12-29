@@ -296,7 +296,7 @@ impl<A: BoardApi, R: RoostControl> WatchActions<'_, A, R> {
             .and_then(|slug| named(&board, slug))
             .or_else(|| held_by(&board, plume));
         let work = match (card, row.as_ref().and_then(|row| row.work.clone())) {
-            (Some(card), _) => Some(self.work_of(card, row.as_ref(), now).await),
+            (Some(card), _) => Some(self.work_of(card, &board, row.as_ref(), now).await),
             (None, Some(slug)) => Some(WatchedWork {
                 title: slug,
                 checking: false,
@@ -341,7 +341,13 @@ impl<A: BoardApi, R: RoostControl> WatchActions<'_, A, R> {
         }
     }
 
-    async fn work_of(&self, card: &Card, row: Option<&PlumeRow>, now: UnixMillis) -> WatchedWork {
+    async fn work_of(
+        &self,
+        card: &Card,
+        board: &[Card],
+        row: Option<&PlumeRow>,
+        now: UnixMillis,
+    ) -> WatchedWork {
         let cost = (BoardActions { api: self.board })
             .show(&card.name)
             .await
@@ -362,9 +368,23 @@ impl<A: BoardApi, R: RoostControl> WatchActions<'_, A, R> {
             craft,
             for_how_long: card.picked_up_at.map(|began| now.since(began)),
             cost,
-            thread: card.decided_in.as_ref().map(|id| id.work().to_string()),
+            thread: thread_of(card, board),
         }
     }
+}
+
+/// The work whose thread a person talks in about this card. A check has no decision of its own,
+/// so it uses the one of the item it checks.
+fn thread_of(card: &Card, board: &[Card]) -> Option<String> {
+    card.decided_in
+        .as_ref()
+        .or_else(|| {
+            card.verifies
+                .as_ref()
+                .and_then(|built| named(board, built.as_str()))
+                .and_then(|built| built.decided_in.as_ref())
+        })
+        .map(|id| id.work().to_string())
 }
 
 fn every_card(board: &BoardView) -> impl Iterator<Item = &Card> {
@@ -412,10 +432,65 @@ pub fn took_words(took: Duration) -> String {
 mod tests {
     use std::time::Duration;
 
-    use plumage_kernel::UnixMillis;
+    use plumage_client_domain::{Card, CardState};
+    use plumage_kernel::{DecisionId, ItemKind, ItemLevel, ItemName, Title, UnixMillis};
 
-    use super::{Outcome, Presence, Pulse, Watched, WatchedWhat, limit_words, took_words};
+    use super::{
+        Outcome, Presence, Pulse, Watched, WatchedWhat, limit_words, thread_of, took_words,
+    };
     use crate::{HarnessEvent, Pace, ToolCall, ToolKind, ToolStatus, Transcript};
+
+    fn card(name: &str, verifies: Option<&str>, decided_in: Option<&str>) -> Card {
+        Card {
+            name: ItemName::parse(name).unwrap(),
+            title: Title::parse("Rotate plume tokens daily").unwrap(),
+            kind: if verifies.is_some() {
+                ItemKind::Verification
+            } else {
+                ItemKind::Work
+            },
+            level: ItemLevel::Standard,
+            priority: false,
+            verifies: verifies.map(|item| ItemName::parse(item).unwrap()),
+            tags: Vec::new(),
+            added_at: at(0),
+            state: CardState::Open,
+            needs_person: false,
+            to_explain: None,
+            withdrawn: None,
+            waits_on_withdrawn: Vec::new(),
+            repo_gap: None,
+            needs: Vec::new(),
+            reworks: None,
+            decided_in: decided_in.map(|id| DecisionId::parse(id).unwrap()),
+            decision: None,
+            claimed_before: false,
+            picked_up_at: None,
+            given_up: Vec::new(),
+            held_back: Vec::new(),
+            after_merge: None,
+            merge_wait: None,
+            design: None,
+        }
+    }
+
+    #[test]
+    fn a_check_talks_in_the_thread_of_the_item_it_checks() {
+        let built = card("token-rotation", None, Some("tokens-d12"));
+        let check = card("verify-token-rotation", Some("token-rotation"), None);
+        let board = vec![built.clone(), check.clone()];
+
+        assert_eq!(thread_of(&check, &board).as_deref(), Some("tokens"));
+        assert_eq!(thread_of(&built, &board).as_deref(), Some("tokens"));
+    }
+
+    #[test]
+    fn a_check_of_an_item_with_no_decision_has_no_thread() {
+        let built = card("token-rotation", None, None);
+        let check = card("verify-token-rotation", Some("token-rotation"), None);
+
+        assert_eq!(thread_of(&check, &[built]), None);
+    }
 
     fn at(secs: i64) -> UnixMillis {
         UnixMillis::new(secs * 1000)

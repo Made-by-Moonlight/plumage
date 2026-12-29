@@ -129,6 +129,12 @@ abstract class BoardClient implements RustOpaqueInterface {
 
   Future<PriceDto> setPrice({required PriceInput input});
 
+  Future<void> signOffDesign({
+    required String project,
+    required String name,
+    required int version,
+  });
+
   Future<void> startPlumage();
 
   Future<ProjectSummaryDto> startProject({required String title});

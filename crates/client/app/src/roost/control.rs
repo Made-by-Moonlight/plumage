@@ -261,6 +261,9 @@ pub struct RoostStatus {
     /// Since when every plume here is paused, or `None` if they are not.
     pub paused: Option<UnixMillis>,
     pub plumes: Vec<PlumeStatus>,
+    /// The one designer, who answers in projects' chat and is none of the plumes above: it takes
+    /// no place in the limit and goes on answering while builds are paused.
+    pub designer: Option<PlumeStatus>,
     /// What a person should know about the machine itself.
     pub advice: Vec<String>,
     /// What sessions and checks find first on `PATH`.
@@ -405,10 +408,6 @@ pub trait RoostControl: Send + Sync {
     /// they are, and so do claims, up to the server's limit. Returns once none of them is running.
     /// It is fine if the roost was paused already.
     fn pause(&self) -> impl Future<Output = Result<(), RoostControlError>> + Send;
-
-    /// Ends the designers' sessions too, and starts none until [`resume`](Self::resume). Asked
-    /// after [`pause`](Self::pause) it stops everything on this machine.
-    fn pause_design(&self) -> impl Future<Output = Result<(), RoostControlError>> + Send;
 
     /// Has every plume carry on. It is fine if the roost was not paused.
     fn resume(&self) -> impl Future<Output = Result<(), RoostControlError>> + Send;

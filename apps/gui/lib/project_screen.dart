@@ -6,9 +6,11 @@ import 'package:design_system/design_system.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'chat_messages.dart';
+import 'design_cards.dart';
 import 'failures.dart';
 import 'image_sources.dart';
 import 'needs_you.dart';
+import 'plume_watch_screen.dart';
 
 typedef ProjectList = ({
   List<ProjectSummaryDto>? projects,
@@ -45,6 +47,11 @@ abstract interface class ProjectDesk {
   });
   Future<ProjectFailure?> checkImage(ImageDto image);
   Future<ProjectFailure?> removeWork(String project, String work);
+  Future<ProjectFailure?> signOffDesign(
+    String project,
+    String name,
+    int version,
+  );
   Future<ProjectFailure?> acceptProposal(String project, String proposal);
   Future<ProjectFailure?> discardProposal(String project, String proposal);
   Future<ProjectFailure?> removeProject(String project);
@@ -82,6 +89,8 @@ String projectFailureMessage(ProjectFailure failure) =>
       ProjectProblem.proposalRefused =>
         'The board refused the proposal: a name on it is taken or a repo is '
             'missing. Ask $aerieName to propose again.',
+      ProjectProblem.notAPerson =>
+        'Only a person signs off a design; a designer or a plume cannot.',
       ProjectProblem.serverMisbehaved =>
         'The server answered in a way this app does not understand.',
     };
@@ -117,9 +126,13 @@ class ProjectScreen extends StatefulWidget {
     this.question,
     this.work,
     this.imageSources = const SystemImageSources(),
+    this.watchDesk,
+    this.onWatch,
   });
 
   final ImageSources imageSources;
+  final PlumeWatchDesk? watchDesk;
+  final ValueChanged<String>? onWatch;
   final Duration? refresh;
   final String? question;
   final String? work;
@@ -192,6 +205,7 @@ class _ProjectScreenState extends State<ProjectScreen> {
   String? focusedQuestion;
   bool showsNeeds = false;
   List<NeedsItem> needs = const [];
+  Set<String> working = const {};
 
   @override
   void initState() {
@@ -332,6 +346,7 @@ class _ProjectScreenState extends State<ProjectScreen> {
       }
     });
     await gatherAll(all);
+    await gatherWorking();
     if (!mounted) {
       return;
     }
@@ -355,6 +370,23 @@ class _ProjectScreenState extends State<ProjectScreen> {
         noteSeen(read.project);
       });
     }
+  }
+
+  Future<void> gatherWorking() async {
+    final entries = await widget.watchDesk?.list();
+    if (mounted && entries != null) {
+      setState(() {
+        working = {
+          for (final entry in entries)
+            if (entry.here) entry.plume,
+        };
+      });
+    }
+  }
+
+  WatchLinks? get watchLinks {
+    final watch = widget.onWatch;
+    return watch == null ? null : WatchLinks(working: working, onWatch: watch);
   }
 
   void gotoWork(List<ProjectSummaryDto> all, String id) {
@@ -696,6 +728,18 @@ class _ProjectScreenState extends State<ProjectScreen> {
     }
   }
 
+  Future<ProjectFailure?> signOffDesign(
+    ProjectDto current,
+    String name,
+    int version,
+  ) async {
+    final failure = await widget.desk.signOffDesign(current.id, name, version);
+    if (failure == null && mounted) {
+      await refresh();
+    }
+    return failure;
+  }
+
   Future<void> acceptProposal(ProjectDto current, String proposal) =>
       run(() => widget.desk.acceptProposal(current.id, proposal));
 
@@ -835,6 +879,7 @@ class _ProjectScreenState extends State<ProjectScreen> {
       onFold: foldThread,
       onRemoveProject: () => unawaited(removeProject(chat!)),
       onSend: () => unawaited(send()),
+      watch: watchLinks,
     ),
   );
 
@@ -863,71 +908,79 @@ class _ProjectScreenState extends State<ProjectScreen> {
             unawaited(discardProposal(current, proposal)),
         onWork: (work) => unawaited(reply(work)),
         focused: focusedQuestion,
+        watch: watchLinks,
       );
 
   @override
   Widget build(BuildContext context) {
     final colors = PlumageTheme.of(context);
-    return CallbackShortcuts(
-      bindings: {
-        if (thread != null)
-          const SingleActivator(LogicalKeyboardKey.escape): closeThread,
-      },
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          ProjectsList(
-            projects: projects,
-            needs: needs,
-            showsNeeds: showsNeeds,
-            onNeeds: openNeeds,
-            selected: isStarting || showsNeeds ? null : shown?.id,
-            only: thread,
-            isStarting: isStarting,
-            isPicking: isPicking,
-            picked: picked,
-            onNew: beginNew,
-            onChoose: choose,
-            onPick: pick,
-          ),
-          VerticalDivider(width: 1, color: colors.line),
-          Expanded(
-            child: LayoutBuilder(
-              builder: (context, box) {
-                final current = chat;
-                final work = openWork;
-                final main = showsNeeds
-                    ? NeedsYouPane(
-                        items: needs,
-                        openQuestion: focusedQuestion,
-                        openThread: switch ((current, work)) {
-                          (final chat?, final work?) => (chat.id, work.id),
-                          _ => null,
-                        },
-                        onOpen: (item) => unawaited(openNeed(item)),
-                      )
-                    : chatPane();
-                if (current == null || work == null) {
-                  return main;
-                }
-                if (box.maxWidth < threadBesideChat) {
-                  return threadPane(current, work, alone: true);
-                }
-                return Row(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    Expanded(child: main),
-                    VerticalDivider(width: 1, color: colors.line),
-                    SizedBox(
-                      width: 420,
-                      child: threadPane(current, work, alone: false),
-                    ),
-                  ],
-                );
-              },
+    final signing = chat;
+    return DesignSigner(
+      sign: signing == null
+          ? null
+          : (name, version) => signOffDesign(signing, name, version),
+      child: CallbackShortcuts(
+        bindings: {
+          if (thread != null)
+            const SingleActivator(LogicalKeyboardKey.escape): closeThread,
+        },
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            ProjectsList(
+              projects: projects,
+              needs: needs,
+              showsNeeds: showsNeeds,
+              onNeeds: openNeeds,
+              selected: isStarting || showsNeeds ? null : shown?.id,
+              only: thread,
+              isStarting: isStarting,
+              isPicking: isPicking,
+              picked: picked,
+              onNew: beginNew,
+              onChoose: choose,
+              onPick: pick,
             ),
-          ),
-        ],
+            VerticalDivider(width: 1, color: colors.line),
+            Expanded(
+              child: LayoutBuilder(
+                builder: (context, box) {
+                  final current = chat;
+                  final work = openWork;
+                  final main = showsNeeds
+                      ? NeedsYouPane(
+                          items: needs,
+                          openQuestion: focusedQuestion,
+                          openThread: switch ((current, work)) {
+                            (final chat?, final work?) => (chat.id, work.id),
+                            _ => null,
+                          },
+                          onOpen: (item) => unawaited(openNeed(item)),
+                          watch: watchLinks,
+                        )
+                      : chatPane();
+                  if (current == null || work == null) {
+                    return main;
+                  }
+                  if (box.maxWidth < threadBesideChat) {
+                    return threadPane(current, work, alone: true);
+                  }
+                  return Row(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      Expanded(child: main),
+                      VerticalDivider(width: 1, color: colors.line),
+                      SizedBox(
+                        width: 420,
+                        child: threadPane(current, work, alone: false),
+                      ),
+                    ],
+                  );
+                },
+              ),
+            ),
+          ],
+        ),
       ),
     );
   }
@@ -1166,6 +1219,7 @@ class ChatPane extends StatelessWidget {
     required this.onFold,
     required this.onRemoveProject,
     required this.onSend,
+    this.watch,
   });
 
   final ProjectDto? chat;
@@ -1192,6 +1246,7 @@ class ChatPane extends StatelessWidget {
   final void Function(String work) onFold;
   final VoidCallback onRemoveProject;
   final VoidCallback onSend;
+  final WatchLinks? watch;
 
   bool isArchived(ProjectDto current, String work) =>
       current.open.any((open) => open.id == work && open.archived);
@@ -1331,6 +1386,7 @@ class ChatPane extends StatelessWidget {
                   folded: folded,
                   onFold: onFold,
                   onReply: onReply,
+                  watch: watch,
                 ),
         ),
         if (current != null &&
@@ -1387,6 +1443,7 @@ class ThreadPane extends StatelessWidget {
     required this.onDiscardProposal,
     required this.onWork,
     required this.focused,
+    this.watch,
   });
 
   final ProjectDto chat;
@@ -1408,6 +1465,7 @@ class ThreadPane extends StatelessWidget {
   final void Function(String proposal) onAcceptProposal;
   final void Function(String proposal) onDiscardProposal;
   final void Function(String work) onWork;
+  final WatchLinks? watch;
 
   @override
   Widget build(BuildContext context) {
@@ -1514,6 +1572,7 @@ class ThreadPane extends StatelessWidget {
             isBusy: isBusy,
             onAcceptProposal: onAcceptProposal,
             onDiscardProposal: onDiscardProposal,
+            watch: watch,
           ),
         ),
         if (asking.isNotEmpty)

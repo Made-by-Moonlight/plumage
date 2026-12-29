@@ -183,6 +183,7 @@ fn board_reason(
         | ErrorReason::BrainEntryTooLong
         | ErrorReason::BrainNoRepo
         | ErrorReason::BrainBrokenPage
+        | ErrorReason::NotAPerson
         | ErrorReason::ProjectNotFound => bad(WireError::OtherReason(info.reason.clone())),
     }
 }
@@ -225,6 +226,10 @@ pub fn into_project_error(status: Status) -> ProjectApiError {
                 Ok(by) => ProjectApiError::NotHeld { by: Some(by) },
                 Err(error) => project_bad(error),
             },
+        },
+        ErrorReason::NotAPerson => match named(info, "by", wire::plume) {
+            Ok(by) => ProjectApiError::NotAPerson { by },
+            Err(error) => project_bad(error),
         },
         ErrorReason::ProposalNotFound => ProjectApiError::ProposalNotFound,
         ErrorReason::ProposalHandled => project_handled(info),
@@ -354,6 +359,7 @@ pub fn into_brain_error(status: Status) -> BrainApiError {
         | ErrorReason::VerifiedTooOften
         | ErrorReason::ProjectNotFound
         | ErrorReason::WorkNotFound
+        | ErrorReason::NotAPerson
         | ErrorReason::SplitRefused => brain_bad(WireError::OtherReason(info.reason.clone())),
     }
 }

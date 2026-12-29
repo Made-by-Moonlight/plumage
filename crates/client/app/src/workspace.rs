@@ -3,8 +3,8 @@ use std::future::Future;
 use std::path::PathBuf;
 
 use plumage_kernel::{
-    BranchName, ChatImage, ChatMessage, CheckCommand, CommitId, Craft, Fault, ItemName, Line,
-    PlumeName, RepoName,
+    BranchName, ChatImage, ChatMessage, CheckCommand, CommitId, Craft, Fault, ItemName, KeptDesign,
+    Line, PlumeName, RepoName,
 };
 
 use crate::GitIdentity;
@@ -333,7 +333,7 @@ pub enum Mergeability {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Changes {
     pub files: Vec<PathBuf>,
-    /// The text of `tools/rules.toml` at that commit. `None` for a repo without one.
+    /// The text of `tools/rules.toml` on the latest default branch, never the commit's own. `None` for a repo without one.
     pub rules: Option<String>,
     /// The first line of each commit it adds, newest first, without merge commits.
     pub subjects: Vec<String>,
@@ -582,6 +582,15 @@ pub struct ReadOrder {
     pub repo: RepoSource,
 }
 
+/// A signed-off design for a session to read beside its workspace.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DesignOrder {
+    pub plume: PlumeName,
+    /// The repo of the workspace it goes beside.
+    pub beside: RepoName,
+    pub design: KeptDesign,
+}
+
 /// A checkout to run checks in could not be made or removed.
 #[derive(Debug, thiserror::Error)]
 pub enum CheckoutError {
@@ -771,6 +780,14 @@ pub trait Workspaces: Send + Sync {
         &self,
         order: &ReadOrder,
     ) -> impl Future<Output = Result<Reading, CheckoutError>> + Send;
+
+    /// Writes the page of a signed-off design, byte for byte, in a file beside the workspace of
+    /// `beside`, and returns its path, which is the same for the same design. A design put there
+    /// before is replaced. [`close_reads`](Self::close_reads) deletes it with the other folders.
+    fn put_design(
+        &self,
+        order: &DesignOrder,
+    ) -> impl Future<Output = Result<PathBuf, CheckoutError>> + Send;
 
     /// Deletes every folder [`open_read`](Self::open_read) made beside this workspace, with what
     /// was written there. It is fine if there are none.

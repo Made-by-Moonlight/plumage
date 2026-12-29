@@ -2,6 +2,7 @@ import 'package:core_bridge/core_bridge.dart';
 import 'package:design_system/design_system.dart';
 import 'package:material_ui/material_ui.dart';
 
+import 'design_cards.dart';
 import 'markdown_text.dart';
 import 'project_screen.dart';
 
@@ -134,6 +135,41 @@ class DayLine extends StatelessWidget {
   }
 }
 
+class WatchLinks {
+  const WatchLinks({required this.working, required this.onWatch});
+
+  final Set<String> working;
+  final void Function(String plume) onWatch;
+
+  VoidCallback? linkFor(String plume) =>
+      working.contains(plume) ? () => onWatch(plume) : null;
+}
+
+class WatchItLink extends StatelessWidget {
+  const WatchItLink({super.key, required this.onTap});
+
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = PlumageTheme.of(context);
+    return InkWell(
+      borderRadius: BorderRadius.circular(8),
+      focusColor: colors.focus.withValues(alpha: 0.25),
+      onTap: onTap,
+      child: Text(
+        'Watch it work',
+        style: TextStyle(
+          color: colors.accent,
+          fontSize: 13,
+          decoration: TextDecoration.underline,
+          decorationColor: colors.accent,
+        ),
+      ),
+    );
+  }
+}
+
 class MessageRow extends StatelessWidget {
   const MessageRow({
     super.key,
@@ -148,6 +184,7 @@ class MessageRow extends StatelessWidget {
     this.titleKey,
     this.trailing,
     this.bodyKey,
+    this.link,
   });
 
   final Speaker speaker;
@@ -161,6 +198,7 @@ class MessageRow extends StatelessWidget {
   final Key? titleKey;
   final Widget? trailing;
   final Key? bodyKey;
+  final Widget? link;
 
   @override
   Widget build(BuildContext context) {
@@ -220,6 +258,7 @@ class MessageRow extends StatelessWidget {
                                 fontWeight: FontWeight.w700,
                               ),
                             ),
+                          ?link,
                         ],
                       ),
                     ),
@@ -268,6 +307,21 @@ class MessageBody extends StatelessWidget {
               ],
             ),
           ),
+        if (message.designs.isNotEmpty)
+          Padding(
+            padding: const EdgeInsets.only(top: 6),
+            child: Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: [
+                for (var i = 0; i < message.designs.length; i++)
+                  DesignCard(
+                    cardKey: '$pictureKey-design-$i',
+                    design: message.designs[i],
+                  ),
+              ],
+            ),
+          ),
         if (message.text != picturesOnly)
           MarkdownText(
             message.text,
@@ -287,6 +341,7 @@ class Threads extends StatelessWidget {
     required this.folded,
     required this.onFold,
     required this.onReply,
+    this.watch,
   });
 
   final ProjectDto chat;
@@ -295,6 +350,7 @@ class Threads extends StatelessWidget {
   final Set<String> folded;
   final void Function(String work) onFold;
   final void Function(String work) onReply;
+  final WatchLinks? watch;
 
   WorkDto? workOf(String id) => threadOf(chat, id);
 
@@ -312,6 +368,7 @@ class Threads extends StatelessWidget {
             work: work,
             waiting: waiting,
             onAnswer: () => onReply(work.id),
+            onWatch: watch?.linkFor(waiting.by),
           ),
   ];
 
@@ -549,6 +606,7 @@ class Messages extends StatelessWidget {
     required this.isBusy,
     required this.onAcceptProposal,
     required this.onDiscardProposal,
+    this.watch,
   });
 
   final ProjectDto chat;
@@ -558,6 +616,7 @@ class Messages extends StatelessWidget {
   final bool isBusy;
   final void Function(String proposal) onAcceptProposal;
   final void Function(String proposal) onDiscardProposal;
+  final WatchLinks? watch;
 
   String labelOf(String work) {
     for (final open in chat.open) {
@@ -606,6 +665,7 @@ class Messages extends StatelessWidget {
         QuestionMessage(
           question: question,
           isFocused: question.questionId == focused,
+          onWatch: watch?.linkFor(question.by),
         ),
       );
     }
@@ -796,11 +856,13 @@ class AskRow extends StatefulWidget {
     required this.work,
     required this.waiting,
     required this.onAnswer,
+    this.onWatch,
   });
 
   final WorkDto work;
   final WaitingDto waiting;
   final VoidCallback onAnswer;
+  final VoidCallback? onWatch;
 
   @override
   State<AskRow> createState() => _AskRowState();
@@ -826,6 +888,10 @@ class _AskRowState extends State<AskRow> {
       clock: widget.waiting.clock,
       mark: colors.attention,
       note: 'needs your answer',
+      link: switch (widget.onWatch) {
+        final watch? => WatchItLink(key: Key('watch-$id'), onTap: watch),
+        null => null,
+      },
       children: [
         Text(
           statement.question,
@@ -902,10 +968,12 @@ class QuestionMessage extends StatelessWidget {
     super.key,
     required this.question,
     required this.isFocused,
+    this.onWatch,
   });
 
   final WaitingDto question;
   final bool isFocused;
+  final VoidCallback? onWatch;
 
   @override
   Widget build(BuildContext context) {
@@ -917,6 +985,13 @@ class QuestionMessage extends StatelessWidget {
       clock: question.clock,
       mark: isFocused ? colors.accent : colors.attention,
       note: 'needs your answer',
+      link: switch (onWatch) {
+        final watch? => WatchItLink(
+          key: Key('watch-${question.questionId}'),
+          onTap: watch,
+        ),
+        null => null,
+      },
       children: [
         Text(
           question.statement.question,

@@ -12,9 +12,9 @@ use plumage_backend_domain::{
     Statement, StatusReport, Step, Taking, Task, Term, WorkResult,
 };
 use plumage_kernel::{
-    CheckCommand, CheckOutput, Choice, Choices, CommitId, Craft, Decision, EffortLevel,
+    CheckCommand, CheckOutput, Choice, Choices, CommitId, Craft, Decision, DesignWait, EffortLevel,
     HarnessName, IssueRef, ItemCost, ItemLevel, ItemName, Line, Micros, ModelName, Outcome, Phase,
-    PlumeName, PlumePresence, PlumeRole, Prose, QuestionText, ReleaseReason, RepoName,
+    PlumeName, PlumePresence, PlumeRole, ProjectId, Prose, QuestionText, ReleaseReason, RepoName,
     ReworkReason, Ruling, SessionCost, StatusSource, Tag, TokenUsage, UnixMillis, Verdict,
     VerifyAgainReason, VerifyWhen, WorkId,
 };
@@ -108,6 +108,11 @@ pub fn item(item: &Item) -> pb::Item {
         level: item_level(item.level).into(),
         priority: item.priority,
         merge_wait: item.merge_wait.as_deref().map(merge_wait),
+        waits_for_design: item
+            .links
+            .design
+            .as_ref()
+            .map(|wait| design_wait(wait, false)),
         held_back: item
             .held_back_by
             .iter()
@@ -118,6 +123,14 @@ pub fn item(item: &Item) -> pb::Item {
                 behind: Vec::new(),
             })
             .collect(),
+    }
+}
+
+fn design_wait(wait: &DesignWait, signed_off: bool) -> pb::DesignWait {
+    pb::DesignWait {
+        project: wait.project.to_string(),
+        name: wait.name.to_string(),
+        signed_off,
     }
 }
 
@@ -142,6 +155,7 @@ pub fn waiting(
     verified: bool,
     gap: Option<&RepoGap>,
     in_progress: &[ItemName],
+    awaiting_design: bool,
 ) -> pb::Item {
     let shown = self::item(item);
     let held_back = shown
@@ -163,6 +177,11 @@ pub fn waiting(
             Some(RepoGap::NamesNone) | None => Vec::new(),
         },
         after_merge_verified: verified,
+        waits_for_design: item
+            .links
+            .design
+            .as_ref()
+            .map(|wait| design_wait(wait, !awaiting_design)),
         held_back,
         ..shown
     }
@@ -284,7 +303,7 @@ fn brief(brief: &Brief) -> pb::Brief {
     }
 }
 
-fn links(links: &Links) -> pb::Links {
+fn links(links: &Links, awaiting_design: bool) -> pb::Links {
     pb::Links {
         parent: text(links.parent.as_ref()),
         needs: texts(&links.needs),
@@ -292,6 +311,10 @@ fn links(links: &Links) -> pb::Links {
         decision: text(links.decision.as_ref()),
         decided_in: text(links.decided_in.as_ref()),
         issues: texts(&links.issues),
+        design: links
+            .design
+            .as_ref()
+            .map(|wait| design_wait(wait, !awaiting_design)),
     }
 }
 
@@ -394,9 +417,10 @@ pub fn item_view(view: &ItemView) -> pb::GetItemResponse {
             view.verified,
             view.repo_gap.as_ref(),
             &view.in_progress,
+            view.awaiting_design,
         )),
         brief: Some(brief(&detail.item.brief)),
-        links: Some(links(&detail.item.links)),
+        links: Some(links(&detail.item.links, view.awaiting_design)),
         progress: detail.progress.iter().map(progress).collect(),
         status: detail.status.as_ref().map(status),
         observed: detail.observed.as_ref().map(status),
@@ -902,6 +926,16 @@ impl Reader {
         })
     }
 
+    fn design(&mut self, design: Option<&pb::DesignWait>) -> Option<DesignWait> {
+        let design = design?;
+        let project = self.one("design.project", ProjectId::parse(&design.project));
+        let name = self.one("design.name", Line::parse(&design.name));
+        Some(DesignWait {
+            project: project?,
+            name: name?,
+        })
+    }
+
     pub fn links(&mut self, links: Option<&pb::Links>) -> Links {
         let Some(links) = links else {
             return Links::default();
@@ -913,6 +947,7 @@ impl Reader {
             decision: self.optional("decision", &links.decision, Line::parse),
             decided_in: None,
             issues: self.many("issues", &links.issues, IssueRef::parse),
+            design: self.design(links.design.as_ref()),
         }
     }
 }
@@ -962,7 +997,7 @@ mod tests {
 
         assert!(reader.violations.is_empty());
         assert_eq!(
-            links(&read).issues,
+            links(&read, false).issues,
             [
                 "https://github.com/acme/widgets/issues/42",
                 "https://linear.app/acme/issue/ENG-123",

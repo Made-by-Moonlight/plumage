@@ -73,6 +73,24 @@ pub struct KeptDesign {
     pub html: String,
 }
 
+/// A person's sign-off of one version of a design, by saying so in the chat or one click. Each
+/// design has at most one: signing off or picking another version takes the place of it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SignOff {
+    pub name: Line,
+    pub version: u32,
+    pub by: PlumeName,
+    pub at: UnixMillis,
+}
+
+/// The design of a project that an item waits for: the item is not offered to a plume until a
+/// version of it is signed off.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub struct DesignWait {
+    pub project: ProjectId,
+    pub name: Line,
+}
+
 /// Why one version of a design has no picture, and where its full page is.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PreviewFailure {

@@ -1,8 +1,9 @@
 use plumage_backend_app::{
     AcceptChatProposalError, AnswerInChatError, ArchiveWorkError, DiscardChatProposalError,
     JoinWorkError, KeepChatReplyError, KeepPreviewError, ListDesignsError, ListPreviewedError,
-    ListProjectsError, ReadDesignError, ReadPreviewError, ReadProjectError, ReadWorkBriefError,
-    RemoveProjectError, RestoreWorkError, SayInProjectError, StartProjectError, TakeWorkError,
+    ListProjectsError, ListSignOffsError, ReadDesignError, ReadPreviewError, ReadProjectError,
+    ReadWorkBriefError, RemoveProjectError, RestoreWorkError, SayInProjectError,
+    SignOffDesignError, StartProjectError, TakeWorkError,
 };
 use plumage_backend_app::{
     ActOnClaimError, AddItemError, AllowItemError, AnswerQuestionError, AskQuestionError,
@@ -880,6 +881,32 @@ pub fn read_design(error: &ReadDesignError) -> Status {
             problem: message,
         }]),
         ReadDesignError::Unavailable(fault) => unavailable(fault),
+    }
+}
+
+pub fn sign_off_design(error: &SignOffDesignError) -> Status {
+    let message = error.to_string();
+    match error {
+        SignOffDesignError::UnknownProject => no_project(message),
+        SignOffDesignError::UnknownDesign => invalid(&[FieldViolation {
+            field: "name",
+            problem: message,
+        }]),
+        SignOffDesignError::NotAPerson { by } => status_with(
+            Code::PermissionDenied,
+            ErrorReason::NotAPerson,
+            message,
+            vec![("by".to_owned(), by.to_string())],
+        ),
+        SignOffDesignError::Unavailable(fault) => unavailable(fault),
+    }
+}
+
+pub fn list_sign_offs(error: &ListSignOffsError) -> Status {
+    let message = error.to_string();
+    match error {
+        ListSignOffsError::UnknownProject => no_project(message),
+        ListSignOffsError::Unavailable(fault) => unavailable(fault),
     }
 }
 

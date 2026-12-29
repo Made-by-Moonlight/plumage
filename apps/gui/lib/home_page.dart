@@ -427,6 +427,16 @@ class ClientProjectDesk implements ProjectDesk {
       call((client) => client.removeWork(project: project, work: work));
 
   @override
+  Future<ProjectFailure?> signOffDesign(
+    String project,
+    String name,
+    int version,
+  ) => call(
+    (client) =>
+        client.signOffDesign(project: project, name: name, version: version),
+  );
+
+  @override
   Future<ProjectFailure?> acceptProposal(String project, String proposal) =>
       call(
         (client) =>

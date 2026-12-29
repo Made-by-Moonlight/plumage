@@ -34,13 +34,11 @@ pub enum WireError {
 #[serde(tag = "ask", rename_all = "snake_case")]
 pub enum Request {
     Spawn(Spawning),
-    SpawnDesigner(Spawning),
     Plumes,
     Watch {
         plume: String,
     },
     Pause,
-    PauseDesign,
     Resume,
     PausePlume {
         plume: String,
@@ -189,9 +187,11 @@ pub enum Reply {
         paused: Option<i64>,
         plumes: Vec<Plume>,
         #[serde(default)]
+        designer: Option<Box<Plume>>,
+        #[serde(default)]
         advice: Vec<String>,
         #[serde(default)]
-        toolchain: StoredToolchain,
+        toolchain: Box<StoredToolchain>,
         #[serde(default)]
         identity: Option<WireIdentity>,
         #[serde(default)]
@@ -388,10 +388,7 @@ impl Request {
             remote: bringing.map(|repo| repo.remote.as_str().to_owned()),
             tags: setup.tags.iter().map(ToString::to_string).collect(),
         };
-        match setup.role {
-            Role::Builder => Self::Spawn(spawning),
-            Role::Designer => Self::SpawnDesigner(spawning),
-        }
+        Self::Spawn(spawning)
     }
 
     pub fn remove(plume: &PlumeName, unsaved: UnsavedWork) -> Self {

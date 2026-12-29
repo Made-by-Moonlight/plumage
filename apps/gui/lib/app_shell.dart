@@ -216,6 +216,13 @@ class _AppShellState extends State<AppShell> {
     arrived = [];
   });
 
+  void watchPlume(String plume) => setState(() {
+    section = Section.settings;
+    showsPlumes = true;
+    watching = plume;
+    arrived = [];
+  });
+
   void openThread(String work) => setState(() {
     section = Section.design;
     openedQuestion = null;
@@ -307,6 +314,8 @@ class _AppShellState extends State<AppShell> {
                       refresh: widget.projectRefresh,
                       question: openedQuestion,
                       work: openedWork,
+                      watchDesk: widget.watchDesk,
+                      onWatch: watchPlume,
                     ),
                     Section.settings =>
                       watching != null

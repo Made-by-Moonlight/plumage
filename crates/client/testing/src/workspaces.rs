@@ -4,12 +4,12 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use plumage_client_app::{
-    Changes, CheckoutError, CheckoutOrder, CleanError, DeleteBranchError, DiscardError, Freshness,
-    GitIdentity, Leftovers, Mergeability, MergeabilityError, Opening, Picture, Place, PrepareError,
-    Prepared, PublishError, Published, Reach, ReachError, ReadOrder, Reading, ReadingOrder,
-    RemoteAddress, ReplayError, ReplayOrder, Replayed, RepoSource, ResumeError, Resumed, Review,
-    ReviewError, ReviewOrder, SaveError, Saved, SavedKind, SavedWork, SharedCopy, StartFrom,
-    Submitted, Trimmed, UnsavedWork, WorkOrder, Workspaces,
+    Changes, CheckoutError, CheckoutOrder, CleanError, DeleteBranchError, DesignOrder,
+    DiscardError, Freshness, GitIdentity, Leftovers, Mergeability, MergeabilityError, Opening,
+    Picture, Place, PrepareError, Prepared, PublishError, Published, Reach, ReachError, ReadOrder,
+    Reading, ReadingOrder, RemoteAddress, ReplayError, ReplayOrder, Replayed, RepoSource,
+    ResumeError, Resumed, Review, ReviewError, ReviewOrder, SaveError, Saved, SavedKind, SavedWork,
+    SharedCopy, StartFrom, Submitted, Trimmed, UnsavedWork, WorkOrder, Workspaces,
 };
 use plumage_kernel::{BranchName, CommitId, Craft, Fault, ItemName, Line, PlumeName, RepoName};
 
@@ -1288,6 +1288,20 @@ impl FakeWorkspaces {
         Ok(Reading { path, freshness })
     }
 
+    fn put_design_now(&self, order: &DesignOrder) -> Result<PathBuf, CheckoutError> {
+        let mut world = self.world();
+        world.calls.push("put_design");
+        if let Some(error) = world.checkout_failures.pop_front() {
+            return Err(error);
+        }
+        let folder = reads_of(&order.plume, &order.beside).join(".plumage-design");
+        world.checkouts.retain(|path, _| path != &folder);
+        let file = format!("{}.html", order.design.version.name);
+        let page = BTreeMap::from([(file.clone(), order.design.html.clone())]);
+        world.checkouts.insert(folder.clone(), page);
+        Ok(folder.join(file))
+    }
+
     fn close_reads_now(&self, place: &Place) -> Result<(), CheckoutError> {
         let mut world = self.world();
         world.calls.push("close_reads");
@@ -1574,6 +1588,13 @@ impl Workspaces for FakeWorkspaces {
         order: &ReadOrder,
     ) -> impl Future<Output = Result<Reading, CheckoutError>> + Send {
         ready(self.read_beside_now(order, true))
+    }
+
+    fn put_design(
+        &self,
+        order: &DesignOrder,
+    ) -> impl Future<Output = Result<PathBuf, CheckoutError>> + Send {
+        ready(self.put_design_now(order))
     }
 
     fn close_reads(&self, place: &Place) -> impl Future<Output = Result<(), CheckoutError>> + Send {

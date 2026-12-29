@@ -3,16 +3,17 @@ use std::sync::Arc;
 use plumage_backend_app::{
     AcceptChatProposal, AnswerInChat, ArchiveWork, Archived, BrainStore, ChatStore, Clock,
     DiscardChatProposal, ItemStore, JoinWork, KeepChatReply, KeepPreview, ListDesigns,
-    ListPreviewed, ListProjects, OpenWork, OtherWork, PresenceStore, ProjectOpen, ProjectView,
-    ReadDesign, ReadPreview, ReadProject, ReadWorkBrief, RemoveProject, RemoveWork, Reply,
-    RestoreWork, SayInProject, StartProject, TakeWork, WorkBrief,
+    ListPreviewed, ListProjects, ListSignOffs, OpenWork, OtherWork, PresenceStore, ProjectOpen,
+    ProjectView, ReadDesign, ReadPreview, ReadProject, ReadWorkBrief, RemoveProject, RemoveWork,
+    Reply, RestoreWork, SayInProject, SignOffDesign, StartProject, TakeWork, WorkBrief,
 };
 use plumage_backend_domain::{Assignee, ChatProposed, DefaultChecks, Lease};
 use plumage_kernel::{
     ChatFiling, ChatImage, ChatMessage, ChatProposal, CheckCommand, DecisionId, Design,
     DesignError, DesignPreview, DesignVersion, DraftItem, IssueRef, ItemName, Line, Outcome,
     PICTURES_ONLY, PlumeName, Preview, PreviewFailure, Project, ProjectId, ProposalId, Prose,
-    QuestionId, RepoName, SentItem, Tag, TextError, Title, Work, WorkId, WorkIdeas, WorkState,
+    QuestionId, RepoName, SentItem, SignOff, Tag, TextError, Title, Work, WorkId, WorkIdeas,
+    WorkState,
 };
 use plumage_protocol::project::v1 as pb;
 use plumage_protocol::project::v1::project_service_server::ProjectService;
@@ -178,6 +179,15 @@ fn design_version(version: &DesignVersion) -> pb::DesignVersion {
         version: version.version,
         by: version.by.to_string(),
         at_ms: version.at.get(),
+    }
+}
+
+fn design_sign_off(sign_off: &SignOff) -> pb::DesignSignOff {
+    pb::DesignSignOff {
+        name: sign_off.name.as_str().to_owned(),
+        version: sign_off.version,
+        by: sign_off.by.to_string(),
+        at_ms: sign_off.at.get(),
     }
 }
 
@@ -439,6 +449,13 @@ where
         .run_answering(&id, on.as_ref(), &by, &said, images, answering.as_ref())
         .await
         .map_err(|error| status::say_in_project(&error))?;
+        SignOffDesign {
+            store: &*self.store,
+            clock: &*self.clock,
+        }
+        .run_words(&id, &by, said.as_str())
+        .await
+        .map_err(|error| status::sign_off_design(&error))?;
         Ok(Response::new(pb::SayInProjectResponse {
             message: Some(message(&filed)),
         }))
@@ -786,6 +803,51 @@ where
         .map_err(|error| status::read_preview(&error))?;
         Ok(Response::new(pb::ReadDesignPreviewResponse {
             preview: Some(design_preview(&kept)),
+        }))
+    }
+
+    async fn sign_off_design(
+        &self,
+        request: Request<pb::SignOffDesignRequest>,
+    ) -> Result<Response<pb::SignOffDesignResponse>, Status> {
+        let request = request.get_ref();
+        let mut reader = Reader::default();
+        let id = reader.one("project", ProjectId::parse(&request.project));
+        let name = reader.one("name", Line::parse(&request.name));
+        let by = reader.one("by", PlumeName::parse(&request.by));
+        let (Some(id), Some(name), Some(by)) = (id, name, by) else {
+            return Err(invalid(&reader));
+        };
+        let version = (request.version != 0).then_some(request.version);
+        let signed = SignOffDesign {
+            store: &*self.store,
+            clock: &*self.clock,
+        }
+        .run(&id, &name, version, &by)
+        .await
+        .map_err(|error| status::sign_off_design(&error))?;
+        Ok(Response::new(pb::SignOffDesignResponse {
+            sign_off: Some(design_sign_off(&signed)),
+        }))
+    }
+
+    async fn list_design_sign_offs(
+        &self,
+        request: Request<pb::ListDesignSignOffsRequest>,
+    ) -> Result<Response<pb::ListDesignSignOffsResponse>, Status> {
+        let mut reader = Reader::default();
+        let id = reader.one("project", ProjectId::parse(&request.get_ref().project));
+        let Some(id) = id else {
+            return Err(invalid(&reader));
+        };
+        let listed = ListSignOffs {
+            store: &*self.store,
+        }
+        .run(&id)
+        .await
+        .map_err(|error| status::list_sign_offs(&error))?;
+        Ok(Response::new(pb::ListDesignSignOffsResponse {
+            sign_offs: listed.iter().map(design_sign_off).collect(),
         }))
     }
 

@@ -1,8 +1,8 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::num::NonZeroU32;
 
 use plumage_client_domain::age_label;
-use plumage_kernel::{ItemCost, PlumeName, PlumePresence, UnixMillis};
+use plumage_kernel::{ItemCost, PlumeName, PlumePresence, PlumeRole, UnixMillis};
 
 use crate::{
     BoardActions, BoardApi, BoardView, Doing, ListPlumesError, PlumeStatus, RoostControl,
@@ -66,12 +66,24 @@ impl PlumesView {
                 rows.insert(status.plume.clone(), from_roost(status, costs, now));
             }
         }
-        for seen in presence {
+        let designers: BTreeSet<&PlumeName> = presence
+            .iter()
+            .filter(|seen| seen.role == PlumeRole::Designer)
+            .map(|seen| &seen.plume)
+            .chain(roost.and_then(|status| status.designer.as_ref().map(|one| &one.plume)))
+            .collect();
+        for seen in presence
+            .iter()
+            .filter(|seen| !designers.contains(&seen.plume))
+        {
             rows.entry(seen.plume.clone())
                 .or_insert_with(|| from_presence(seen, costs, now));
         }
         if let Some(by_plume) = costs {
-            for (plume, cost) in by_plume {
+            for (plume, cost) in by_plume
+                .iter()
+                .filter(|(plume, _)| !designers.contains(plume))
+            {
                 rows.entry(plume.clone()).or_insert_with(|| PlumeRow {
                     plume: plume.clone(),
                     activity: PlumeActivity::Idle,

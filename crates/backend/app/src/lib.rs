@@ -41,6 +41,8 @@ mod request_context;
 mod save_progress;
 mod say_in_project;
 mod search_brain;
+mod sign_off_design;
+mod signed_designs;
 mod split_item;
 mod start_project;
 mod submit_item;
@@ -111,6 +113,7 @@ pub use search_brain::{
     Cached, Embedder, EmbedderError, Found, FoundEntries, FoundEntry, Ranking, SearchBrain,
     SearchBrainError, VectorCache, VectorCacheError,
 };
+pub use sign_off_design::{ListSignOffs, ListSignOffsError, SignOffDesign, SignOffDesignError};
 pub use split_item::{Split, SplitItem, SplitItemError};
 pub use start_project::{StartProject, StartProjectError};
 pub use submit_item::{Submission, SubmitItem, SubmitItemError};

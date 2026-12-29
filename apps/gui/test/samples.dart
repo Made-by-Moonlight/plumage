@@ -314,6 +314,7 @@ const chatSample = ProjectDto(
       day: 'Today',
       text: 'What should a plume with no status show?',
       images: [],
+      designs: [],
       proposals: [],
       sent: [],
     ),
@@ -327,6 +328,7 @@ const chatSample = ProjectDto(
       day: 'Today',
       text: 'The tray needs to work on a Mac.',
       images: [],
+      designs: [],
       proposals: [],
       sent: [],
     ),
@@ -340,6 +342,7 @@ const chatSample = ProjectDto(
       day: 'Today',
       text: 'Decided: keep two status lines per item.',
       images: [],
+      designs: [],
       proposals: [
         ChatProposalDto(
           id: 'plume-status-p1',
@@ -442,6 +445,7 @@ class FakeProjectDesk implements ProjectDesk {
           day: 'Today',
           text: text,
           images: const [],
+          designs: const [],
           proposals: [
             if (proposing)
               const ChatProposalDto(
@@ -485,6 +489,7 @@ class FakeProjectDesk implements ProjectDesk {
                   day: message.day,
                   text: message.text,
                   images: message.images,
+                  designs: message.designs,
                   proposals: message.proposals,
                   sent: message.sent,
                 )
@@ -599,6 +604,7 @@ class FakeProjectDesk implements ProjectDesk {
             day: 'Today',
             text: text,
             images: images,
+            designs: const [],
             proposals: const [],
             sent: const [],
           ),
@@ -639,6 +645,13 @@ class FakeProjectDesk implements ProjectDesk {
     }
     return refused;
   }
+
+  @override
+  Future<ProjectFailure?> signOffDesign(
+    String project,
+    String name,
+    int version,
+  ) => did('sign off $project $name $version');
 
   @override
   Future<ProjectFailure?> acceptProposal(String project, String proposal) =>
