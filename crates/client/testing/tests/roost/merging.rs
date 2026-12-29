@@ -1,4 +1,6 @@
-use plumage_client_app::{CiState, FailedCheck, MergeError, MergeMethod, ProjectApi as _};
+use plumage_client_app::{
+    CiState, FailedCheck, Judgement, MergeError, MergeMethod, ProjectApi as _,
+};
 use plumage_client_domain::{AfterMerge, BoardView, CardState};
 use plumage_kernel::{
     BranchName, CommitId, GateChange, GateKind, Line, Project, ProjectId, Prose, Remark,
@@ -1294,4 +1296,164 @@ fn work_held_for_a_person_does_not_hold_other_work_in_the_project() {
         world.wait(MINUTE).await;
         assert_eq!(world.0.harnesses.running(), 1);
     });
+}
+
+fn held_at_your_approval(world: &World) -> (ProjectId, CommitId) {
+    let project = in_project(world, "careful", &[]);
+    let commit = world.built_by_someone_else();
+    guarded_change(world);
+    world.verify_with(Verdict::Pass);
+    assert_eq!(world.0.forge.merges(), []);
+    assert_eq!(
+        world.item("a").card.merge_wait.expect("it waits").gate,
+        Some(GateKind::YourApproval)
+    );
+    (project, commit)
+}
+
+fn drop_your_approval(world: &World, project: &ProjectId) {
+    block_on(world.0.projects.change_merge_gates(
+        project,
+        GateChange::Remove(GateKind::YourApproval),
+        &plume("tawny"),
+    ))
+    .unwrap();
+    world.doing_after(HOUR);
+}
+
+#[test]
+fn work_held_at_a_removed_gate_that_now_conflicts_gets_a_rework_naming_the_files() {
+    let world = World::with_item("a");
+    let (project, commit) = held_at_your_approval(&world);
+    world.0.workspaces.conflict_next_merge(&["feature"]);
+
+    drop_your_approval(&world, &project);
+
+    assert_eq!(world.0.forge.merges(), []);
+    assert_eq!(reworks_of_a(&world), ["a-rework-1"]);
+    let opened = &world.item("a-rework-1").progress[0];
+    assert_eq!(opened.done, Prose::rework_opened(ReworkReason::Conflict));
+    assert_eq!(opened.commit, Some(commit));
+    assert_eq!(world.item("a").card.merge_wait, None);
+}
+
+#[test]
+fn work_held_at_a_removed_gate_whose_checks_now_fail_gets_a_rework_naming_the_check() {
+    let world = World::with_item("a");
+    let (project, commit) = held_at_your_approval(&world);
+    world.0.forge.report_ci(&commit, CiState::Failed);
+    world.0.forge.rerun_ends_as(CiState::Failed);
+    world.0.forge.report_failures(vec![failed_job()]);
+
+    drop_your_approval(&world, &project);
+
+    assert_eq!(world.0.forge.merges(), []);
+    assert_eq!(reworks_of_a(&world), ["a-rework-1"]);
+    let opened = &world.item("a-rework-1").progress[0];
+    assert_eq!(opened.done, Prose::rework_opened(ReworkReason::CiFailed));
+    let why = opened.learned.as_ref().expect("it says why").as_str();
+    assert!(why.contains("Failed job: rust, step: just test"), "{why}");
+    assert_eq!(world.item("a").card.merge_wait, None);
+}
+
+#[test]
+fn work_held_at_a_removed_gate_whose_branch_changed_is_verified_again_and_then_merged() {
+    let world = World::with_item("a");
+    let (project, verified) = held_at_your_approval(&world);
+    let changed = world
+        .0
+        .workspaces
+        .push_onto(&repo(), "stray", &[verified], "backdoor", "x")
+        .unwrap();
+    world.0.forge.push(&branch(), &changed);
+    world.0.forge.report_ci(&changed, CiState::Passed);
+
+    drop_your_approval(&world, &project);
+
+    assert_eq!(
+        world.item("verify-a-2").brief.base_commit,
+        Some(changed.clone())
+    );
+    let merges = world.0.forge.merges();
+    assert_eq!(merges.len(), 1);
+    assert_eq!(merges[0].head, changed);
+}
+
+#[test]
+fn work_held_at_a_removed_gate_is_merged_at_the_commit_the_latest_verification_passed() {
+    let world = World::with_item("a");
+    let (project, verified) = held_at_your_approval(&world);
+    let changed = world
+        .0
+        .workspaces
+        .push_onto(&repo(), "stray", &[verified], "backdoor", "x")
+        .unwrap();
+    world.0.forge.push(&branch(), &changed);
+    world.0.forge.report_ci(&changed, CiState::Passed);
+    let barn = plume("barn");
+    let second = block_on(world.0.board.verify_again(
+        &name("a"),
+        &changed,
+        VerifyAgainReason::DiffChanged,
+        &barn,
+    ))
+    .unwrap();
+    block_on(world.0.board.claim(&second, &barn)).unwrap();
+    block_on(world.0.board.judge(
+        &second,
+        &barn,
+        &Judgement {
+            verdict: Verdict::Pass,
+            reasons: prose("Seen it."),
+            commit: Some(changed.clone()),
+        },
+    ))
+    .unwrap();
+    assert!(world.item("a").card.merge_wait.is_some());
+
+    drop_your_approval(&world, &project);
+
+    let merges = world.0.forge.merges();
+    assert_eq!(merges.len(), 1);
+    assert_eq!(merges[0].head, changed);
+    assert_eq!(world.item("a").card.merge_wait, None);
+}
+
+#[test]
+fn work_held_at_a_removed_gate_whose_branch_vanished_waits_for_a_person_without_a_gate() {
+    let world = World::with_item("a");
+    let (project, _) = held_at_your_approval(&world);
+    world
+        .0
+        .forge
+        .push(&branch(), &CommitId::parse(&"c".repeat(40)).unwrap());
+
+    drop_your_approval(&world, &project);
+
+    assert_eq!(world.0.forge.merges(), []);
+    let wait = world.item("a").card.merge_wait.expect("it waits");
+    assert_eq!(wait.gate, None);
+    assert!(
+        wait.why.as_str().contains("moved on"),
+        "{}",
+        wait.why.as_str()
+    );
+}
+
+#[test]
+fn work_held_at_a_removed_gate_whose_checks_are_still_running_is_merged_when_they_pass() {
+    let world = World::with_item("a");
+    let (project, commit) = held_at_your_approval(&world);
+    world.0.forge.report_ci(&commit, CiState::Pending);
+
+    drop_your_approval(&world, &project);
+
+    assert_eq!(world.0.forge.merges(), []);
+    assert!(world.item("a").card.merge_wait.is_some());
+
+    world.0.forge.report_ci(&commit, CiState::Passed);
+    world.doing_after(HOUR);
+
+    assert_eq!(world.0.forge.merges().len(), 1);
+    assert_eq!(world.item("a").card.merge_wait, None);
 }

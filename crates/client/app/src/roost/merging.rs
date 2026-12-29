@@ -79,7 +79,20 @@ impl<P: RoostPorts> Keeper<P> {
             Err(error) => return Err(opened(error)),
         };
         let gates = self.gates_of(&work).await?;
-        match self.land(&source, &commit, &pull, &gates).await? {
+        let landing = self.land(&source, &commit, &pull, &gates).await?;
+        self.after_landing(&work, landing, &pull).await
+    }
+
+    /// Does what a landing that ended as given needs: finishes the plume's turn if it merged,
+    /// puts work that cannot land right by a rework or a new verification, or leaves it for a
+    /// person at the gate that holds it.
+    async fn after_landing(
+        &mut self,
+        work: &ItemName,
+        landing: Landing,
+        pull: &PullRequest,
+    ) -> Result<Rest, Trouble> {
+        match landing {
             Landing::Merged(_) => {
                 self.close_pulls_after_a_merge().await?;
                 self.finished()?;
@@ -92,31 +105,31 @@ impl<P: RoostPorts> Keeper<P> {
                     "{work} is verified but changes guarded files, so it is not merged: {}",
                     files.join(", ")
                 ))?;
-                self.waits_for_a_person(&work, &why, &pull, Some(GateKind::YourApproval))
+                self.waits_for_a_person(work, &why, pull, Some(GateKind::YourApproval))
                     .await
             }
-            Landing::Changed(head, why) => self.verify_again(&work, &head, &why, &pull).await,
+            Landing::Changed(head, why) => self.verify_again(work, &head, &why, pull).await,
             Landing::ChecksFailed(facts) => {
                 let headline = format!(
                     "the checks of pull request #{} failed at commit {}",
                     pull.number, pull.head
                 );
-                self.rework(&work, ReworkReason::CiFailed, &headline, &facts, &pull)
+                self.rework(work, ReworkReason::CiFailed, &headline, &facts, pull)
                     .await
             }
             Landing::Conflicts(why) => {
                 self.rework(
-                    &work,
+                    work,
                     ReworkReason::Conflict,
                     &why,
                     std::slice::from_ref(&why),
-                    &pull,
+                    pull,
                 )
                 .await
             }
             Landing::Blocked(why) => {
                 self.notice(format!("{work} is verified but was not merged: {why}"))?;
-                self.waits_for_a_person(&work, &why, &pull, None).await
+                self.waits_for_a_person(work, &why, pull, None).await
             }
         }
     }
@@ -373,16 +386,19 @@ impl<P: RoostPorts> Keeper<P> {
         if gates.in_order().contains(&gate) {
             return Ok(());
         }
-        let passed = cards.iter().find(|card| {
-            card.verifies.as_ref() == Some(work)
-                && matches!(
-                    card.state,
-                    CardState::Done {
-                        verdict: Some(Verdict::Pass),
-                        ..
-                    }
-                )
-        });
+        let passed = cards
+            .iter()
+            .filter(|card| {
+                card.verifies.as_ref() == Some(work)
+                    && matches!(
+                        card.state,
+                        CardState::Done {
+                            verdict: Some(Verdict::Pass),
+                            ..
+                        }
+                    )
+            })
+            .max_by_key(|card| card.added_at);
         let Some(passed) = passed else {
             return Ok(());
         };
@@ -401,18 +417,19 @@ impl<P: RoostPorts> Keeper<P> {
             .find_or_open(source, &branch, "")
             .await
             .map_err(opened)?;
-        match self.land(source, &commit, &pull, &gates).await? {
-            Landing::Merged(_) => {
-                self.close_pulls_after_a_merge().await?;
-                self.merge_settled(work).await
-            }
-            Landing::Waiting
-            | Landing::Guarded(_)
+        let landing = self.land(source, &commit, &pull, &gates).await?;
+        let no_longer_waits = match landing {
+            Landing::Merged(_)
             | Landing::Changed(..)
             | Landing::ChecksFailed(_)
-            | Landing::Conflicts(_)
-            | Landing::Blocked(_) => Ok(()),
+            | Landing::Conflicts(_) => true,
+            Landing::Waiting | Landing::Guarded(_) | Landing::Blocked(_) => false,
+        };
+        if no_longer_waits {
+            self.merge_settled(work).await?;
         }
+        self.after_landing(work, landing, &pull).await?;
+        Ok(())
     }
 
     async fn merge_settled(&self, work: &ItemName) -> Result<(), Trouble> {
