@@ -3,7 +3,7 @@ use plumage_client_app::{
 };
 use plumage_client_domain::{AfterMerge, BoardView, CardState};
 use plumage_kernel::{
-    BranchName, CommitId, GateChange, GateKind, Line, Project, ProjectId, Prose, Remark,
+    BranchName, CommitId, GateChange, GateKind, Line, MergeWait, Project, ProjectId, Prose, Remark,
     ReworkReason, Title, UnixMillis, Verdict, VerifyAgainReason, VerifyWhen,
 };
 
@@ -1456,4 +1456,105 @@ fn work_held_at_a_removed_gate_whose_checks_are_still_running_is_merged_when_the
 
     assert_eq!(world.0.forge.merges().len(), 1);
     assert_eq!(world.item("a").card.merge_wait, None);
+}
+
+#[test]
+fn work_held_at_a_removed_gate_is_left_to_a_free_plume_and_survives_the_forge_being_unreachable() {
+    let world = World::with_item("a");
+    let (project, _) = held_at_your_approval(&world);
+    block_on(world.0.projects.change_merge_gates(
+        &project,
+        GateChange::Remove(GateKind::YourApproval),
+        &plume("tawny"),
+    ))
+    .unwrap();
+    world
+        .0
+        .forge
+        .fail_next_merge(MergeError::ForgeUnreachable("down".to_owned()));
+
+    world.doing_after(HOUR);
+
+    assert_eq!(world.0.forge.merges().len(), 1);
+    assert_eq!(world.item("a").card.merge_wait, None);
+    assert_eq!(world.record().duty, Duty::Free);
+}
+
+#[test]
+fn work_held_at_a_removed_gate_that_another_gate_now_holds_names_that_gate() {
+    let world = World::with_item("a");
+    let (project, _) = held_at_your_approval(&world);
+    let at_sign_off = MergeWait {
+        why: Line::parse("the design is not signed off").unwrap(),
+        pull_request: Line::parse("pull request #1").unwrap(),
+        gate: Some(GateKind::DesignSignOff),
+    };
+    block_on(world.0.board.report_merge(&name("a"), Some(&at_sign_off))).unwrap();
+    block_on(world.0.projects.change_merge_gates(
+        &project,
+        GateChange::Remove(GateKind::DesignSignOff),
+        &plume("tawny"),
+    ))
+    .unwrap();
+    world.doing_after(HOUR);
+
+    assert_eq!(world.0.forge.merges(), []);
+    let wait = world.item("a").card.merge_wait.expect("it waits");
+    assert_eq!(wait.gate, Some(GateKind::YourApproval));
+    assert_eq!(world.record().duty, Duty::Free);
+}
+
+#[test]
+fn work_held_at_a_removed_gate_does_not_touch_a_plume_that_is_working_on_other_work() {
+    let world = World::with_item("a");
+    let (project, _) = held_at_your_approval(&world);
+    world.0.harnesses.every_agent(agent([
+        WHOAMI,
+        FakeStep::Write("feature", "done"),
+        FakeStep::Wait(MINUTE * 5),
+        submit(),
+    ]));
+    world.add("b");
+    world.while_running(async |_| {
+        world.wait(MINUTE).await;
+        block_on(world.0.projects.change_merge_gates(
+            &project,
+            GateChange::Remove(GateKind::YourApproval),
+            &plume("tawny"),
+        ))
+        .unwrap();
+        world.wait(MINUTE).await;
+        let record = world.record();
+        assert!(matches!(&record.duty, Duty::Working { item, .. } if *item == name("b")));
+        assert!(record.conversation.is_some());
+        assert_eq!(world.0.forge.merges(), []);
+        assert!(world.item("a").card.merge_wait.is_some());
+    });
+}
+
+#[test]
+fn work_held_at_a_removed_gate_does_not_touch_a_plume_that_has_just_submitted_other_work() {
+    let world = World::with_item("a");
+    let (project, _) = held_at_your_approval(&world);
+    world.add_checked("b", &[CHECK]);
+    world.0.checks.on(CHECK, FakeCheck::Takes(HOUR * 4));
+    world.0.harnesses.every_agent(super::checks::writes("done"));
+    world.during(HOUR, |_| {
+        block_on(world.0.projects.change_merge_gates(
+            &project,
+            GateChange::Remove(GateKind::YourApproval),
+            &plume("tawny"),
+        ))
+        .unwrap();
+    });
+
+    assert_eq!(
+        world.record().duty,
+        Duty::Submitted {
+            item: name("b"),
+            repo: repo()
+        }
+    );
+    assert_eq!(world.0.forge.merges(), []);
+    assert!(world.item("a").card.merge_wait.is_some());
 }

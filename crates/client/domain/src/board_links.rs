@@ -153,6 +153,9 @@ fn finished(card: &Card, cards: &[Card]) -> bool {
     let CardState::Done { verdict, .. } = &card.state else {
         return false;
     };
+    if card.merge_wait.is_some() {
+        return false;
+    }
     if let Some(work) = &card.verifies {
         return match verdict {
             Some(Verdict::Pass) => true,
@@ -431,6 +434,28 @@ mod tests {
 
     fn view(cards: Vec<Card>) -> BoardView {
         BoardView::arrange(UnixMillis::new(2 * HOUR), cards)
+    }
+
+    #[test]
+    fn work_still_held_at_a_gate_is_not_finished_for_what_waits_on_it() {
+        let held = Card {
+            merge_wait: Some(plumage_kernel::MergeWait {
+                why: Line::parse("it needs approval").unwrap(),
+                pull_request: Line::parse("pull request #1").unwrap(),
+                gate: Some(plumage_kernel::GateKind::YourApproval),
+            }),
+            ..done(card("port", &[]))
+        };
+        let view = view(vec![
+            held,
+            judged("verify-port", "port", Verdict::Pass),
+            card("adapter", &["port"]),
+        ]);
+
+        let adapter = &view.links[&item("adapter")];
+
+        assert_ne!(adapter.waits_on[0].state, NeedState::Done);
+        assert!(!adapter.lines().iter().any(|line| line.contains('✓')));
     }
 
     #[test]
