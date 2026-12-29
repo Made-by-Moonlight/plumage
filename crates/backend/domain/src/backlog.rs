@@ -2,8 +2,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::time::Duration;
 
 use plumage_kernel::{
-    CommitId, Craft, DesignWait, ItemName, PlumeName, Prose, ROOST_SILENT, RepoName, ReworkReason,
-    Tag, Title, UnixMillis, Verdict, VerifyAgainReason,
+    CommitId, Craft, DesignWait, ItemName, PlumeName, PlumePresence, Prose, ROOST_SILENT, RepoName,
+    ReworkReason, Tag, Title, UnixMillis, Verdict, VerifyAgainReason,
 };
 
 use crate::{
@@ -355,19 +355,23 @@ impl<'a> Backlog<'a> {
         found
     }
 
-    pub fn busy_repos(&self) -> BTreeMap<RepoName, bool> {
+    pub fn busy_repos(&self, presence: &[PlumePresence]) -> BTreeMap<RepoName, bool> {
         let mut busy: BTreeMap<RepoName, bool> = BTreeMap::new();
         for item in self.items.values().copied() {
             let ItemState::Claimed(claim) = item.state_at(self.now) else {
                 continue;
             };
-            let Some(repo) = self.repo_of(item) else {
-                continue;
-            };
             let paused = matches!(claim.term, Term::Paused { .. });
-            busy.entry(repo.clone())
-                .and_modify(|all_paused| *all_paused &= paused)
-                .or_insert(paused);
+            let needed = self.repos_needed(item).into_iter().flatten();
+            let known = presence
+                .iter()
+                .filter(|seen| seen.plume == claim.plume)
+                .flat_map(|seen| seen.repos.iter().cloned());
+            for repo in needed.chain(known) {
+                busy.entry(repo)
+                    .and_modify(|all_paused| *all_paused &= paused)
+                    .or_insert(paused);
+            }
         }
         busy
     }
@@ -384,27 +388,26 @@ impl<'a> Backlog<'a> {
         let Some(needed) = self.repos_needed(item) else {
             return Some(RepoGap::NamesNone);
         };
-        let silent: Vec<RepoName> = needed
-            .into_iter()
-            .filter(|repo| {
-                asked
-                    .get(repo)
-                    .is_none_or(|at| self.now.since(*at) > ROOST_SILENT)
-            })
-            .collect();
-        let unserved: Vec<RepoName> = silent
+        let asked_lately = |repo: &RepoName| {
+            asked
+                .get(repo)
+                .is_some_and(|at| self.now.since(*at) <= ROOST_SILENT)
+        };
+        let reachable = |repo: &RepoName| asked_lately(repo) && !busy.contains_key(repo);
+        if needed.iter().all(reachable) {
+            return None;
+        }
+        let unserved: Vec<RepoName> = needed
             .iter()
-            .filter(|repo| !busy.contains_key(*repo))
+            .filter(|repo| !asked_lately(repo) && !busy.contains_key(*repo))
             .cloned()
             .collect();
         if !unserved.is_empty() {
             return Some(RepoGap::Unserved(unserved));
         }
-        if silent.is_empty() {
-            return None;
-        }
-        let paused = silent
+        let paused = needed
             .iter()
+            .filter(|repo| !reachable(repo))
             .all(|repo| busy.get(repo).is_some_and(|all_paused| *all_paused));
         Some(RepoGap::Busy { paused })
     }

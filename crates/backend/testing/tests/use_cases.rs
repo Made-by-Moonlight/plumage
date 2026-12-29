@@ -1514,6 +1514,124 @@ mod board {
         assert_eq!(view.repo_gap, Some(RepoGap::Busy { paused: true }));
     }
 
+    fn assign_with_repos(world: &World, who: &str, repos: &[&str]) -> Option<String> {
+        let assign = AssignItem {
+            store: &world.store,
+            clock: &world.clock,
+            lease: LEASE,
+        };
+        let assignee = Assignee {
+            craft: None,
+            plume: plume(who),
+            repos: repos
+                .iter()
+                .map(|repo| RepoName::parse(repo).unwrap())
+                .collect(),
+            tags: BTreeSet::new(),
+            explains_questions: true,
+        };
+        block_on(assign.run(&assignee))
+            .unwrap()
+            .map(|item| item.name.to_string())
+    }
+
+    fn keep_working_for(world: &World, raw: &str, who: &str, minutes: u64) {
+        for _ in 0..minutes * 2 {
+            world.clock.advance(Duration::from_secs(30));
+            world.act(raw, who, ClaimAction::Renew).unwrap();
+        }
+    }
+
+    #[test]
+    fn an_open_item_waits_on_plumes_that_are_busy_in_every_repo_it_needs() {
+        let world = World::new();
+        world.add_here("served", Task::Work);
+        assert_eq!(
+            assign_with_repos(&world, "wren", &["plumage", "docs"]).as_deref(),
+            Some("served")
+        );
+        world
+            .add_new(NewItem {
+                brief: Brief {
+                    repo: Some(RepoName::parse("plumage").unwrap()),
+                    reads: [RepoName::parse("docs").unwrap()].into(),
+                    ..brief()
+                },
+                ..new_item("reading", Task::Work)
+            })
+            .unwrap();
+        let list = ListBoard {
+            store: &world.store,
+            clock: &world.clock,
+        };
+        let get = GetItem {
+            store: &world.store,
+            clock: &world.clock,
+        };
+        let gap = || {
+            let board = block_on(list.run()).unwrap();
+            let view = block_on(get.run(&name("reading"))).unwrap();
+            assert_eq!(
+                board.repo_gaps.get(&name("reading")),
+                view.repo_gap.as_ref()
+            );
+            view.repo_gap
+        };
+        assert_eq!(gap(), Some(RepoGap::Busy { paused: false }));
+        keep_working_for(&world, "served", "wren", 11);
+        assert_eq!(gap(), Some(RepoGap::Busy { paused: false }));
+        world.act("served", "wren", ClaimAction::Pause).unwrap();
+        assert_eq!(gap(), Some(RepoGap::Busy { paused: true }));
+    }
+
+    #[test]
+    fn plumage_paused_at_once_says_so_while_the_repo_was_asked_for_lately() {
+        let world = World::new();
+        world.add_here("served", Task::Work);
+        world.add_here("waiting", Task::Work);
+        assert_eq!(
+            assign_with_repos(&world, "wren", &["plumage"]).as_deref(),
+            Some("served")
+        );
+        world.act("served", "wren", ClaimAction::Pause).unwrap();
+        let get = GetItem {
+            store: &world.store,
+            clock: &world.clock,
+        };
+        let view = block_on(get.run(&name("waiting"))).unwrap();
+        assert_eq!(view.repo_gap, Some(RepoGap::Busy { paused: true }));
+    }
+
+    #[test]
+    fn an_open_item_names_only_the_repo_no_machine_has_when_others_are_busy() {
+        let world = World::new();
+        world.add_here("served", Task::Work);
+        assert_eq!(
+            assign_with_repos(&world, "wren", &["plumage"]).as_deref(),
+            Some("served")
+        );
+        keep_working_for(&world, "served", "wren", 11);
+        world
+            .add_new(NewItem {
+                brief: Brief {
+                    repo: Some(RepoName::parse("plumage").unwrap()),
+                    reads: [RepoName::parse("docs").unwrap()].into(),
+                    ..brief()
+                },
+                ..new_item("reading", Task::Work)
+            })
+            .unwrap();
+        let get = GetItem {
+            store: &world.store,
+            clock: &world.clock,
+        };
+        let view = block_on(get.run(&name("reading"))).unwrap();
+        assert_eq!(
+            view.repo_gap,
+            Some(RepoGap::Unserved(vec![RepoName::parse("docs").unwrap()]))
+        );
+    }
+
     #[test]
     fn verified_work_gets_one_rework_for_a_commit_and_reason() {
         let world = World::new();

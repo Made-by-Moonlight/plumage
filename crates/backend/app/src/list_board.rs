@@ -4,7 +4,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use plumage_kernel::{Fault, ItemName, RepoName, UnixMillis};
 
 use crate::signed_designs::signed_off_designs;
-use crate::{ChatStore, Clock, ItemStore, ItemStoreError};
+use crate::{ChatStore, Clock, ItemStore, ItemStoreError, PresenceStore};
 
 /// Every item on the board, each with its state as of `now`: lapsed claims read as open, and only
 /// the plumes it is still not offered to as having given it up.
@@ -38,7 +38,7 @@ pub struct ListBoard<'a, S, C> {
     pub clock: &'a C,
 }
 
-impl<S: ItemStore + ChatStore, C: Clock> ListBoard<'_, S, C> {
+impl<S: ItemStore + ChatStore + PresenceStore, C: Clock> ListBoard<'_, S, C> {
     pub async fn run(&self) -> Result<Board, ListBoardError> {
         let now = self.clock.now();
         let stored = self.store.list().await.map_err(|error| match error {
@@ -89,7 +89,10 @@ impl<S: ItemStore + ChatStore, C: Clock> ListBoard<'_, S, C> {
             .filter(|item| backlog.has_passed_verification(&item.name))
             .map(|item| item.name.clone())
             .collect();
-        let busy = backlog.busy_repos();
+        let plumes = self.store.plumes().await.map_err(|error| match error {
+            ItemStoreError::Unavailable(fault) => ListBoardError::Unavailable(fault),
+        })?;
+        let busy = backlog.busy_repos(&plumes);
         let repo_gaps = items
             .iter()
             .filter_map(|item| Some((item.name.clone(), backlog.repo_gap(item, &asked, &busy)?)))

@@ -9,7 +9,10 @@ use plumage_kernel::{
 };
 
 use crate::signed_designs::signed_off_designs;
-use crate::{ChatStore, Clock, Detail, ItemStore, ItemStoreError, Stored, UsageStore, work_ideas};
+use crate::{
+    ChatStore, Clock, Detail, ItemStore, ItemStoreError, PresenceStore, Stored, UsageStore,
+    work_ideas,
+};
 
 /// Everything known about one item, with its state as of `now`: a lapsed claim reads as open, and
 /// only the plumes it is still not offered to as having given it up.
@@ -92,7 +95,7 @@ pub struct GetItem<'a, S, C> {
     pub clock: &'a C,
 }
 
-impl<S: ItemStore + UsageStore + ChatStore, C: Clock> GetItem<'_, S, C> {
+impl<S: ItemStore + UsageStore + ChatStore + PresenceStore, C: Clock> GetItem<'_, S, C> {
     pub async fn run(&self, name: &ItemName) -> Result<ItemView, GetItemError> {
         let now = self.clock.now();
         let detail = self
@@ -142,7 +145,8 @@ impl<S: ItemStore + UsageStore + ChatStore, C: Clock> GetItem<'_, S, C> {
             .iter()
             .map(|seen| (seen.repo.clone(), seen.at))
             .collect();
-        let repo_gap = backlog.repo_gap(&detail.item, &seen, &backlog.busy_repos());
+        let plumes = self.store.plumes().await.map_err(unavailable)?;
+        let repo_gap = backlog.repo_gap(&detail.item, &seen, &backlog.busy_repos(&plumes));
         let mut waits_on_withdrawn: Vec<ItemName> = detail
             .item
             .links
