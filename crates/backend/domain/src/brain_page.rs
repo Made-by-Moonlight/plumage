@@ -1,6 +1,6 @@
 use plumage_kernel::{CommitId, Line, Prose, RepoName, Tag};
 
-use crate::brain::{Entry, EntryDraft, EntryError, EntryKind};
+use crate::brain::{Entry, EntryDraft, EntryKind};
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum PageError {
@@ -14,8 +14,6 @@ pub enum PageError {
     MissingField(&'static str),
     #[error("`{field}` is not usable: {reason}")]
     BadField { field: &'static str, reason: String },
-    #[error(transparent)]
-    Entry(EntryError),
 }
 
 const FENCE: &str = "---";
@@ -289,8 +287,7 @@ pub fn parse_page(source: &str) -> Result<Entry, PageError> {
         tags: fields.many("tags", Tag::parse)?,
         links: linked,
         confirmed_by,
-    })
-    .map_err(PageError::Entry)?;
+    });
     entry.stale = stale;
     entry.retired = retired;
     Ok(entry)
@@ -432,9 +429,8 @@ mod tests {
         let no_repo = "---\nkind: lesson\nrepos: []\nconfirmed-at: ".to_owned()
             + &"a".repeat(40)
             + "\n---\nbody";
-        assert_eq!(
-            parse_page(&no_repo),
-            Err(PageError::Entry(EntryError::NoRepo))
-        );
+        let parsed = parse_page(&no_repo).unwrap();
+        assert_eq!(parsed.repos, Vec::new());
+        assert_eq!(parse_page(&render_page(&parsed)), Ok(parsed));
     }
 }
