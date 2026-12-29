@@ -7,6 +7,7 @@ mod question;
 mod row;
 mod spec;
 mod usage;
+mod work_waits;
 
 use plumage_backend_app::WorkAsked;
 use plumage_backend_app::{

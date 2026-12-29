@@ -5,15 +5,16 @@ use plumage_client_app::{
     ProjectList, ProjectView, RoostControl, ShownDesign, age_label, chat_notice, show_designs,
 };
 use plumage_kernel::{
-    BuiltDifferently, ChatMessage, ChatProposal, GateChange, GateKind, Given, Line, PlumeName,
-    Preview, ProjectId, ProposalId, SentItem, Settlement, Spec, SpecCause, SpecLine, SpecLineId,
-    Title, UnixMillis, WorkId, WorkIdeas, WorkState,
+    BuiltDifferently, ChatMessage, ChatProposal, GateChange, GateKind, Given, Line, NamedWork,
+    PlumeName, Preview, ProjectId, ProposalId, Prose, SentItem, Settlement, Spec, SpecCause,
+    SpecLine, SpecLineId, Title, UnixMillis, WorkId, WorkIdeas, WorkRef, WorkState, WorkWait,
+    WorkWaits,
 };
 
 use crate::commands::{named, print, say};
 use crate::markdown::plain;
 use crate::questions::{needs, question_rows};
-use crate::{GatesCommand, ProjectCommand, SpecCommand};
+use crate::{GatesCommand, ProjectCommand, SpecCommand, WaitsCommand};
 
 fn names(work: &[WorkId]) -> String {
     work.iter()
@@ -639,6 +640,99 @@ async fn spec_run<A: ProjectApi>(api: &A, command: SpecCommand) -> ExitCode {
     }
 }
 
+fn feature_line(named: &NamedWork) -> String {
+    format!("  {} ({})\n", named.label, named.work)
+}
+
+fn waits_text(feature: &WorkRef, waits: &WorkWaits) -> String {
+    let section = |heading: &str, none: &str, features: &[NamedWork]| {
+        if features.is_empty() {
+            format!("{none}\n")
+        } else {
+            let lines: String = features.iter().map(feature_line).collect();
+            format!("{heading}\n{lines}")
+        }
+    };
+    format!(
+        "{}{}",
+        section(
+            &format!("{feature} waits for:"),
+            &format!("{feature} waits for nothing"),
+            &waits.needs
+        ),
+        section(
+            &format!("{feature} is waited for by:"),
+            &format!("nothing waits for {feature}"),
+            &waits.needed_by
+        )
+    )
+}
+
+async fn waits_run<A: ProjectApi>(api: &A, command: WaitsCommand) -> ExitCode {
+    match command {
+        WaitsCommand::Show { project, work } => {
+            let feature = WorkRef { project, work };
+            print(
+                api.read_work_waits(&feature)
+                    .await
+                    .map(|waits| waits_text(&feature, &waits)),
+            )
+        }
+        WaitsCommand::Add {
+            project,
+            work,
+            needs_project,
+            needs,
+        } => {
+            let wait = WorkWait {
+                work: WorkRef { project, work },
+                needs: WorkRef {
+                    project: needs_project,
+                    work: needs,
+                },
+            };
+            say(api
+                .add_work_wait(&wait)
+                .await
+                .map(|()| format!("{} now waits for {}", wait.work, wait.needs)))
+        }
+        WaitsCommand::Remove {
+            project,
+            work,
+            needs_project,
+            needs,
+        } => {
+            let wait = WorkWait {
+                work: WorkRef { project, work },
+                needs: WorkRef {
+                    project: needs_project,
+                    work: needs,
+                },
+            };
+            say(api
+                .remove_work_wait(&wait)
+                .await
+                .map(|()| format!("{} no longer waits for {}", wait.work, wait.needs)))
+        }
+    }
+}
+
+async fn speak<A: ProjectApi>(
+    api: &A,
+    project: &ProjectId,
+    work: Option<&WorkId>,
+    text: &Prose,
+    person: Option<PlumeName>,
+) -> ExitCode {
+    let said = api
+        .say_in_project(project, work, &named(person), text, &[])
+        .await;
+    say(said.map(|_| match work {
+        Some(work) => format!("said in {project} under {work}"),
+        None => format!("said in {project}, in a new thread; the designer answers there"),
+    }))
+}
+
 pub async fn run<A: ProjectApi, R: RoostControl>(
     api: &A,
     roost: Option<&R>,
@@ -679,28 +773,18 @@ pub async fn run<A: ProjectApi, R: RoostControl>(
             person,
         } => sign_off(api, &project, &name, version, person).await,
         ProjectCommand::Spec(spec) => spec_run(api, spec).await,
+        ProjectCommand::Waits(waits) => waits_run(api, waits).await,
         ProjectCommand::SayInProject {
             project,
             work,
             text,
             person,
-        } => {
-            let said = api
-                .say_in_project(&project, Some(&work), &named(person), &text, &[])
-                .await;
-            say(said.map(|_| format!("said in {project} under {work}")))
-        }
+        } => speak(api, &project, Some(&work), &text, person).await,
         ProjectCommand::Say {
             project,
             text,
             person,
-        } => {
-            let said = api
-                .say_in_project(&project, None, &named(person), &text, &[])
-                .await;
-            say(said
-                .map(|_| format!("said in {project}, in a new thread; the designer answers there")))
-        }
+        } => speak(api, &project, None, &text, person).await,
         ProjectCommand::AcceptProposal {
             project,
             proposal,
@@ -756,7 +840,7 @@ mod tests {
         WorkIdeas, WorkState,
     };
 
-    use super::{age_stamp, gates_text, view_text};
+    use super::{age_stamp, gates_text, view_text, waits_text};
 
     const PNG: [u8; 8] = [0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A];
     use crate::questions::tests::question;
@@ -1119,5 +1203,32 @@ mod tests {
             "merge gates of shop, in order:\n  1. Fits onto main (fits-on-main): decided by Plumage\n  2. Checks are green (checks-are-green): decided by Plumage\n  3. Matches its spec (matches-its-spec): decided by Plumage\n  4. Your approval (your-approval): a person decides\nchanges:\n  2026-12-29 13:03 UTC sam removed Design sign-off"
         );
         assert_eq!(age_stamp(UnixMillis::new(0)), "1970-01-01 00:00 UTC");
+    }
+
+    #[test]
+    fn waits_are_printed_by_the_name_a_person_knows_with_their_project() {
+        let named = |project: &str, work: &str, label: &str| plumage_kernel::NamedWork {
+            work: plumage_kernel::WorkRef {
+                project: project.parse().unwrap(),
+                work: work.parse().unwrap(),
+            },
+            label: label.to_owned(),
+        };
+        let cart = plumage_kernel::WorkRef {
+            project: "shop".parse().unwrap(),
+            work: "cart".parse().unwrap(),
+        };
+        let waits = plumage_kernel::WorkWaits {
+            needs: vec![named("accounts", "login", "Logging in")],
+            needed_by: Vec::new(),
+        };
+        assert_eq!(
+            waits_text(&cart, &waits),
+            "shop/cart waits for:\n  Logging in (accounts/login)\nnothing waits for shop/cart\n"
+        );
+        assert_eq!(
+            waits_text(&cart, &plumage_kernel::WorkWaits::default()),
+            "shop/cart waits for nothing\nnothing waits for shop/cart\n"
+        );
     }
 }

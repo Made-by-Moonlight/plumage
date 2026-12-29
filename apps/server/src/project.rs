@@ -1,13 +1,14 @@
 use std::sync::Arc;
 
 use plumage_backend_app::{
-    AcceptChatProposal, AnswerInChat, ArchiveWork, Archived, BrainStore, ChangeMergeGates,
-    ChatStore, Clock, DiscardChatProposal, ItemMergeGates, ItemStore, JoinWork, KeepChatReply,
-    KeepPreview, ListDesigns, ListPreviewed, ListProjects, ListSignOffs, OpenWork, OtherWork,
-    PresenceStore, ProjectGates, ProjectOpen, ProjectView, ReadDesign, ReadMergeGates, ReadPreview,
-    ReadProject, ReadSpec, ReadWorkBrief, RemoveProject, RemoveWork, Reply, ReportBuiltDifferently,
-    RestoreWork, RewriteSpecLine, SayInProject, SignOffDesign, SpecStore, StartProject, TakeWork,
-    UsageStore, WorkBrief, WriteSpecLine,
+    AcceptChatProposal, AddWorkWait, AnswerInChat, ArchiveWork, Archived, BrainStore,
+    ChangeMergeGates, ChatStore, Clock, DiscardChatProposal, ItemMergeGates, ItemStore, JoinWork,
+    KeepChatReply, KeepPreview, ListDesigns, ListPreviewed, ListProjects, ListSignOffs, OpenWork,
+    OtherWork, PresenceStore, ProjectGates, ProjectOpen, ProjectView, ReadDesign, ReadMergeGates,
+    ReadPreview, ReadProject, ReadSpec, ReadWorkBrief, ReadWorkWaits, RemoveProject, RemoveWork,
+    RemoveWorkWait, Reply, ReportBuiltDifferently, RestoreWork, RewriteSpecLine, SayInProject,
+    SignOffDesign, SpecStore, StartProject, TakeWork, UsageStore, WorkBrief, WorkWaitStore,
+    WriteSpecLine,
 };
 use plumage_backend_domain::{Assignee, ChatProposed, DefaultChecks, Lease};
 use plumage_kernel::MergeGates;
@@ -16,7 +17,7 @@ use plumage_kernel::{
     DesignError, DesignPreview, DesignVersion, DraftItem, GateChange, GateRecord, IssueRef,
     ItemName, Line, Outcome, PICTURES_ONLY, PlumeName, Preview, PreviewFailure, Project, ProjectId,
     ProposalId, Prose, QuestionId, RepoName, SentItem, SignOff, Tag, TextError, Title, Work,
-    WorkId, WorkIdeas, WorkState,
+    WorkId, WorkIdeas, WorkRef, WorkState, WorkWait,
 };
 use plumage_protocol::project::v1 as pb;
 use plumage_protocol::project::v1::project_service_server::ProjectService;
@@ -182,6 +183,36 @@ fn design_version(version: &DesignVersion) -> pb::DesignVersion {
         version: version.version,
         by: version.by.to_string(),
         at_ms: version.at.get(),
+    }
+}
+
+fn work_ref(
+    reader: &mut Reader,
+    field: &'static str,
+    feature: Option<&pb::WorkRef>,
+) -> Option<WorkRef> {
+    let Some(feature) = feature else {
+        return reader.one(field, Err("a feature is needed"));
+    };
+    let project = reader.one(field, ProjectId::parse(&feature.project));
+    let work = reader.one(field, WorkId::parse(&feature.work));
+    Some(WorkRef {
+        project: project?,
+        work: work?,
+    })
+}
+
+fn pb_work_ref(feature: &WorkRef) -> pb::WorkRef {
+    pb::WorkRef {
+        project: feature.project.to_string(),
+        work: feature.work.to_string(),
+    }
+}
+
+fn named_work(named: &plumage_kernel::NamedWork) -> pb::NamedWorkRef {
+    pb::NamedWorkRef {
+        work: Some(pb_work_ref(&named.work)),
+        label: named.label.clone(),
     }
 }
 
@@ -480,7 +511,7 @@ fn invalid(reader: &Reader) -> Status {
 #[tonic::async_trait]
 impl<S, C, B> ProjectService for ProjectHandler<S, C, B>
 where
-    S: ChatStore + ItemStore + PresenceStore + SpecStore + UsageStore + 'static,
+    S: ChatStore + ItemStore + PresenceStore + SpecStore + UsageStore + WorkWaitStore + 'static,
     C: Clock + 'static,
     B: BrainStore + 'static,
 {
@@ -963,6 +994,67 @@ where
         .map_err(|error| status::sign_off_design(&error))?;
         Ok(Response::new(pb::SignOffDesignResponse {
             sign_off: Some(design_sign_off(&signed)),
+        }))
+    }
+
+    async fn add_work_wait(
+        &self,
+        request: Request<pb::AddWorkWaitRequest>,
+    ) -> Result<Response<pb::AddWorkWaitResponse>, Status> {
+        let request = request.get_ref();
+        let mut reader = Reader::default();
+        let work = work_ref(&mut reader, "work", request.work.as_ref());
+        let needs = work_ref(&mut reader, "needs", request.needs.as_ref());
+        let (Some(work), Some(needs)) = (work, needs) else {
+            return Err(invalid(&reader));
+        };
+        AddWorkWait {
+            store: &*self.store,
+        }
+        .run(&WorkWait { work, needs })
+        .await
+        .map_err(|error| status::add_work_wait(&error))?;
+        Ok(Response::new(pb::AddWorkWaitResponse {}))
+    }
+
+    async fn remove_work_wait(
+        &self,
+        request: Request<pb::RemoveWorkWaitRequest>,
+    ) -> Result<Response<pb::RemoveWorkWaitResponse>, Status> {
+        let request = request.get_ref();
+        let mut reader = Reader::default();
+        let work = work_ref(&mut reader, "work", request.work.as_ref());
+        let needs = work_ref(&mut reader, "needs", request.needs.as_ref());
+        let (Some(work), Some(needs)) = (work, needs) else {
+            return Err(invalid(&reader));
+        };
+        RemoveWorkWait {
+            store: &*self.store,
+        }
+        .run(&WorkWait { work, needs })
+        .await
+        .map_err(|error| status::remove_work_wait(&error))?;
+        Ok(Response::new(pb::RemoveWorkWaitResponse {}))
+    }
+
+    async fn read_work_waits(
+        &self,
+        request: Request<pb::ReadWorkWaitsRequest>,
+    ) -> Result<Response<pb::ReadWorkWaitsResponse>, Status> {
+        let request = request.get_ref();
+        let mut reader = Reader::default();
+        let Some(work) = work_ref(&mut reader, "work", request.work.as_ref()) else {
+            return Err(invalid(&reader));
+        };
+        let waits = ReadWorkWaits {
+            store: &*self.store,
+        }
+        .run(&work)
+        .await
+        .map_err(|error| status::read_work_waits(&error))?;
+        Ok(Response::new(pb::ReadWorkWaitsResponse {
+            needs: waits.needs.iter().map(named_work).collect(),
+            needed_by: waits.needed_by.iter().map(named_work).collect(),
         }))
     }
 

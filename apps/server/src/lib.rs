@@ -12,7 +12,7 @@ use std::sync::Arc;
 
 use plumage_backend_app::{
     BrainStore, ChatStore, Clock, Embedder, ItemStore, PresenceStore, SpecStore, Tracker,
-    UsageStore, VectorCache,
+    UsageStore, VectorCache, WorkWaitStore,
 };
 use plumage_backend_domain::{ClaimLimits, DefaultChecks};
 use plumage_protocol::board::v1::board_service_server::BoardServiceServer;
@@ -46,7 +46,7 @@ pub async fn serve<S, C, T>(
     default_checks: DefaultChecks,
 ) -> Result<(), tonic::transport::Error>
 where
-    S: ItemStore + ChatStore + PresenceStore + SpecStore + UsageStore + 'static,
+    S: ItemStore + ChatStore + PresenceStore + SpecStore + UsageStore + WorkWaitStore + 'static,
     C: Clock + 'static,
     T: Tracker + 'static,
 {
@@ -76,7 +76,7 @@ pub async fn serve_with_brain<S, C, T, B, E, V>(
     brain: BrainServices<B, E, V>,
 ) -> Result<(), tonic::transport::Error>
 where
-    S: ItemStore + ChatStore + PresenceStore + SpecStore + UsageStore + 'static,
+    S: ItemStore + ChatStore + PresenceStore + SpecStore + UsageStore + WorkWaitStore + 'static,
     C: Clock + 'static,
     T: Tracker + 'static,
     B: BrainStore + 'static,

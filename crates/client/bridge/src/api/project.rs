@@ -68,6 +68,7 @@ fn api_failure(error: &ProjectApiError) -> ProjectFailure {
         ProjectApiError::NotAPerson { .. } => ProjectProblem::NotAPerson,
         ProjectApiError::Unreachable(_) => ProjectProblem::ServerUnreachable,
         ProjectApiError::Contended
+        | ProjectApiError::WorkWaitLoop(_)
         | ProjectApiError::NotHeld { .. }
         | ProjectApiError::Unimplemented
         | ProjectApiError::BadResponse(_) => ProjectProblem::ServerMisbehaved,

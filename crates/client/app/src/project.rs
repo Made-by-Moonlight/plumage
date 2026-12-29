@@ -8,7 +8,7 @@ use plumage_kernel::{
     DraftItem, Fault, FeatureItem, GateChange, GateRecord, ItemName, KeptDesign, Line, MergeGates,
     PlumeName, Previewed, Project, ProjectId, ProposalId, Prose, Question, QuestionId, Ruling,
     Settlement, SignOff, Spec, SpecCause, SpecLine, SpecLineId, Title, UnixMillis, Work, WorkId,
-    WorkIdeas,
+    WorkIdeas, WorkRef, WorkWait, WorkWaits,
 };
 
 /// A piece of work that is not done, with the question of a plume that waits on a person for it.
@@ -124,6 +124,10 @@ pub enum ProjectApiError {
     ProposalRefused(String),
     #[error("{by} is a designer or a plume; only a person signs off a design")]
     NotAPerson { by: PlumeName },
+    /// The links would make a feature wait on itself, straight or through others; the message
+    /// names the features of the loop.
+    #[error("{0}")]
+    WorkWaitLoop(String),
     #[error("others kept writing in the chat; try again")]
     Contended,
     #[error("the work is not held by this designer: {}", .by.as_ref().map_or_else(|| "nobody holds it".to_owned(), |by| format!("{by} answers in it")))]
@@ -381,6 +385,27 @@ pub trait ProjectApi: Send + Sync {
         how: &Line,
         settled: &Settlement,
     ) -> impl Future<Output = Result<BuiltDifferently, ProjectApiError>> + Send;
+
+    /// Says that the feature `wait.work` waits for `wait.needs` to merge first, in the same
+    /// project or another. Refused with `WorkWaitLoop` if that would make a feature wait on
+    /// itself. Saying it again changes nothing.
+    fn add_work_wait(
+        &self,
+        wait: &WorkWait,
+    ) -> impl Future<Output = Result<(), ProjectApiError>> + Send;
+
+    /// Says that a feature no longer waits for another. Refused with `InvalidFields` if it did
+    /// not.
+    fn remove_work_wait(
+        &self,
+        wait: &WorkWait,
+    ) -> impl Future<Output = Result<(), ProjectApiError>> + Send;
+
+    /// What a feature waits on and what waits on it, in any project.
+    fn read_work_waits(
+        &self,
+        feature: &WorkRef,
+    ) -> impl Future<Output = Result<WorkWaits, ProjectApiError>> + Send;
 
     /// The project's merge gates in order, with every change made to them.
     fn merge_gates(

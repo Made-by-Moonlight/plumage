@@ -26,6 +26,7 @@ mod usage;
 mod verdict;
 mod verify_again_reason;
 mod verify_when;
+mod work_wait;
 
 pub use brain::{
     BrainEntry, BrainField, BrainFreshness, BrainOverlap, EntryDraft, EntryKind, FeatureItem,
@@ -74,3 +75,4 @@ pub use usage::{ItemCost, Micros, SessionCost, TokenUsage};
 pub use verdict::Verdict;
 pub use verify_again_reason::VerifyAgainReason;
 pub use verify_when::VerifyWhen;
+pub use work_wait::{NamedWork, WorkRef, WorkWait, WorkWaitError, WorkWaits};

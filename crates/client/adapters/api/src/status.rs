@@ -184,6 +184,7 @@ fn board_reason(
         | ErrorReason::BrainNoRepo
         | ErrorReason::BrainBrokenPage
         | ErrorReason::NotAPerson
+        | ErrorReason::WorkWaitLoop
         | ErrorReason::ProjectNotFound => bad(WireError::OtherReason(info.reason.clone())),
     }
 }
@@ -232,6 +233,7 @@ pub fn into_project_error(status: Status) -> ProjectApiError {
             Err(error) => project_bad(error),
         },
         ErrorReason::ProposalNotFound => ProjectApiError::ProposalNotFound,
+        ErrorReason::WorkWaitLoop => ProjectApiError::WorkWaitLoop(refusal),
         ErrorReason::ProposalHandled => project_handled(info),
         ErrorReason::BrainUnavailable
         | ErrorReason::BrainUnreachable
@@ -360,6 +362,7 @@ pub fn into_brain_error(status: Status) -> BrainApiError {
         | ErrorReason::ProjectNotFound
         | ErrorReason::WorkNotFound
         | ErrorReason::NotAPerson
+        | ErrorReason::WorkWaitLoop
         | ErrorReason::SplitRefused => brain_bad(WireError::OtherReason(info.reason.clone())),
     }
 }

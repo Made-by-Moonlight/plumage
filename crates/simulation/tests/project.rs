@@ -1329,4 +1329,156 @@ mod project {
         let missing = api.read_spec(&project(), &work("nowhere")).await;
         assert!(matches!(missing, Err(ProjectApiError::UnknownWork)));
     }
+
+    fn feature(project: &str, work: &str) -> pb::WorkRef {
+        pb::WorkRef {
+            project: project.to_owned(),
+            work: work.to_owned(),
+        }
+    }
+
+    async fn two_projects_of_features() -> ProjectServiceClient<tonic::transport::Channel> {
+        let store = InMemoryItemStore::new();
+        for (project, work, label) in [
+            ("shop", "cart", "Shopping cart"),
+            ("shop", "pay", "Paying"),
+            ("accounts", "login", "Logging in"),
+        ] {
+            let project = ProjectId::parse(project).unwrap();
+            if !store
+                .projects()
+                .await
+                .unwrap()
+                .iter()
+                .any(|held| held.id == project)
+            {
+                store
+                    .add_project(&Project {
+                        id: project.clone(),
+                        title: Title::parse("A project").unwrap(),
+                        created_at: UnixMillis::new(1),
+                    })
+                    .await
+                    .unwrap();
+            }
+            store
+                .add_work(&Work {
+                    id: WorkId::parse(work).unwrap(),
+                    project,
+                    label: Title::parse(label).unwrap(),
+                    state: WorkState::Open,
+                    waiting: None,
+                    archived: false,
+                    awaited: None,
+                })
+                .await
+                .unwrap();
+        }
+        ProjectServiceClient::connect(serve_url(store))
+            .await
+            .unwrap()
+    }
+
+    #[tokio::test]
+    async fn features_wait_on_each_other_across_projects_and_a_loop_is_refused_naming_them() {
+        let mut chat = two_projects_of_features().await;
+        let link = |work: pb::WorkRef, needs: pb::WorkRef| pb::AddWorkWaitRequest {
+            work: Some(work),
+            needs: Some(needs),
+        };
+        chat.add_work_wait(link(feature("shop", "cart"), feature("accounts", "login")))
+            .await
+            .unwrap();
+        chat.add_work_wait(link(feature("accounts", "login"), feature("shop", "pay")))
+            .await
+            .unwrap();
+
+        let read = chat
+            .read_work_waits(pb::ReadWorkWaitsRequest {
+                work: Some(feature("accounts", "login")),
+            })
+            .await
+            .unwrap()
+            .into_inner();
+        let labels = |named: &[pb::NamedWorkRef]| -> Vec<String> {
+            named.iter().map(|named| named.label.clone()).collect()
+        };
+        assert_eq!(labels(&read.needs), ["Paying"]);
+        assert_eq!(labels(&read.needed_by), ["Shopping cart"]);
+
+        let refused = chat
+            .add_work_wait(link(feature("shop", "pay"), feature("shop", "cart")))
+            .await
+            .unwrap_err();
+        assert_eq!(refused.code(), tonic::Code::FailedPrecondition);
+        for named in [
+            "Paying (shop)",
+            "Shopping cart (shop)",
+            "Logging in (accounts)",
+        ] {
+            assert!(refused.message().contains(named), "{}", refused.message());
+        }
+
+        chat.remove_work_wait(pb::RemoveWorkWaitRequest {
+            work: Some(feature("shop", "cart")),
+            needs: Some(feature("accounts", "login")),
+        })
+        .await
+        .unwrap();
+        chat.add_work_wait(link(feature("shop", "pay"), feature("shop", "cart")))
+            .await
+            .unwrap();
+        let gone = chat
+            .remove_work_wait(pb::RemoveWorkWaitRequest {
+                work: Some(feature("shop", "cart")),
+                needs: Some(feature("accounts", "login")),
+            })
+            .await
+            .unwrap_err();
+        assert_eq!(gone.code(), tonic::Code::InvalidArgument);
+        let unknown = chat
+            .read_work_waits(pb::ReadWorkWaitsRequest {
+                work: Some(feature("shop", "nowhere")),
+            })
+            .await
+            .unwrap_err();
+        assert_eq!(unknown.code(), tonic::Code::NotFound);
+    }
+
+    #[tokio::test]
+    async fn joining_features_that_wait_through_another_project_is_refused_naming_them() {
+        let mut chat = two_projects_of_features().await;
+        let link = |work: pb::WorkRef, needs: pb::WorkRef| pb::AddWorkWaitRequest {
+            work: Some(work),
+            needs: Some(needs),
+        };
+        chat.add_work_wait(link(feature("shop", "pay"), feature("accounts", "login")))
+            .await
+            .unwrap();
+        chat.add_work_wait(link(feature("accounts", "login"), feature("shop", "cart")))
+            .await
+            .unwrap();
+
+        let refused = chat
+            .join_work(pb::JoinWorkRequest {
+                project: "shop".to_owned(),
+                from: "cart".to_owned(),
+                into: "pay".to_owned(),
+            })
+            .await
+            .unwrap_err();
+
+        assert_eq!(refused.code(), tonic::Code::FailedPrecondition);
+        for named in ["Paying (shop)", "Logging in (accounts)"] {
+            assert!(refused.message().contains(named), "{}", refused.message());
+        }
+        let read = chat
+            .read_work_waits(pb::ReadWorkWaitsRequest {
+                work: Some(feature("shop", "cart")),
+            })
+            .await
+            .unwrap()
+            .into_inner();
+        assert_eq!(read.needed_by.len(), 1);
+    }
 }

@@ -7,6 +7,7 @@ mod question;
 mod row;
 mod spec;
 mod usage;
+mod work_waits;
 
 use std::str::FromStr;
 use std::time::Duration;
