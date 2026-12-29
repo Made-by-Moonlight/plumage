@@ -336,7 +336,7 @@ mod agent_session {
             .await
             .unwrap();
         let verification = world.checks_pass("greeting", "snowy").await;
-        let (commit, greeting) = verify(&world, "barn", Verdict::Pass).await;
+        let (commit, greeting) = Box::pin(verify(&world, "barn", Verdict::Pass)).await;
         assert_eq!(greeting, "Hello");
         let verified = world.item(&verification).await.result.unwrap();
         assert_eq!(verified.final_commit, Some(commit));
@@ -612,27 +612,27 @@ mod agent_session {
         };
         world.add_linked("greeting", None, decided).await;
 
-        let built = given_issues(&world, "tawny", "hi", Verdict::Pass).await;
+        let built = Box::pin(given_issues(&world, "tawny", "hi", Verdict::Pass)).await;
         assert_eq!(built, found("First wording."));
 
         world
             .tracker
             .set_issue(IssueRef::parse(ISSUE).unwrap(), tracked("Edited wording."));
         world.checks_pass("greeting", "tawny").await;
-        let checked = given_issues(&world, "tawny", "", Verdict::Fail).await;
+        let checked = Box::pin(given_issues(&world, "tawny", "", Verdict::Fail)).await;
         assert_eq!(checked, found("Edited wording."));
 
         world
             .tracker
             .set_issue(IssueRef::parse(ISSUE).unwrap(), tracked("Reworded again."));
-        let reworked = given_issues(&world, "tawny", "hi there", Verdict::Pass).await;
+        let reworked = Box::pin(given_issues(&world, "tawny", "hi there", Verdict::Pass)).await;
         assert_eq!(reworked, found("Reworded again."));
 
         world
             .tracker
             .set_error(IssueRef::parse(ISSUE).unwrap(), TrackerError::NoAccess);
         world.checks_pass("greeting-rework-1", "tawny").await;
-        let unread = given_issues(&world, "tawny", "", Verdict::Pass).await;
+        let unread = Box::pin(given_issues(&world, "tawny", "", Verdict::Pass)).await;
         assert_eq!(
             unread,
             vec![LinkedIssue {
@@ -651,7 +651,7 @@ mod agent_session {
         };
         world.add_linked("greeting", None, decided).await;
 
-        let built = given_issues(&world, "tawny", "hi", Verdict::Pass).await;
+        let built = Box::pin(given_issues(&world, "tawny", "hi", Verdict::Pass)).await;
 
         assert_eq!(
             built[0].reading,
@@ -675,7 +675,7 @@ mod agent_session {
             "there is nothing to verify before the checks are in"
         );
         world.checks_pass("greeting", "tawny").await;
-        let reviewed = verify(&world, "tawny", Verdict::Fail).await;
+        let reviewed = Box::pin(verify(&world, "tawny", Verdict::Fail)).await;
         assert_eq!(reviewed, (failed.clone(), "hi".to_owned()));
 
         let rework = world.item("greeting-rework-1").await;
@@ -694,7 +694,7 @@ mod agent_session {
         };
         assert_eq!(beginning, Beginning::Reworking(failed));
         world.checks_pass("greeting-rework-1", "tawny").await;
-        let reviewed = verify(&world, "tawny", Verdict::Pass).await;
+        let reviewed = Box::pin(verify(&world, "tawny", Verdict::Pass)).await;
         assert_eq!(reviewed, (reworked, "hi there".to_owned()));
 
         let (mut tawny, _) = world.session("tawny").await;

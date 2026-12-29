@@ -6,6 +6,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 pub mod brain;
 pub mod folds;
 pub mod project;
+pub mod under_way;
 pub mod updates;
 
 use crate::brain_state::BrainState;
@@ -2065,6 +2066,7 @@ mod tests {
             cost: ItemCost::default(),
             shared_design: Vec::new(),
             taking: None,
+            steps: Vec::new(),
             reported: None,
             observed: None,
         }
