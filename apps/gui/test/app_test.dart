@@ -806,7 +806,9 @@ void main() {
     );
 
     expect(
-      find.text('Needs a person to merge it: It changes tools/rules.toml.'),
+      find.text(
+        'Needs a person to merge it at the gate Your approval: It changes tools/rules.toml.',
+      ),
       findsOneWidget,
     );
     expect(mark, findsNothing);

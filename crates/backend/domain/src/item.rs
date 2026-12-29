@@ -646,6 +646,7 @@ mod tests {
         MergeWait {
             why: Line::parse("it changes guarded files").unwrap(),
             pull_request: Line::parse("https://example.test/pull/7").unwrap(),
+            gate: None,
         }
     }
 

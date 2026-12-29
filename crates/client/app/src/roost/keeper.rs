@@ -400,7 +400,12 @@ impl<P: RoostPorts> Keeper<P> {
             return merged;
         }
         self.sweep().await?;
-        self.settle_merge_waits().await?;
+        if let Some((verification, repo)) = self.settle_merge_waits().await? {
+            self.take_up_merging(verification, repo)?;
+            if matches!(ledger.record().duty, Duty::Merging { .. }) {
+                return Ok(Rest::No);
+            }
+        }
         let Some(found) = ledger.asks.unless_halted(self.find_work()).await else {
             return Ok(Rest::No);
         };

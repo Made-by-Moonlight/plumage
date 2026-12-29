@@ -447,7 +447,9 @@ class WaitingRow extends StatelessWidget {
                         )
                       else ...[
                         Text(
-                          'Needs a person to merge it: ${card.mergeWhy}',
+                          card.mergeGate == null
+                              ? 'Needs a person to merge it: ${card.mergeWhy}'
+                              : 'Needs a person to merge it at the gate ${card.mergeGate}: ${card.mergeWhy}',
                           style: TextStyle(color: colors.attention),
                         ),
                         PullRequestLink(url: pullRequest),

@@ -6,9 +6,9 @@ use plumage_backend_domain::{DesignUsage, Item, MarkedStep, ModelPrice, Question
 use plumage_backend_postgres::PgItemStore;
 use plumage_backend_sqlite::SqliteItemStore;
 use plumage_kernel::{
-    Awaited, ChatMessage, Design, DesignPreview, DesignVersion, ItemName, KeptDesign, Line,
-    PlumeName, PlumePresence, Previewed, Project, ProjectId, QuestionId, SignOff, StepKind,
-    UnixMillis, Work, WorkId, WorkIdeas,
+    Awaited, ChatMessage, Design, DesignPreview, DesignVersion, GateRecord, ItemName, KeptDesign,
+    Line, MergeGates, PlumeName, PlumePresence, Previewed, Project, ProjectId, QuestionId, SignOff,
+    StepKind, UnixMillis, Work, WorkId, WorkIdeas,
 };
 
 pub enum AnyStore {
@@ -425,6 +425,51 @@ impl ChatStore for AnyStore {
         match self {
             AnyStore::Sqlite(store) => store.sign_offs(project).await,
             AnyStore::Postgres(store) => store.sign_offs(project).await,
+        }
+    }
+
+    async fn merge_gates(&self, project: &ProjectId) -> Result<Option<MergeGates>, ItemStoreError> {
+        match self {
+            AnyStore::Sqlite(store) => store.merge_gates(project).await,
+            AnyStore::Postgres(store) => store.merge_gates(project).await,
+        }
+    }
+
+    async fn change_merge_gates(
+        &self,
+        project: &ProjectId,
+        expected: &MergeGates,
+        gates: &MergeGates,
+        record: &GateRecord,
+    ) -> Result<(), ChatWriteError> {
+        match self {
+            AnyStore::Sqlite(store) => {
+                store
+                    .change_merge_gates(project, expected, gates, record)
+                    .await
+            }
+            AnyStore::Postgres(store) => {
+                store
+                    .change_merge_gates(project, expected, gates, record)
+                    .await
+            }
+        }
+    }
+
+    async fn merge_gate_changes(
+        &self,
+        project: &ProjectId,
+    ) -> Result<Vec<GateRecord>, ItemStoreError> {
+        match self {
+            AnyStore::Sqlite(store) => store.merge_gate_changes(project).await,
+            AnyStore::Postgres(store) => store.merge_gate_changes(project).await,
+        }
+    }
+
+    async fn project_of_item(&self, item: &ItemName) -> Result<Option<ProjectId>, ItemStoreError> {
+        match self {
+            AnyStore::Sqlite(store) => store.project_of_item(item).await,
+            AnyStore::Postgres(store) => store.project_of_item(item).await,
         }
     }
 
