@@ -205,6 +205,14 @@ mod socket {
             ready(self.answer(format!("watch {plume}"), heard()))
         }
 
+        fn read_session(
+            &self,
+            plume: &PlumeName,
+            began: UnixMillis,
+        ) -> impl Future<Output = Result<Transcript, RoostControlError>> {
+            ready(self.answer(format!("read session {plume} {}", began.get()), heard()))
+        }
+
         fn pause_plume(
             &self,
             plume: &PlumeName,
@@ -414,6 +422,23 @@ mod socket {
                 "remove tawny Keep".to_owned(),
                 "remove tawny Delete".to_owned()
             ]
+        );
+    }
+
+    #[tokio::test]
+    async fn a_session_that_ended_is_read_by_when_it_began() {
+        let (_home, roost, socket) = start();
+        let tawny: PlumeName = "tawny".parse().unwrap();
+
+        let read = socket
+            .read_session(&tawny, UnixMillis::new(7))
+            .await
+            .unwrap();
+
+        assert_eq!(read, heard());
+        assert_eq!(
+            *roost.asked.lock().unwrap(),
+            vec!["read session tawny 7".to_owned()]
         );
     }
 

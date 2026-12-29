@@ -8,6 +8,7 @@ import 'feature_page.dart';
 import 'form_dialog.dart';
 import 'labels.dart';
 import 'markdown_text.dart';
+import 'piece_pages.dart';
 
 typedef Opened = ({ItemDto? item, CurateFailure? failure});
 
@@ -15,6 +16,12 @@ abstract interface class BoardDesk {
   Future<Opened> open(String name);
 
   Future<FeatureOpened> openFeature(String name);
+
+  Future<PiecesOpened> openPieces(String feature);
+
+  Future<PieceOpened> openPiece(String piece, String feature);
+
+  Future<SessionOpened> readSession(String plume, int began, String title);
 
   Future<CurateFailure?> withdraw(String name, String reason);
 

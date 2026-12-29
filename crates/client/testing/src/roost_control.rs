@@ -48,6 +48,7 @@ struct State {
     refusals: VecDeque<RoostControlError>,
     orders: Vec<&'static str>,
     transcripts: Vec<(PlumeName, Transcript)>,
+    kept_sessions: Vec<(PlumeName, UnixMillis, Transcript)>,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -92,6 +93,12 @@ impl FakeRoostControl {
         let mut state = self.state();
         state.transcripts.retain(|(known, _)| known != plume);
         state.transcripts.push((plume.clone(), transcript));
+    }
+
+    pub fn keep(&self, plume: &PlumeName, began: UnixMillis, transcript: Transcript) {
+        self.state()
+            .kept_sessions
+            .push((plume.clone(), began, transcript));
     }
 
     pub fn finish_after_looks(&self, looks: usize) {
@@ -365,6 +372,27 @@ impl RoostControl for FakeRoostControl {
         ready(
             seen.map(|()| {
                 shown.map_or_else(Default::default, |(_, transcript)| transcript.clone())
+            }),
+        )
+    }
+
+    fn read_session(
+        &self,
+        plume: &PlumeName,
+        began: UnixMillis,
+    ) -> impl Future<Output = Result<Transcript, RoostControlError>> {
+        let mut state = self.state();
+        let seen = state
+            .presence
+            .check()
+            .and_then(|()| known(&mut state, plume).map(|_| ()));
+        let shown = state
+            .kept_sessions
+            .iter()
+            .find(|(known, at, _)| known == plume && *at == began);
+        ready(
+            seen.map(|()| {
+                shown.map_or_else(Default::default, |(_, _, transcript)| transcript.clone())
             }),
         )
     }

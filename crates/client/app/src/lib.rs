@@ -14,6 +14,7 @@ mod forge;
 mod harness;
 mod machine;
 mod pictures;
+mod pieces;
 mod plumes;
 mod port;
 mod project;
@@ -70,19 +71,21 @@ pub use machine::{
     StartPlumageError,
 };
 pub use pictures::{DesignPictures, DrawError};
+pub use pieces::PieceActions;
 pub use plumage_client_domain::{
     Area, AreaGraph, AreaLink, AskedQuestion, Attention, AwaitedDesign, BoardView, BrainEntry,
     BrainView, Brief, BrokenPage, Card, CardLinks, CardState, CheckRun, Checked, ClusterBy, Column,
     ColumnKind, DEFAULT_HOPS, DecisionGroup, DecisionNode, EntryKind, EventKind, FOCUS_REACH,
-    Feature, FeatureEvent, FeatureLine, FeaturePage, Filter as BrainFilter, Focus, Footprint,
-    Found as BrainFound, Freshness as BrainFreshness, GateStop, GaveUp, Graph as BrainGraph,
-    HeldBack, How as BrainHow, IssueReading, IssueText, ItemDetail, Layout as BrainLayout,
-    LineageGraph, LinkedIssue, Links, MOST_HOPS, MoneyError, Neighbour, Overlap, PLUME_PRESENT,
-    Pausing, ProgressEntry, ProjectFeatures, QuestionNode, QuestionsView, ROOST_SILENT, RepoWanted,
-    ReworkLink, Row as BrainRow, RunCost, Scope as BrainScope, SharedDesign, ShownStatus, Split,
-    StatusRow, Taking, UnderWay, UnreadIssue, VerificationNode, Weight, WorkNode, WorkResult,
-    age_label, build_graph, date_label, dollars, overlap, parse_dollars, price_dollars, span_label,
-    tokens_label, total_text,
+    Feature, FeatureEvent, FeatureLine, FeaturePage, FeaturePieces, Filter as BrainFilter, Focus,
+    Footprint, Found as BrainFound, Freshness as BrainFreshness, GateStop, GaveUp,
+    Graph as BrainGraph, HeldBack, How as BrainHow, IssueReading, IssueText, ItemDetail,
+    Layout as BrainLayout, LineageGraph, LinkedIssue, Links, MOST_HOPS, MoneyError, Neighbour,
+    Overlap, PLUME_PRESENT, Pausing, Piece, PieceLog, PieceRow, PieceSaid, PieceSpan, PieceStep,
+    PieceTick, ProgressEntry, ProjectFeatures, QuestionNode, QuestionsView, ROOST_SILENT,
+    RepoWanted, ReworkLink, Row as BrainRow, RunCost, Scope as BrainScope, SessionRef,
+    SharedDesign, ShownStatus, Split, StatusRow, Taking, TimeShare, UnderWay, UnreadIssue,
+    VerificationNode, Weight, WorkNode, WorkResult, age_label, build_graph, date_label, dollars,
+    overlap, parse_dollars, price_dollars, span_label, tokens_label, total_text,
 };
 pub use plumes::{PlumeActivity, PlumeRow, PlumesActions, PlumesView};
 pub use port::{
@@ -113,8 +116,8 @@ pub use update::{
     UpdateNotesError, UpdateOutcome, UpdateWatch, Updater, UpdatesView,
 };
 pub use watched::{
-    Outcome, Presence, Pulse, WatchActions, WatchEntry, Watched, WatchedCommand, WatchedLine,
-    WatchedPlume, WatchedWhat, WatchedWork, took_words,
+    Outcome, Presence, Pulse, SessionRead, WatchActions, WatchEntry, Watched, WatchedCommand,
+    WatchedLine, WatchedPlume, WatchedWhat, WatchedWork, took_words,
 };
 pub use workspace::{
     Changes, CheckoutError, CheckoutOrder, CleanError, DeleteBranchError, DesignOrder,

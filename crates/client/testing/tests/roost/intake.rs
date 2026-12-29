@@ -191,6 +191,14 @@ impl RoostControl for InThisRoost<'_> {
         ready(Err(unreachable_here()))
     }
 
+    fn read_session(
+        &self,
+        _: &PlumeName,
+        _: UnixMillis,
+    ) -> impl Future<Output = Result<Transcript, RoostControlError>> {
+        ready(Err(unreachable_here()))
+    }
+
     fn retry(&self, _: &PlumeName) -> impl Future<Output = Result<(), RoostControlError>> {
         ready(Err(unreachable_here()))
     }

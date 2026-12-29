@@ -467,6 +467,15 @@ pub trait RoostControl: Send + Sync {
         plume: &PlumeName,
     ) -> impl Future<Output = Result<Transcript, RoostControlError>> + Send;
 
+    /// What a session that has ended did, as this machine kept it: the session of the plume that
+    /// began at that time. Nothing at all if this machine kept nothing of it, which it does for
+    /// the last few sessions of a plume and until the roost stops. This only reads.
+    fn read_session(
+        &self,
+        plume: &PlumeName,
+        began: UnixMillis,
+    ) -> impl Future<Output = Result<Transcript, RoostControlError>> + Send;
+
     /// Clears a plume's faults and notices, and has it try again now.
     fn retry(
         &self,

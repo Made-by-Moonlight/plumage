@@ -75,10 +75,12 @@ class FeaturePageScreen extends StatefulWidget {
     super.key,
     required this.open,
     required this.onClose,
+    this.onPieces,
   });
 
   final Future<FeatureOpened> Function() open;
   final VoidCallback onClose;
+  final VoidCallback? onPieces;
 
   @override
   State<FeaturePageScreen> createState() => _FeaturePageScreenState();
@@ -142,6 +144,7 @@ class _FeaturePageScreenState extends State<FeaturePageScreen> {
       view: view,
       selected: selected,
       onClose: widget.onClose,
+      onPieces: widget.onPieces,
       onView: (next) => setState(() => view = next),
       onSelect: (number) => setState(() => selected = number),
     );
@@ -157,12 +160,14 @@ class FeatureBody extends StatelessWidget {
     required this.onClose,
     required this.onView,
     required this.onSelect,
+    this.onPieces,
   });
 
   final FeaturePageDto page;
   final SpecView view;
   final int selected;
   final VoidCallback onClose;
+  final VoidCallback? onPieces;
   final ValueChanged<SpecView> onView;
   final ValueChanged<int> onSelect;
 
@@ -235,6 +240,17 @@ class FeatureBody extends StatelessWidget {
             ],
             const SizedBox(height: 24),
             FeatureTimeline(page: page, selected: selected, onSelect: onSelect),
+            if (onPieces case final VoidCallback open) ...[
+              const SizedBox(height: 12),
+              Align(
+                alignment: Alignment.centerLeft,
+                child: OutlinedButton(
+                  key: const Key('see-pieces'),
+                  onPressed: open,
+                  child: const Text('See its pieces'),
+                ),
+              ),
+            ],
             const SizedBox(height: 24),
             if (wide)
               Row(
@@ -257,11 +273,19 @@ class FeatureBody extends StatelessWidget {
   }
 }
 
+typedef Crumb = ({String label, VoidCallback? onTap});
+
 class Breadcrumb extends StatelessWidget {
-  const Breadcrumb({super.key, required this.project, required this.onClose});
+  const Breadcrumb({
+    super.key,
+    required this.project,
+    required this.onClose,
+    this.trail = const [],
+  });
 
   final String? project;
   final VoidCallback onClose;
+  final List<Crumb> trail;
 
   @override
   Widget build(BuildContext context) {
@@ -295,6 +319,35 @@ class Breadcrumb extends StatelessWidget {
             where,
             style: TextStyle(color: colors.textMuted, fontSize: 13.5),
           ),
+        ],
+        for (final crumb in trail) ...[
+          const SizedBox(width: 8),
+          Text('/', style: TextStyle(color: colors.textMuted, fontSize: 13.5)),
+          const SizedBox(width: 8),
+          if (crumb.onTap case final VoidCallback onTap)
+            Semantics(
+              button: true,
+              label: crumb.label,
+              excludeSemantics: true,
+              onTap: onTap,
+              child: InkWell(
+                onTap: onTap,
+                focusColor: colors.accent.withValues(alpha: 0.25),
+                child: Container(
+                  constraints: const BoxConstraints(minHeight: 44),
+                  alignment: Alignment.center,
+                  child: Text(
+                    crumb.label,
+                    style: TextStyle(color: colors.accent, fontSize: 13.5),
+                  ),
+                ),
+              ),
+            )
+          else
+            Text(
+              crumb.label,
+              style: TextStyle(color: colors.textMuted, fontSize: 13.5),
+            ),
         ],
       ],
     );

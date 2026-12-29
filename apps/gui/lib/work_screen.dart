@@ -10,6 +10,7 @@ import 'failures.dart';
 import 'feature_page.dart';
 import 'gates_panel.dart';
 import 'item_sheet.dart';
+import 'piece_pages.dart';
 import 'project_screen.dart';
 
 enum WorkView { planned, underWay }
@@ -115,6 +116,24 @@ typedef SignOffDesign = Future<ProjectFailure?> Function(
   int version,
 );
 
+enum WorkStageKind { feature, pieces, piece, session }
+
+class WorkStage {
+  const WorkStage(
+    this.kind,
+    this.feature, {
+    this.title = '',
+    this.piece,
+    this.session,
+  });
+
+  final WorkStageKind kind;
+  final String feature;
+  final String title;
+  final String? piece;
+  final SessionRefDto? session;
+}
+
 class WorkScreen extends StatefulWidget {
   const WorkScreen({
     super.key,
@@ -151,11 +170,28 @@ class WorkScreen extends StatefulWidget {
 
 class _WorkScreenState extends State<WorkScreen> {
   late WorkView view = widget.initialView;
-  String? feature;
+  final List<WorkStage> stages = [];
+
+  String titleOf(String name) {
+    for (final project
+        in widget.underWay?.projects ?? const <ProjectFeaturesDto>[]) {
+      for (final feature in project.features) {
+        if (feature.name == name) {
+          return feature.title;
+        }
+      }
+    }
+    return name;
+  }
+
+  void push(WorkStage stage) => setState(() => stages.add(stage));
+
+  void backTo(int depth) =>
+      setState(() => stages.removeRange(depth, stages.length));
 
   @override
   Widget build(BuildContext context) {
-    final opened = feature;
+    final opened = stages.lastOrNull;
     return Stack(
       fit: StackFit.expand,
       children: [
@@ -164,14 +200,64 @@ class _WorkScreenState extends State<WorkScreen> {
           maintainState: true,
           child: _views(context),
         ),
-        if (opened != null)
-          FeaturePageScreen(
-            key: ValueKey<String>(opened),
-            open: () => widget.desk.openFeature(opened),
-            onClose: () => setState(() => feature = null),
-          ),
+        if (opened != null) _stage(opened),
       ],
     );
+  }
+
+  Widget _stage(WorkStage stage) {
+    final depth = stages.length;
+    final feature = stage.feature;
+    return switch (stage.kind) {
+      WorkStageKind.feature => FeaturePageScreen(
+        key: ValueKey<String>('feature $feature'),
+        open: () => widget.desk.openFeature(feature),
+        onClose: () => backTo(0),
+        onPieces: () =>
+            push(WorkStage(WorkStageKind.pieces, feature, title: stage.title)),
+      ),
+      WorkStageKind.pieces => FeaturePiecesScreen(
+        key: ValueKey<String>('pieces $feature'),
+        open: () => widget.desk.openPieces(feature),
+        onAllWork: () => backTo(0),
+        onFeature: () => backTo(depth - 1),
+        onPiece: (row) => push(
+          WorkStage(
+            WorkStageKind.piece,
+            feature,
+            title: stage.title,
+            piece: row.name,
+          ),
+        ),
+      ),
+      WorkStageKind.piece => PieceScreen(
+        key: ValueKey<String>('piece ${stage.piece}'),
+        open: () => widget.desk.openPiece(stage.piece ?? feature, feature),
+        featureTitle: stage.title,
+        onAllWork: () => backTo(0),
+        onPieces: () => backTo(depth - 1),
+        onReadSession: (step, session) => push(
+          WorkStage(
+            WorkStageKind.session,
+            feature,
+            title: step.title,
+            piece: stage.piece,
+            session: session,
+          ),
+        ),
+      ),
+      WorkStageKind.session => SessionReadScreen(
+        key: ValueKey<String>(
+          'session ${stage.session?.plume} ${stage.session?.began}',
+        ),
+        open: () => widget.desk.readSession(
+          stage.session?.plume ?? '',
+          stage.session?.began ?? 0,
+          stage.title,
+        ),
+        onClose: () => backTo(depth - 1),
+      ),
+    };
   }
 
   Widget _views(BuildContext context) {
@@ -221,7 +307,9 @@ class _WorkScreenState extends State<WorkScreen> {
               desk: widget.desk,
               onSignOff: widget.onSignOff,
               onChangeGates: widget.onChangeGates,
-              onOpenFeature: (name) => setState(() => feature = name),
+              onOpenFeature: (name) => push(
+                WorkStage(WorkStageKind.feature, name, title: titleOf(name)),
+              ),
               isPaused: widget.isPaused,
             ),
           },

@@ -5,13 +5,14 @@
 
 import 'api/brain.dart';
 import 'api/feature_page.dart';
+import 'api/pieces.dart';
 import 'api/project.dart';
 import 'api/under_way.dart';
 import 'frb_generated.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-// These functions are ignored because they are not marked as `pub`: `ago`, `all`, `area_dto`, `atlas_failed`, `atlas_runtime`, `bad_text`, `board_dto`, `card_dto`, `card_level`, `changes_in`, `claim_section`, `clock`, `clusters_dto`, `column_dto`, `cost_section`, `count`, `curate_refused`, `curate_runtime`, `day_label`, `day_start_utc`, `decision_group_dto`, `decision_section`, `each_row`, `edits_section`, `field_label`, `focus_dto`, `goal_and_scope`, `item_dto`, `item_level`, `item_name`, `joined_lines`, `lineage_dto`, `link_dto`, `links_section`, `list_plumes_failure`, `listed`, `local_midnight`, `local_time`, `local`, `machine`, `many`, `named_words`, `not_answered`, `now_millis`, `person`, `plume_row_dto`, `plumes_dto`, `price_dto`, `price_refused`, `price_runtime`, `progress_section`, `question_dto`, `question_id_in`, `questions_dto`, `questions_section`, `refused_answer`, `refused_request`, `result_section`, `roost_and_plume`, `roost_socket`, `row`, `ruling_dto`, `runtime`, `section`, `settled`, `statement_dto`, `status_of`, `status_section`, `taking_section`, `turn_dto`, `unreadable`, `waiting_section`, `watch_dto`, `watch_entry_dto`, `watch_sub`
+// These functions are ignored because they are not marked as `pub`: `ago`, `all`, `area_dto`, `atlas_failed`, `atlas_runtime`, `bad_text`, `board_dto`, `card_dto`, `card_level`, `changes_in`, `claim_section`, `clock`, `clusters_dto`, `column_dto`, `cost_section`, `count`, `curate_refused`, `curate_runtime`, `day_label`, `day_start_utc`, `decision_group_dto`, `decision_section`, `each_row`, `edits_section`, `field_label`, `focus_dto`, `goal_and_scope`, `item_dto`, `item_level`, `item_name`, `joined_lines`, `lineage_dto`, `link_dto`, `links_section`, `list_plumes_failure`, `listed`, `local_midnight`, `local_time`, `local`, `machine`, `many`, `named_words`, `not_answered`, `now_millis`, `person`, `plume_row_dto`, `plumes_dto`, `price_dto`, `price_refused`, `price_runtime`, `progress_section`, `question_dto`, `question_id_in`, `questions_dto`, `questions_section`, `read_dto`, `refused_answer`, `refused_request`, `result_section`, `roost_and_plume`, `roost_socket`, `row`, `ruling_dto`, `runtime`, `section`, `settled`, `statement_dto`, `status_of`, `status_section`, `taking_section`, `turn_dto`, `unreadable`, `waiting_section`, `watch_dto`, `watch_entry_dto`, `watch_lines`, `watch_sub`
 // These types are ignored because they are neither used by any `pub` functions nor (for structs and enums) marked `#[frb(unignore)]`: `Local`
 // These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`
 
@@ -88,6 +89,8 @@ abstract class BoardClient implements RustOpaqueInterface {
 
   Future<FeaturePageDto> featurePage({required String name});
 
+  Future<FeaturePiecesDto> featurePieces({required String feature});
+
   Future<ItemDto> item({required String name});
 
   Future<List<ProjectSummaryDto>> listProjects({required bool archived});
@@ -95,6 +98,8 @@ abstract class BoardClient implements RustOpaqueInterface {
   Future<BoardDto> load();
 
   Future<void> pausePlume({required String plume});
+
+  Future<PieceDto> piece({required String piece, required String feature});
 
   Future<PlumesDto> plumes();
 
@@ -106,6 +111,12 @@ abstract class BoardClient implements RustOpaqueInterface {
     required String project,
     String? only,
     required bool archived,
+  });
+
+  Future<WatchDto> readSession({
+    required String plume,
+    required PlatformInt64 began,
+    required String title,
   });
 
   Future<void> removeProject({required String project});

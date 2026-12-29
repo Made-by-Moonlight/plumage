@@ -6,6 +6,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 pub mod brain;
 pub mod feature_page;
 pub mod folds;
+pub mod pieces;
 pub mod project;
 pub mod under_way;
 pub mod updates;
@@ -22,8 +23,8 @@ use plumage_client_app::{
     ListQuestionsError, LoadBoardError, LoadClustersError, LoadFocusError, LoadLineageError,
     LocalServices, Machine, ModelPrice, Pace, PlumeActivity, PlumeRow, PlumesActions, PlumesView,
     PriceChange, Pulse, QuestionsView, RequestContextError, RoostControl as _, RoostControlError,
-    ServiceState, WatchActions, WatchedPlume, WatchedWhat, age_label, date_label, full_reason,
-    price_dollars, span_label, took_words, total_text,
+    ServiceState, SessionRead, WatchActions, Watched, WatchedPlume, WatchedWhat, age_label,
+    date_label, full_reason, price_dollars, span_label, took_words, total_text,
 };
 use plumage_client_control::{RoostSocket, default_home};
 use plumage_client_systemd::SystemdUnits;
@@ -1774,29 +1775,8 @@ fn watch_sub(opened: &WatchedPlume) -> String {
     parts.join(", ")
 }
 
-fn watch_dto(opened: &WatchedPlume) -> WatchDto {
-    let title = opened
-        .work
-        .as_ref()
-        .map_or_else(|| opened.plume.to_string(), |work| work.title.clone());
-    let thread = opened.work.as_ref().and_then(|work| work.thread.clone());
-    let Some(session) = &opened.session else {
-        return WatchDto {
-            plume: opened.plume.to_string(),
-            title,
-            sub: format!("{}: {}", opened.plume, opened.status),
-            lines: Vec::new(),
-            pulse: WatchPulseDto::Elsewhere,
-            thread,
-            live: format!(
-                "{} works on another machine, so only its status is shown here. What a session \
-                 prints stays on the machine that runs it.",
-                opened.plume
-            ),
-        };
-    };
-    let sub = watch_sub(opened);
-    let lines = session
+fn watch_lines(session: &Watched) -> Vec<WatchLineDto> {
+    session
         .lines
         .iter()
         .map(|line| match &line.what {
@@ -1835,7 +1815,32 @@ fn watch_dto(opened: &WatchedPlume) -> WatchDto {
                 }
             }
         })
-        .collect();
+        .collect()
+}
+
+fn watch_dto(opened: &WatchedPlume) -> WatchDto {
+    let title = opened
+        .work
+        .as_ref()
+        .map_or_else(|| opened.plume.to_string(), |work| work.title.clone());
+    let thread = opened.work.as_ref().and_then(|work| work.thread.clone());
+    let Some(session) = &opened.session else {
+        return WatchDto {
+            plume: opened.plume.to_string(),
+            title,
+            sub: format!("{}: {}", opened.plume, opened.status),
+            lines: Vec::new(),
+            pulse: WatchPulseDto::Elsewhere,
+            thread,
+            live: format!(
+                "{} works on another machine, so only its status is shown here. What a session \
+                 prints stays on the machine that runs it.",
+                opened.plume
+            ),
+        };
+    };
+    let sub = watch_sub(opened);
+    let lines = watch_lines(session);
     WatchDto {
         plume: opened.plume.to_string(),
         title,
@@ -1881,6 +1886,73 @@ impl BoardClient {
             .block_on(actions.open(&plume, local_midnight(now), now))
             .map_err(list_plumes_failure)?;
         Ok(watch_dto(&opened))
+    }
+}
+
+fn read_dto(plume: &str, title: &str, began: i64, read: &SessionRead) -> WatchDto {
+    let sub = format!(
+        "{plume}'s session that began {}",
+        plumage_client_app::date_label(UnixMillis::new(began))
+    );
+    let (lines, pulse, live) = match read {
+        SessionRead::Kept(session) => (
+            watch_lines(session),
+            WatchPulseDto::Over,
+            session.pulse_words(),
+        ),
+        SessionRead::NotKept => (
+            Vec::new(),
+            WatchPulseDto::Over,
+            format!(
+                "This machine ran {plume}'s session but no longer has it. It keeps the last few \
+                 sessions of each plume until Plumage stops."
+            ),
+        ),
+        SessionRead::Elsewhere => (
+            Vec::new(),
+            WatchPulseDto::Elsewhere,
+            format!(
+                "{plume} ran this session on another machine. What a session prints stays on the \
+                 machine that ran it, so it can only be read there."
+            ),
+        ),
+    };
+    WatchDto {
+        plume: plume.to_owned(),
+        title: title.to_owned(),
+        sub,
+        lines,
+        pulse,
+        live,
+        thread: None,
+    }
+}
+
+impl BoardClient {
+    pub fn read_session(
+        &self,
+        plume: String,
+        began: i64,
+        title: String,
+    ) -> Result<WatchDto, BoardFailure> {
+        let now = now_millis();
+        let pace = Pace::default();
+        let named =
+            PlumeName::parse(&plume).map_err(|_unparsable| BoardFailure::BoardUnavailable)?;
+        let actions = WatchActions {
+            board: &self.api,
+            roost: self.roost.as_ref(),
+            pace: &pace,
+        };
+        let read = runtime()?
+            .block_on(actions.read_session(
+                &named,
+                UnixMillis::new(began),
+                local_midnight(now),
+                now,
+            ))
+            .map_err(list_plumes_failure)?;
+        Ok(read_dto(&plume, &title, began, &read))
     }
 }
 
@@ -2023,7 +2095,32 @@ mod tests {
         Statement, Title, UnixMillis,
     };
 
-    use super::{card_dto, item_dto};
+    use super::{WatchPulseDto, card_dto, item_dto, read_dto};
+
+    #[test]
+    fn a_session_this_machine_did_not_run_says_it_can_only_be_read_where_it_ran() {
+        let dto = read_dto(
+            "wren",
+            "Built",
+            0,
+            &plumage_client_app::SessionRead::Elsewhere,
+        );
+        assert!(matches!(dto.pulse, WatchPulseDto::Elsewhere));
+        assert!(dto.lines.is_empty());
+        assert!(dto.live.contains("can only be read there"), "{}", dto.live);
+    }
+
+    #[test]
+    fn a_session_this_machine_no_longer_has_says_it_ended_and_was_not_kept() {
+        let dto = read_dto(
+            "wren",
+            "Built",
+            0,
+            &plumage_client_app::SessionRead::NotKept,
+        );
+        assert!(matches!(dto.pulse, WatchPulseDto::Over));
+        assert!(dto.live.contains("no longer has it"), "{}", dto.live);
+    }
 
     fn bare() -> ItemDetail {
         ItemDetail {

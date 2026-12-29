@@ -728,6 +728,14 @@ impl<P: RoostPorts> Roost<P> {
         Ok(self.find(plume)?.transcript())
     }
 
+    pub fn read_session(
+        &self,
+        plume: &PlumeName,
+        began: UnixMillis,
+    ) -> Result<Transcript, RoostControlError> {
+        Ok(self.find(plume)?.kept_session(began))
+    }
+
     /// A plume that is being removed stays so, and its notices with it. That is tried again now.
     pub fn retry(&self, plume: &PlumeName) -> Result<(), RoostControlError> {
         let ledger = self.find_builder(plume)?;

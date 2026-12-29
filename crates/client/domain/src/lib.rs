@@ -13,6 +13,7 @@ mod guarded;
 mod issue;
 mod lineage;
 mod overlap;
+mod piece;
 mod question;
 mod semantic;
 mod under_way;
@@ -46,6 +47,10 @@ pub use lineage::{
     DecisionNode, LineageGraph, QuestionNode, ReworkLink, VerificationNode, WorkNode,
 };
 pub use overlap::{Footprint, Overlap, Weight, overlap};
+pub use piece::{
+    FeaturePieces, Piece, PieceLog, PieceRow, PieceSaid, PieceSpan, PieceStep, PieceTick,
+    SessionRef, TimeShare, pieces_of,
+};
 pub use question::{AskedQuestion, QuestionsView};
 pub use semantic::{is_semantic, pull_title};
 pub use under_way::{
