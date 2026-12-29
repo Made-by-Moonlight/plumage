@@ -10,7 +10,7 @@ use plumage_kernel::{
     DesignVersion, Fault, GateRecord, Handled, IssueRef, ItemName, KeptDesign, Line, MergeGates,
     PlumeName, PlumePresence, Previewed, Project, ProjectId, ProposalId, QuestionId, RepoName,
     SentItem, SignOff, SpecLine, SpecLineId, SpecWording, StepKind, UnixMillis, Work, WorkId,
-    WorkIdeas,
+    WorkIdeas, WorkWait,
 };
 
 /// The time now. Comes in through a port so tests and simulations control it.
@@ -536,6 +536,27 @@ pub trait SpecStore: Send + Sync {
         project: &ProjectId,
         built: &BuiltDifferently,
     ) -> impl Future<Output = Result<(), UpdateError>> + Send;
+}
+
+/// Which feature waits on which, across all projects.
+pub trait WorkWaitStore: Send + Sync {
+    /// Every link kept, in no set order.
+    fn work_waits(&self) -> impl Future<Output = Result<Vec<WorkWait>, ItemStoreError>> + Send;
+
+    /// Keeps a link, if the links kept are still exactly `held`, the ones it was checked against.
+    /// It is stale if any was added or taken away since. Keeping a link already kept changes
+    /// nothing.
+    fn add_work_wait(
+        &self,
+        wait: &WorkWait,
+        held: &[WorkWait],
+    ) -> impl Future<Output = Result<(), UpdateError>> + Send;
+
+    /// Takes a link away. It says whether there was one.
+    fn remove_work_wait(
+        &self,
+        wait: &WorkWait,
+    ) -> impl Future<Output = Result<bool, ItemStoreError>> + Send;
 }
 
 /// What the harnesses reported spending, and what a token of each model costs.

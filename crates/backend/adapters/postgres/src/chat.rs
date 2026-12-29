@@ -436,6 +436,35 @@ pub(crate) fn unwritable_chat(error: sqlx::Error) -> ChatWriteError {
     ChatWriteError::Unavailable(fault(error))
 }
 
+async fn move_waits(
+    transaction: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    project_id: &str,
+    from: &str,
+    into: &str,
+) -> Result<(), ChatWriteError> {
+    for sql in [
+        "DELETE FROM work_waits WHERE project = $1 AND needs_project = $1 \
+             AND ((work = $2 AND needs_work = $3) OR (work = $3 AND needs_work = $2))",
+        "DELETE FROM work_waits AS moved WHERE moved.project = $1 AND moved.work = $2 AND EXISTS ( \
+             SELECT 1 FROM work_waits AS kept WHERE kept.project = $1 AND kept.work = $3 \
+                 AND kept.needs_project = moved.needs_project AND kept.needs_work = moved.needs_work)",
+        "UPDATE work_waits SET work = $3 WHERE project = $1 AND work = $2",
+        "DELETE FROM work_waits AS moved WHERE moved.needs_project = $1 AND moved.needs_work = $2 AND EXISTS ( \
+             SELECT 1 FROM work_waits AS kept WHERE kept.needs_project = $1 AND kept.needs_work = $3 \
+                 AND kept.project = moved.project AND kept.work = moved.work)",
+        "UPDATE work_waits SET needs_work = $3 WHERE needs_project = $1 AND needs_work = $2",
+    ] {
+        sqlx::query(sql)
+            .bind(project_id)
+            .bind(from)
+            .bind(into)
+            .execute(&mut **transaction)
+            .await
+            .map_err(unwritable_chat)?;
+    }
+    Ok(())
+}
+
 async fn move_spec(
     transaction: &mut sqlx::Transaction<'_, sqlx::Postgres>,
     project_id: &str,
@@ -961,6 +990,13 @@ impl ChatStore for PgItemStore {
             0,
         )
         .await?;
+        move_waits(
+            &mut transaction,
+            project.as_str(),
+            from.as_str(),
+            into.id.as_str(),
+        )
+        .await?;
         sqlx::query("DELETE FROM chat_work WHERE project = $1 AND id = $2")
             .bind(project.as_str())
             .bind(from.as_str())
@@ -1006,6 +1042,7 @@ impl ChatStore for PgItemStore {
         )
         .await?;
         move_spec(&mut transaction, project_id, from, into, decisions).await?;
+        move_waits(&mut transaction, project_id, from, into).await?;
         for sql in [
             "UPDATE chat_work SET \
                  waiting = COALESCE(waiting, (SELECT waiting FROM chat_work WHERE project = $1 AND id = $2)), \
@@ -1097,6 +1134,15 @@ impl ChatStore for PgItemStore {
             return Err(ChatWriteError::UnknownWork);
         }
         ideas::remove(&mut transaction, project, Some(work)).await?;
+        sqlx::query(
+            "DELETE FROM work_waits WHERE (project = $1 AND work = $2) \
+                 OR (needs_project = $1 AND needs_work = $2)",
+        )
+        .bind(project.as_str())
+        .bind(work.as_str())
+        .execute(&mut *transaction)
+        .await
+        .map_err(unwritable_chat)?;
         sqlx::query("DELETE FROM spec_built_differently WHERE project = $1 AND work = $2")
             .bind(project.as_str())
             .bind(work.as_str())
@@ -1130,6 +1176,11 @@ impl ChatStore for PgItemStore {
             return Err(ChatWriteError::UnknownProject);
         }
         ideas::remove(&mut transaction, project, None).await?;
+        sqlx::query("DELETE FROM work_waits WHERE project = $1 OR needs_project = $1")
+            .bind(project.as_str())
+            .execute(&mut *transaction)
+            .await
+            .map_err(unwritable_chat)?;
         sqlx::query("DELETE FROM spec_built_differently WHERE project = $1")
             .bind(project.as_str())
             .execute(&mut *transaction)

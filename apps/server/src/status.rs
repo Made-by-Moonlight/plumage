@@ -14,6 +14,7 @@ use plumage_backend_app::{
     SetPriceError, SplitItemError, SubmitItemError, VerifyAgainError, WithdrawItemError,
     WithdrawQuestionError,
 };
+use plumage_backend_app::{AddWorkWaitError, ReadWorkWaitsError, RemoveWorkWaitError};
 use plumage_backend_app::{BrainStoreError, BriefBrainError, SearchBrainError, WriteBrainError};
 use plumage_backend_app::{ChangeMergeGatesError, ReadMergeGatesError};
 use plumage_backend_app::{
@@ -938,6 +939,37 @@ pub fn rewrite_spec_line(error: &RewriteSpecLineError) -> Status {
         RewriteSpecLineError::Cause(cause) => bad_cause(cause),
         RewriteSpecLineError::Contended => contended(message),
         RewriteSpecLineError::Unavailable(fault) => unavailable(fault),
+    }
+}
+
+pub fn add_work_wait(error: &AddWorkWaitError) -> Status {
+    let message = error.to_string();
+    match error {
+        AddWorkWaitError::UnknownWork(_) => no_work(message),
+        AddWorkWaitError::OnItself(_) | AddWorkWaitError::Loop { .. } => {
+            status(Code::FailedPrecondition, ErrorReason::WorkWaitLoop, message)
+        }
+        AddWorkWaitError::Contended => contended(message),
+        AddWorkWaitError::Unavailable(fault) => unavailable(fault),
+    }
+}
+
+pub fn remove_work_wait(error: &RemoveWorkWaitError) -> Status {
+    let message = error.to_string();
+    match error {
+        RemoveWorkWaitError::NoSuchLink(..) => invalid(&[FieldViolation {
+            field: "needs",
+            problem: message,
+        }]),
+        RemoveWorkWaitError::Unavailable(fault) => unavailable(fault),
+    }
+}
+
+pub fn read_work_waits(error: &ReadWorkWaitsError) -> Status {
+    let message = error.to_string();
+    match error {
+        ReadWorkWaitsError::UnknownWork(_) => no_work(message),
+        ReadWorkWaitsError::Unavailable(fault) => unavailable(fault),
     }
 }
 

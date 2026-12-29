@@ -430,6 +430,30 @@ pub(crate) fn unwritable_chat(error: sqlx::Error) -> ChatWriteError {
     ChatWriteError::Unavailable(fault(error))
 }
 
+async fn move_waits(
+    transaction: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
+    project_id: &str,
+    from: &str,
+    into: &str,
+) -> Result<(), ChatWriteError> {
+    for sql in [
+        "DELETE FROM work_waits WHERE project = ?1 AND needs_project = ?1 \
+             AND ((work = ?2 AND needs_work = ?3) OR (work = ?3 AND needs_work = ?2))",
+        "UPDATE OR IGNORE work_waits SET work = ?3 WHERE project = ?1 AND work = ?2",
+        "UPDATE OR IGNORE work_waits SET needs_work = ?3 WHERE needs_project = ?1 AND needs_work = ?2",
+        "DELETE FROM work_waits WHERE (project = ?1 AND work = ?2) OR (needs_project = ?1 AND needs_work = ?2)",
+    ] {
+        sqlx::query(sql)
+            .bind(project_id)
+            .bind(from)
+            .bind(into)
+            .execute(&mut **transaction)
+            .await
+            .map_err(unwritable_chat)?;
+    }
+    Ok(())
+}
+
 async fn move_spec(
     transaction: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
     project_id: &str,
@@ -976,6 +1000,13 @@ impl ChatStore for SqliteItemStore {
             0,
         )
         .await?;
+        move_waits(
+            &mut transaction,
+            project.as_str(),
+            from.as_str(),
+            into.id.as_str(),
+        )
+        .await?;
         sqlx::query("DELETE FROM chat_work WHERE project = ?1 AND id = ?2")
             .bind(project.as_str())
             .bind(from.as_str())
@@ -1025,6 +1056,7 @@ impl ChatStore for SqliteItemStore {
         )
         .await?;
         move_spec(&mut transaction, project_id, from, into, decisions).await?;
+        move_waits(&mut transaction, project_id, from, into).await?;
         for sql in [
             "UPDATE chat_work SET \
                  waiting = COALESCE(waiting, (SELECT waiting FROM chat_work WHERE project = ?1 AND id = ?2)), \
@@ -1117,6 +1149,15 @@ impl ChatStore for SqliteItemStore {
             return Err(ChatWriteError::UnknownWork);
         }
         ideas::remove(&mut transaction, project, Some(work)).await?;
+        sqlx::query(
+            "DELETE FROM work_waits WHERE (project = ?1 AND work = ?2) \
+                 OR (needs_project = ?1 AND needs_work = ?2)",
+        )
+        .bind(project.as_str())
+        .bind(work.as_str())
+        .execute(&mut *transaction)
+        .await
+        .map_err(unwritable_chat)?;
         sqlx::query("DELETE FROM spec_built_differently WHERE project = ?1 AND work = ?2")
             .bind(project.as_str())
             .bind(work.as_str())
@@ -1154,6 +1195,11 @@ impl ChatStore for SqliteItemStore {
             return Err(ChatWriteError::UnknownProject);
         }
         ideas::remove(&mut transaction, project, None).await?;
+        sqlx::query("DELETE FROM work_waits WHERE project = ?1 OR needs_project = ?1")
+            .bind(project.as_str())
+            .execute(&mut *transaction)
+            .await
+            .map_err(unwritable_chat)?;
         sqlx::query("DELETE FROM spec_built_differently WHERE project = ?1")
             .bind(project.as_str())
             .execute(&mut *transaction)

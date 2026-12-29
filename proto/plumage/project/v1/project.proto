@@ -94,6 +94,16 @@ service ProjectService {
   // A plume says it built something other than a spec line says. It is kept with the decision that
   // agreed to it or the question the plume asked about it, and with nothing else.
   rpc ReportBuiltDifferently(ReportBuiltDifferentlyRequest) returns (ReportBuiltDifferentlyResponse);
+  // Says that one feature waits for another to merge first. The two may be of different projects.
+  // A link that would make a feature wait on itself, straight or through others, is refused with
+  // ERROR_REASON_WORK_WAIT_LOOP and the features of the loop named. Saying it again changes
+  // nothing.
+  rpc AddWorkWait(AddWorkWaitRequest) returns (AddWorkWaitResponse);
+  // Says that one feature no longer waits for another. A link that is not kept is refused with
+  // ERROR_REASON_INVALID_FIELD.
+  rpc RemoveWorkWait(RemoveWorkWaitRequest) returns (RemoveWorkWaitResponse);
+  // What a feature waits on and what waits on it, in any project.
+  rpc ReadWorkWaits(ReadWorkWaitsRequest) returns (ReadWorkWaitsResponse);
 }
 
 enum WorkState {
@@ -677,4 +687,42 @@ message ReportBuiltDifferentlyRequest {
 
 message ReportBuiltDifferentlyResponse {
   SpecBuiltDifferently built_differently = 1;
+}
+
+message WorkRef {
+  string project = 1;
+  string work = 2;
+}
+
+message NamedWorkRef {
+  WorkRef work = 1;
+  // The name a person knows the feature by.
+  string label = 2;
+}
+
+message AddWorkWaitRequest {
+  // The feature that waits.
+  WorkRef work = 1;
+  // The feature it waits for.
+  WorkRef needs = 2;
+}
+
+message AddWorkWaitResponse {}
+
+message RemoveWorkWaitRequest {
+  WorkRef work = 1;
+  WorkRef needs = 2;
+}
+
+message RemoveWorkWaitResponse {}
+
+message ReadWorkWaitsRequest {
+  WorkRef work = 1;
+}
+
+message ReadWorkWaitsResponse {
+  // What the feature waits for, oldest link first.
+  repeated NamedWorkRef needs = 1;
+  // What waits for the feature.
+  repeated NamedWorkRef needed_by = 2;
 }

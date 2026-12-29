@@ -315,6 +315,25 @@ mod board {
         }
     }
 
+    impl plumage_backend_app::WorkWaitStore for SharedStore {
+        async fn work_waits(&self) -> Result<Vec<plumage_kernel::WorkWait>, ItemStoreError> {
+            self.store.work_waits().await
+        }
+        async fn add_work_wait(
+            &self,
+            wait: &plumage_kernel::WorkWait,
+            held: &[plumage_kernel::WorkWait],
+        ) -> Result<(), UpdateError> {
+            self.store.add_work_wait(wait, held).await
+        }
+        async fn remove_work_wait(
+            &self,
+            wait: &plumage_kernel::WorkWait,
+        ) -> Result<bool, ItemStoreError> {
+            self.store.remove_work_wait(wait).await
+        }
+    }
+
     impl plumage_backend_app::SpecStore for SharedStore {
         async fn spec(
             &self,
@@ -2217,6 +2236,7 @@ mod board {
             | ErrorReason::NotAPerson
             | ErrorReason::ProjectNotFound
             | ErrorReason::WorkNotFound
+            | ErrorReason::WorkWaitLoop
             | ErrorReason::SplitRefused => None,
         }
     }
@@ -2297,6 +2317,7 @@ mod board {
             | ErrorReason::NotAPerson
             | ErrorReason::ProjectNotFound
             | ErrorReason::WorkNotFound
+            | ErrorReason::WorkWaitLoop
             | ErrorReason::SplitRefused => Err(BoardApiError::NotFound),
         }
     }
@@ -2327,6 +2348,7 @@ mod board {
             | ErrorReason::BrainBrokenPage
             | ErrorReason::ProjectNotFound
             | ErrorReason::WorkNotFound
+            | ErrorReason::WorkWaitLoop
             | ErrorReason::Unspecified => Err(BoardApiError::NotFound),
             ErrorReason::InvalidField => claim_unnamed(world).await,
             ErrorReason::ItemNotFound => world.claim("missing", "tawny").await,
@@ -2519,6 +2541,7 @@ mod board {
                 "ERROR_REASON_WORK_NOT_FOUND -> NotFound",
                 "ERROR_REASON_VERIFIED_TOO_OFTEN -> VerifiedTooOften",
                 "ERROR_REASON_NOT_A_PERSON -> Err(NotAPerson { by: PlumeName(\"owl-for-sam\") })",
+                "ERROR_REASON_WORK_WAIT_LOOP -> NotFound",
             ]
         );
     }
