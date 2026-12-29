@@ -5,7 +5,7 @@ mod reply;
 mod session;
 mod wording;
 
-pub use assignment::{Assignment, Beginning, Finished, Job, Parent, ReadCheckout};
+pub use assignment::{Assignment, Beginning, Finished, Job, Parent, ReadCheckout, SignedDesign};
 pub use brain::{BrainCallError, BrainLearn};
 pub use chat::ChatJob;
 pub use reply::{ReadRepoError, WriteReplyError};

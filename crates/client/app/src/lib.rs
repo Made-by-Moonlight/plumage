@@ -28,7 +28,7 @@ pub use agent::{
     AgentAnswer, AgentCall, AgentSession, AskPersonError, Assignment, Beginning, BrainCallError,
     BrainLearn, ChatJob, Division, FilesKept, Finished, GiveBackError, Handoff, Inquiry, Job,
     OpenSessionError, Parent, ReadCheckout, ReadRepoError, SaveHandoffError, SayStatusError, Seat,
-    SplitWorkError, Standing, SubmitWorkError, SuggestWorkError, Whoami, WhoamiError,
+    SignedDesign, SplitWorkError, Standing, SubmitWorkError, SuggestWorkError, Whoami, WhoamiError,
     WithdrawError, WorkspaceProblem, WriteReplyError,
 };
 pub use atlas::{
@@ -112,10 +112,11 @@ pub use watched::{
     WatchedPlume, WatchedWhat, WatchedWork, took_words,
 };
 pub use workspace::{
-    Changes, CheckoutError, CheckoutOrder, CleanError, DeleteBranchError, DiscardError, Freshness,
-    Leftovers, Mergeability, MergeabilityError, Needed, Opening, PICTURES_FOLDER, Picture, Place,
-    PrepareError, Prepared, PublishError, Published, Reach, ReachError, ReadOrder, Reading,
-    ReadingOrder, RemoteAddress, ReplayError, ReplayOrder, Replayed, RepoSource, ResumeError,
-    Resumed, Review, ReviewError, ReviewOrder, SaveError, Saved, SavedKind, SavedWork, SharedCopy,
-    StartFrom, Submitted, Trimmed, UnsavedWork, WorkOrder, Workspaces,
+    Changes, CheckoutError, CheckoutOrder, CleanError, DeleteBranchError, DesignOrder,
+    DiscardError, Freshness, Leftovers, Mergeability, MergeabilityError, Needed, Opening,
+    PICTURES_FOLDER, Picture, Place, PrepareError, Prepared, PublishError, Published, Reach,
+    ReachError, ReadOrder, Reading, ReadingOrder, RemoteAddress, ReplayError, ReplayOrder,
+    Replayed, RepoSource, ResumeError, Resumed, Review, ReviewError, ReviewOrder, SaveError, Saved,
+    SavedKind, SavedWork, SharedCopy, StartFrom, Submitted, Trimmed, UnsavedWork, WorkOrder,
+    Workspaces,
 };
