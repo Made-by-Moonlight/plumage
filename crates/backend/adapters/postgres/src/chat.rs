@@ -1195,6 +1195,16 @@ impl ChatStore for PgItemStore {
             return Err(ChatWriteError::UnknownProject);
         }
         ideas::remove(&mut transaction, project, None).await?;
+        sqlx::query("DELETE FROM ideas WHERE project = $1")
+            .bind(project.as_str())
+            .execute(&mut *transaction)
+            .await
+            .map_err(unwritable_chat)?;
+        sqlx::query("DELETE FROM idea_sources WHERE project = $1")
+            .bind(project.as_str())
+            .execute(&mut *transaction)
+            .await
+            .map_err(unwritable_chat)?;
         sqlx::query("DELETE FROM work_waits WHERE project = $1 OR needs_project = $1")
             .bind(project.as_str())
             .execute(&mut *transaction)

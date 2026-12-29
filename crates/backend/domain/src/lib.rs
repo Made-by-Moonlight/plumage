@@ -14,6 +14,7 @@ mod filing;
 mod finishing;
 mod history;
 mod hold;
+mod idea_intake;
 mod ideas;
 mod item;
 mod links;
@@ -54,6 +55,7 @@ pub use history::{
     WorkResult,
 };
 pub use hold::FailedVerdict;
+pub use idea_intake::{SeenEdit, SeenIdea, SeenLabel, take_in};
 pub use ideas::{
     Accepted as AcceptedIdeas, ChatProposalError, ChatProposed, ProposeError,
     accept as accept_ideas, discard as discard_ideas, propose,

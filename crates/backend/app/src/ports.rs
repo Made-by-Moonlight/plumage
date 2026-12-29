@@ -1,16 +1,16 @@
 use std::future::Future;
 
 use plumage_backend_domain::{
-    DesignUsage, Item, MarkedStep, ModelPrice, Noted, ProgressEntry, Question, SessionUsage,
-    StatusReport, WorkResult,
+    DesignUsage, Item, MarkedStep, ModelPrice, Noted, ProgressEntry, Question, SeenIdea,
+    SessionUsage, StatusReport, WorkResult,
 };
 use plumage_kernel::ItemEdit;
 use plumage_kernel::{
     Awaited, BuiltDifferently, ChatMessage, ChatProposal, Decision, Design, DesignPreview,
-    DesignVersion, Fault, GateRecord, Handled, IssueRef, ItemName, KeptDesign, Line, MergeGates,
-    PlumeName, PlumePresence, Previewed, Project, ProjectId, ProposalId, QuestionId, RepoName,
-    SentItem, SignOff, SpecLine, SpecLineId, SpecWording, StepKind, UnixMillis, Work, WorkId,
-    WorkIdeas, WorkWait,
+    DesignVersion, Fault, GateRecord, Handled, Idea, IdeaSource, IssueRef, ItemName, KeptDesign,
+    Line, MergeGates, PlumeName, PlumePresence, Previewed, Project, ProjectId, ProposalId,
+    QuestionId, RepoName, SentItem, SignOff, SpecLine, SpecLineId, SpecWording, StepKind,
+    UnixMillis, Work, WorkId, WorkIdeas, WorkWait,
 };
 
 /// The time now. Comes in through a port so tests and simulations control it.
@@ -35,11 +35,94 @@ pub enum TrackerError {
     Unavailable,
 }
 
+/// What a tracker answered when asked for the open issues of the repo a project's ideas come from.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SeenIdeas {
+    /// Nothing changed since the answer with the tag asked about, which the tracker does not count
+    /// as a request.
+    Unchanged,
+    Fresh {
+        tag: Option<String>,
+        ideas: Vec<SeenIdea>,
+    },
+}
+
 pub trait Tracker: Send + Sync {
     fn read(
         &self,
         issue: &IssueRef,
     ) -> impl Future<Output = Result<TrackedIssue, TrackerError>> + Send;
+
+    /// The open issues of the source, with who wrote, edited and labelled each. With the tag of an
+    /// earlier answer, the tracker says whether anything changed since. A tracker that does not
+    /// take ideas in is unavailable.
+    fn ideas(
+        &self,
+        _source: &IdeaSource,
+        _tag: Option<&str>,
+    ) -> impl Future<Output = Result<SeenIdeas, TrackerError>> + Send {
+        std::future::ready(Err(TrackerError::Unavailable))
+    }
+
+    /// Writes a short comment on an issue of the source.
+    fn comment(
+        &self,
+        _source: &IdeaSource,
+        _number: u64,
+        _text: &str,
+    ) -> impl Future<Output = Result<(), TrackerError>> + Send {
+        std::future::ready(Err(TrackerError::Unavailable))
+    }
+
+    /// Closes an issue of the source.
+    fn close(
+        &self,
+        _source: &IdeaSource,
+        _number: u64,
+    ) -> impl Future<Output = Result<(), TrackerError>> + Send {
+        std::future::ready(Err(TrackerError::Unavailable))
+    }
+}
+
+/// Where each project's ideas come from, and how far each idea has been taken.
+pub trait IdeaStore: Send + Sync {
+    /// Every source, ordered by project, with the tag of the tracker's last answer for it.
+    fn idea_sources(
+        &self,
+    ) -> impl Future<Output = Result<Vec<(IdeaSource, Option<String>)>, ItemStoreError>> + Send;
+
+    /// Makes the source the project's, forgetting its ideas and tag. `false` if the project is
+    /// unknown.
+    fn keep_idea_source(
+        &self,
+        source: &IdeaSource,
+    ) -> impl Future<Output = Result<bool, ItemStoreError>> + Send;
+
+    /// Stops a project taking ideas in, and forgets them. It says whether there was a source.
+    fn drop_idea_source(
+        &self,
+        project: &ProjectId,
+    ) -> impl Future<Output = Result<bool, ItemStoreError>> + Send;
+
+    fn keep_idea_tag(
+        &self,
+        project: &ProjectId,
+        tag: Option<&str>,
+    ) -> impl Future<Output = Result<(), ItemStoreError>> + Send;
+
+    /// The project's ideas, ordered by issue number.
+    fn ideas(
+        &self,
+        project: &ProjectId,
+    ) -> impl Future<Output = Result<Vec<Idea>, ItemStoreError>> + Send;
+
+    /// Keeps `next` in the place of `previous`, if the idea is still exactly that, or new when
+    /// `previous` is none. Stale when it is not.
+    fn swap_idea(
+        &self,
+        previous: Option<&Idea>,
+        next: &Idea,
+    ) -> impl Future<Output = Result<(), UpdateError>> + Send;
 }
 
 /// A counter the store bumps on every write, so two writers can't both win a race.

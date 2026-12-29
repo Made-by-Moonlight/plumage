@@ -101,6 +101,12 @@ pub enum CorruptRow {
         #[source]
         source: TextError,
     },
+    #[error("stored idea {row:?} has an unreadable `{column}`: {value:?}")]
+    Idea {
+        row: String,
+        column: &'static str,
+        value: String,
+    },
     #[error("stored gates {row:?} name no gate {value:?}")]
     Gate { row: String, value: String },
     #[error("stored gates {row:?} are not a valid list")]
