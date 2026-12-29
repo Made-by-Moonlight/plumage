@@ -1,6 +1,7 @@
 use plumage_backend_app::{
     Change, ChatStore, ChatWriteError, Detail, IdeasWrite, InsertError, ItemStore, ItemStoreError,
     PresenceStore, Revision, SpecStore, Stored, TakeError, UpdateError, UsageStore, WorkAsked,
+    WorkWaitStore,
 };
 use plumage_backend_domain::{DesignUsage, Item, MarkedStep, ModelPrice, Question, SessionUsage};
 use plumage_backend_postgres::PgItemStore;
@@ -9,7 +10,7 @@ use plumage_kernel::{
     Awaited, BuiltDifferently, ChatMessage, Design, DesignPreview, DesignVersion, GateRecord,
     ItemName, KeptDesign, Line, MergeGates, PlumeName, PlumePresence, Previewed, Project,
     ProjectId, QuestionId, SignOff, SpecLine, SpecLineId, SpecWording, StepKind, UnixMillis, Work,
-    WorkId, WorkIdeas,
+    WorkId, WorkIdeas, WorkWait,
 };
 
 pub enum AnyStore {
@@ -241,6 +242,29 @@ impl PresenceStore for AnyStore {
         match self {
             AnyStore::Sqlite(store) => store.plumes().await,
             AnyStore::Postgres(store) => store.plumes().await,
+        }
+    }
+}
+
+impl WorkWaitStore for AnyStore {
+    async fn work_waits(&self) -> Result<Vec<WorkWait>, ItemStoreError> {
+        match self {
+            AnyStore::Sqlite(store) => store.work_waits().await,
+            AnyStore::Postgres(store) => store.work_waits().await,
+        }
+    }
+
+    async fn add_work_wait(&self, wait: &WorkWait, held: &[WorkWait]) -> Result<(), UpdateError> {
+        match self {
+            AnyStore::Sqlite(store) => store.add_work_wait(wait, held).await,
+            AnyStore::Postgres(store) => store.add_work_wait(wait, held).await,
+        }
+    }
+
+    async fn remove_work_wait(&self, wait: &WorkWait) -> Result<bool, ItemStoreError> {
+        match self {
+            AnyStore::Sqlite(store) => store.remove_work_wait(wait).await,
+            AnyStore::Postgres(store) => store.remove_work_wait(wait).await,
         }
     }
 }

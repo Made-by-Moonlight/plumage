@@ -1113,6 +1113,73 @@ fn a_rework_that_merges_closes_every_attempt_in_the_chain_it_replaces() {
 }
 
 #[test]
+fn a_version_waiting_to_be_merged_is_settled_not_withdrawn_when_its_rework_merges() {
+    let world = World::with_item("a");
+    let commit = world.built_by_someone_else();
+    world
+        .0
+        .workspaces
+        .change_in_every_commit(&["tools/rules.toml"], Some(GUARDED_RULES));
+    world.verify_with(Verdict::Pass);
+    assert!(world.item("a").card.merge_wait.is_some());
+    let draft = Draft {
+        name: name("a-rework-1"),
+        title: Title::parse("Rotate plume tokens daily").unwrap(),
+        verifies: None,
+        level: plumage_kernel::ItemLevel::Standard,
+        tags: Vec::new(),
+        brief: Brief {
+            outcome: Some("It works.".parse().unwrap()),
+            repo: Some(repo()),
+            ..Brief::default()
+        },
+        links: Links {
+            reworks: Some(name("a")),
+            ..Links::default()
+        },
+    };
+    block_on(world.0.board.add(&draft)).unwrap();
+    let barn = plume("barn");
+    let submission = Submission {
+        summary: prose("Done."),
+        final_commit: Some(commit.clone()),
+    };
+    block_on(world.0.board.claim(&name("a-rework-1"), &barn)).unwrap();
+    block_on(
+        world
+            .0
+            .board
+            .submit(&name("a-rework-1"), &barn, &submission),
+    )
+    .unwrap();
+    world.0.board.finish(&name("a-rework-1"));
+    world.0.forge.push(&rework_branch(), &commit);
+    let number = block_on(plumage_client_app::Forge::find_or_open(
+        &world.0.forge,
+        &source(),
+        &rework_branch(),
+        "feat: Rework",
+    ))
+    .unwrap();
+    world.0.forge.report_ci(&commit, CiState::Passed);
+    block_on(plumage_client_app::Forge::merge(
+        &world.0.forge,
+        &source(),
+        number.number,
+        &commit,
+        MergeMethod::Rebase,
+    ))
+    .unwrap();
+
+    world.doing_after(HOUR);
+
+    assert!(!world.0.forge.is_open(&branch()));
+    let card = world.item("a").card;
+    assert_eq!(card.merge_wait, None);
+    assert_eq!(card.withdrawn, None);
+}
+
+#[test]
 fn a_pull_request_plumage_did_not_open_is_left_open_when_a_rework_merges() {
     let world = World::with_item("a");
     let fixed = submitted_rework(&world);
