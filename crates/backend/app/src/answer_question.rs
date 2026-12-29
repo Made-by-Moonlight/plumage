@@ -1,9 +1,9 @@
 use plumage_backend_domain::{Question, Settled, Step};
-use plumage_kernel::{AnswerText, Fault, PlumeName, QuestionId};
+use plumage_kernel::{AnswerText, Fault, PlumeName, QuestionId, StepKind};
 
 use crate::on_question::{OnQuestion, on_question};
 use crate::ports::Recorded;
-use crate::{Clock, ItemStore, ItemStoreError, MAX_ATTEMPTS, UpdateError};
+use crate::{Clock, ItemStore, ItemStoreError, MAX_ATTEMPTS, UpdateError, UsageStore};
 
 /// An answer was not recorded.
 #[derive(Debug, thiserror::Error)]
@@ -32,7 +32,7 @@ pub struct AnswerQuestion<'a, S, C> {
     pub clock: &'a C,
 }
 
-impl<S: ItemStore, C: Clock> AnswerQuestion<'_, S, C> {
+impl<S: ItemStore + UsageStore, C: Clock> AnswerQuestion<'_, S, C> {
     pub async fn run(
         &self,
         id: &QuestionId,
@@ -50,9 +50,10 @@ impl<S: ItemStore, C: Clock> AnswerQuestion<'_, S, C> {
             if question.ends_with(by, &step) {
                 return Ok(*question);
             }
+            let now = self.clock.now();
             let noted = stored
                 .item
-                .answer(&question, by, self.clock.now(), answer)
+                .answer(&question, by, now, answer)
                 .map_err(refused)?;
             let mut change = noted.change(stored.revision);
             if let Some((result, accepted)) = stored.item.accepted_unchanged(&question, answer) {
@@ -62,7 +63,13 @@ impl<S: ItemStore, C: Clock> AnswerQuestion<'_, S, C> {
                 change.progress = Some(entry);
             }
             match self.store.apply(&[change]).await {
-                Ok(()) => return Ok(noted.question),
+                Ok(()) => {
+                    let name = &stored.item.name;
+                    let person = StepKind::WaitingForPerson;
+                    let ended = self.store.end_steps(name, person, now).await;
+                    ended.map_err(unavailable)?;
+                    return Ok(noted.question);
+                }
                 Err(UpdateError::Stale) => {}
                 Err(UpdateError::Unavailable(fault)) => {
                     return Err(AnswerQuestionError::Unavailable(fault));

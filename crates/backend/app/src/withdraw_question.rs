@@ -1,9 +1,9 @@
 use plumage_backend_domain::{HoldError, Question, Settled, Step, WithdrawError};
-use plumage_kernel::{Fault, PlumeName, QuestionId, Remark};
+use plumage_kernel::{Fault, PlumeName, QuestionId, Remark, StepKind};
 
 use crate::on_question::{OnQuestion, on_question};
 use crate::ports::Recorded;
-use crate::{Clock, ItemStore, ItemStoreError, MAX_ATTEMPTS, UpdateError};
+use crate::{Clock, ItemStore, ItemStoreError, MAX_ATTEMPTS, UpdateError, UsageStore};
 
 /// A question was not withdrawn.
 #[derive(Debug, thiserror::Error)]
@@ -33,7 +33,7 @@ pub struct WithdrawQuestion<'a, S, C> {
     pub clock: &'a C,
 }
 
-impl<S: ItemStore, C: Clock> WithdrawQuestion<'_, S, C> {
+impl<S: ItemStore + UsageStore, C: Clock> WithdrawQuestion<'_, S, C> {
     pub async fn run(
         &self,
         id: &QuestionId,
@@ -51,12 +51,19 @@ impl<S: ItemStore, C: Clock> WithdrawQuestion<'_, S, C> {
             if question.ends_with(plume, &step) {
                 return Ok(*question);
             }
+            let now = self.clock.now();
             let noted = stored
                 .item
-                .withdraw(&question, plume, self.clock.now(), reason)
+                .withdraw(&question, plume, now, reason)
                 .map_err(refused)?;
             match self.store.apply(&[noted.change(stored.revision)]).await {
-                Ok(()) => return Ok(noted.question),
+                Ok(()) => {
+                    let name = &stored.item.name;
+                    let person = StepKind::WaitingForPerson;
+                    let ended = self.store.end_steps(name, person, now).await;
+                    ended.map_err(unavailable)?;
+                    return Ok(noted.question);
+                }
                 Err(UpdateError::Stale) => {}
                 Err(UpdateError::Unavailable(fault)) => {
                     return Err(WithdrawQuestionError::Unavailable(fault));

@@ -1,7 +1,7 @@
 use plumage_backend_domain::{Item, ItemState};
-use plumage_kernel::{Fault, ItemName, QuestionId};
+use plumage_kernel::{Fault, ItemName, QuestionId, StepKind};
 
-use crate::{ItemStore, ItemStoreError, MAX_ATTEMPTS, UpdateError};
+use crate::{Clock, ItemStore, ItemStoreError, MAX_ATTEMPTS, UpdateError, UsageStore};
 
 #[derive(Debug, thiserror::Error)]
 pub enum AllowItemError {
@@ -25,11 +25,12 @@ pub enum AllowItemError {
 /// A person lets plumes take an item that was held back for them, and offers it again to the plumes
 /// that gave it back. A rework that waits for something new to be known is not freed this way.
 /// Allowing an item that was not held back changes nothing.
-pub struct AllowItem<'a, S> {
+pub struct AllowItem<'a, S, C> {
     pub store: &'a S,
+    pub clock: &'a C,
 }
 
-impl<S: ItemStore> AllowItem<'_, S> {
+impl<S: ItemStore + UsageStore, C: Clock> AllowItem<'_, S, C> {
     pub async fn run(&self, name: &ItemName) -> Result<Item, AllowItemError> {
         for _ in 0..MAX_ATTEMPTS {
             let stored = self
@@ -53,7 +54,15 @@ impl<S: ItemStore> AllowItem<'_, S> {
             }
             let allowed = stored.item.allowed();
             match self.store.update(&allowed, stored.revision).await {
-                Ok(()) => return Ok(allowed),
+                Ok(()) => {
+                    let at = self.clock.now();
+                    let person = StepKind::WaitingForPerson;
+                    let ended = self.store.end_steps(name, person, at).await;
+                    ended.map_err(|error| match error {
+                        ItemStoreError::Unavailable(fault) => AllowItemError::Unavailable(fault),
+                    })?;
+                    return Ok(allowed);
+                }
                 Err(UpdateError::Stale) => {}
                 Err(UpdateError::Unavailable(fault)) => {
                     return Err(AllowItemError::Unavailable(fault));

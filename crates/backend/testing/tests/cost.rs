@@ -13,8 +13,8 @@ mod cost {
     };
     use plumage_backend_testing::{FixedClock, InMemoryItemStore, usage_store_contract};
     use plumage_kernel::{
-        DecisionId, ItemName, Micros, Outcome, PlumeName, Project, ProjectId, SessionCost, Title,
-        TokenUsage, UnixMillis, Work, WorkId, WorkState,
+        DecisionId, ItemName, Micros, Outcome, PlumeName, Project, ProjectId, SessionCost,
+        StepKind, Title, TokenUsage, UnixMillis, Work, WorkId, WorkState,
     };
 
     fn name(raw: &str) -> ItemName {
@@ -63,6 +63,7 @@ mod cost {
             plume: PlumeName::parse("wren").unwrap(),
             session: session.to_owned(),
             started_at: UnixMillis::new(started),
+            ended_at: None,
             harness: "claude".to_owned(),
             model: Some("m".to_owned()),
             usage: tokens.map(|input| TokenUsage {
@@ -94,6 +95,42 @@ mod cost {
         assert_eq!(shown.cost.priced, Micros(3_000_000));
         assert_eq!((shown.cost.not_reported, shown.cost.unpriced), (0, 0));
         assert_eq!(shown.sessions.len(), 2);
+    }
+
+    #[test]
+    fn an_item_shows_each_step_with_its_kind_ends_who_did_it_and_what_it_cost() {
+        let (store, clock) = world();
+        store.set_price(price(2_000_000));
+        let report = ReportUsage { store: &store };
+        let mut built = run("s1", 10, Some(1_000_000));
+        built.ended_at = Some(UnixMillis::new(20));
+        block_on(report.run(&built)).unwrap();
+        block_on(report.run(&run("s2", 30, None))).unwrap();
+
+        let steps = view(&store, &clock).steps;
+        let shown: Vec<_> = steps
+            .iter()
+            .map(|step| {
+                (
+                    step.kind,
+                    step.started_at.get(),
+                    step.ended_at.map(UnixMillis::get),
+                )
+            })
+            .collect();
+        assert_eq!(
+            shown,
+            [
+                (StepKind::Waiting, 0, None),
+                (StepKind::Built, 10, Some(20)),
+                (StepKind::Built, 30, None),
+            ]
+        );
+        assert_eq!(steps[1].by, Some(PlumeName::parse("wren").unwrap()));
+        assert_eq!(steps[1].harness.as_deref(), Some("claude"));
+        assert_eq!(steps[1].model.as_deref(), Some("m"));
+        assert_eq!(steps[1].cost, Some(SessionCost::Priced(Micros(2_000_000))));
+        assert_eq!(steps[2].cost, Some(SessionCost::NotReported));
     }
 
     #[test]
@@ -209,6 +246,7 @@ mod cost {
             plume: PlumeName::parse("finch").unwrap(),
             session: session.to_owned(),
             started_at: UnixMillis::new(5),
+            ended_at: None,
             harness: "claude".to_owned(),
             model: Some("m".to_owned()),
             usage: tokens.map(|input| TokenUsage {
@@ -469,6 +507,7 @@ mod cost {
         store.set_price(price(2_000_000));
         let design = DesignUsage {
             started_at: UnixMillis::new(DAY * 3),
+            ended_at: None,
             ..design_run("frame-it", "d1", Some(1_000_000))
         };
         block_on(store.record_design_usage(&design)).unwrap();

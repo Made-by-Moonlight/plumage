@@ -26,6 +26,8 @@ pub struct RunReport {
     pub session: String,
     /// When the run started, which tells it from an earlier run of the same session.
     pub started_at: UnixMillis,
+    /// When the run ended, by the roost's clock.
+    pub ended_at: UnixMillis,
     pub harness: String,
     pub model: Option<String>,
     /// `None` if the harness reported no tokens.
