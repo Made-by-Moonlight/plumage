@@ -89,4 +89,69 @@ mod under_way_actions {
             Err(LoadUnderWayError::ServerMisbehaved(None))
         ));
     }
+
+    #[test]
+    fn each_projects_merge_gates_come_with_its_features() {
+        use plumage_client_app::ProjectApi;
+        use plumage_kernel::{
+            Decision, DecisionId, GateChange, GateKind, MergeGates, PlumeName, Project, ProjectId,
+            Recorded, Ruling, Work, WorkId, WorkState,
+        };
+
+        let mut screen = Screen::new();
+        let id = ProjectId::parse("plumage").unwrap();
+        let tokens = WorkId::parse("tokens").unwrap();
+        let person = PlumeName::parse("tawny").unwrap();
+        screen.projects = screen
+            .projects
+            .with_project(Project {
+                id: id.clone(),
+                title: Title::parse("Plumage").unwrap(),
+                created_at: NOW,
+            })
+            .with_work(Work {
+                id: tokens.clone(),
+                project: id.clone(),
+                label: Title::parse("Tokens").unwrap(),
+                state: WorkState::Open,
+                waiting: None,
+                archived: false,
+                awaited: None,
+            });
+        screen.add("tokens");
+        screen.board.carry_out(
+            &ItemName::parse("tokens").unwrap(),
+            &Decision {
+                id: DecisionId::of(&tokens, 1),
+                answers: None,
+                first: Recorded {
+                    by: person.clone(),
+                    at: NOW,
+                    ruling: Ruling {
+                        decided: "Tokens live a day.".parse().unwrap(),
+                        why: "A leak lasts no longer.".parse().unwrap(),
+                        considered: Vec::new(),
+                    },
+                },
+                edits: Vec::new(),
+            },
+        );
+        let standard = block_on(screen.actions().load()).unwrap();
+        assert_eq!(standard.projects[0].gates, Some(MergeGates::standard()));
+        block_on(screen.projects.change_merge_gates(
+            &id,
+            GateChange::Remove(GateKind::YourApproval),
+            &person,
+        ))
+        .unwrap();
+        let fewer = block_on(screen.actions().load()).unwrap();
+        assert_eq!(
+            fewer.projects[0].gates,
+            Some(
+                MergeGates::standard()
+                    .changed(GateChange::Remove(GateKind::YourApproval))
+                    .unwrap()
+            )
+        );
+    }
 }

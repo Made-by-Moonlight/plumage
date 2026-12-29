@@ -6,6 +6,7 @@ import 'package:material_ui/material_ui.dart';
 
 import 'board_screen.dart';
 import 'failures.dart';
+import 'gates_panel.dart';
 import 'item_sheet.dart';
 import 'project_screen.dart';
 
@@ -69,17 +70,23 @@ String headline(UnderWayDto shown) {
 }
 
 String stateWords(FeatureDto feature) {
+  final gate = feature.gate;
   if (feature.attention == AttentionDto.needsYou) {
-    return 'needs you, ${feature.waited}';
+    return gate == null
+        ? 'needs you, ${feature.waited}'
+        : 'needs you at ${gate.title}, ${feature.waited}';
   }
   final last = feature.stretches.lastOrNull;
+  final at = gate == null ? '' : ', at ${gate.title}';
   if (last == null) {
     return feature.attention == AttentionDto.waiting
-        ? 'waiting ${feature.waited}'
-        : 'moving';
+        ? 'waiting ${feature.waited}$at'
+        : 'moving$at';
   }
   final words = doingWords(last.kind);
-  return last.kind == StepKindDto.waiting ? '$words ${feature.waited}' : words;
+  return last.kind == StepKindDto.waiting
+      ? '$words ${feature.waited}$at'
+      : '$words$at';
 }
 
 bool keeps(WorkFilter filter, FeatureDto feature) => switch (filter) {
@@ -117,6 +124,7 @@ class WorkScreen extends StatefulWidget {
     required this.onOpenQuestion,
     required this.desk,
     required this.onSignOff,
+    required this.onChangeGates,
     required this.onWorking,
     this.isPaused = false,
     this.initialView = WorkView.underWay,
@@ -130,6 +138,7 @@ class WorkScreen extends StatefulWidget {
   final ValueChanged<String> onOpenQuestion;
   final BoardDesk desk;
   final SignOffDesign onSignOff;
+  final ChangeGates onChangeGates;
   final VoidCallback onWorking;
   final bool isPaused;
   final WorkView initialView;
@@ -188,6 +197,7 @@ class _WorkScreenState extends State<WorkScreen> {
               offer: widget.offer,
               desk: widget.desk,
               onSignOff: widget.onSignOff,
+              onChangeGates: widget.onChangeGates,
               isPaused: widget.isPaused,
             ),
           },
@@ -250,6 +260,7 @@ class UnderWayView extends StatefulWidget {
     required this.offer,
     required this.desk,
     required this.onSignOff,
+    required this.onChangeGates,
     this.isPaused = false,
   });
 
@@ -258,6 +269,7 @@ class UnderWayView extends StatefulWidget {
   final StartOffer offer;
   final BoardDesk desk;
   final SignOffDesign onSignOff;
+  final ChangeGates onChangeGates;
   final bool isPaused;
 
   @override
@@ -269,6 +281,7 @@ class _UnderWayViewState extends State<UnderWayView> {
   final Set<String> opened = {};
   final Set<String> closed = {};
   final Set<String> everything = {};
+  final Set<String> editing = {};
 
   bool isOpen(String key, int index, int matching) {
     if (filter != WorkFilter.all) {
@@ -381,6 +394,20 @@ class _UnderWayViewState extends State<UnderWayView> {
     }
   }
 
+  Future<void> changeGates(
+    String project,
+    GateOperation operation,
+    String gate,
+    int place,
+  ) async {
+    final failure = await widget.onChangeGates(project, operation, gate, place);
+    if (failure != null && mounted) {
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text(projectFailureMessage(failure))));
+    }
+  }
+
   Widget _projects(UnderWayDto shown, bool compact) {
     final busiest = shown.projects.fold<int>(
       0,
@@ -408,6 +435,14 @@ class _UnderWayViewState extends State<UnderWayView> {
           onToggle: () => toggle(key, open),
           onShowAll: () => setState(() => everything.add(key)),
           onSignOff: (sign) => unawaited(signOff(sign)),
+          isEditingGates: editing.contains(key),
+          onEditGates: () => setState(() {
+            if (!editing.remove(key)) {
+              editing.add(key);
+            }
+          }),
+          onChangeGates: (operation, gate, place) =>
+              unawaited(changeGates(key, operation, gate, place)),
           onOpen: (name) => unawaited(
             showItem(context, widget.desk, name, isPaused: widget.isPaused),
           ),
@@ -531,6 +566,9 @@ class ProjectSection extends StatelessWidget {
     required this.onToggle,
     required this.onShowAll,
     required this.onSignOff,
+    required this.isEditingGates,
+    required this.onEditGates,
+    required this.onChangeGates,
     required this.onOpen,
   });
 
@@ -542,6 +580,10 @@ class ProjectSection extends StatelessWidget {
   final VoidCallback onToggle;
   final VoidCallback onShowAll;
   final ValueChanged<SignOffDto> onSignOff;
+  final bool isEditingGates;
+  final VoidCallback onEditGates;
+  final void Function(GateOperation operation, String gate, int place)
+  onChangeGates;
   final ValueChanged<String> onOpen;
 
   @override
@@ -632,9 +674,18 @@ class ProjectSection extends StatelessWidget {
             ),
           ),
           if (isOpen) ...[
+            if (project.gates.isNotEmpty)
+              GatesLine(
+                project: project,
+                isEditing: isEditingGates,
+                onEdit: onEditGates,
+              ),
+            if (project.gates.isNotEmpty && isEditingGates)
+              GatesEditor(project: project, onChange: onChangeGates),
             for (final feature in listed)
               FeatureRow(
                 feature: feature,
+                gates: project.gates.length,
                 onOpen: () => onOpen(feature.name),
                 onSignOff: onSignOff,
               ),
@@ -724,11 +775,13 @@ class FeatureRow extends StatelessWidget {
   const FeatureRow({
     super.key,
     required this.feature,
+    required this.gates,
     required this.onOpen,
     required this.onSignOff,
   });
 
   final FeatureDto feature;
+  final int gates;
   final VoidCallback onOpen;
   final ValueChanged<SignOffDto> onSignOff;
 
@@ -739,10 +792,12 @@ class FeatureRow extends StatelessWidget {
     final reason = feature.reason;
     final state = stateWords(feature);
     final sign = feature.signOff;
+    final stop = feature.gate;
     final row = Semantics(
       button: true,
       label:
           '${feature.title}, $state'
+          '${stop == null ? '' : ', ${gatePlace(stop, gates)}'}'
           '${feature.priority ? ', priority' : ''}'
           '${reason == null ? '' : '. $reason'}',
       excludeSemantics: true,
@@ -802,14 +857,27 @@ class FeatureRow extends StatelessWidget {
               const SizedBox(width: 16),
               SizedBox(
                 width: 236,
-                child: Text(
-                  state,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    color: needs ? colors.attention : colors.textMuted,
-                    fontSize: 12.5,
-                  ),
+                child: Row(
+                  children: [
+                    SizedBox(
+                      width: 62,
+                      child: stop == null
+                          ? null
+                          : GateDots(stop: stop, of: gates),
+                    ),
+                    const SizedBox(width: 6),
+                    Expanded(
+                      child: Text(
+                        state,
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          color: needs ? colors.attention : colors.textMuted,
+                          fontSize: 12.5,
+                        ),
+                      ),
+                    ),
+                  ],
                 ),
               ),
             ],

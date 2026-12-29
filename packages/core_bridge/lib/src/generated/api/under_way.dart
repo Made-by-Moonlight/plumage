@@ -7,8 +7,8 @@ import '../frb_generated.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-// These functions are ignored because they are not marked as `pub`: `count`, `failed`, `feature_dto`, `kind_dto`, `project_dto`, `under_way_dto`
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`
+// These functions are ignored because they are not marked as `pub`: `addable_dto`, `count`, `failed`, `feature_dto`, `gate_detail`, `gate_who`, `gates_dto`, `kind_dto`, `project_dto`, `stop_dto`, `under_way_dto`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`
 
 enum AttentionDto { needsYou, waiting, moving }
 
@@ -21,6 +21,7 @@ class FeatureDto {
   final String waited;
   final List<StretchDto> stretches;
   final SignOffDto? signOff;
+  final GateStopDto? gate;
 
   const FeatureDto({
     required this.name,
@@ -31,6 +32,7 @@ class FeatureDto {
     required this.waited,
     required this.stretches,
     this.signOff,
+    this.gate,
   });
 
   @override
@@ -42,7 +44,8 @@ class FeatureDto {
       reason.hashCode ^
       waited.hashCode ^
       stretches.hashCode ^
-      signOff.hashCode;
+      signOff.hashCode ^
+      gate.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -56,13 +59,103 @@ class FeatureDto {
           reason == other.reason &&
           waited == other.waited &&
           stretches == other.stretches &&
-          signOff == other.signOff;
+          signOff == other.signOff &&
+          gate == other.gate;
 }
+
+class GateAddDto {
+  final String slug;
+  final String title;
+
+  const GateAddDto({required this.slug, required this.title});
+
+  @override
+  int get hashCode => slug.hashCode ^ title.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is GateAddDto &&
+          runtimeType == other.runtimeType &&
+          slug == other.slug &&
+          title == other.title;
+}
+
+class GateDto {
+  final String slug;
+  final String title;
+  final String detail;
+  final GateWho who;
+  final bool canMoveEarlier;
+  final bool canMoveLater;
+  final bool canRemove;
+
+  const GateDto({
+    required this.slug,
+    required this.title,
+    required this.detail,
+    required this.who,
+    required this.canMoveEarlier,
+    required this.canMoveLater,
+    required this.canRemove,
+  });
+
+  @override
+  int get hashCode =>
+      slug.hashCode ^
+      title.hashCode ^
+      detail.hashCode ^
+      who.hashCode ^
+      canMoveEarlier.hashCode ^
+      canMoveLater.hashCode ^
+      canRemove.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is GateDto &&
+          runtimeType == other.runtimeType &&
+          slug == other.slug &&
+          title == other.title &&
+          detail == other.detail &&
+          who == other.who &&
+          canMoveEarlier == other.canMoveEarlier &&
+          canMoveLater == other.canMoveLater &&
+          canRemove == other.canRemove;
+}
+
+class GateStopDto {
+  final int place;
+  final String title;
+  final bool waitsForYou;
+
+  const GateStopDto({
+    required this.place,
+    required this.title,
+    required this.waitsForYou,
+  });
+
+  @override
+  int get hashCode => place.hashCode ^ title.hashCode ^ waitsForYou.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is GateStopDto &&
+          runtimeType == other.runtimeType &&
+          place == other.place &&
+          title == other.title &&
+          waitsForYou == other.waitsForYou;
+}
+
+enum GateWho { plumage, aPlume, you }
 
 class ProjectFeaturesDto {
   final String? id;
   final String? title;
   final List<FeatureDto> features;
+  final List<GateDto> gates;
+  final List<GateAddDto> addableGates;
   final int needingYou;
   final int waiting;
   final Uint32List activity;
@@ -71,6 +164,8 @@ class ProjectFeaturesDto {
     this.id,
     this.title,
     required this.features,
+    required this.gates,
+    required this.addableGates,
     required this.needingYou,
     required this.waiting,
     required this.activity,
@@ -81,6 +176,8 @@ class ProjectFeaturesDto {
       id.hashCode ^
       title.hashCode ^
       features.hashCode ^
+      gates.hashCode ^
+      addableGates.hashCode ^
       needingYou.hashCode ^
       waiting.hashCode ^
       activity.hashCode;
@@ -93,6 +190,8 @@ class ProjectFeaturesDto {
           id == other.id &&
           title == other.title &&
           features == other.features &&
+          gates == other.gates &&
+          addableGates == other.addableGates &&
           needingYou == other.needingYou &&
           waiting == other.waiting &&
           activity == other.activity;
