@@ -22,9 +22,9 @@ use plumage_client_api::GrpcBoardApi;
 use plumage_client_app::{ASKED_BY_VARIABLE, DESIGNER_VARIABLE, parse_dollars};
 use plumage_client_control::{RoostSocket, default_home};
 use plumage_kernel::{
-    AnswerText, CheckCommand, CommitId, DecisionId, ItemLevel, ItemName, Line, Micros, Outcome,
-    PlumeName, ProjectId, ProposalId, Prose, QuestionId, ReleaseReason, Remark, RepoName,
-    SpecCause, SpecLineId, Tag, Verdict, WorkId,
+    AnswerText, CheckCommand, CommitId, DecisionId, IdeaLevel, ItemLevel, ItemName, Line, Micros,
+    Outcome, PlumeName, ProjectId, ProposalId, Prose, QuestionId, ReleaseReason, Remark, RepoName,
+    SpecCause, SpecLineId, Tag, TrackerName, Verdict, WorkId,
 };
 
 #[derive(Debug, Parser)]
@@ -523,6 +523,53 @@ enum WaitsCommand {
 }
 
 #[derive(Debug, Subcommand)]
+enum IdeasCommand {
+    #[command(
+        about = "Show where a project's ideas come from and each idea: its level, whether its \
+                 text is held back, the feature it became and what Plumage last told the issue."
+    )]
+    Show { project: ProjectId },
+    #[command(
+        about = "Name the GitHub repo a project's ideas come from. Only issues written or \
+                 approved with a level label by the people named come in, and issues open now \
+                 come in as Keep."
+    )]
+    Connect {
+        project: ProjectId,
+        #[arg(help = "The repo, as OWNER/REPO")]
+        repo: String,
+        #[arg(
+            long = "person",
+            help = "A GitHub login whose issues and labels count; repeat for more. The repo's \
+                    owner if left out"
+        )]
+        people: Vec<TrackerName>,
+        #[arg(long = "as", help = AS_PERSON)]
+        person: Option<PlumeName>,
+    },
+    #[command(about = "Stop a project taking ideas in, and forget the ones it had.")]
+    Disconnect {
+        project: ProjectId,
+        #[arg(long = "as", help = AS_PERSON)]
+        person: Option<PlumeName>,
+    },
+    #[command(
+        about = "Set how far an idea goes: keep (nothing happens), work-it-out (the designer \
+                 writes the spec, then waits for you) or build-it (the same, then it is built \
+                 and merged by the gates). A level label a listed person puts on the issue later \
+                 sets it again."
+    )]
+    Level {
+        project: ProjectId,
+        #[arg(help = "The number of the issue")]
+        number: u64,
+        level: IdeaLevel,
+        #[arg(long = "as", help = AS_PERSON)]
+        person: Option<PlumeName>,
+    },
+}
+
+#[derive(Debug, Subcommand)]
 enum GatesCommand {
     #[command(
         about = "Show the gates in order, and every change made to them with who made it and when."
@@ -622,6 +669,12 @@ enum ProjectCommand {
                  design-sign-off and your-approval."
     )]
     Gates(GatesCommand),
+    #[command(
+        subcommand,
+        about = "Take a project's ideas in from the issues of a GitHub repo, and set how far each \
+                 goes."
+    )]
+    Ideas(IdeasCommand),
     #[command(
         about = "Say something in a project's chat without naming a thread. It starts a new \
                  thread, and the designer answers there and gives it a title."

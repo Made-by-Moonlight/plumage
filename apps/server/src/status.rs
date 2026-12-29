@@ -18,6 +18,9 @@ use plumage_backend_app::{AddWorkWaitError, ReadWorkWaitsError, RemoveWorkWaitEr
 use plumage_backend_app::{BrainStoreError, BriefBrainError, SearchBrainError, WriteBrainError};
 use plumage_backend_app::{ChangeMergeGatesError, ReadMergeGatesError};
 use plumage_backend_app::{
+    ConnectIdeasError, DisconnectIdeasError, ReadIdeasError, SetIdeaLevelError,
+};
+use plumage_backend_app::{
     ReadSpecError, ReportBuiltDifferentlyError, RewriteSpecLineError, SpecCauseError,
     WriteSpecLineError,
 };
@@ -998,6 +1001,60 @@ pub fn report_built_differently(error: &ReportBuiltDifferentlyError) -> Status {
         | ReportBuiltDifferentlyError::QuestionWithdrawn { .. } => field("settled"),
         ReportBuiltDifferentlyError::Contended => contended(message),
         ReportBuiltDifferentlyError::Unavailable(fault) => unavailable(fault),
+    }
+}
+
+fn not_a_person(by: &plumage_kernel::PlumeName, message: String) -> Status {
+    status_with(
+        Code::PermissionDenied,
+        ErrorReason::NotAPerson,
+        message,
+        vec![("by".to_owned(), by.to_string())],
+    )
+}
+
+pub fn connect_ideas(error: &ConnectIdeasError) -> Status {
+    let message = error.to_string();
+    match error {
+        ConnectIdeasError::UnknownProject => no_project(message),
+        ConnectIdeasError::NobodyTrusted => invalid(&[FieldViolation {
+            field: "people",
+            problem: message,
+        }]),
+        ConnectIdeasError::NotAPerson { by } => not_a_person(by, message),
+        ConnectIdeasError::Unavailable(fault) => unavailable(fault),
+    }
+}
+
+pub fn disconnect_ideas(error: &DisconnectIdeasError) -> Status {
+    let message = error.to_string();
+    match error {
+        DisconnectIdeasError::NotConnected => invalid(&[FieldViolation {
+            field: "project",
+            problem: message,
+        }]),
+        DisconnectIdeasError::NotAPerson { by } => not_a_person(by, message),
+        DisconnectIdeasError::Unavailable(fault) => unavailable(fault),
+    }
+}
+
+pub fn set_idea_level(error: &SetIdeaLevelError) -> Status {
+    let message = error.to_string();
+    match error {
+        SetIdeaLevelError::UnknownIdea(_) => invalid(&[FieldViolation {
+            field: "number",
+            problem: message,
+        }]),
+        SetIdeaLevelError::NotAPerson { by } => not_a_person(by, message),
+        SetIdeaLevelError::Contended => contended(message),
+        SetIdeaLevelError::Unavailable(fault) => unavailable(fault),
+    }
+}
+
+pub fn read_ideas(error: &ReadIdeasError) -> Status {
+    match error {
+        ReadIdeasError::UnknownProject => no_project(error.to_string()),
+        ReadIdeasError::Unavailable(fault) => unavailable(fault),
     }
 }
 

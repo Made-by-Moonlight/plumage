@@ -2683,9 +2683,11 @@ name = "plumage-backend-github"
 version = "0.0.0"
 dependencies = [
  "plumage-backend-app",
+ "plumage-backend-domain",
  "plumage-kernel",
  "reqwest",
  "serde",
+ "serde_json",
  "thiserror 2.0.21",
  "tokio",
 ]

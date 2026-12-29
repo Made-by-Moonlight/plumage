@@ -1,16 +1,16 @@
 use plumage_backend_app::{
-    Change, ChatStore, ChatWriteError, Detail, IdeasWrite, InsertError, ItemStore, ItemStoreError,
-    PresenceStore, Revision, SpecStore, Stored, TakeError, UpdateError, UsageStore, WorkAsked,
-    WorkWaitStore,
+    Change, ChatStore, ChatWriteError, Detail, IdeaStore, IdeasWrite, InsertError, ItemStore,
+    ItemStoreError, PresenceStore, Revision, SpecStore, Stored, TakeError, UpdateError, UsageStore,
+    WorkAsked, WorkWaitStore,
 };
 use plumage_backend_domain::{DesignUsage, Item, MarkedStep, ModelPrice, Question, SessionUsage};
 use plumage_backend_postgres::PgItemStore;
 use plumage_backend_sqlite::SqliteItemStore;
 use plumage_kernel::{
-    Awaited, BuiltDifferently, ChatMessage, Design, DesignPreview, DesignVersion, GateRecord,
-    ItemName, KeptDesign, Line, MergeGates, PlumeName, PlumePresence, Previewed, Project,
-    ProjectId, QuestionId, SignOff, SpecLine, SpecLineId, SpecWording, StepKind, UnixMillis, Work,
-    WorkId, WorkIdeas, WorkWait,
+    Awaited, BuiltDifferently, ChatMessage, Design, DesignPreview, DesignVersion, GateRecord, Idea,
+    IdeaSource, ItemName, KeptDesign, Line, MergeGates, PlumeName, PlumePresence, Previewed,
+    Project, ProjectId, QuestionId, SignOff, SpecLine, SpecLineId, SpecWording, StepKind,
+    UnixMillis, Work, WorkId, WorkIdeas, WorkWait,
 };
 
 pub enum AnyStore {
@@ -242,6 +242,54 @@ impl PresenceStore for AnyStore {
         match self {
             AnyStore::Sqlite(store) => store.plumes().await,
             AnyStore::Postgres(store) => store.plumes().await,
+        }
+    }
+}
+
+impl IdeaStore for AnyStore {
+    async fn idea_sources(&self) -> Result<Vec<(IdeaSource, Option<String>)>, ItemStoreError> {
+        match self {
+            AnyStore::Sqlite(store) => store.idea_sources().await,
+            AnyStore::Postgres(store) => store.idea_sources().await,
+        }
+    }
+
+    async fn keep_idea_source(&self, source: &IdeaSource) -> Result<bool, ItemStoreError> {
+        match self {
+            AnyStore::Sqlite(store) => store.keep_idea_source(source).await,
+            AnyStore::Postgres(store) => store.keep_idea_source(source).await,
+        }
+    }
+
+    async fn drop_idea_source(&self, project: &ProjectId) -> Result<bool, ItemStoreError> {
+        match self {
+            AnyStore::Sqlite(store) => store.drop_idea_source(project).await,
+            AnyStore::Postgres(store) => store.drop_idea_source(project).await,
+        }
+    }
+
+    async fn keep_idea_tag(
+        &self,
+        project: &ProjectId,
+        tag: Option<&str>,
+    ) -> Result<(), ItemStoreError> {
+        match self {
+            AnyStore::Sqlite(store) => store.keep_idea_tag(project, tag).await,
+            AnyStore::Postgres(store) => store.keep_idea_tag(project, tag).await,
+        }
+    }
+
+    async fn ideas(&self, project: &ProjectId) -> Result<Vec<Idea>, ItemStoreError> {
+        match self {
+            AnyStore::Sqlite(store) => store.ideas(project).await,
+            AnyStore::Postgres(store) => store.ideas(project).await,
+        }
+    }
+
+    async fn swap_idea(&self, previous: Option<&Idea>, next: &Idea) -> Result<(), UpdateError> {
+        match self {
+            AnyStore::Sqlite(store) => store.swap_idea(previous, next).await,
+            AnyStore::Postgres(store) => store.swap_idea(previous, next).await,
         }
     }
 }

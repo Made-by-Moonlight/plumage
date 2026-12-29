@@ -92,6 +92,7 @@ pub use project::{
     Accepted, Archival, OpenWork, OtherWork, ProjectApi, ProjectApiError, ProjectGates,
     ProjectList, ProjectOpen, ProjectView, Proposing, WorkBrief,
 };
+pub use project::{IdeaSourceView, IdeaView, ProjectIdeas};
 pub use reason::full_reason;
 pub use roost::{
     AdmitError, Admittance, AgentDoor, ChosenIdentity, Clock, Conversation, DiskPlan, Doing, Duty,

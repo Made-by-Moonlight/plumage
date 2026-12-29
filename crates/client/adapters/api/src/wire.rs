@@ -28,6 +28,18 @@ use plumage_protocol::board::v1 as pb;
 pub enum WireError {
     #[error("the response has no item")]
     MissingItem,
+    #[error("`{field}` holds an invalid name on a tracker")]
+    BadTrackerName {
+        field: &'static str,
+        #[source]
+        source: plumage_kernel::TrackerNameError,
+    },
+    #[error("an idea has no level or one this client does not know: {0}")]
+    UnknownIdeaLevel(i32),
+    #[error(
+        "an idea has no record of what the tracker was told or one this client does not know: {0}"
+    )]
+    UnknownIdeaTold(i32),
     #[error("item {item:?} has no state")]
     MissingState { item: String },
     #[error("`{field}` holds an invalid name")]
@@ -223,7 +235,7 @@ fn item_name(field: &'static str, raw: &str) -> Result<ItemName, WireError> {
     ItemName::parse(raw).map_err(|source| WireError::BadName { field, source })
 }
 
-fn work_id(field: &'static str, raw: &str) -> Result<WorkId, WireError> {
+pub fn work_id(field: &'static str, raw: &str) -> Result<WorkId, WireError> {
     WorkId::parse(raw).map_err(|source| WireError::BadName { field, source })
 }
 
