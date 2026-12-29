@@ -382,6 +382,9 @@ impl<P: RoostPorts> Keeper<P> {
                     }
                 }
                 PullState::Merged | PullState::Missing => self.merge_settled(&work).await?,
+                PullState::Closed if self.replaced_by_a_merged_version(&work, &cards).await? => {
+                    self.merge_settled(&work).await?;
+                }
                 PullState::Closed => self.let_go(&work).await?,
             }
         }
