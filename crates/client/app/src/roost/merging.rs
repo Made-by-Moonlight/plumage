@@ -2,8 +2,9 @@ use std::sync::Arc;
 
 use plumage_client_domain::{Card, CardState, Guarded, StoredData};
 use plumage_kernel::{
-    BranchName, CheckCommand, CommitId, Gate, GateKind, ItemName, Line, MergeGates, MergeWait,
-    Micros, PlumeName, Prose, Remark, RepoName, ReworkReason, Verdict, VerifyAgainReason,
+    BranchName, CheckCommand, CommitId, Gate, GateKind, ItemName, Line, MOST_REWORKS_TO_LAND,
+    MergeGates, MergeWait, Micros, PlumeName, Prose, Remark, RepoName, ReworkReason, Verdict,
+    VerifyAgainReason,
 };
 
 use super::keeper::{Keeper, Rest};
@@ -280,7 +281,10 @@ impl<P: RoostPorts> Keeper<P> {
             Err(OpenReworkError::TooOften) => {
                 self.not_merged(
                     work,
-                    &format!("{headline}, and it was reworked as often as it may be"),
+                    &format!(
+                        "{headline}, and it was put right {MOST_REWORKS_TO_LAND} times to land \
+                         without success"
+                    ),
                     pull,
                     gate,
                 )
