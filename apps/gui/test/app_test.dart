@@ -776,6 +776,19 @@ void main() {
     expect(designPage, findsOneWidget);
   });
 
+  testWidgets('the design count includes designs awaiting sign-off', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(1440, 1200);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    await tester.pumpWidget(app(designSignOffs: 1));
+    expect(mark, findsOneWidget);
+
+    await tester.pumpWidget(app(designSignOffs: 0));
+    expect(mark, findsNothing);
+  });
+
   testWidgets('finished work waiting for a merge shows why and its link', (
     tester,
   ) async {
@@ -1043,6 +1056,7 @@ void main() {
               WorkDto(
                 id: work.id,
                 label: work.label,
+                awaitingSignOff: const [],
                 archived: work.archived,
                 waiting: work.waiting,
                 replies: work.replies,

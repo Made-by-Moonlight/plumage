@@ -57,6 +57,14 @@ fn open_text(open: &OpenWork, now: UnixMillis, more: bool) -> String {
     for asked in &open.asked {
         text.push_str(&asked_text(asked, now, more));
     }
+    for version in &open.awaiting_sign_off {
+        text.extend([format!(
+            "      design {} version {} waits for your sign-off, drawn {} ago\n",
+            version.name.as_str(),
+            version.version,
+            age_label(now, version.at)
+        )]);
+    }
     text
 }
 
@@ -658,6 +666,7 @@ mod tests {
             replies: 0,
             latest_reply: None,
             designer: None,
+            awaiting_sign_off: Vec::new(),
         }
     }
 
@@ -881,6 +890,19 @@ mod tests {
         );
         assert!(
             text.contains("open it: plumage design plumage \"board\" --version 2 > design.html"),
+            "{text}"
+        );
+    }
+
+    #[test]
+    fn says_which_design_of_a_thread_waits_for_a_sign_off() {
+        let mut view = view();
+        view.open[0].awaiting_sign_off = vec![drawn(2, None).version];
+
+        let text = view_text(&view, &[], None, false);
+
+        assert!(
+            text.contains("design board version 2 waits for your sign-off"),
             "{text}"
         );
     }

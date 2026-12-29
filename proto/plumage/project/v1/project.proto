@@ -159,6 +159,8 @@ message OpenWork {
   string designer = 5;
   // The questions of plumes that wait on a person for this work, oldest first.
   repeated plumage.board.v1.AskedQuestion questions = 6;
+  // The latest version of each design made in this thread that waits for a person's sign-off.
+  repeated DesignVersion awaiting_sign_off = 7;
 }
 
 message ReadProjectRequest {

@@ -292,6 +292,7 @@ fn open_work(open: &OpenWork) -> pb::OpenWork {
         replies: open.replies,
         latest_reply: open.latest_reply.as_ref().map(message),
         designer: wire::text(open.designer.as_ref()),
+        awaiting_sign_off: open.awaiting_sign_off.iter().map(design_version).collect(),
     }
 }
 
