@@ -2,6 +2,7 @@ mod chat;
 mod draft;
 mod edit;
 mod history;
+mod idea_sources;
 mod ideas;
 mod question;
 mod row;

@@ -3,7 +3,7 @@ use std::sync::Arc;
 
 use plumage_backend_app::{
     ActOnClaim, AddItem, AllowItem, AnswerQuestion, AskQuestion, AssignItem, ChatStore,
-    ClaimAction, ClaimItem, Clock, DeleteItems, EditItem, GetItem, ItemStore, ListBoard,
+    ClaimAction, ClaimItem, Clock, DeleteItems, EditItem, GetItem, IdeaStore, ItemStore, ListBoard,
     ListPlumeCosts, ListPlumes, ListPrices, ListQuestions, NewItem, OfferAgain, OpenRework,
     PresenceStore, ReadLinkedIssues, ReportChecks, ReportDesignUsage, ReportMerge, ReportStatus,
     ReportUsage, RequestContext, SaveProgress, SetPrice, SplitItem, Submission, SubmitItem,
@@ -371,7 +371,7 @@ fn tested(request: &pb::ReportChecksRequest) -> Result<Tested, Status> {
 
 impl<S, C, T> BoardHandler<S, C, T>
 where
-    S: ItemStore + ChatStore + PresenceStore + UsageStore + 'static,
+    S: ItemStore + ChatStore + IdeaStore + PresenceStore + UsageStore + 'static,
     C: Clock + 'static,
     T: Tracker + 'static,
 {
@@ -403,7 +403,7 @@ where
 #[tonic::async_trait]
 impl<S, C, T> BoardService for BoardHandler<S, C, T>
 where
-    S: ItemStore + ChatStore + PresenceStore + UsageStore + 'static,
+    S: ItemStore + ChatStore + IdeaStore + PresenceStore + UsageStore + 'static,
     C: Clock + 'static,
     T: Tracker + 'static,
 {

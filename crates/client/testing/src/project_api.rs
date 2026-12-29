@@ -4,16 +4,17 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use plumage_client_app::{
-    Accepted, Archival, Assignee, Clock as _, OpenWork, OtherWork, ProjectApi, ProjectApiError,
-    ProjectGates, ProjectList, ProjectOpen, ProjectView, Proposing, WorkBrief,
+    Accepted, Archival, Assignee, Clock as _, IdeaSourceView, IdeaView, OpenWork, OtherWork,
+    ProjectApi, ProjectApiError, ProjectGates, ProjectIdeas, ProjectList, ProjectOpen, ProjectView,
+    Proposing, WorkBrief,
 };
 use plumage_kernel::{
     Awaited, BuiltDifferently, ChatFiling, ChatImage, ChatMessage, ChatProposal, Decision,
-    DesignPreview, DesignVersion, DraftItem, Fault, GateChange, GateRecord, Handled, ItemName,
-    KeptDesign, Line, MergeGates, NamedWork, PlumeName, Previewed, Project, ProjectId, ProposalId,
-    Prose, Recorded, ReplyHold, SentItem, Settlement, SignOff, Spec, SpecCause, SpecLine,
-    SpecLineId, SpecWording, Title, Work, WorkId, WorkIdeas, WorkRef, WorkState, WorkWait,
-    WorkWaits,
+    DesignPreview, DesignVersion, DraftItem, Fault, GateChange, GateRecord, Handled, IdeaLevel,
+    ItemName, KeptDesign, Line, MergeGates, NamedWork, PlumeName, Previewed, Project, ProjectId,
+    ProposalId, Prose, Recorded, ReplyHold, SentItem, Settlement, SignOff, Spec, SpecCause,
+    SpecLine, SpecLineId, SpecWording, Title, TrackerName, Work, WorkId, WorkIdeas, WorkRef,
+    WorkState, WorkWait, WorkWaits,
 };
 
 use crate::FakeClock;
@@ -35,6 +36,8 @@ struct State {
     gate_changes: Vec<(ProjectId, GateRecord)>,
     item_projects: Vec<(ItemName, ProjectId)>,
     waits: Vec<WorkWait>,
+    idea_sources: Vec<(ProjectId, IdeaSourceView)>,
+    idea_views: Vec<(ProjectId, IdeaView)>,
 }
 
 impl State {
@@ -285,11 +288,17 @@ impl FakeProjectApi {
             gate_changes: Vec::new(),
             item_projects: Vec::new(),
             waits: Vec::new(),
+            idea_sources: Vec::new(),
+            idea_views: Vec::new(),
         })))
     }
 
     fn state(&self) -> MutexGuard<'_, State> {
         self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    pub fn add_idea(&self, project: &ProjectId, idea: IdeaView) {
+        self.state().idea_views.push((project.clone(), idea));
     }
 
     pub fn item_sent_by(&self, item: &ItemName, project: &ProjectId) {
@@ -1308,6 +1317,101 @@ impl ProjectApi for FakeProjectApi {
             Err(ProjectApiError::InvalidFields(vec!["needs".to_owned()]))
         };
         std::future::ready(removed)
+    }
+
+    fn connect_ideas(
+        &self,
+        by: &PlumeName,
+        project: &ProjectId,
+        owner: &TrackerName,
+        repo: &TrackerName,
+        people: &[TrackerName],
+    ) -> impl Future<Output = Result<(), ProjectApiError>> + Send {
+        let mut state = self.state();
+        let connected = state.project(project).map(drop).and_then(|()| {
+            if by.is_acting_for() {
+                Err(ProjectApiError::NotAPerson { by: by.clone() })
+            } else if people.is_empty() {
+                Err(ProjectApiError::InvalidFields(vec!["people".to_owned()]))
+            } else {
+                Ok(())
+            }
+        });
+        if connected.is_ok() {
+            let source = IdeaSourceView {
+                owner: owner.clone(),
+                repo: repo.clone(),
+                people: people.to_vec(),
+                connected_at: state.clock.now(),
+            };
+            state.idea_sources.retain(|(of, _)| of != project);
+            state.idea_views.retain(|(of, _)| of != project);
+            state.idea_sources.push((project.clone(), source));
+        }
+        std::future::ready(connected)
+    }
+
+    fn disconnect_ideas(
+        &self,
+        by: &PlumeName,
+        project: &ProjectId,
+    ) -> impl Future<Output = Result<(), ProjectApiError>> + Send {
+        let mut state = self.state();
+        let before = state.idea_sources.len();
+        let done = if by.is_acting_for() {
+            Err(ProjectApiError::NotAPerson { by: by.clone() })
+        } else {
+            state.idea_sources.retain(|(of, _)| of != project);
+            state.idea_views.retain(|(of, _)| of != project);
+            if state.idea_sources.len() < before {
+                Ok(())
+            } else {
+                Err(ProjectApiError::InvalidFields(vec!["project".to_owned()]))
+            }
+        };
+        std::future::ready(done)
+    }
+
+    fn set_idea_level(
+        &self,
+        by: &PlumeName,
+        project: &ProjectId,
+        number: u64,
+        level: IdeaLevel,
+    ) -> impl Future<Output = Result<(), ProjectApiError>> + Send {
+        let mut state = self.state();
+        let done = if by.is_acting_for() {
+            Err(ProjectApiError::NotAPerson { by: by.clone() })
+        } else {
+            state
+                .idea_views
+                .iter_mut()
+                .find(|(of, idea)| of == project && idea.number == number)
+                .map(|(_, idea)| idea.level = level)
+                .ok_or_else(|| ProjectApiError::InvalidFields(vec!["number".to_owned()]))
+        };
+        std::future::ready(done)
+    }
+
+    fn read_ideas(
+        &self,
+        project: &ProjectId,
+    ) -> impl Future<Output = Result<ProjectIdeas, ProjectApiError>> + Send {
+        let state = self.state();
+        let read = state.project(project).map(|_| ProjectIdeas {
+            source: state
+                .idea_sources
+                .iter()
+                .find(|(of, _)| of == project)
+                .map(|(_, source)| source.clone()),
+            ideas: state
+                .idea_views
+                .iter()
+                .filter(|(of, _)| of == project)
+                .map(|(_, idea)| idea.clone())
+                .collect(),
+        });
+        std::future::ready(read)
     }
 
     fn read_work_waits(

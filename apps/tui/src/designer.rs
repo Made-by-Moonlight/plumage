@@ -1,6 +1,8 @@
 use plumage_kernel::{Line, PlumeName, TextError};
 
-use crate::{BoardCommand, Command, CurateCommand, GatesCommand, ProjectCommand, SpecCommand};
+use crate::{
+    BoardCommand, Command, CurateCommand, GatesCommand, IdeasCommand, ProjectCommand, SpecCommand,
+};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Designer {
@@ -98,6 +100,12 @@ impl Designer {
                     | GatesCommand::Remove { person, .. }
                     | GatesCommand::Move { person, .. } => fill(person),
                     GatesCommand::List { .. } => Ok(()),
+                },
+                ProjectCommand::Ideas(ideas) => match ideas {
+                    IdeasCommand::Show { .. } => Ok(()),
+                    IdeasCommand::Connect { .. }
+                    | IdeasCommand::Disconnect { .. }
+                    | IdeasCommand::Level { .. } => Err(Refusal::NotItsWork),
                 },
                 ProjectCommand::Projects { .. }
                 | ProjectCommand::StartProject { .. }
@@ -300,6 +308,24 @@ mod tests {
             };
             assert_eq!(person.unwrap().as_str(), "kite-for-tawny", "{args:?}");
         }
+    }
+
+    #[test]
+    fn a_designer_cannot_say_whose_word_counts_or_how_far_an_idea_goes_and_may_read_them() {
+        for args in [
+            vec!["ideas", "connect", "shop", "moon/shop"],
+            vec!["ideas", "disconnect", "shop"],
+            vec!["ideas", "level", "shop", "7", "build-it"],
+        ] {
+            let mut change = command(&args);
+            assert_eq!(
+                kite().prepare(&mut change),
+                Err(Refusal::NotItsWork),
+                "{args:?}"
+            );
+        }
+        let mut show = command(&["ideas", "show", "shop"]);
+        assert_eq!(kite().prepare(&mut show), Ok(()));
     }
 
     #[test]

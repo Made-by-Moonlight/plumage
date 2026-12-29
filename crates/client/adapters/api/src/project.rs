@@ -1,14 +1,16 @@
 use plumage_client_app::{
-    Accepted, Archival, Assignee, OpenWork, OtherWork, ProjectApi, ProjectApiError, ProjectGates,
-    ProjectList, ProjectOpen, ProjectView, Proposing, WorkBrief,
+    Accepted, Archival, Assignee, IdeaSourceView, IdeaView, OpenWork, OtherWork, ProjectApi,
+    ProjectApiError, ProjectGates, ProjectIdeas, ProjectList, ProjectOpen, ProjectView, Proposing,
+    WorkBrief,
 };
 use plumage_kernel::{
     AnswerText, BuiltDifferently, ChatFiling, ChatImage, ChatMessage, ChatProposal, CheckCommand,
     DesignPreview, DesignVersion, DraftItem, Fault, FeatureItem, GateChange, GateRecord, Given,
-    Giver, Handled, ItemName, KeptDesign, Line, MergeGates, NamedWork, Outcome, PlumeName, Preview,
-    PreviewFailure, Previewed, Project, ProjectId, ProposalId, Prose, QuestionId, RepoName,
-    SentItem, Settlement, SignOff, Spec, SpecCause, SpecLine, SpecLineId, SpecWording, Title,
-    UnixMillis, Work, WorkId, WorkIdeas, WorkRef, WorkState, WorkWait, WorkWaits,
+    Giver, Handled, IdeaLevel, ItemName, KeptDesign, Line, MergeGates, NamedWork, Outcome,
+    PlumeName, Preview, PreviewFailure, Previewed, Project, ProjectId, ProposalId, Prose,
+    QuestionId, RepoName, SentItem, Settlement, SignOff, Spec, SpecCause, SpecLine, SpecLineId,
+    SpecWording, Title, Told, TrackerName, UnixMillis, Work, WorkId, WorkIdeas, WorkRef, WorkState,
+    WorkWait, WorkWaits,
 };
 use plumage_protocol::brain::v1::FeatureItem as BrainFeatureItem;
 use plumage_protocol::project::v1 as pb;
@@ -73,6 +75,65 @@ fn gate_change_request(
         gate: gate.slug().to_owned(),
         place: place.map_or(0, |place| u32::try_from(place).unwrap_or(u32::MAX)),
     }
+}
+
+fn tracker_name(field: &'static str, raw: &str) -> Result<TrackerName, WireError> {
+    TrackerName::parse(raw).map_err(|source| WireError::BadTrackerName { field, source })
+}
+
+fn wire_idea_level(level: IdeaLevel) -> pb::IdeaLevel {
+    match level {
+        IdeaLevel::Keep => pb::IdeaLevel::Keep,
+        IdeaLevel::WorkItOut => pb::IdeaLevel::WorkItOut,
+        IdeaLevel::BuildIt => pb::IdeaLevel::BuildIt,
+    }
+}
+
+fn idea_level(raw: i32) -> Result<IdeaLevel, WireError> {
+    match pb::IdeaLevel::try_from(raw) {
+        Ok(pb::IdeaLevel::Keep) => Ok(IdeaLevel::Keep),
+        Ok(pb::IdeaLevel::WorkItOut) => Ok(IdeaLevel::WorkItOut),
+        Ok(pb::IdeaLevel::BuildIt) => Ok(IdeaLevel::BuildIt),
+        Ok(pb::IdeaLevel::Unspecified) | Err(_) => Err(WireError::UnknownIdeaLevel(raw)),
+    }
+}
+
+fn idea_told(raw: i32) -> Result<Told, WireError> {
+    match pb::IdeaTold::try_from(raw) {
+        Ok(pb::IdeaTold::Nothing) => Ok(Told::Nothing),
+        Ok(pb::IdeaTold::Started) => Ok(Told::Started),
+        Ok(pb::IdeaTold::NeedsPerson) => Ok(Told::NeedsPerson),
+        Ok(pb::IdeaTold::Closed) => Ok(Told::Closed),
+        Ok(pb::IdeaTold::Unspecified) | Err(_) => Err(WireError::UnknownIdeaTold(raw)),
+    }
+}
+
+fn idea_source(sent: &pb::IdeaSource) -> Result<IdeaSourceView, WireError> {
+    Ok(IdeaSourceView {
+        owner: tracker_name("source.owner", &sent.owner)?,
+        repo: tracker_name("source.repo", &sent.repo)?,
+        people: sent
+            .people
+            .iter()
+            .map(|login| tracker_name("source.people", login))
+            .collect::<Result<_, _>>()?,
+        connected_at: UnixMillis::new(sent.connected_at_ms),
+    })
+}
+
+fn idea_view(sent: &pb::Idea) -> Result<IdeaView, WireError> {
+    Ok(IdeaView {
+        number: sent.number,
+        level: idea_level(sent.level)?,
+        title: sent.title.clone(),
+        held: sent.held,
+        work: (!sent.work.is_empty())
+            .then(|| wire::work_id("idea.work", &sent.work))
+            .transpose()?,
+        told: idea_told(sent.told)?,
+        blocked_by: sent.blocked_by.clone(),
+        url: sent.url.clone(),
+    })
 }
 
 fn design_version(sent: &pb::DesignVersion) -> Result<DesignVersion, WireError> {
@@ -653,6 +714,90 @@ impl ProjectApi for GrpcBoardApi {
         Ok(WorkWaits {
             needs: named(&response.needs).map_err(unreadable)?,
             needed_by: named(&response.needed_by).map_err(unreadable)?,
+        })
+    }
+
+    async fn connect_ideas(
+        &self,
+        by: &PlumeName,
+        project: &ProjectId,
+        owner: &TrackerName,
+        repo: &TrackerName,
+        people: &[TrackerName],
+    ) -> Result<(), ProjectApiError> {
+        self.project
+            .clone()
+            .connect_ideas(pb::ConnectIdeasRequest {
+                project: project.to_string(),
+                by: by.to_string(),
+                owner: owner.to_string(),
+                repo: repo.to_string(),
+                people: people.iter().map(ToString::to_string).collect(),
+            })
+            .await
+            .map_err(into_project_error)?;
+        Ok(())
+    }
+
+    async fn disconnect_ideas(
+        &self,
+        by: &PlumeName,
+        project: &ProjectId,
+    ) -> Result<(), ProjectApiError> {
+        self.project
+            .clone()
+            .disconnect_ideas(pb::DisconnectIdeasRequest {
+                project: project.to_string(),
+                by: by.to_string(),
+            })
+            .await
+            .map_err(into_project_error)?;
+        Ok(())
+    }
+
+    async fn set_idea_level(
+        &self,
+        by: &PlumeName,
+        project: &ProjectId,
+        number: u64,
+        level: IdeaLevel,
+    ) -> Result<(), ProjectApiError> {
+        self.project
+            .clone()
+            .set_idea_level(pb::SetIdeaLevelRequest {
+                project: project.to_string(),
+                by: by.to_string(),
+                number,
+                level: wire_idea_level(level).into(),
+            })
+            .await
+            .map_err(into_project_error)?;
+        Ok(())
+    }
+
+    async fn read_ideas(&self, project: &ProjectId) -> Result<ProjectIdeas, ProjectApiError> {
+        let response = self
+            .project
+            .clone()
+            .read_ideas(pb::ReadIdeasRequest {
+                project: project.to_string(),
+            })
+            .await
+            .map_err(into_project_error)?
+            .into_inner();
+        Ok(ProjectIdeas {
+            source: response
+                .source
+                .as_ref()
+                .map(idea_source)
+                .transpose()
+                .map_err(unreadable)?,
+            ideas: response
+                .ideas
+                .iter()
+                .map(idea_view)
+                .collect::<Result<_, _>>()
+                .map_err(unreadable)?,
         })
     }
 

@@ -2,6 +2,7 @@ mod brain_store;
 pub mod brain_store_contract;
 pub mod chat_store_contract;
 mod clock;
+pub mod idea_store_contract;
 mod item_store;
 pub mod item_store_contract;
 pub mod moved_design_contract;

@@ -1,7 +1,7 @@
 use std::future::{Future, ready};
 
-use plumage_backend_app::{TrackedIssue, Tracker, TrackerError};
-use plumage_kernel::IssueRef;
+use plumage_backend_app::{SeenIdeas, TrackedIssue, Tracker, TrackerError};
+use plumage_kernel::{IdeaSource, IssueRef};
 
 pub struct UnconfiguredTracker;
 
@@ -31,6 +31,36 @@ impl<G: Tracker, L: Tracker> Tracker for IssueTrackers<G, L> {
                 None => Err(TrackerError::Unavailable),
             },
             IssueRef::Linear { .. } => Err(TrackerError::Unavailable),
+        }
+    }
+
+    async fn ideas(
+        &self,
+        source: &IdeaSource,
+        tag: Option<&str>,
+    ) -> Result<SeenIdeas, TrackerError> {
+        match &self.github {
+            Some(tracker) => tracker.ideas(source, tag).await,
+            None => Err(TrackerError::Unavailable),
+        }
+    }
+
+    async fn comment(
+        &self,
+        source: &IdeaSource,
+        number: u64,
+        text: &str,
+    ) -> Result<(), TrackerError> {
+        match &self.github {
+            Some(tracker) => tracker.comment(source, number, text).await,
+            None => Err(TrackerError::Unavailable),
+        }
+    }
+
+    async fn close(&self, source: &IdeaSource, number: u64) -> Result<(), TrackerError> {
+        match &self.github {
+            Some(tracker) => tracker.close(source, number).await,
+            None => Err(TrackerError::Unavailable),
         }
     }
 }

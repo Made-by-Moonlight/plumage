@@ -5,10 +5,10 @@ use plumage_client_domain::AskedQuestion;
 use crate::Assignee;
 use plumage_kernel::{
     BuiltDifferently, ChatFiling, ChatImage, ChatMessage, Decision, DesignPreview, DesignVersion,
-    DraftItem, Fault, FeatureItem, GateChange, GateRecord, ItemName, KeptDesign, Line, MergeGates,
-    PlumeName, Previewed, Project, ProjectId, ProposalId, Prose, Question, QuestionId, Ruling,
-    Settlement, SignOff, Spec, SpecCause, SpecLine, SpecLineId, Title, UnixMillis, Work, WorkId,
-    WorkIdeas, WorkRef, WorkWait, WorkWaits,
+    DraftItem, Fault, FeatureItem, GateChange, GateRecord, IdeaLevel, ItemName, KeptDesign, Line,
+    MergeGates, PlumeName, Previewed, Project, ProjectId, ProposalId, Prose, Question, QuestionId,
+    Ruling, Settlement, SignOff, Spec, SpecCause, SpecLine, SpecLineId, Title, Told, TrackerName,
+    UnixMillis, Work, WorkId, WorkIdeas, WorkRef, WorkWait, WorkWaits,
 };
 
 /// A piece of work that is not done, with the question of a plume that waits on a person for it.
@@ -106,6 +106,37 @@ pub struct WorkBrief {
     pub questions: Vec<Question>,
     /// In the order the work was added.
     pub others: Vec<OtherWork>,
+}
+
+/// An idea from an issue, as a person sees it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct IdeaView {
+    pub number: u64,
+    pub level: IdeaLevel,
+    /// The title of the text a person wrote or approved; empty while there is none.
+    pub title: String,
+    /// The text now is not one a person wrote or approved, so nothing of it is acted on.
+    pub held: bool,
+    pub work: Option<WorkId>,
+    pub told: Told,
+    pub blocked_by: Vec<u64>,
+    pub url: String,
+}
+
+/// Where a project's ideas come from.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct IdeaSourceView {
+    pub owner: TrackerName,
+    pub repo: TrackerName,
+    pub people: Vec<TrackerName>,
+    pub connected_at: UnixMillis,
+}
+
+/// Where a project's ideas come from, if anywhere, and the ideas it has, by issue number.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ProjectIdeas {
+    pub source: Option<IdeaSourceView>,
+    pub ideas: Vec<IdeaView>,
 }
 
 /// Every answer the project part of the server can give, named by its `ErrorReason`.
@@ -400,6 +431,41 @@ pub trait ProjectApi: Send + Sync {
         &self,
         wait: &WorkWait,
     ) -> impl Future<Output = Result<(), ProjectApiError>> + Send;
+
+    /// Names the GitHub repo the project's ideas come from and the people whose issues and labels
+    /// count there. Issues open now come in as Keep. Refused with `NotAPerson` for a plume or a
+    /// designer, and with `InvalidFields` for no people.
+    fn connect_ideas(
+        &self,
+        by: &PlumeName,
+        project: &ProjectId,
+        owner: &TrackerName,
+        repo: &TrackerName,
+        people: &[TrackerName],
+    ) -> impl Future<Output = Result<(), ProjectApiError>> + Send;
+
+    /// Stops the project taking ideas in. Refused with `InvalidFields` if it took none.
+    fn disconnect_ideas(
+        &self,
+        by: &PlumeName,
+        project: &ProjectId,
+    ) -> impl Future<Output = Result<(), ProjectApiError>> + Send;
+
+    /// Sets how far an idea goes. Refused with `InvalidFields` for an issue that is no idea of the
+    /// project.
+    fn set_idea_level(
+        &self,
+        by: &PlumeName,
+        project: &ProjectId,
+        number: u64,
+        level: IdeaLevel,
+    ) -> impl Future<Output = Result<(), ProjectApiError>> + Send;
+
+    /// Where the project's ideas come from and the ideas it has.
+    fn read_ideas(
+        &self,
+        project: &ProjectId,
+    ) -> impl Future<Output = Result<ProjectIdeas, ProjectApiError>> + Send;
 
     /// What a feature waits on and what waits on it, in any project.
     fn read_work_waits(

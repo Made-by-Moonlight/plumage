@@ -315,6 +315,46 @@ mod board {
         }
     }
 
+    impl plumage_backend_app::IdeaStore for SharedStore {
+        async fn idea_sources(
+            &self,
+        ) -> Result<Vec<(plumage_kernel::IdeaSource, Option<String>)>, ItemStoreError> {
+            self.store.idea_sources().await
+        }
+        async fn keep_idea_source(
+            &self,
+            source: &plumage_kernel::IdeaSource,
+        ) -> Result<bool, ItemStoreError> {
+            self.store.keep_idea_source(source).await
+        }
+        async fn drop_idea_source(
+            &self,
+            project: &plumage_kernel::ProjectId,
+        ) -> Result<bool, ItemStoreError> {
+            self.store.drop_idea_source(project).await
+        }
+        async fn keep_idea_tag(
+            &self,
+            project: &plumage_kernel::ProjectId,
+            tag: Option<&str>,
+        ) -> Result<(), ItemStoreError> {
+            self.store.keep_idea_tag(project, tag).await
+        }
+        async fn ideas(
+            &self,
+            project: &plumage_kernel::ProjectId,
+        ) -> Result<Vec<plumage_kernel::Idea>, ItemStoreError> {
+            self.store.ideas(project).await
+        }
+        async fn swap_idea(
+            &self,
+            previous: Option<&plumage_kernel::Idea>,
+            next: &plumage_kernel::Idea,
+        ) -> Result<(), UpdateError> {
+            self.store.swap_idea(previous, next).await
+        }
+    }
+
     impl plumage_backend_app::WorkWaitStore for SharedStore {
         async fn work_waits(&self) -> Result<Vec<plumage_kernel::WorkWait>, ItemStoreError> {
             self.store.work_waits().await
