@@ -1,5 +1,5 @@
 use plumage_client_app::{
-    CiState, FailedCheck, Judgement, MergeError, MergeMethod, ProjectApi as _,
+    CiState, FailedCheck, Judgement, MergeError, MergeMethod, ProjectApi as _, Tally,
 };
 use plumage_client_domain::{AfterMerge, BoardView, CardState};
 use plumage_kernel::{
@@ -1521,32 +1521,53 @@ fn work_held_at_a_removed_gate_that_another_gate_now_holds_names_that_gate() {
     assert_eq!(world.record().duty, Duty::Free);
 }
 
+fn busy_with_unusual_record(world: &World, project: &ProjectId) -> PlumeRecord {
+    block_on(world.0.projects.change_merge_gates(
+        project,
+        GateChange::Remove(GateKind::YourApproval),
+        &plume("tawny"),
+    ))
+    .unwrap();
+    let mut record = world.record();
+    record.tally = Tally {
+        never_asked: 1,
+        unfinished: 2,
+        broken_off: 1,
+        ..Tally::default()
+    };
+    plumage_client_app::PlumeRecords::store(&world.0.records, &record).unwrap();
+    world.0.clock.set(world.0.clock.now().plus(HOUR));
+    record
+}
+
+fn assert_left_alone(world: &World, before: &PlumeRecord) {
+    let after = world.record();
+    assert_eq!(after.duty, before.duty);
+    assert!(before.conversation.is_some());
+    assert_eq!(after.conversation, before.conversation);
+    assert_eq!(after.tally, before.tally);
+    assert_eq!(world.0.forge.merges(), []);
+    assert!(world.item("a").card.merge_wait.is_some());
+}
+
 #[test]
 fn work_held_at_a_removed_gate_does_not_touch_a_plume_that_is_working_on_other_work() {
     let world = World::with_item("a");
     let (project, _) = held_at_your_approval(&world);
+    world.add("b");
     world.0.harnesses.every_agent(agent([
         WHOAMI,
-        FakeStep::Write("feature", "done"),
-        FakeStep::Wait(MINUTE * 5),
-        submit(),
+        FakeStep::Write("feature", "half"),
+        FakeStep::Wait(HOUR * 4),
     ]));
-    world.add("b");
-    world.while_running(async |_| {
-        world.wait(MINUTE).await;
-        block_on(world.0.projects.change_merge_gates(
-            &project,
-            GateChange::Remove(GateKind::YourApproval),
-            &plume("tawny"),
-        ))
-        .unwrap();
-        world.wait(MINUTE).await;
-        let record = world.record();
-        assert!(matches!(&record.duty, Duty::Working { item, .. } if *item == name("b")));
-        assert!(record.conversation.is_some());
-        assert_eq!(world.0.forge.merges(), []);
-        assert!(world.item("a").card.merge_wait.is_some());
-    });
+    world.doing_after(MINUTE * 2);
+    assert!(matches!(&world.record().duty, Duty::Working { item, .. } if *item == name("b")));
+
+    let before = busy_with_unusual_record(&world, &project);
+    world.doing_after(MINUTE * 2);
+
+    assert!(matches!(&before.duty, Duty::Working { item, .. } if *item == name("b")));
+    assert_left_alone(&world, &before);
 }
 
 #[test]
@@ -1556,22 +1577,12 @@ fn work_held_at_a_removed_gate_does_not_touch_a_plume_that_has_just_submitted_ot
     world.add_checked("b", &[CHECK]);
     world.0.checks.on(CHECK, FakeCheck::Takes(HOUR * 4));
     world.0.harnesses.every_agent(super::checks::writes("done"));
-    world.during(HOUR, |_| {
-        block_on(world.0.projects.change_merge_gates(
-            &project,
-            GateChange::Remove(GateKind::YourApproval),
-            &plume("tawny"),
-        ))
-        .unwrap();
-    });
+    world.doing_after(MINUTE * 2);
+    assert!(matches!(&world.record().duty, Duty::Submitted { item, .. } if *item == name("b")));
 
-    assert_eq!(
-        world.record().duty,
-        Duty::Submitted {
-            item: name("b"),
-            repo: repo()
-        }
-    );
-    assert_eq!(world.0.forge.merges(), []);
-    assert!(world.item("a").card.merge_wait.is_some());
+    let before = busy_with_unusual_record(&world, &project);
+    world.doing_after(MINUTE * 2);
+
+    assert!(matches!(&before.duty, Duty::Submitted { item, .. } if *item == name("b")));
+    assert_left_alone(&world, &before);
 }
