@@ -1,0 +1,466 @@
+import 'dart:typed_data';
+
+import 'package:core_bridge/core_bridge.dart';
+import 'package:design_system/design_system.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:plumage_gui/failures.dart';
+import 'package:plumage_gui/project_screen.dart';
+import 'package:plumage_gui/rail.dart';
+import 'package:plumage_gui/work_screen.dart';
+
+import 'samples.dart';
+
+Uint32List emptyActivity() => Uint32List(activityBuckets * 7);
+
+FeatureDto feature(
+  String name, {
+  AttentionDto attention = AttentionDto.moving,
+  String? reason,
+  bool priority = false,
+  String waited = '3 h',
+  List<StretchDto>? stretches,
+  SignOffDto? signOff,
+}) => FeatureDto(
+  name: name,
+  title: 'Title of $name',
+  priority: priority,
+  attention: attention,
+  reason: reason,
+  waited: waited,
+  signOff: signOff,
+  stretches:
+      stretches ??
+      const [
+        StretchDto(kind: StepKindDto.built, from: 5000, to: 8000),
+        StretchDto(kind: StepKindDto.checked, from: 8000, to: 10000),
+      ],
+);
+
+ProjectFeaturesDto project(
+  String? title,
+  List<FeatureDto> features, {
+  Uint32List? activity,
+}) => ProjectFeaturesDto(
+  id: title?.toLowerCase(),
+  title: title,
+  features: features,
+  needingYou: features
+      .where((one) => one.attention == AttentionDto.needsYou)
+      .length,
+  waiting: features
+      .where((one) => one.attention == AttentionDto.waiting)
+      .length,
+  activity: activity ?? emptyActivity(),
+);
+
+UnderWayDto underWayOf(List<ProjectFeaturesDto> projects, {int working = 0}) =>
+    UnderWayDto(
+      projects: projects,
+      features: projects.fold(0, (sum, one) => sum + one.features.length),
+      needingYou: projects.fold(0, (sum, one) => sum + one.needingYou),
+      workingNow: working,
+    );
+
+final asking = feature(
+  'asking',
+  attention: AttentionDto.needsYou,
+  reason: 'Paused on: Should withdrawn items have a Remove button?',
+  waited: '2 d',
+  stretches: const [
+    StretchDto(kind: StepKindDto.built, from: 3000, to: 6000),
+    StretchDto(kind: StepKindDto.waitingForPerson, from: 6000, to: 10000),
+  ],
+);
+
+final idle = feature(
+  'idle',
+  attention: AttentionDto.waiting,
+  stretches: const [
+    StretchDto(kind: StepKindDto.waiting, from: 2000, to: 10000),
+  ],
+);
+
+final moving = feature('moving', priority: true);
+
+Future<void> shown(
+  WidgetTester tester,
+  UnderWayDto? underWay, {
+  PlumageColors colors = PlumageColors.night,
+  BoardFailure? failure,
+  ProjectDesk? projectDesk,
+}) async {
+  tester.view.physicalSize = const Size(1440, 1200);
+  tester.view.devicePixelRatio = 1;
+  addTearDown(tester.view.reset);
+  await tester.pumpWidget(
+    app(
+      underWay: underWay,
+      underWayFailure: failure,
+      workView: WorkView.underWay,
+      colors: colors,
+      projectDesk: projectDesk,
+    ),
+  );
+  await tester.pump();
+}
+
+void main() {
+  testWidgets('a design awaiting sign-off is signed off on its row', (
+    tester,
+  ) async {
+    final desk = FakeProjectDesk();
+    final awaiting = feature(
+      'awaiting',
+      attention: AttentionDto.needsYou,
+      reason: 'Waits for a person to sign off the design login',
+      signOff: const SignOffDto(project: 'plumage', name: 'login', version: 3),
+    );
+    await shown(
+      tester,
+      underWayOf([
+        project('Plumage', [awaiting, moving]),
+      ]),
+      projectDesk: desk,
+    );
+
+    expect(find.text('Sign it off'), findsOneWidget);
+    await tester.tap(find.text('Sign it off'));
+    await tester.pump();
+
+    expect(desk.calls, ['sign off plumage login 3']);
+  });
+
+  testWidgets('every project strip shares one scale', (tester) async {
+    await shown(
+      tester,
+      underWayOf([
+        project('Plumage', [moving, idle, asking]),
+        project('Tap', [feature('lone')]),
+      ]),
+    );
+
+    final scales = tester
+        .widgetList<ActivityBars>(find.byType(ActivityBars))
+        .map((bars) => bars.scale)
+        .toList();
+    expect(scales, [3, 3]);
+  });
+
+  testWidgets('Work is first in the side menu and opens on what is under way', (
+    tester,
+  ) async {
+    await shown(
+      tester,
+      underWayOf([
+        project('Plumage', [moving]),
+      ]),
+    );
+
+    expect(Section.values.first, Section.work);
+    expect(find.text('Board'), findsNothing);
+    expect(find.text('1 feature under way, 0 need you'), findsOneWidget);
+    expect(find.text('Under way'), findsOneWidget);
+    expect(find.text('Planned'), findsOneWidget);
+  });
+
+  testWidgets('what needs you comes first, with its reason in words', (
+    tester,
+  ) async {
+    await shown(
+      tester,
+      underWayOf([
+        project('Plumage', [asking, moving, idle]),
+      ]),
+    );
+
+    expect(find.text('3 features under way, 1 needs you'), findsOneWidget);
+    expect(
+      find.text('Paused on: Should withdrawn items have a Remove button?'),
+      findsOneWidget,
+    );
+    expect(find.text('needs you, 2 d'), findsOneWidget);
+    expect(find.text('1 needs you'), findsOneWidget);
+    final names = tester
+        .widgetList<Text>(find.byType(Text))
+        .map((one) => one.textSpan?.toPlainText() ?? one.data ?? '')
+        .where((words) => words.startsWith('Title of'))
+        .toList();
+    expect(names, [
+      'Title of asking',
+      'Title of moving priority',
+      'Title of idle',
+    ]);
+  });
+
+  testWidgets('every kind of step is named, and every state is said in words', (
+    tester,
+  ) async {
+    await shown(
+      tester,
+      underWayOf([
+        project('Plumage', [asking, moving, idle]),
+      ]),
+    );
+
+    for (final words in [
+      'Worked out',
+      'Built',
+      'Checked',
+      'Fixed again',
+      'Waiting for you',
+      'Merged',
+    ]) {
+      expect(find.text(words), findsOneWidget);
+    }
+    expect(find.text('Waiting'), findsNWidgets(2));
+    expect(find.text('being checked'), findsOneWidget);
+    expect(find.text('waiting 3 h'), findsOneWidget);
+    expect(
+      find.bySemanticsLabel(RegExp('Title of asking, needs you, 2 d')),
+      findsOneWidget,
+    );
+  });
+
+  testWidgets('the filters keep what needs you, or what waits', (tester) async {
+    await shown(
+      tester,
+      underWayOf([
+        project('Plumage', [asking, moving, idle]),
+        project('Ninox', [feature('other')]),
+      ]),
+    );
+
+    await tester.tap(find.text('Needs you'));
+    await tester.pump();
+    expect(find.textContaining('Title of asking'), findsOneWidget);
+    expect(find.textContaining('Title of moving'), findsNothing);
+    expect(find.text('Ninox'), findsNothing);
+
+    await tester.tap(find.text('Waiting').first);
+    await tester.pump();
+    expect(find.textContaining('Title of idle'), findsOneWidget);
+    expect(find.textContaining('Title of asking'), findsNothing);
+
+    await tester.tap(find.text('All work'));
+    await tester.pump();
+    expect(find.textContaining('Title of moving'), findsOneWidget);
+  });
+
+  testWidgets('the first ten show and the rest fold behind Show N more', (
+    tester,
+  ) async {
+    final many = [for (var i = 0; i < 13; i++) feature('f${i + 100}')];
+    await shown(tester, underWayOf([project('Plumage', many)]));
+
+    expect(find.textContaining('Title of f1'), findsNWidgets(10));
+    expect(find.text('Show 3 more'), findsOneWidget);
+
+    await tester.tap(find.text('Show 3 more'));
+    await tester.pump();
+    expect(find.textContaining('Title of f1'), findsNWidgets(13));
+    expect(find.textContaining('Show'), findsNothing);
+  });
+
+  testWidgets('a project opens and closes, and work with no project is named', (
+    tester,
+  ) async {
+    await shown(
+      tester,
+      underWayOf([
+        project('Plumage', [moving]),
+        project(null, [feature('loose')]),
+      ]),
+    );
+
+    expect(find.textContaining('Title of moving'), findsOneWidget);
+    expect(find.textContaining('Title of loose'), findsNothing);
+    expect(find.text('Other work'), findsOneWidget);
+
+    await tester.tap(find.text('Other work'));
+    await tester.pump();
+    expect(find.textContaining('Title of loose'), findsOneWidget);
+
+    await tester.tap(find.text('Plumage').last);
+    await tester.pump();
+    expect(find.textContaining('Title of moving'), findsNothing);
+  });
+
+  testWidgets('choosing a feature opens its item, as the board did', (
+    tester,
+  ) async {
+    final desk = FakeBoardDesk();
+    tester.view.physicalSize = const Size(1440, 1200);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    await tester.pumpWidget(
+      app(
+        underWay: underWayOf([
+          project('Plumage', [moving]),
+        ]),
+        workView: WorkView.underWay,
+        boardDesk: desk,
+      ),
+    );
+    await tester.pump();
+
+    await tester.tap(find.textContaining('Title of moving'));
+    await tester.pumpAndSettle();
+
+    expect(desk.calls, isNotEmpty);
+  });
+
+  testWidgets('the filters keep clear of the headline', (tester) async {
+    await shown(
+      tester,
+      underWayOf([
+        project('Plumage', [moving]),
+      ]),
+    );
+
+    final headline = tester.getRect(
+      find.text('1 feature under way, 0 need you'),
+    );
+    final filters = tester.getRect(find.text('All work'));
+    expect(
+      filters.left - headline.right >= 24 || filters.top >= headline.bottom,
+      isTrue,
+    );
+  });
+
+  testWidgets('nothing under way is said so, and a failure is shown', (
+    tester,
+  ) async {
+    await shown(tester, underWayOf([]));
+    expect(find.text('Nothing is under way'), findsOneWidget);
+
+    await shown(tester, null, failure: BoardFailure.serverUnreachable);
+    expect(
+      find.text(failureMessage(BoardFailure.serverUnreachable)),
+      findsOneWidget,
+    );
+  });
+
+  testWidgets('the number working now leads to the plumes', (tester) async {
+    await shown(
+      tester,
+      underWayOf([
+        project('Plumage', [moving]),
+      ], working: 3),
+    );
+
+    expect(find.text('3 working now'), findsOneWidget);
+    await tester.tap(find.text('3 working now'));
+    await tester.pump();
+    expect(find.text('Plumes'), findsWidgets);
+  });
+
+  testWidgets('Planned keeps what the board showed', (tester) async {
+    await shown(
+      tester,
+      underWayOf([
+        project('Plumage', [moving]),
+      ]),
+    );
+
+    await tester.tap(find.text('Planned'));
+    await tester.pump();
+
+    expect(find.text('In progress'), findsOneWidget);
+    expect(find.text('Columns'), findsOneWidget);
+  });
+
+  testWidgets('a narrow window scrolls instead of overflowing', (tester) async {
+    tester.view.physicalSize = const Size(800, 800);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    await tester.pumpWidget(
+      app(
+        underWay: underWayOf([
+          project('Plumage', [asking, moving, idle]),
+        ]),
+        workView: WorkView.underWay,
+      ),
+    );
+    await tester.pump();
+
+    expect(find.text('3 features under way, 1 needs you'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('sixty features in five projects stay readable', (tester) async {
+    final projects = [
+      for (final name in ['Plumage', 'Ninox', 'Murmur', 'Website', 'Tap'])
+        project(name, [
+          for (var i = 0; i < 12; i++)
+            feature(
+              '$name$i',
+              attention: i % 6 == 0
+                  ? AttentionDto.needsYou
+                  : AttentionDto.moving,
+              reason: i % 6 == 0 ? 'It asks you something.' : null,
+            ),
+        ]),
+    ];
+    await shown(tester, underWayOf(projects));
+
+    expect(find.text('60 features under way, 10 need you'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  for (final (name, colors) in [
+    ('Nightjar', PlumageColors.night),
+    ('Daylight', PlumageColors.daylight),
+    ('Tawny', PlumageColors.tawny),
+    ('Snowy', PlumageColors.snowy),
+    ('Kingfisher', PlumageColors.kingfisher),
+  ]) {
+    testWidgets('it is drawn in $name', (tester) async {
+      final activity = emptyActivity();
+      activity[3] = 1;
+      await shown(
+        tester,
+        underWayOf([
+          project('Plumage', [asking, moving, idle], activity: activity),
+        ]),
+        colors: colors,
+      );
+
+      expect(find.text('3 features under way, 1 needs you'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+  }
+
+  testWidgets('a feature can be reached and opened from the keyboard', (
+    tester,
+  ) async {
+    final desk = FakeBoardDesk();
+    tester.view.physicalSize = const Size(1440, 1200);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    await tester.pumpWidget(
+      app(
+        underWay: underWayOf([
+          project('Plumage', [asking]),
+        ]),
+        workView: WorkView.underWay,
+        boardDesk: desk,
+      ),
+    );
+    await tester.pump();
+
+    var onFeature = false;
+    for (var press = 0; press < 60 && !onFeature; press++) {
+      await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+      await tester.pump();
+      final focused = FocusManager.instance.primaryFocus?.context;
+      onFeature = focused?.findAncestorWidgetOfExactType<FeatureRow>() != null;
+    }
+    expect(onFeature, isTrue);
+
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.pumpAndSettle();
+    expect(desk.calls, isNotEmpty);
+  });
+}

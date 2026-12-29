@@ -5,6 +5,7 @@
 
 import 'api/brain.dart';
 import 'api/project.dart';
+import 'api/under_way.dart';
 import 'frb_generated.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
@@ -138,6 +139,8 @@ abstract class BoardClient implements RustOpaqueInterface {
   Future<void> startPlumage();
 
   Future<ProjectSummaryDto> startProject({required String title});
+
+  Future<UnderWayDto> underWay();
 
   Stream<BoardPulse> watch();
 

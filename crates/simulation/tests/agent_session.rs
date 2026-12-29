@@ -293,7 +293,7 @@ mod agent_session {
         let first = inquiry("Hello or hi?", "The outcome names neither.");
         let asked = tawny.ask(first).await.unwrap();
         assert!(matches!(tawny.standing(), Standing::Asked { .. }));
-        assert!(has_no_work(&world, "snowy").await);
+        assert!(Box::pin(has_no_work(&world, "snowy")).await);
 
         let actions = BoardActions { api: &world.api };
         let person = "barn".parse().unwrap();
@@ -313,7 +313,7 @@ mod agent_session {
         assert!(matches!(guess, Err(SubmitWorkError::QuestionOpen { .. })));
         let second = inquiry("Which word greets children?", "Only children read it.");
         assert_eq!(again.ask(second).await.unwrap(), asked);
-        assert!(has_no_work(&world, "snowy").await);
+        assert!(Box::pin(has_no_work(&world, "snowy")).await);
 
         let waiting = actions.questions().await.unwrap().open;
         let choice = &waiting[0].question.statement().choices.as_slice()[0];
@@ -671,7 +671,7 @@ mod agent_session {
 
         let (_, failed) = Box::pin(build(&world, "tawny", "hi")).await;
         assert!(
-            has_no_work(&world, "barn").await,
+            Box::pin(has_no_work(&world, "barn")).await,
             "there is nothing to verify before the checks are in"
         );
         world.checks_pass("greeting", "tawny").await;

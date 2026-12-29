@@ -91,7 +91,7 @@ mod project {
         .unwrap();
     }
 
-    async fn decided(store: &InMemoryItemStore, from: &str, decided: &str) {
+    async fn decided_in_chat(store: &InMemoryItemStore, from: &str, decided: &str) {
         let ruling = Ruling {
             decided: Line::parse(decided).unwrap(),
             why: prose("Simplicity."),
@@ -306,7 +306,7 @@ mod project {
     #[tokio::test]
     async fn removing_work_and_then_the_project_deletes_them() {
         let store = stocked().await;
-        decided(&store, "store", "Tokens rotate daily").await;
+        decided_in_chat(&store, "store", "Tokens rotate daily").await;
         let api = serve(store);
         api.say_in_project(
             &project(),
@@ -456,7 +456,7 @@ mod project {
             })
             .await
             .unwrap();
-        decided(&store, "store", "Tokens rotate daily").await;
+        decided_in_chat(&store, "store", "Tokens rotate daily").await;
         let api = serve(store);
         api.remove_project(&project()).await.unwrap();
         assert_eq!(api.list_projects(false).await.unwrap().projects.len(), 0);

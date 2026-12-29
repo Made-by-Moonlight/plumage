@@ -5,7 +5,7 @@ use plumage_kernel::ItemCost;
 use plumage_kernel::{
     BranchName, CheckCommand, CheckOutput, CommitId, Decision, DecisionId, DesignWait, Giver,
     IssueRef, ItemEdit, ItemName, Line, Outcome, Phase, PlumeName, Prose, Question, QuestionId,
-    RepoName, SessionCost, TokenUsage, UnixMillis, VerifyWhen, WorkId,
+    RepoName, SessionCost, StepKind, TokenUsage, UnixMillis, VerifyWhen, WorkId,
 };
 
 use crate::{Card, CardState, RepoGap, age_label, span_label};
@@ -85,6 +85,14 @@ pub struct ItemDetail {
     pub cost: ItemCost,
     pub shared_design: Vec<SharedDesign>,
     pub taking: Option<Taking>,
+    pub steps: Vec<ItemStep>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ItemStep {
+    pub kind: StepKind,
+    pub started_at: UnixMillis,
+    pub ended_at: Option<UnixMillis>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -349,6 +357,7 @@ mod tests {
             cost: plumage_kernel::ItemCost::default(),
             shared_design: Vec::new(),
             taking: None,
+            steps: Vec::new(),
             now: UnixMillis::new(60 * MINUTE),
             card: Card {
                 given_up: Vec::new(),

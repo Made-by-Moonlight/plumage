@@ -8,9 +8,9 @@ use plumage_client_app::{
 };
 use plumage_client_domain::{
     AfterMerge, AskedQuestion, AwaitedDesign, Brief, Card, CardState, CheckRun, Checked, GaveUp,
-    HeldBack, IssueReading, IssueText, ItemDetail, LinkedIssue, Links, Pausing, ProgressEntry,
-    RepoGap, RepoWanted, RunCost, SharedDesign, ShownStatus, Split, Taking, UnreadIssue,
-    WorkResult,
+    HeldBack, IssueReading, IssueText, ItemDetail, ItemStep, LinkedIssue, Links, Pausing,
+    ProgressEntry, RepoGap, RepoWanted, RunCost, SharedDesign, ShownStatus, Split, Taking,
+    UnreadIssue, WorkResult,
 };
 use plumage_kernel::{
     AnswerText, BranchName, CheckCommand, CheckOutput, Choice, Choices, ChoicesError, CommitId,
@@ -19,8 +19,8 @@ use plumage_kernel::{
     ItemLevel, ItemName, Line, MergeWait, Micros, NameError, Opening, Outcome, Phase, PlumeName,
     PlumePresence, PlumeRole, ProjectId, Prose, Question, QuestionId, QuestionText, Recorded,
     ReleaseReason, Remark, RepoName, ReworkReason, Ruling, SessionCost, Stage, Statement,
-    StatusSource, Step, Tag, TextError, Title, TitleError, TokenUsage, Turn, UnixMillis, Verdict,
-    VerifyAgainReason, VerifyWhen, Withdrawal, WorkId,
+    StatusSource, Step, StepKind, Tag, TextError, Title, TitleError, TokenUsage, Turn, UnixMillis,
+    Verdict, VerifyAgainReason, VerifyWhen, Withdrawal, WorkId,
 };
 use plumage_protocol::board::v1 as pb;
 
@@ -72,6 +72,8 @@ pub enum WireError {
     MissingStep,
     #[error("a question has impossible choices")]
     BadChoices(#[source] ChoicesError),
+    #[error("step kind {0} is not one this client knows")]
+    UnknownStepKind(i32),
     #[error("verdict {0} is not one this client knows")]
     UnknownVerdict(i32),
     #[error("error reason {0:?} is not one this client knows")]
@@ -822,6 +824,11 @@ pub fn detail(response: pb::GetItemResponse) -> Result<ItemDetail, WireError> {
                 })
             })
             .collect::<Result<_, WireError>>()?,
+        steps: response
+            .steps
+            .iter()
+            .map(item_step)
+            .collect::<Result<_, _>>()?,
         taking: response.taking.as_ref().map(|sent| Taking {
             started_at: UnixMillis::new(sent.started_at_ms),
             total: span(sent.total_ms),
@@ -831,6 +838,26 @@ pub fn detail(response: pb::GetItemResponse) -> Result<ItemDetail, WireError> {
                 waiting: span(split.waiting_ms),
             }),
         }),
+    })
+}
+
+fn item_step(sent: &pb::WorkStep) -> Result<ItemStep, WireError> {
+    let kind = match pb::StepKind::try_from(sent.kind) {
+        Ok(pb::StepKind::WorkedOut) => StepKind::WorkedOut,
+        Ok(pb::StepKind::Waiting) => StepKind::Waiting,
+        Ok(pb::StepKind::Built) => StepKind::Built,
+        Ok(pb::StepKind::Checked) => StepKind::Checked,
+        Ok(pb::StepKind::Fixed) => StepKind::Fixed,
+        Ok(pb::StepKind::WaitingForPerson) => StepKind::WaitingForPerson,
+        Ok(pb::StepKind::Merged) => StepKind::Merged,
+        Ok(pb::StepKind::Unspecified) | Err(_) => {
+            return Err(WireError::UnknownStepKind(sent.kind));
+        }
+    };
+    Ok(ItemStep {
+        kind,
+        started_at: UnixMillis::new(sent.started_at_ms),
+        ended_at: sent.ended_at_ms.map(UnixMillis::new),
     })
 }
 
@@ -1203,9 +1230,9 @@ pub fn set_price_request(change: &PriceChange) -> pb::SetPriceRequest {
 mod tests {
     use std::collections::BTreeSet;
 
-    use plumage_client_domain::{Brief, CardState, Links, RepoGap, RepoWanted};
+    use plumage_client_domain::{Brief, CardState, ItemStep, Links, RepoGap, RepoWanted};
     use plumage_kernel::{
-        Craft, ItemField, ItemKind, PlumePresence, PlumeRole, RepoName, Tag, UnixMillis,
+        Craft, ItemField, ItemKind, PlumePresence, PlumeRole, RepoName, StepKind, Tag, UnixMillis,
     };
     use plumage_protocol::board::v1 as pb;
 
@@ -1581,6 +1608,49 @@ mod tests {
         })
         .unwrap();
         assert_eq!(read.progress[0].branch, None);
+    }
+
+    #[test]
+    fn steps_are_read_with_their_kind_and_times() {
+        let read = detail(pb::GetItemResponse {
+            item: Some(item(Some(pb::item::State::Open(pb::Open {})))),
+            steps: vec![
+                pb::WorkStep {
+                    kind: pb::StepKind::Built as i32,
+                    started_at_ms: 10,
+                    ended_at_ms: Some(20),
+                    ..pb::WorkStep::default()
+                },
+                pb::WorkStep {
+                    kind: pb::StepKind::WaitingForPerson as i32,
+                    started_at_ms: 20,
+                    ..pb::WorkStep::default()
+                },
+            ],
+            ..pb::GetItemResponse::default()
+        })
+        .unwrap();
+        assert_eq!(
+            read.steps,
+            vec![
+                ItemStep {
+                    kind: StepKind::Built,
+                    started_at: UnixMillis::new(10),
+                    ended_at: Some(UnixMillis::new(20)),
+                },
+                ItemStep {
+                    kind: StepKind::WaitingForPerson,
+                    started_at: UnixMillis::new(20),
+                    ended_at: None,
+                },
+            ]
+        );
+        let unknown = detail(pb::GetItemResponse {
+            item: Some(item(Some(pb::item::State::Open(pb::Open {})))),
+            steps: vec![pb::WorkStep::default()],
+            ..pb::GetItemResponse::default()
+        });
+        assert!(matches!(unknown, Err(WireError::UnknownStepKind(0))));
     }
 
     #[test]

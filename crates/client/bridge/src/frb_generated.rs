@@ -40,7 +40,7 @@ flutter_rust_bridge::frb_generated_boilerplate!(
     default_rust_auto_opaque = RustAutoOpaqueMoi,
 );
 pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_VERSION: &str = "2.13.0";
-pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = -877048920;
+pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = 1465667988;
 
 // Section: executor
 
@@ -2074,6 +2074,56 @@ fn wire__crate__api__BoardClient_start_project_impl(
         },
     )
 }
+fn wire__crate__api__BoardClient_under_way_impl(
+    port_: flutter_rust_bridge::for_generated::MessagePort,
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_normal::<flutter_rust_bridge::for_generated::SseCodec, _, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "BoardClient_under_way",
+            port: Some(port_),
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_that = <RustOpaqueMoi<
+                flutter_rust_bridge::for_generated::RustAutoOpaqueInner<BoardClient>,
+            >>::sse_decode(&mut deserializer);
+            deserializer.end();
+            move |context| {
+                transform_result_sse::<_, crate::api::under_way::UnderWayFailure>((move || {
+                    let mut api_that_guard = None;
+                    let decode_indices_ =
+                        flutter_rust_bridge::for_generated::lockable_compute_decode_order(vec![
+                            flutter_rust_bridge::for_generated::LockableOrderInfo::new(
+                                &api_that, 0, false,
+                            ),
+                        ]);
+                    for i in decode_indices_ {
+                        match i {
+                            0 => api_that_guard = Some(api_that.lockable_decode_sync_ref()),
+                            _ => unreachable!(),
+                        }
+                    }
+                    let api_that_guard = api_that_guard.unwrap();
+                    let output_ok = crate::api::BoardClient::under_way(&*api_that_guard)?;
+                    std::result::Result::Ok(output_ok)
+                })(
+                ))
+            }
+        },
+    )
+}
 fn wire__crate__api__BoardClient_watch_impl(
     port_: flutter_rust_bridge::for_generated::MessagePort,
     ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
@@ -2664,6 +2714,19 @@ impl SseDecode for crate::api::AtlasProblem {
     }
 }
 
+impl SseDecode for crate::api::under_way::AttentionDto {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut inner = <i32>::sse_decode(deserializer);
+        return match inner {
+            0 => crate::api::under_way::AttentionDto::NeedsYou,
+            1 => crate::api::under_way::AttentionDto::Waiting,
+            2 => crate::api::under_way::AttentionDto::Moving,
+            _ => unreachable!("Invalid variant for AttentionDto: {}", inner),
+        };
+    }
+}
+
 impl SseDecode for crate::api::project::AwaitingDesignDto {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
@@ -3225,6 +3288,30 @@ impl SseDecode for f32 {
     }
 }
 
+impl SseDecode for crate::api::under_way::FeatureDto {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut var_name = <String>::sse_decode(deserializer);
+        let mut var_title = <String>::sse_decode(deserializer);
+        let mut var_priority = <bool>::sse_decode(deserializer);
+        let mut var_attention = <crate::api::under_way::AttentionDto>::sse_decode(deserializer);
+        let mut var_reason = <Option<String>>::sse_decode(deserializer);
+        let mut var_waited = <String>::sse_decode(deserializer);
+        let mut var_stretches = <Vec<crate::api::under_way::StretchDto>>::sse_decode(deserializer);
+        let mut var_signOff = <Option<crate::api::under_way::SignOffDto>>::sse_decode(deserializer);
+        return crate::api::under_way::FeatureDto {
+            name: var_name,
+            title: var_title,
+            priority: var_priority,
+            attention: var_attention,
+            reason: var_reason,
+            waited: var_waited,
+            stretches: var_stretches,
+            sign_off: var_signOff,
+        };
+    }
+}
+
 impl SseDecode for crate::api::FocusDto {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
@@ -3762,6 +3849,20 @@ impl SseDecode for Vec<crate::api::project::DesignPictureDto> {
     }
 }
 
+impl SseDecode for Vec<crate::api::under_way::FeatureDto> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut len_ = <i32>::sse_decode(deserializer);
+        let mut ans_ = Vec::with_capacity(len_ as usize);
+        for idx_ in 0..len_ {
+            ans_.push(<crate::api::under_way::FeatureDto>::sse_decode(
+                deserializer,
+            ));
+        }
+        return ans_;
+    }
+}
+
 impl SseDecode for Vec<crate::api::brain::GraphEdgeDto> {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
@@ -3894,6 +3995,18 @@ impl SseDecode for Vec<f32> {
     }
 }
 
+impl SseDecode for Vec<u32> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut len_ = <i32>::sse_decode(deserializer);
+        let mut ans_ = Vec::with_capacity(len_ as usize);
+        for idx_ in 0..len_ {
+            ans_.push(<u32>::sse_decode(deserializer));
+        }
+        return ans_;
+    }
+}
+
 impl SseDecode for Vec<u8> {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
@@ -3901,6 +4014,20 @@ impl SseDecode for Vec<u8> {
         let mut ans_ = Vec::with_capacity(len_ as usize);
         for idx_ in 0..len_ {
             ans_.push(<u8>::sse_decode(deserializer));
+        }
+        return ans_;
+    }
+}
+
+impl SseDecode for Vec<crate::api::under_way::ProjectFeaturesDto> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut len_ = <i32>::sse_decode(deserializer);
+        let mut ans_ = Vec::with_capacity(len_ as usize);
+        for idx_ in 0..len_ {
+            ans_.push(<crate::api::under_way::ProjectFeaturesDto>::sse_decode(
+                deserializer,
+            ));
         }
         return ans_;
     }
@@ -3963,6 +4090,20 @@ impl SseDecode for Vec<crate::api::SectionDto> {
         let mut ans_ = Vec::with_capacity(len_ as usize);
         for idx_ in 0..len_ {
             ans_.push(<crate::api::SectionDto>::sse_decode(deserializer));
+        }
+        return ans_;
+    }
+}
+
+impl SseDecode for Vec<crate::api::under_way::StretchDto> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut len_ = <i32>::sse_decode(deserializer);
+        let mut ans_ = Vec::with_capacity(len_ as usize);
+        for idx_ in 0..len_ {
+            ans_.push(<crate::api::under_way::StretchDto>::sse_decode(
+                deserializer,
+            ));
         }
         return ans_;
     }
@@ -4114,6 +4255,19 @@ impl SseDecode for Option<crate::api::brain::RowHow> {
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
         if (<bool>::sse_decode(deserializer)) {
             return Some(<crate::api::brain::RowHow>::sse_decode(deserializer));
+        } else {
+            return None;
+        }
+    }
+}
+
+impl SseDecode for Option<crate::api::under_way::SignOffDto> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        if (<bool>::sse_decode(deserializer)) {
+            return Some(<crate::api::under_way::SignOffDto>::sse_decode(
+                deserializer,
+            ));
         } else {
             return None;
         }
@@ -4328,6 +4482,26 @@ impl SseDecode for crate::api::project::ProjectFailure {
     }
 }
 
+impl SseDecode for crate::api::under_way::ProjectFeaturesDto {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut var_id = <Option<String>>::sse_decode(deserializer);
+        let mut var_title = <Option<String>>::sse_decode(deserializer);
+        let mut var_features = <Vec<crate::api::under_way::FeatureDto>>::sse_decode(deserializer);
+        let mut var_needingYou = <u32>::sse_decode(deserializer);
+        let mut var_waiting = <u32>::sse_decode(deserializer);
+        let mut var_activity = <Vec<u32>>::sse_decode(deserializer);
+        return crate::api::under_way::ProjectFeaturesDto {
+            id: var_id,
+            title: var_title,
+            features: var_features,
+            needing_you: var_needingYou,
+            waiting: var_waiting,
+            activity: var_activity,
+        };
+    }
+}
+
 impl SseDecode for crate::api::project::ProjectProblem {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
@@ -4482,6 +4656,20 @@ impl SseDecode for crate::api::ServerHere {
     }
 }
 
+impl SseDecode for crate::api::under_way::SignOffDto {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut var_project = <String>::sse_decode(deserializer);
+        let mut var_name = <String>::sse_decode(deserializer);
+        let mut var_version = <u32>::sse_decode(deserializer);
+        return crate::api::under_way::SignOffDto {
+            project: var_project,
+            name: var_name,
+            version: var_version,
+        };
+    }
+}
+
 impl SseDecode for crate::api::StartFailure {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
@@ -4502,6 +4690,37 @@ impl SseDecode for crate::api::StatementDto {
             why_it_matters: var_whyItMatters,
             facts: var_facts,
             choices: var_choices,
+        };
+    }
+}
+
+impl SseDecode for crate::api::under_way::StepKindDto {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut inner = <i32>::sse_decode(deserializer);
+        return match inner {
+            0 => crate::api::under_way::StepKindDto::WorkedOut,
+            1 => crate::api::under_way::StepKindDto::Waiting,
+            2 => crate::api::under_way::StepKindDto::Built,
+            3 => crate::api::under_way::StepKindDto::Checked,
+            4 => crate::api::under_way::StepKindDto::Fixed,
+            5 => crate::api::under_way::StepKindDto::WaitingForPerson,
+            6 => crate::api::under_way::StepKindDto::Merged,
+            _ => unreachable!("Invalid variant for StepKindDto: {}", inner),
+        };
+    }
+}
+
+impl SseDecode for crate::api::under_way::StretchDto {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut var_kind = <crate::api::under_way::StepKindDto>::sse_decode(deserializer);
+        let mut var_from = <u32>::sse_decode(deserializer);
+        let mut var_to = <u32>::sse_decode(deserializer);
+        return crate::api::under_way::StretchDto {
+            kind: var_kind,
+            from: var_from,
+            to: var_to,
         };
     }
 }
@@ -4562,6 +4781,47 @@ impl SseDecode for u8 {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
         deserializer.cursor.read_u8().unwrap()
+    }
+}
+
+impl SseDecode for crate::api::under_way::UnderWayDto {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut var_projects =
+            <Vec<crate::api::under_way::ProjectFeaturesDto>>::sse_decode(deserializer);
+        let mut var_features = <u32>::sse_decode(deserializer);
+        let mut var_needingYou = <u32>::sse_decode(deserializer);
+        let mut var_workingNow = <u32>::sse_decode(deserializer);
+        return crate::api::under_way::UnderWayDto {
+            projects: var_projects,
+            features: var_features,
+            needing_you: var_needingYou,
+            working_now: var_workingNow,
+        };
+    }
+}
+
+impl SseDecode for crate::api::under_way::UnderWayFailure {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut var_problem = <crate::api::under_way::UnderWayProblem>::sse_decode(deserializer);
+        return crate::api::under_way::UnderWayFailure {
+            problem: var_problem,
+        };
+    }
+}
+
+impl SseDecode for crate::api::under_way::UnderWayProblem {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut inner = <i32>::sse_decode(deserializer);
+        return match inner {
+            0 => crate::api::under_way::UnderWayProblem::RuntimeUnavailable,
+            1 => crate::api::under_way::UnderWayProblem::ServerUnreachable,
+            2 => crate::api::under_way::UnderWayProblem::BoardUnavailable,
+            3 => crate::api::under_way::UnderWayProblem::ServerMisbehaved,
+            _ => unreachable!("Invalid variant for UnderWayProblem: {}", inner),
+        };
     }
 }
 
@@ -4833,17 +5093,18 @@ fn pde_ffi_dispatcher_primary_impl(
         37 => wire__crate__api__BoardClient_sign_off_design_impl(port, ptr, rust_vec_len, data_len),
         38 => wire__crate__api__BoardClient_start_plumage_impl(port, ptr, rust_vec_len, data_len),
         39 => wire__crate__api__BoardClient_start_project_impl(port, ptr, rust_vec_len, data_len),
-        40 => wire__crate__api__BoardClient_watch_impl(port, ptr, rust_vec_len, data_len),
-        41 => wire__crate__api__BoardClient_watch_list_impl(port, ptr, rust_vec_len, data_len),
-        42 => wire__crate__api__BoardClient_watch_plume_impl(port, ptr, rust_vec_len, data_len),
-        43 => wire__crate__api__BoardClient_withdraw_impl(port, ptr, rust_vec_len, data_len),
-        44 => wire__crate__api__folds__fold_thread_impl(port, ptr, rust_vec_len, data_len),
-        45 => wire__crate__api__folds__folded_threads_impl(port, ptr, rust_vec_len, data_len),
-        46 => wire__crate__api__init_app_impl(port, ptr, rust_vec_len, data_len),
-        47 => wire__crate__api__open_link_impl(port, ptr, rust_vec_len, data_len),
-        48 => wire__crate__api__updates__restart_app_impl(port, ptr, rust_vec_len, data_len),
-        49 => wire__crate__api__updates__set_updates_impl(port, ptr, rust_vec_len, data_len),
-        50 => wire__crate__api__updates__updates_impl(port, ptr, rust_vec_len, data_len),
+        40 => wire__crate__api__BoardClient_under_way_impl(port, ptr, rust_vec_len, data_len),
+        41 => wire__crate__api__BoardClient_watch_impl(port, ptr, rust_vec_len, data_len),
+        42 => wire__crate__api__BoardClient_watch_list_impl(port, ptr, rust_vec_len, data_len),
+        43 => wire__crate__api__BoardClient_watch_plume_impl(port, ptr, rust_vec_len, data_len),
+        44 => wire__crate__api__BoardClient_withdraw_impl(port, ptr, rust_vec_len, data_len),
+        45 => wire__crate__api__folds__fold_thread_impl(port, ptr, rust_vec_len, data_len),
+        46 => wire__crate__api__folds__folded_threads_impl(port, ptr, rust_vec_len, data_len),
+        47 => wire__crate__api__init_app_impl(port, ptr, rust_vec_len, data_len),
+        48 => wire__crate__api__open_link_impl(port, ptr, rust_vec_len, data_len),
+        49 => wire__crate__api__updates__restart_app_impl(port, ptr, rust_vec_len, data_len),
+        50 => wire__crate__api__updates__set_updates_impl(port, ptr, rust_vec_len, data_len),
+        51 => wire__crate__api__updates__updates_impl(port, ptr, rust_vec_len, data_len),
         _ => unreachable!(),
     }
 }
@@ -4984,6 +5245,28 @@ impl flutter_rust_bridge::IntoDart for crate::api::AtlasProblem {
 impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive for crate::api::AtlasProblem {}
 impl flutter_rust_bridge::IntoIntoDart<crate::api::AtlasProblem> for crate::api::AtlasProblem {
     fn into_into_dart(self) -> crate::api::AtlasProblem {
+        self
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::api::under_way::AttentionDto {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        match self {
+            Self::NeedsYou => 0.into_dart(),
+            Self::Waiting => 1.into_dart(),
+            Self::Moving => 2.into_dart(),
+            _ => unreachable!(),
+        }
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive
+    for crate::api::under_way::AttentionDto
+{
+}
+impl flutter_rust_bridge::IntoIntoDart<crate::api::under_way::AttentionDto>
+    for crate::api::under_way::AttentionDto
+{
+    fn into_into_dart(self) -> crate::api::under_way::AttentionDto {
         self
     }
 }
@@ -5673,6 +5956,33 @@ impl flutter_rust_bridge::IntoIntoDart<crate::api::EditInput> for crate::api::Ed
     }
 }
 // Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::api::under_way::FeatureDto {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        [
+            self.name.into_into_dart().into_dart(),
+            self.title.into_into_dart().into_dart(),
+            self.priority.into_into_dart().into_dart(),
+            self.attention.into_into_dart().into_dart(),
+            self.reason.into_into_dart().into_dart(),
+            self.waited.into_into_dart().into_dart(),
+            self.stretches.into_into_dart().into_dart(),
+            self.sign_off.into_into_dart().into_dart(),
+        ]
+        .into_dart()
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive
+    for crate::api::under_way::FeatureDto
+{
+}
+impl flutter_rust_bridge::IntoIntoDart<crate::api::under_way::FeatureDto>
+    for crate::api::under_way::FeatureDto
+{
+    fn into_into_dart(self) -> crate::api::under_way::FeatureDto {
+        self
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
 impl flutter_rust_bridge::IntoDart for crate::api::FocusDto {
     fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
         [
@@ -6230,6 +6540,31 @@ impl flutter_rust_bridge::IntoIntoDart<crate::api::project::ProjectFailure>
     }
 }
 // Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::api::under_way::ProjectFeaturesDto {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        [
+            self.id.into_into_dart().into_dart(),
+            self.title.into_into_dart().into_dart(),
+            self.features.into_into_dart().into_dart(),
+            self.needing_you.into_into_dart().into_dart(),
+            self.waiting.into_into_dart().into_dart(),
+            self.activity.into_into_dart().into_dart(),
+        ]
+        .into_dart()
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive
+    for crate::api::under_way::ProjectFeaturesDto
+{
+}
+impl flutter_rust_bridge::IntoIntoDart<crate::api::under_way::ProjectFeaturesDto>
+    for crate::api::under_way::ProjectFeaturesDto
+{
+    fn into_into_dart(self) -> crate::api::under_way::ProjectFeaturesDto {
+        self
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
 impl flutter_rust_bridge::IntoDart for crate::api::project::ProjectProblem {
     fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
         match self {
@@ -6425,6 +6760,28 @@ impl flutter_rust_bridge::IntoIntoDart<crate::api::ServerHere> for crate::api::S
     }
 }
 // Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::api::under_way::SignOffDto {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        [
+            self.project.into_into_dart().into_dart(),
+            self.name.into_into_dart().into_dart(),
+            self.version.into_into_dart().into_dart(),
+        ]
+        .into_dart()
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive
+    for crate::api::under_way::SignOffDto
+{
+}
+impl flutter_rust_bridge::IntoIntoDart<crate::api::under_way::SignOffDto>
+    for crate::api::under_way::SignOffDto
+{
+    fn into_into_dart(self) -> crate::api::under_way::SignOffDto {
+        self
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
 impl flutter_rust_bridge::IntoDart for crate::api::StartFailure {
     fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
         [self.reason.into_into_dart().into_dart()].into_dart()
@@ -6451,6 +6808,54 @@ impl flutter_rust_bridge::IntoDart for crate::api::StatementDto {
 impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive for crate::api::StatementDto {}
 impl flutter_rust_bridge::IntoIntoDart<crate::api::StatementDto> for crate::api::StatementDto {
     fn into_into_dart(self) -> crate::api::StatementDto {
+        self
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::api::under_way::StepKindDto {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        match self {
+            Self::WorkedOut => 0.into_dart(),
+            Self::Waiting => 1.into_dart(),
+            Self::Built => 2.into_dart(),
+            Self::Checked => 3.into_dart(),
+            Self::Fixed => 4.into_dart(),
+            Self::WaitingForPerson => 5.into_dart(),
+            Self::Merged => 6.into_dart(),
+            _ => unreachable!(),
+        }
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive
+    for crate::api::under_way::StepKindDto
+{
+}
+impl flutter_rust_bridge::IntoIntoDart<crate::api::under_way::StepKindDto>
+    for crate::api::under_way::StepKindDto
+{
+    fn into_into_dart(self) -> crate::api::under_way::StepKindDto {
+        self
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::api::under_way::StretchDto {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        [
+            self.kind.into_into_dart().into_dart(),
+            self.from.into_into_dart().into_dart(),
+            self.to.into_into_dart().into_dart(),
+        ]
+        .into_dart()
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive
+    for crate::api::under_way::StretchDto
+{
+}
+impl flutter_rust_bridge::IntoIntoDart<crate::api::under_way::StretchDto>
+    for crate::api::under_way::StretchDto
+{
+    fn into_into_dart(self) -> crate::api::under_way::StretchDto {
         self
     }
 }
@@ -6505,6 +6910,69 @@ impl flutter_rust_bridge::IntoDart for crate::api::TurnKind {
 impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive for crate::api::TurnKind {}
 impl flutter_rust_bridge::IntoIntoDart<crate::api::TurnKind> for crate::api::TurnKind {
     fn into_into_dart(self) -> crate::api::TurnKind {
+        self
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::api::under_way::UnderWayDto {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        [
+            self.projects.into_into_dart().into_dart(),
+            self.features.into_into_dart().into_dart(),
+            self.needing_you.into_into_dart().into_dart(),
+            self.working_now.into_into_dart().into_dart(),
+        ]
+        .into_dart()
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive
+    for crate::api::under_way::UnderWayDto
+{
+}
+impl flutter_rust_bridge::IntoIntoDart<crate::api::under_way::UnderWayDto>
+    for crate::api::under_way::UnderWayDto
+{
+    fn into_into_dart(self) -> crate::api::under_way::UnderWayDto {
+        self
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::api::under_way::UnderWayFailure {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        [self.problem.into_into_dart().into_dart()].into_dart()
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive
+    for crate::api::under_way::UnderWayFailure
+{
+}
+impl flutter_rust_bridge::IntoIntoDart<crate::api::under_way::UnderWayFailure>
+    for crate::api::under_way::UnderWayFailure
+{
+    fn into_into_dart(self) -> crate::api::under_way::UnderWayFailure {
+        self
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::api::under_way::UnderWayProblem {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        match self {
+            Self::RuntimeUnavailable => 0.into_dart(),
+            Self::ServerUnreachable => 1.into_dart(),
+            Self::BoardUnavailable => 2.into_dart(),
+            Self::ServerMisbehaved => 3.into_dart(),
+            _ => unreachable!(),
+        }
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive
+    for crate::api::under_way::UnderWayProblem
+{
+}
+impl flutter_rust_bridge::IntoIntoDart<crate::api::under_way::UnderWayProblem>
+    for crate::api::under_way::UnderWayProblem
+{
+    fn into_into_dart(self) -> crate::api::under_way::UnderWayProblem {
         self
     }
 }
@@ -6845,6 +7313,23 @@ impl SseEncode for crate::api::AtlasProblem {
                 crate::api::AtlasProblem::ServerUnreachable => 2,
                 crate::api::AtlasProblem::BoardUnavailable => 3,
                 crate::api::AtlasProblem::ServerMisbehaved => 4,
+                _ => {
+                    unimplemented!("");
+                }
+            },
+            serializer,
+        );
+    }
+}
+
+impl SseEncode for crate::api::under_way::AttentionDto {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <i32>::sse_encode(
+            match self {
+                crate::api::under_way::AttentionDto::NeedsYou => 0,
+                crate::api::under_way::AttentionDto::Waiting => 1,
+                crate::api::under_way::AttentionDto::Moving => 2,
                 _ => {
                     unimplemented!("");
                 }
@@ -7286,6 +7771,20 @@ impl SseEncode for f32 {
     }
 }
 
+impl SseEncode for crate::api::under_way::FeatureDto {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <String>::sse_encode(self.name, serializer);
+        <String>::sse_encode(self.title, serializer);
+        <bool>::sse_encode(self.priority, serializer);
+        <crate::api::under_way::AttentionDto>::sse_encode(self.attention, serializer);
+        <Option<String>>::sse_encode(self.reason, serializer);
+        <String>::sse_encode(self.waited, serializer);
+        <Vec<crate::api::under_way::StretchDto>>::sse_encode(self.stretches, serializer);
+        <Option<crate::api::under_way::SignOffDto>>::sse_encode(self.sign_off, serializer);
+    }
+}
+
 impl SseEncode for crate::api::FocusDto {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
@@ -7687,6 +8186,16 @@ impl SseEncode for Vec<crate::api::project::DesignPictureDto> {
     }
 }
 
+impl SseEncode for Vec<crate::api::under_way::FeatureDto> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <i32>::sse_encode(self.len() as _, serializer);
+        for item in self {
+            <crate::api::under_way::FeatureDto>::sse_encode(item, serializer);
+        }
+    }
+}
+
 impl SseEncode for Vec<crate::api::brain::GraphEdgeDto> {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
@@ -7797,12 +8306,32 @@ impl SseEncode for Vec<f32> {
     }
 }
 
+impl SseEncode for Vec<u32> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <i32>::sse_encode(self.len() as _, serializer);
+        for item in self {
+            <u32>::sse_encode(item, serializer);
+        }
+    }
+}
+
 impl SseEncode for Vec<u8> {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
         <i32>::sse_encode(self.len() as _, serializer);
         for item in self {
             <u8>::sse_encode(item, serializer);
+        }
+    }
+}
+
+impl SseEncode for Vec<crate::api::under_way::ProjectFeaturesDto> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <i32>::sse_encode(self.len() as _, serializer);
+        for item in self {
+            <crate::api::under_way::ProjectFeaturesDto>::sse_encode(item, serializer);
         }
     }
 }
@@ -7853,6 +8382,16 @@ impl SseEncode for Vec<crate::api::SectionDto> {
         <i32>::sse_encode(self.len() as _, serializer);
         for item in self {
             <crate::api::SectionDto>::sse_encode(item, serializer);
+        }
+    }
+}
+
+impl SseEncode for Vec<crate::api::under_way::StretchDto> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <i32>::sse_encode(self.len() as _, serializer);
+        for item in self {
+            <crate::api::under_way::StretchDto>::sse_encode(item, serializer);
         }
     }
 }
@@ -7981,6 +8520,16 @@ impl SseEncode for Option<crate::api::brain::RowHow> {
         <bool>::sse_encode(self.is_some(), serializer);
         if let Some(value) = self {
             <crate::api::brain::RowHow>::sse_encode(value, serializer);
+        }
+    }
+}
+
+impl SseEncode for Option<crate::api::under_way::SignOffDto> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <bool>::sse_encode(self.is_some(), serializer);
+        if let Some(value) = self {
+            <crate::api::under_way::SignOffDto>::sse_encode(value, serializer);
         }
     }
 }
@@ -8147,6 +8696,18 @@ impl SseEncode for crate::api::project::ProjectFailure {
     }
 }
 
+impl SseEncode for crate::api::under_way::ProjectFeaturesDto {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <Option<String>>::sse_encode(self.id, serializer);
+        <Option<String>>::sse_encode(self.title, serializer);
+        <Vec<crate::api::under_way::FeatureDto>>::sse_encode(self.features, serializer);
+        <u32>::sse_encode(self.needing_you, serializer);
+        <u32>::sse_encode(self.waiting, serializer);
+        <Vec<u32>>::sse_encode(self.activity, serializer);
+    }
+}
+
 impl SseEncode for crate::api::project::ProjectProblem {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
@@ -8284,6 +8845,15 @@ impl SseEncode for crate::api::ServerHere {
     }
 }
 
+impl SseEncode for crate::api::under_way::SignOffDto {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <String>::sse_encode(self.project, serializer);
+        <String>::sse_encode(self.name, serializer);
+        <u32>::sse_encode(self.version, serializer);
+    }
+}
+
 impl SseEncode for crate::api::StartFailure {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
@@ -8298,6 +8868,36 @@ impl SseEncode for crate::api::StatementDto {
         <String>::sse_encode(self.why_it_matters, serializer);
         <String>::sse_encode(self.facts, serializer);
         <Vec<crate::api::ChoiceDto>>::sse_encode(self.choices, serializer);
+    }
+}
+
+impl SseEncode for crate::api::under_way::StepKindDto {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <i32>::sse_encode(
+            match self {
+                crate::api::under_way::StepKindDto::WorkedOut => 0,
+                crate::api::under_way::StepKindDto::Waiting => 1,
+                crate::api::under_way::StepKindDto::Built => 2,
+                crate::api::under_way::StepKindDto::Checked => 3,
+                crate::api::under_way::StepKindDto::Fixed => 4,
+                crate::api::under_way::StepKindDto::WaitingForPerson => 5,
+                crate::api::under_way::StepKindDto::Merged => 6,
+                _ => {
+                    unimplemented!("");
+                }
+            },
+            serializer,
+        );
+    }
+}
+
+impl SseEncode for crate::api::under_way::StretchDto {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <crate::api::under_way::StepKindDto>::sse_encode(self.kind, serializer);
+        <u32>::sse_encode(self.from, serializer);
+        <u32>::sse_encode(self.to, serializer);
     }
 }
 
@@ -8350,6 +8950,41 @@ impl SseEncode for u8 {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
         serializer.cursor.write_u8(self).unwrap();
+    }
+}
+
+impl SseEncode for crate::api::under_way::UnderWayDto {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <Vec<crate::api::under_way::ProjectFeaturesDto>>::sse_encode(self.projects, serializer);
+        <u32>::sse_encode(self.features, serializer);
+        <u32>::sse_encode(self.needing_you, serializer);
+        <u32>::sse_encode(self.working_now, serializer);
+    }
+}
+
+impl SseEncode for crate::api::under_way::UnderWayFailure {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <crate::api::under_way::UnderWayProblem>::sse_encode(self.problem, serializer);
+    }
+}
+
+impl SseEncode for crate::api::under_way::UnderWayProblem {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <i32>::sse_encode(
+            match self {
+                crate::api::under_way::UnderWayProblem::RuntimeUnavailable => 0,
+                crate::api::under_way::UnderWayProblem::ServerUnreachable => 1,
+                crate::api::under_way::UnderWayProblem::BoardUnavailable => 2,
+                crate::api::under_way::UnderWayProblem::ServerMisbehaved => 3,
+                _ => {
+                    unimplemented!("");
+                }
+            },
+            serializer,
+        );
     }
 }
 

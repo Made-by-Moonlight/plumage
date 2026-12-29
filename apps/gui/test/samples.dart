@@ -17,6 +17,7 @@ import 'package:plumage_gui/markdown_text.dart';
 import 'package:plumage_gui/plumes_screen.dart';
 import 'package:plumage_gui/settings_screen.dart';
 import 'package:plumage_gui/updates.dart';
+import 'package:plumage_gui/work_screen.dart';
 
 const waitingCard = CardDto(
   name: 'greeting',
@@ -196,6 +197,9 @@ Finder get designPage => find.byKey(const Key('new-project'));
 PlumageApp app({
   BoardDto? board,
   BoardFailure? boardFailure,
+  UnderWayDto? underWay,
+  BoardFailure? underWayFailure,
+  WorkView workView = WorkView.planned,
   QuestionsDto? questions,
   int designSignOffs = 0,
   BoardFailure? designFailure,
@@ -230,6 +234,9 @@ PlumageApp app({
     server: 'http://127.0.0.1:7457',
     board: board ?? boardWith(const []),
     boardFailure: boardFailure,
+    underWay: underWay,
+    underWayFailure: underWayFailure,
+    workView: workView,
     questions: questions,
     designSignOffs: designSignOffs,
     designFailure: designFailure,

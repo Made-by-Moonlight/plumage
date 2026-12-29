@@ -130,6 +130,7 @@ pub fn item_text(item: &ItemDetail) -> String {
         cost: _,
         shared_design: _,
         taking,
+        steps: _,
     } = item;
     [
         format!(
@@ -380,6 +381,7 @@ mod tests {
             cost: plumage_kernel::ItemCost::default(),
             shared_design: Vec::new(),
             taking: None,
+            steps: Vec::new(),
             now: UnixMillis::new(120_000),
             card: Card {
                 given_up: Vec::new(),

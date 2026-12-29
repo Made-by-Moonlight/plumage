@@ -20,6 +20,7 @@ mod reason;
 mod roost;
 mod sandbox;
 mod top_bar;
+mod under_way;
 mod update;
 mod watched;
 mod workspace;
@@ -68,17 +69,17 @@ pub use machine::{
 };
 pub use pictures::{DesignPictures, DrawError};
 pub use plumage_client_domain::{
-    Area, AreaGraph, AreaLink, AskedQuestion, AwaitedDesign, BoardView, BrainEntry, BrainView,
-    Brief, BrokenPage, Card, CardLinks, CardState, CheckRun, Checked, ClusterBy, Column,
-    ColumnKind, DEFAULT_HOPS, DecisionGroup, DecisionNode, EntryKind, FOCUS_REACH,
+    Area, AreaGraph, AreaLink, AskedQuestion, Attention, AwaitedDesign, BoardView, BrainEntry,
+    BrainView, Brief, BrokenPage, Card, CardLinks, CardState, CheckRun, Checked, ClusterBy, Column,
+    ColumnKind, DEFAULT_HOPS, DecisionGroup, DecisionNode, EntryKind, FOCUS_REACH, Feature,
     Filter as BrainFilter, Focus, Footprint, Found as BrainFound, Freshness as BrainFreshness,
     GaveUp, Graph as BrainGraph, HeldBack, How as BrainHow, IssueReading, IssueText, ItemDetail,
     Layout as BrainLayout, LineageGraph, LinkedIssue, Links, MOST_HOPS, MoneyError, Neighbour,
-    Overlap, PLUME_PRESENT, Pausing, ProgressEntry, QuestionNode, QuestionsView, ROOST_SILENT,
-    RepoWanted, ReworkLink, Row as BrainRow, RunCost, Scope as BrainScope, SharedDesign,
-    ShownStatus, Split, StatusRow, Taking, UnreadIssue, VerificationNode, Weight, WorkNode,
-    WorkResult, age_label, build_graph, date_label, dollars, overlap, parse_dollars, price_dollars,
-    span_label, tokens_label, total_text,
+    Overlap, PLUME_PRESENT, Pausing, ProgressEntry, ProjectFeatures, QuestionNode, QuestionsView,
+    ROOST_SILENT, RepoWanted, ReworkLink, Row as BrainRow, RunCost, Scope as BrainScope,
+    SharedDesign, ShownStatus, Split, StatusRow, Taking, UnderWay, UnreadIssue, VerificationNode,
+    Weight, WorkNode, WorkResult, age_label, build_graph, date_label, dollars, overlap,
+    parse_dollars, price_dollars, span_label, tokens_label, total_text,
 };
 pub use plumes::{PlumeActivity, PlumeRow, PlumesActions, PlumesView};
 pub use port::{
@@ -102,6 +103,7 @@ pub use roost::{
 };
 pub use sandbox::{Limit, Sandbox, SandboxError, SandboxPolicy};
 pub use top_bar::{Choice, Entry, Face, Look, Next, Panel, TopBar, Window};
+pub use under_way::{LoadUnderWayError, UnderWayActions};
 pub use update::{
     Backup, BoardBackup, BoardBackupError, COMING_UP, FAILED_LOOKS_BEFORE_SAYING,
     InstallUpdateError, LookForUpdateError, Packages, PackagesError, Release, UpdateNotes,
