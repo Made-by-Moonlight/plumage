@@ -382,6 +382,9 @@ impl<P: RoostPorts> Keeper<P> {
                     }
                 }
                 PullState::Merged | PullState::Missing => self.merge_settled(&work).await?,
+                PullState::Closed if self.replaced_by_a_merged_version(&work, &cards).await? => {
+                    self.merge_settled(&work).await?;
+                }
                 PullState::Closed => self.let_go(&work).await?,
             }
         }
@@ -434,7 +437,7 @@ impl<P: RoostPorts> Keeper<P> {
         Ok(())
     }
 
-    async fn merge_settled(&self, work: &ItemName) -> Result<(), Trouble> {
+    pub(super) async fn merge_settled(&self, work: &ItemName) -> Result<(), Trouble> {
         match self.board().report_merge(work, None).await {
             Ok(()) | Err(ReportMergeError::NotFound | ReportMergeError::NotDoneWork) => Ok(()),
             Err(
