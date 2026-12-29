@@ -1,7 +1,7 @@
 use std::collections::BTreeMap;
 
 use plumage_client_domain::{Home, ItemDetail, UnderWay};
-use plumage_kernel::{DesignWait, Fault, ItemKind, MergeGates, ProjectId, WorkId};
+use plumage_kernel::{DesignWait, Fault, ItemKind, MergeGates, ProjectId, UnixMillis, WorkId};
 
 use crate::atlas::{Trouble, board_trouble};
 use crate::{BoardApi, BoardApiError, ProjectApi};
@@ -40,14 +40,31 @@ impl<B: BoardApi, P: ProjectApi> UnderWayActions<'_, B, P> {
         }
         let (homes, unsigned) = self.homes().await;
         let gates = self.gates(&homes).await;
+        let rewrites = self.rewrites(&homes).await;
         Ok(UnderWay::of(
             &snapshot.cards,
             &details,
             &homes,
             &unsigned,
             &gates,
+            &rewrites,
             snapshot.now,
         ))
+    }
+
+    async fn rewrites(&self, homes: &BTreeMap<WorkId, Home>) -> BTreeMap<WorkId, Vec<UnixMillis>> {
+        let mut rewrites = BTreeMap::new();
+        for (work, home) in homes {
+            if let Ok(spec) = self.projects.read_spec(&home.id, work).await {
+                let at = spec
+                    .lines
+                    .iter()
+                    .flat_map(|line| line.rewrites.iter().map(|wording| wording.at))
+                    .collect();
+                rewrites.insert(work.clone(), at);
+            }
+        }
+        rewrites
     }
 
     async fn gates(&self, homes: &BTreeMap<WorkId, Home>) -> BTreeMap<ProjectId, MergeGates> {
