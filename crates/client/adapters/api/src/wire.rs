@@ -14,13 +14,13 @@ use plumage_client_domain::{
 };
 use plumage_kernel::{
     AnswerText, BranchName, CheckCommand, CheckOutput, Choice, Choices, ChoicesError, CommitId,
-    CommitIdError, Craft, Decision, DecisionId, DesignWait, EntryName, FieldChange, ImageError,
-    IssueRef, IssueRefError, ItemCost, ItemEdit, ItemField, ItemKind, ItemLevel, ItemName, Line,
-    MergeWait, Micros, NameError, Opening, Outcome, Phase, PlumeName, PlumePresence, PlumeRole,
-    ProjectId, Prose, Question, QuestionId, QuestionText, Recorded, ReleaseReason, Remark,
-    RepoName, ReworkReason, Ruling, SessionCost, Stage, Statement, StatusSource, Step, Tag,
-    TextError, Title, TitleError, TokenUsage, Turn, UnixMillis, Verdict, VerifyAgainReason,
-    VerifyWhen, Withdrawal, WorkId,
+    CommitIdError, Craft, Decision, DecisionId, DesignWait, EntryName, FieldChange, GateError,
+    GateKind, ImageError, IssueRef, IssueRefError, ItemCost, ItemEdit, ItemField, ItemKind,
+    ItemLevel, ItemName, Line, MergeWait, Micros, NameError, Opening, Outcome, Phase, PlumeName,
+    PlumePresence, PlumeRole, ProjectId, Prose, Question, QuestionId, QuestionText, Recorded,
+    ReleaseReason, Remark, RepoName, ReworkReason, Ruling, SessionCost, Stage, Statement,
+    StatusSource, Step, Tag, TextError, Title, TitleError, TokenUsage, Turn, UnixMillis, Verdict,
+    VerifyAgainReason, VerifyWhen, Withdrawal, WorkId,
 };
 use plumage_protocol::board::v1 as pb;
 
@@ -90,6 +90,13 @@ pub enum WireError {
     MissingSignOff,
     #[error("the response has no preview")]
     MissingPreview,
+    #[error("the gates are not a valid list")]
+    BadGates {
+        #[source]
+        source: GateError,
+    },
+    #[error("{field} names no merge gate: {raw:?}")]
+    UnknownGate { field: &'static str, raw: String },
     #[error("a piece of work is missing")]
     MissingWork,
     #[error("the response has no message")]
@@ -148,6 +155,9 @@ pub fn merge_wait(wait: &MergeWait) -> pb::MergeWait {
     pb::MergeWait {
         why: wait.why.to_string(),
         pull_request: wait.pull_request.to_string(),
+        gate: wait
+            .gate
+            .map_or_else(String::new, |gate| gate.slug().to_owned()),
     }
 }
 
@@ -172,6 +182,7 @@ fn merge_wait_of(wait: &pb::MergeWait) -> Result<MergeWait, WireError> {
     Ok(MergeWait {
         why: text("merge_wait.why", Line::parse)(&wait.why)?,
         pull_request: text("merge_wait.pull_request", Line::parse)(&wait.pull_request)?,
+        gate: gate_wait(&wait.gate)?,
     })
 }
 
@@ -198,6 +209,20 @@ fn item_name(field: &'static str, raw: &str) -> Result<ItemName, WireError> {
 
 fn work_id(field: &'static str, raw: &str) -> Result<WorkId, WireError> {
     WorkId::parse(raw).map_err(|source| WireError::BadName { field, source })
+}
+
+pub fn gate(field: &'static str, raw: &str) -> Result<GateKind, WireError> {
+    GateKind::from_slug(raw).ok_or_else(|| WireError::UnknownGate {
+        field,
+        raw: raw.to_owned(),
+    })
+}
+
+pub fn gate_wait(raw: &str) -> Result<Option<GateKind>, WireError> {
+    if raw.is_empty() {
+        return Ok(None);
+    }
+    gate("merge_wait.gate", raw).map(Some)
 }
 
 pub fn plume(field: &'static str, raw: &str) -> Result<PlumeName, WireError> {
@@ -887,6 +912,7 @@ pub fn usage_request(
         plume: plume.to_string(),
         session: run.session.clone(),
         started_at_ms: run.started_at.get(),
+        ended_at_ms: Some(run.ended_at.get()),
         harness: run.harness.clone(),
         model: run.model.clone(),
         tokens: run.tokens.map(token_request),
@@ -903,6 +929,7 @@ pub fn design_usage_request(
         plume: plume.to_string(),
         session: run.session.clone(),
         started_at_ms: run.started_at.get(),
+        ended_at_ms: Some(run.ended_at.get()),
         harness: run.harness.clone(),
         model: run.model.clone(),
         tokens: run.tokens.map(token_request),
@@ -1214,7 +1241,7 @@ mod tests {
         assert!(!design.signed_off);
         assert_eq!(
             read.subtitle(),
-            "Waits for a person to sign off the design checkout"
+            "Waits for a person to sign off the design checkout at the gate Design sign-off"
         );
     }
 
@@ -1414,6 +1441,7 @@ mod tests {
             sessions: Vec::new(),
             cost: None,
             taking: None,
+            steps: Vec::new(),
             shared_design: Vec::new(),
         })
         .unwrap();
@@ -1565,6 +1593,7 @@ mod tests {
             sessions: Vec::new(),
             cost: None,
             taking: None,
+            steps: Vec::new(),
             shared_design: Vec::new(),
         };
         let mut bad = full();

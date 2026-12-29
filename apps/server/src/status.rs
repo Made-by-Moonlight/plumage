@@ -15,8 +15,9 @@ use plumage_backend_app::{
     WithdrawQuestionError,
 };
 use plumage_backend_app::{BrainStoreError, BriefBrainError, SearchBrainError, WriteBrainError};
+use plumage_backend_app::{ChangeMergeGatesError, ReadMergeGatesError};
 use plumage_backend_domain::ProposeError;
-use plumage_kernel::{Fault, ItemName, MOST_ANSWER, PlumeName, QuestionId};
+use plumage_kernel::{Fault, GateError, ItemName, MOST_ANSWER, PlumeName, QuestionId};
 use plumage_protocol::errors::v1::ErrorReason;
 use tonic::{Code, Status};
 use tonic_types::{ErrorDetails, StatusExt};
@@ -902,6 +903,36 @@ pub fn sign_off_design(error: &SignOffDesignError) -> Status {
     }
 }
 
+pub fn read_merge_gates(error: &ReadMergeGatesError) -> Status {
+    let message = error.to_string();
+    match error {
+        ReadMergeGatesError::UnknownProject => no_project(message),
+        ReadMergeGatesError::Unavailable(fault) => unavailable(fault),
+    }
+}
+
+pub fn change_merge_gates(error: &ChangeMergeGatesError) -> Status {
+    let message = error.to_string();
+    match error {
+        ChangeMergeGatesError::UnknownProject => no_project(message),
+        ChangeMergeGatesError::NotAPersonOrDesigner { by } => status_with(
+            Code::PermissionDenied,
+            ErrorReason::NotAPerson,
+            message,
+            vec![("by".to_owned(), by.to_string())],
+        ),
+        ChangeMergeGatesError::Refused(refusal) => invalid(&[FieldViolation {
+            field: match refusal {
+                GateError::NoSuchPlace { .. } => "place",
+                GateError::Fixed(_) | GateError::AlreadyThere(_) | GateError::NotThere(_) => "gate",
+            },
+            problem: message,
+        }]),
+        ChangeMergeGatesError::Contended => contended(message),
+        ChangeMergeGatesError::Unavailable(fault) => unavailable(fault),
+    }
+}
+
 pub fn list_sign_offs(error: &ListSignOffsError) -> Status {
     let message = error.to_string();
     match error {
@@ -993,9 +1024,6 @@ pub fn remove_project(error: &RemoveProjectError) -> Status {
         RemoveProjectError::UnknownWork => no_work(message),
         RemoveProjectError::Unnameable(_) | RemoveProjectError::Unwordable(_) => {
             status(Code::FailedPrecondition, ErrorReason::InvalidField, message)
-        }
-        RemoveProjectError::NothingMerged => {
-            status(Code::FailedPrecondition, ErrorReason::BrainNoRepo, message)
         }
         RemoveProjectError::Brain(error) => write_brain(error),
         RemoveProjectError::Unavailable(fault) => unavailable(fault),

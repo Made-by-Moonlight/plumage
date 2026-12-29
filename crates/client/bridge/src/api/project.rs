@@ -81,6 +81,15 @@ pub struct WorkDto {
     pub replies: u32,
     pub latest_reply: Option<LatestReplyDto>,
     pub designer: Option<String>,
+    pub awaiting_sign_off: Vec<AwaitingDesignDto>,
+}
+
+pub struct AwaitingDesignDto {
+    pub name: String,
+    pub version: u32,
+    pub by: String,
+    pub clock: String,
+    pub at_millis: i64,
 }
 
 pub struct LatestReplyDto {
@@ -194,6 +203,17 @@ fn work_dto(open: &OpenWork) -> WorkDto {
             text: reply.text.to_string(),
         }),
         designer: open.designer.as_ref().map(ToString::to_string),
+        awaiting_sign_off: open
+            .awaiting_sign_off
+            .iter()
+            .map(|version| AwaitingDesignDto {
+                name: version.name.as_str().to_owned(),
+                version: version.version,
+                by: version.by.to_string(),
+                clock: clock(version.at),
+                at_millis: version.at.get(),
+            })
+            .collect(),
     }
 }
 

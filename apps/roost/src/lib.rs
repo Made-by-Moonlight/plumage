@@ -145,7 +145,10 @@ pub async fn run<F: Forge + 'static, G: ResourceGovernor + 'static>(
     };
     let (roost, keepers) = Roost::open(outside).await.map_err(RunError::Records)?;
     let (_socket, listener) = folder.listen(SOCKET).map_err(no_folder)?;
-    eprintln!("plumage-roost: running {} plumes", keepers.len());
+    eprintln!(
+        "plumage-roost: running {} plumes",
+        roost.status().plumes.len()
+    );
     let running = Arc::new(Running::start(roost, keepers, surroundings));
     running.hold_to_its_limit().await;
     if let Err(error) = running.ensure_designer() {

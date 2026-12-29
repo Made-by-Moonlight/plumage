@@ -400,7 +400,12 @@ impl<P: RoostPorts> Keeper<P> {
             return merged;
         }
         self.sweep().await?;
-        self.settle_merge_waits().await?;
+        if let Some((verification, repo)) = self.settle_merge_waits().await? {
+            self.take_up_merging(verification, repo)?;
+            if matches!(ledger.record().duty, Duty::Merging { .. }) {
+                return Ok(Rest::No);
+            }
+        }
         let Some(found) = ledger.asks.unless_halted(self.find_work()).await else {
             return Ok(Rest::No);
         };
@@ -1033,7 +1038,8 @@ impl<P: RoostPorts> Keeper<P> {
         self.note_limit(&harness.name, ending.as_ref());
         let asked = !matches!(admitted.standing(), Standing::NothingAsked);
         let broken = ending.as_ref().and_then(|how| harness_failed(how, asked));
-        self.note_run(&item, run_report(&running, &launch, started_at));
+        let ended_at = self.ports.clock().now();
+        self.note_run(&item, run_report(&running, &launch, started_at, ended_at));
         let hurried = matches!(ledger.asks.order(), Order::Pause | Order::Leave);
         let stopped = if ending.is_none() && hurried {
             running.stop_now().await
@@ -1443,10 +1449,12 @@ pub(super) fn run_report<S: HarnessSession>(
     running: &S,
     launch: &SessionLaunch,
     started_at: UnixMillis,
+    ended_at: UnixMillis,
 ) -> RunReport {
     RunReport {
         session: running.id().as_str().to_owned(),
         started_at,
+        ended_at,
         harness: launch.harness.name.clone(),
         model: launch.model.clone(),
         tokens: running.usage(),

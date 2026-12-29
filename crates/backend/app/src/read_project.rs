@@ -1,7 +1,7 @@
-use plumage_backend_domain::writing_designer;
+use plumage_backend_domain::{awaiting_sign_off, writing_designer};
 use plumage_kernel::{
-    ChatMessage, Fault, PlumeName, Project, ProjectId, UnixMillis, Work, WorkId, WorkIdeas,
-    WorkState,
+    ChatMessage, DesignVersion, Fault, PlumeName, Project, ProjectId, UnixMillis, Work, WorkId,
+    WorkIdeas, WorkState,
 };
 
 use crate::waiting_questions::Placed;
@@ -21,6 +21,9 @@ pub struct OpenWork {
     pub latest_reply: Option<ChatMessage>,
     /// The designer that holds this work to write a reply now; not set when none does.
     pub designer: Option<PlumeName>,
+    /// The latest version of each design made in this thread that waits for a person to sign it
+    /// off: none of its versions is signed off, or a later one was drawn after the sign-off.
+    pub awaiting_sign_off: Vec<DesignVersion>,
 }
 
 /// What a person sees of a project: its open work with the questions waiting, and its chat.
@@ -131,6 +134,13 @@ pub(crate) async fn open_work<S: ChatStore + ItemStore>(
     now: UnixMillis,
     archived: bool,
 ) -> Result<Vec<OpenWork>, ReadProjectError> {
+    let versions = ChatStore::designs(store, project)
+        .await
+        .map_err(unavailable)?;
+    let sign_offs = ChatStore::sign_offs(store, project)
+        .await
+        .map_err(unavailable)?;
+    let unsigned = awaiting_sign_off(&versions, &sign_offs);
     let mut open = Vec::new();
     for mut work in all_work {
         work.archived &= !work.id.is_other_questions();
@@ -152,12 +162,22 @@ pub(crate) async fn open_work<S: ChatStore + ItemStore>(
         let replies = thread.len().saturating_sub(1);
         let latest_reply = thread.last().filter(|_| replies > 0).cloned();
         let designer = writing_designer(&work, now).cloned();
+        let awaiting_sign_off = unsigned
+            .iter()
+            .filter(|version| {
+                thread
+                    .iter()
+                    .any(|message| message.by == version.by && message.at == version.at)
+            })
+            .cloned()
+            .collect();
         open.push(OpenWork {
             work,
             asked,
             replies: u32::try_from(replies).unwrap_or(u32::MAX),
             latest_reply,
             designer,
+            awaiting_sign_off,
         });
     }
     Ok(open)

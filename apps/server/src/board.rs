@@ -820,6 +820,7 @@ where
             .map_err(|violation| status::invalid(&[violation]))?;
         let item = AllowItem {
             store: &*self.store,
+            clock: &*self.clock,
         }
         .run(&name)
         .await
@@ -915,6 +916,7 @@ where
         }
         ReportMerge {
             store: &*self.store,
+            clock: &*self.clock,
         }
         .run(&item, wait)
         .await

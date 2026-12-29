@@ -25,6 +25,7 @@ WaitingDto asking(String id, String by, int at, String text) => WaitingDto(
 WorkDto threadOn(String id, String label, List<WaitingDto> waiting) => WorkDto(
   id: id,
   label: label,
+  awaitingSignOff: const [],
   archived: false,
   waiting: waiting,
   replies: 0,
@@ -117,6 +118,23 @@ class TwoProjects extends FakeProjectDesk {
     return null;
   }
 }
+
+WorkDto designedThread(List<AwaitingDesignDto> awaiting) => WorkDto(
+  id: 'login',
+  label: 'Login',
+  awaitingSignOff: awaiting,
+  archived: false,
+  waiting: const [],
+  replies: 0,
+);
+
+const loginV2 = AwaitingDesignDto(
+  name: 'login',
+  version: 2,
+  by: 'wren-for-sam',
+  clock: '10:05',
+  atMillis: 5,
+);
 
 void main() {
   Finder rail(Section section) => find.byWidgetPredicate(
@@ -261,5 +279,33 @@ void main() {
 
     expect(find.byKey(const Key('thread-pane')), findsOneWidget);
     expect(find.byKey(const Key('needs-status-q1')), findsOneWidget);
+  });
+
+  testWidgets('a design awaiting sign-off is counted, listed and said in its '
+      'thread, and clears once signed off', (tester) async {
+    final desk = TwoProjects();
+    desk.works['plumage'] = [
+      designedThread([loginV2]),
+    ];
+    desk.works['ninox'] = [];
+    await opened(tester, desk);
+
+    expect(find.byKey(const Key('needs-count-plumage')), findsOneWidget);
+    expect(
+      find.byKey(const Key('needs-open-design-login-login-2')),
+      findsOneWidget,
+    );
+    expect(find.text('Sign off in thread'), findsOneWidget);
+
+    await tester.tap(find.byKey(const Key('needs-open-design-login-login-2')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('awaiting-sign-off-login')), findsOneWidget);
+    expect(find.byKey(const Key('awaits-sign-off-login')), findsOneWidget);
+
+    desk.works['plumage'] = [designedThread(const [])];
+    await tester.pumpWidget(app(projectDesk: desk, revision: 1));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('awaiting-sign-off-login')), findsNothing);
+    expect(find.byKey(const Key('awaits-sign-off-login')), findsNothing);
   });
 }

@@ -1,19 +1,21 @@
 use std::sync::Arc;
 
 use plumage_backend_app::{
-    AcceptChatProposal, AnswerInChat, ArchiveWork, Archived, BrainStore, ChatStore, Clock,
-    DiscardChatProposal, ItemStore, JoinWork, KeepChatReply, KeepPreview, ListDesigns,
-    ListPreviewed, ListProjects, ListSignOffs, OpenWork, OtherWork, PresenceStore, ProjectOpen,
-    ProjectView, ReadDesign, ReadPreview, ReadProject, ReadWorkBrief, RemoveProject, RemoveWork,
-    Reply, RestoreWork, SayInProject, SignOffDesign, StartProject, TakeWork, WorkBrief,
+    AcceptChatProposal, AnswerInChat, ArchiveWork, Archived, BrainStore, ChangeMergeGates,
+    ChatStore, Clock, DiscardChatProposal, ItemMergeGates, ItemStore, JoinWork, KeepChatReply,
+    KeepPreview, ListDesigns, ListPreviewed, ListProjects, ListSignOffs, OpenWork, OtherWork,
+    PresenceStore, ProjectGates, ProjectOpen, ProjectView, ReadDesign, ReadMergeGates, ReadPreview,
+    ReadProject, ReadWorkBrief, RemoveProject, RemoveWork, Reply, RestoreWork, SayInProject,
+    SignOffDesign, StartProject, TakeWork, UsageStore, WorkBrief,
 };
 use plumage_backend_domain::{Assignee, ChatProposed, DefaultChecks, Lease};
+use plumage_kernel::MergeGates;
 use plumage_kernel::{
     ChatFiling, ChatImage, ChatMessage, ChatProposal, CheckCommand, DecisionId, Design,
-    DesignError, DesignPreview, DesignVersion, DraftItem, IssueRef, ItemName, Line, Outcome,
-    PICTURES_ONLY, PlumeName, Preview, PreviewFailure, Project, ProjectId, ProposalId, Prose,
-    QuestionId, RepoName, SentItem, SignOff, Tag, TextError, Title, Work, WorkId, WorkIdeas,
-    WorkState,
+    DesignError, DesignPreview, DesignVersion, DraftItem, GateChange, GateRecord, IssueRef,
+    ItemName, Line, Outcome, PICTURES_ONLY, PlumeName, Preview, PreviewFailure, Project, ProjectId,
+    ProposalId, Prose, QuestionId, RepoName, SentItem, SignOff, Tag, TextError, Title, Work,
+    WorkId, WorkIdeas, WorkState,
 };
 use plumage_protocol::project::v1 as pb;
 use plumage_protocol::project::v1::project_service_server::ProjectService;
@@ -191,6 +193,51 @@ fn design_sign_off(sign_off: &SignOff) -> pb::DesignSignOff {
     }
 }
 
+fn gate_slugs(gates: &MergeGates) -> Vec<String> {
+    gates
+        .in_order()
+        .iter()
+        .map(|gate| gate.slug().to_owned())
+        .collect()
+}
+
+fn gate_record(record: &GateRecord) -> pb::GateChangeRecord {
+    pb::GateChangeRecord {
+        by: record.by.to_string(),
+        at_ms: record.at.get(),
+        what: record.what.as_str().to_owned(),
+    }
+}
+
+fn gate_change(reader: &mut Reader, request: &pb::ChangeMergeGatesRequest) -> Option<GateChange> {
+    let gate = reader.gate("gate", &request.gate);
+    let place = match usize::try_from(request.place) {
+        Ok(place) if place > 0 => Some(place),
+        Ok(_) | Err(_) => None,
+    };
+    match pb::change_merge_gates_request::Operation::try_from(request.operation) {
+        Ok(pb::change_merge_gates_request::Operation::Add) => {
+            Some(GateChange::Add { gate: gate?, place })
+        }
+        Ok(pb::change_merge_gates_request::Operation::Remove) => Some(GateChange::Remove(gate?)),
+        Ok(pb::change_merge_gates_request::Operation::Move) => {
+            let place = reader.one("place", place.ok_or("a move needs the place to move to"))?;
+            Some(GateChange::Move { gate: gate?, place })
+        }
+        Ok(pb::change_merge_gates_request::Operation::Unspecified) | Err(_) => {
+            reader.one::<(), _>("operation", Err("is not add, remove or move"));
+            None
+        }
+    }
+}
+
+fn gates_response(gates: &ProjectGates) -> (Vec<String>, Vec<pb::GateChangeRecord>) {
+    (
+        gate_slugs(&gates.gates),
+        gates.changes.iter().map(gate_record).collect(),
+    )
+}
+
 fn say(text: &str, pictures: usize) -> Result<Prose, TextError> {
     match Prose::parse(text) {
         Err(TextError::Blank) if pictures > 0 => Prose::parse(PICTURES_ONLY),
@@ -205,6 +252,7 @@ fn open_work(open: &OpenWork) -> pb::OpenWork {
         replies: open.replies,
         latest_reply: open.latest_reply.as_ref().map(message),
         designer: wire::text(open.designer.as_ref()),
+        awaiting_sign_off: open.awaiting_sign_off.iter().map(design_version).collect(),
     }
 }
 
@@ -345,7 +393,7 @@ fn invalid(reader: &Reader) -> Status {
 #[tonic::async_trait]
 impl<S, C, B> ProjectService for ProjectHandler<S, C, B>
 where
-    S: ChatStore + ItemStore + PresenceStore + 'static,
+    S: ChatStore + ItemStore + PresenceStore + UsageStore + 'static,
     C: Clock + 'static,
     B: BrainStore + 'static,
 {
@@ -848,6 +896,74 @@ where
         .map_err(|error| status::list_sign_offs(&error))?;
         Ok(Response::new(pb::ListDesignSignOffsResponse {
             sign_offs: listed.iter().map(design_sign_off).collect(),
+        }))
+    }
+
+    async fn list_merge_gates(
+        &self,
+        request: Request<pb::ListMergeGatesRequest>,
+    ) -> Result<Response<pb::ListMergeGatesResponse>, Status> {
+        let mut reader = Reader::default();
+        let id = reader.one("project", ProjectId::parse(&request.get_ref().project));
+        let Some(id) = id else {
+            return Err(invalid(&reader));
+        };
+        let read = ReadMergeGates {
+            store: &*self.store,
+        }
+        .run(&id)
+        .await
+        .map_err(|error| status::read_merge_gates(&error))?;
+        let (listed, records) = gates_response(&read);
+        Ok(Response::new(pb::ListMergeGatesResponse {
+            gates: listed,
+            changes: records,
+        }))
+    }
+
+    async fn change_merge_gates(
+        &self,
+        request: Request<pb::ChangeMergeGatesRequest>,
+    ) -> Result<Response<pb::ChangeMergeGatesResponse>, Status> {
+        let request = request.get_ref();
+        let mut reader = Reader::default();
+        let id = reader.one("project", ProjectId::parse(&request.project));
+        let by = reader.one("by", PlumeName::parse(&request.by));
+        let change = gate_change(&mut reader, request);
+        let (Some(id), Some(by), Some(change)) = (id, by, change) else {
+            return Err(invalid(&reader));
+        };
+        let changed = ChangeMergeGates {
+            store: &*self.store,
+            clock: &*self.clock,
+        }
+        .run(&id, change, &by)
+        .await
+        .map_err(|error| status::change_merge_gates(&error))?;
+        let (listed, records) = gates_response(&changed);
+        Ok(Response::new(pb::ChangeMergeGatesResponse {
+            gates: listed,
+            changes: records,
+        }))
+    }
+
+    async fn read_item_merge_gates(
+        &self,
+        request: Request<pb::ReadItemMergeGatesRequest>,
+    ) -> Result<Response<pb::ReadItemMergeGatesResponse>, Status> {
+        let mut reader = Reader::default();
+        let item = reader.one("item", ItemName::parse(&request.get_ref().item));
+        let Some(item) = item else {
+            return Err(invalid(&reader));
+        };
+        let gates = ItemMergeGates {
+            store: &*self.store,
+        }
+        .run(&item)
+        .await
+        .map_err(|error| status::read_merge_gates(&error))?;
+        Ok(Response::new(pb::ReadItemMergeGatesResponse {
+            gates: gate_slugs(&gates),
         }))
     }
 

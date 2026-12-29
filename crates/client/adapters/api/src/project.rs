@@ -1,12 +1,13 @@
 use plumage_client_app::{
-    Accepted, Archival, Assignee, OpenWork, OtherWork, ProjectApi, ProjectApiError, ProjectList,
-    ProjectOpen, ProjectView, Proposing, WorkBrief,
+    Accepted, Archival, Assignee, OpenWork, OtherWork, ProjectApi, ProjectApiError, ProjectGates,
+    ProjectList, ProjectOpen, ProjectView, Proposing, WorkBrief,
 };
 use plumage_kernel::{
     ChatFiling, ChatImage, ChatMessage, ChatProposal, CheckCommand, DesignPreview, DesignVersion,
-    DraftItem, Fault, FeatureItem, Handled, KeptDesign, Line, Outcome, PlumeName, Preview,
-    PreviewFailure, Previewed, Project, ProjectId, ProposalId, Prose, QuestionId, RepoName,
-    SentItem, SignOff, Title, UnixMillis, Work, WorkId, WorkIdeas, WorkState,
+    DraftItem, Fault, FeatureItem, GateChange, GateRecord, Handled, ItemName, KeptDesign, Line,
+    MergeGates, Outcome, PlumeName, Preview, PreviewFailure, Previewed, Project, ProjectId,
+    ProposalId, Prose, QuestionId, RepoName, SentItem, SignOff, Title, UnixMillis, Work, WorkId,
+    WorkIdeas, WorkState,
 };
 use plumage_protocol::brain::v1::FeatureItem as BrainFeatureItem;
 use plumage_protocol::project::v1 as pb;
@@ -21,6 +22,56 @@ use crate::wire::{
 
 fn unreadable(error: WireError) -> ProjectApiError {
     ProjectApiError::BadResponse(Fault::new(error))
+}
+
+fn gate_records(sent: &[pb::GateChangeRecord]) -> Result<Vec<GateRecord>, WireError> {
+    sent.iter()
+        .map(|record| {
+            Ok(GateRecord {
+                by: plume("gate_change.by", &record.by)?,
+                at: UnixMillis::new(record.at_ms),
+                what: text("gate_change.what", Line::parse)(&record.what)?,
+            })
+        })
+        .collect()
+}
+
+fn gates_of(sent: &[String]) -> Result<MergeGates, WireError> {
+    let kinds = sent
+        .iter()
+        .map(|slug| wire::gate("gates", slug))
+        .collect::<Result<Vec<_>, _>>()?;
+    MergeGates::parse(kinds).map_err(|source| WireError::BadGates { source })
+}
+
+fn project_gates(
+    gates: &[String],
+    changes: &[pb::GateChangeRecord],
+) -> Result<ProjectGates, ProjectApiError> {
+    Ok(ProjectGates {
+        gates: gates_of(gates).map_err(unreadable)?,
+        changes: gate_records(changes).map_err(unreadable)?,
+    })
+}
+
+fn gate_change_request(
+    project: &ProjectId,
+    change: GateChange,
+    by: &PlumeName,
+) -> pb::ChangeMergeGatesRequest {
+    use pb::change_merge_gates_request::Operation;
+    let (operation, gate, place) = match change {
+        GateChange::Add { gate, place } => (Operation::Add, gate, place),
+        GateChange::Remove(gate) => (Operation::Remove, gate, None),
+        GateChange::Move { gate, place } => (Operation::Move, gate, Some(place)),
+    };
+    pb::ChangeMergeGatesRequest {
+        project: project.to_string(),
+        by: by.to_string(),
+        operation: operation.into(),
+        gate: gate.slug().to_owned(),
+        place: place.map_or(0, |place| u32::try_from(place).unwrap_or(u32::MAX)),
+    }
 }
 
 fn design_version(sent: &pb::DesignVersion) -> Result<DesignVersion, WireError> {
@@ -188,6 +239,11 @@ fn open_work(sent: &pb::OpenWork) -> Result<OpenWork, WireError> {
         replies: sent.replies,
         latest_reply: sent.latest_reply.as_ref().map(message).transpose()?,
         designer: given(&sent.designer, |raw| plume("designer", raw))?,
+        awaiting_sign_off: sent
+            .awaiting_sign_off
+            .iter()
+            .map(design_version)
+            .collect::<Result<_, _>>()?,
     })
 }
 
@@ -787,6 +843,48 @@ impl ProjectApi for GrpcBoardApi {
             .map(signed_off)
             .collect::<Result<_, _>>()
             .map_err(unreadable)
+    }
+
+    async fn merge_gates(&self, project: &ProjectId) -> Result<ProjectGates, ProjectApiError> {
+        let response = self
+            .project
+            .clone()
+            .list_merge_gates(pb::ListMergeGatesRequest {
+                project: project.to_string(),
+            })
+            .await
+            .map_err(into_project_error)?
+            .into_inner();
+        project_gates(&response.gates, &response.changes)
+    }
+
+    async fn change_merge_gates(
+        &self,
+        project: &ProjectId,
+        change: GateChange,
+        by: &PlumeName,
+    ) -> Result<ProjectGates, ProjectApiError> {
+        let response = self
+            .project
+            .clone()
+            .change_merge_gates(gate_change_request(project, change, by))
+            .await
+            .map_err(into_project_error)?
+            .into_inner();
+        project_gates(&response.gates, &response.changes)
+    }
+
+    async fn item_merge_gates(&self, item: &ItemName) -> Result<MergeGates, ProjectApiError> {
+        let response = self
+            .project
+            .clone()
+            .read_item_merge_gates(pb::ReadItemMergeGatesRequest {
+                item: item.to_string(),
+            })
+            .await
+            .map_err(into_project_error)?
+            .into_inner();
+        gates_of(&response.gates).map_err(unreadable)
     }
 
     async fn keep_design_preview(

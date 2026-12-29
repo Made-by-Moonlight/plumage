@@ -45,6 +45,7 @@ const mergeCard = CardDto(
   when: 'verified 1 min ago',
   tags: [],
   mergeWhy: 'It changes tools/rules.toml.',
+  mergeGate: 'Your approval',
   mergePullRequest: 'https://forge.test/pull/1',
   withdrawn: false,
   linkLines: [],
@@ -196,6 +197,7 @@ PlumageApp app({
   BoardDto? board,
   BoardFailure? boardFailure,
   QuestionsDto? questions,
+  int designSignOffs = 0,
   BoardFailure? designFailure,
   ClustersDto? clusters,
   BoardFailure? atlasFailure,
@@ -219,6 +221,7 @@ PlumageApp app({
   ImageSources? imageSources,
   int revision = 0,
   OpenLink? linkOpener,
+  Future<String?> Function()? onResume,
 }) => PlumageApp(
   colors: colors,
   linkOpener: linkOpener ?? (_) async {},
@@ -228,6 +231,7 @@ PlumageApp app({
     board: board ?? boardWith(const []),
     boardFailure: boardFailure,
     questions: questions,
+    designSignOffs: designSignOffs,
     designFailure: designFailure,
     clusters: clusters,
     atlasFailure: atlasFailure,
@@ -241,6 +245,7 @@ PlumageApp app({
     watchDesk: watchDesk ?? FakePlumeWatchDesk(),
     brainDesk: brainDesk ?? FakeBrainDesk(),
     updatesDesk: updatesDesk,
+    onResume: onResume,
     offer: StartOffer(
       server: server,
       isStarting: isStarting,
@@ -262,6 +267,7 @@ final longQuestion = question(
 const workSample = WorkDto(
   id: 'plume-status',
   label: 'plume status',
+  awaitingSignOff: [],
   archived: false,
   replies: 0,
   waiting: [
@@ -286,6 +292,7 @@ const workSample = WorkDto(
 const quietWork = WorkDto(
   id: 'tray-on-mac',
   label: 'tray on Mac',
+  awaitingSignOff: [],
   archived: false,
   waiting: [],
   replies: 0,
@@ -411,6 +418,7 @@ class FakeProjectDesk implements ProjectDesk {
     return WorkDto(
       id: work.id,
       label: work.label,
+      awaitingSignOff: const [],
       archived: archivedWork.contains(work.id),
       waiting: work.waiting,
       designer: work.designer,
@@ -469,6 +477,7 @@ class FakeProjectDesk implements ProjectDesk {
         WorkDto(
           id: to,
           label: label,
+          awaitingSignOff: const [],
           archived: false,
           waiting: const [],
           replies: 0,

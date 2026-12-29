@@ -9,16 +9,16 @@ use plumage_backend_app::{
 use plumage_backend_domain::{
     Brief, CheckRun, CheckRuns, DesignUsage, GIVING_UP_LASTS, HELD_BACK_LASTS, Item, ItemChanges,
     ItemState, Links, ModelPrice, Opening, ProgressEntry, Question, RepoGap, SessionUsage,
-    Statement, StatusReport, Step, Taking, Task, Term, WorkResult,
+    Statement, StatusReport, Step, Taking, Task, Term, WorkResult, WorkStep,
 };
 use plumage_kernel::{
     CheckCommand, CheckOutput, Choice, Choices, CommitId, Craft, Decision, DesignWait, EffortLevel,
     HarnessName, IssueRef, ItemCost, ItemLevel, ItemName, Line, Micros, ModelName, Outcome, Phase,
     PlumeName, PlumePresence, PlumeRole, ProjectId, Prose, QuestionText, ReleaseReason, RepoName,
-    ReworkReason, Ruling, SessionCost, StatusSource, Tag, TokenUsage, UnixMillis, Verdict,
-    VerifyAgainReason, VerifyWhen, WorkId,
+    ReworkReason, Ruling, SessionCost, StatusSource, StepKind, Tag, TokenUsage, UnixMillis,
+    Verdict, VerifyAgainReason, VerifyWhen, WorkId,
 };
-use plumage_kernel::{ItemEdit, ItemField, MergeWait, Withdrawal};
+use plumage_kernel::{GateKind, ItemEdit, ItemField, MergeWait, Withdrawal};
 use plumage_protocol::board::v1 as pb;
 
 pub fn linked_issue(linked: &LinkedIssue) -> pb::LinkedIssue {
@@ -140,6 +140,9 @@ fn merge_wait(wait: &MergeWait) -> pb::MergeWait {
     pb::MergeWait {
         why: wait.why.as_str().to_owned(),
         pull_request: wait.pull_request.as_str().to_owned(),
+        gate: wait
+            .gate
+            .map_or_else(String::new, |gate| gate.slug().to_owned()),
     }
 }
 
@@ -449,6 +452,35 @@ pub fn item_view(view: &ItemView) -> pb::GetItemResponse {
         cost: Some(item_cost(&view.cost)),
         shared_design: view.shared_design.iter().map(shared_design).collect(),
         taking: view.taking.as_ref().map(taking),
+        steps: view.steps.iter().map(step).collect(),
+    }
+}
+
+fn step(step: &WorkStep) -> pb::WorkStep {
+    pb::WorkStep {
+        kind: step_kind(step.kind).into(),
+        started_at_ms: step.started_at.get(),
+        ended_at_ms: step.ended_at.map(UnixMillis::get),
+        plume: step.by.as_ref().map(ToString::to_string),
+        harness: step.harness.clone(),
+        model: step.model.clone(),
+        price: step.cost.map(|cost| match cost {
+            SessionCost::Priced(cost) => pb::work_step::Price::PricedMicros(cost.0),
+            SessionCost::Unpriced => pb::work_step::Price::Unpriced(pb::Unpriced {}),
+            SessionCost::NotReported => pb::work_step::Price::NotReported(pb::NotReported {}),
+        }),
+    }
+}
+
+fn step_kind(kind: StepKind) -> pb::StepKind {
+    match kind {
+        StepKind::WorkedOut => pb::StepKind::WorkedOut,
+        StepKind::Waiting => pb::StepKind::Waiting,
+        StepKind::Built => pb::StepKind::Built,
+        StepKind::Checked => pb::StepKind::Checked,
+        StepKind::Fixed => pb::StepKind::Fixed,
+        StepKind::WaitingForPerson => pb::StepKind::WaitingForPerson,
+        StepKind::Merged => pb::StepKind::Merged,
     }
 }
 
@@ -548,6 +580,7 @@ pub fn session_usage(request: &pb::ReportUsageRequest) -> Result<SessionUsage, t
         plume,
         session: request.session.clone(),
         started_at: UnixMillis::new(request.started_at_ms),
+        ended_at: request.ended_at_ms.map(UnixMillis::new),
         harness: request.harness.clone(),
         model: request.model.clone(),
         usage: request.tokens.as_ref().map(|used| TokenUsage {
@@ -571,6 +604,7 @@ pub fn design_usage(request: &pb::ReportDesignUsageRequest) -> Result<DesignUsag
         plume,
         session: request.session.clone(),
         started_at: UnixMillis::new(request.started_at_ms),
+        ended_at: request.ended_at_ms.map(UnixMillis::new),
         harness: request.harness.clone(),
         model: request.model.clone(),
         usage: request.tokens.as_ref().map(|used| TokenUsage {
@@ -760,10 +794,23 @@ impl Reader {
         let wait = wait?;
         let why = self.one("wait.why", Line::parse(&wait.why));
         let pull_request = self.one("wait.pull_request", Line::parse(&wait.pull_request));
+        let gate = if wait.gate.is_empty() {
+            None
+        } else {
+            Some(self.gate("wait.gate", &wait.gate)?)
+        };
         Some(MergeWait {
             why: why?,
             pull_request: pull_request?,
+            gate,
         })
+    }
+
+    pub fn gate(&mut self, field: &'static str, slug: &str) -> Option<GateKind> {
+        self.one(
+            field,
+            GateKind::from_slug(slug).ok_or("is not the name of a merge gate"),
+        )
     }
 
     pub fn optional<T, E: Display>(

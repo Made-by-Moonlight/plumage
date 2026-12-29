@@ -50,6 +50,7 @@ pub struct SessionUsage {
     pub plume: PlumeName,
     pub session: String,
     pub started_at: UnixMillis,
+    pub ended_at: Option<UnixMillis>,
     pub harness: String,
     pub model: Option<String>,
     pub usage: Option<TokenUsage>,
@@ -67,6 +68,7 @@ pub struct DesignUsage {
     pub plume: PlumeName,
     pub session: String,
     pub started_at: UnixMillis,
+    pub ended_at: Option<UnixMillis>,
     pub harness: String,
     pub model: Option<String>,
     pub usage: Option<TokenUsage>,
@@ -112,17 +114,12 @@ pub fn design_cost(designs: &[DesignUsage], prices: &[ModelPrice]) -> ItemCost {
 
 pub fn plume_costs(
     sessions: &[SessionUsage],
-    designs: &[DesignUsage],
     prices: &[ModelPrice],
 ) -> BTreeMap<PlumeName, ItemCost> {
     let mut costs: BTreeMap<PlumeName, ItemCost> = BTreeMap::new();
     for session in sessions {
         let total = costs.entry(session.plume.clone()).or_default();
         *total = total.with(session.cost(prices));
-    }
-    for design in designs {
-        let total = costs.entry(design.plume.clone()).or_default();
-        *total = total.with(design.cost(prices));
     }
     costs
 }
@@ -176,6 +173,7 @@ mod tests {
             plume: PlumeName::parse("wren").expect("valid"),
             session: "s".to_owned(),
             started_at: UnixMillis::new(1),
+            ended_at: None,
             harness: "claude".to_owned(),
             model: model.map(str::to_owned),
             usage,
@@ -237,6 +235,7 @@ mod tests {
             plume: PlumeName::parse("finch").expect("valid"),
             session: "d".to_owned(),
             started_at: UnixMillis::new(1),
+            ended_at: None,
             harness: "claude".to_owned(),
             model: Some("m".to_owned()),
             usage,
@@ -260,7 +259,7 @@ mod tests {
             session(Some("m"), None),
             finch,
         ];
-        let costs = plume_costs(&sessions, &[], &[price()]);
+        let costs = plume_costs(&sessions, &[price()]);
         let wren = costs[&PlumeName::parse("wren").expect("valid")];
         assert_eq!(wren.priced, Micros(10_000_000));
         assert_eq!(wren.not_reported, 1);

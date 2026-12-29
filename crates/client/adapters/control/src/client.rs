@@ -114,6 +114,7 @@ impl RoostControl for RoostSocket {
             Reply::Plumes {
                 paused,
                 plumes,
+                designer,
                 advice,
                 toolchain,
                 identity,
@@ -127,6 +128,9 @@ impl RoostControl for RoostSocket {
                     .into_iter()
                     .map(|plume| plume.parse().map_err(failed))
                     .collect::<Result<_, _>>()?,
+                designer: designer
+                    .map(|plume| plume.parse().map_err(failed))
+                    .transpose()?,
                 advice,
                 toolchain: toolchain.parse().map_err(failed)?,
                 identity: identity
@@ -155,10 +159,6 @@ impl RoostControl for RoostSocket {
 
     async fn pause(&self) -> Result<(), RoostControlError> {
         self.order(&Request::Pause).await
-    }
-
-    async fn pause_design(&self) -> Result<(), RoostControlError> {
-        self.order(&Request::PauseDesign).await
     }
 
     async fn resume(&self) -> Result<(), RoostControlError> {

@@ -230,8 +230,6 @@ struct SpawnArgs {
         help = "It is given items with this tag first; repeat for more"
     )]
     tags: Vec<Tag>,
-    #[arg(long, help = "It answers in projects' chat, and takes no items")]
-    designer: bool,
 }
 
 #[derive(Debug, Subcommand)]
@@ -247,16 +245,10 @@ enum PlumeCommand {
     )]
     Pause {
         #[arg(
-            conflicts_with = "design",
             help = "Pause only this plume: its session ends, its work is kept, and the others \
                     carry on"
         )]
         name: Option<PlumeName>,
-        #[arg(
-            long,
-            help = "Stop the designers too, so that nothing answers in projects' chat"
-        )]
-        design: bool,
     },
     #[command(
         about = "Have every plume on this machine carry on after `plumage pause`, or only the \
@@ -417,6 +409,41 @@ enum RepoCommand {
 const AS_PERSON: &str = "The name to write under; made from your login name if left out";
 
 #[derive(Debug, Subcommand)]
+enum GatesCommand {
+    #[command(
+        about = "Show the gates in order, and every change made to them with who made it and when."
+    )]
+    List { project: ProjectId },
+    #[command(
+        about = "Add a gate, at a place counted from 1 or last. The first three places are always \
+                 fits-on-main, checks-are-green and matches-its-spec."
+    )]
+    Add {
+        project: ProjectId,
+        gate: String,
+        #[arg(long, help = "The place to put it at; last if left out")]
+        place: Option<usize>,
+        #[arg(long = "as", help = AS_PERSON)]
+        person: Option<PlumeName>,
+    },
+    #[command(about = "Remove a gate. The first three cannot be removed.")]
+    Remove {
+        project: ProjectId,
+        gate: String,
+        #[arg(long = "as", help = AS_PERSON)]
+        person: Option<PlumeName>,
+    },
+    #[command(about = "Move a gate to a place counted from 1, after the first three.")]
+    Move {
+        project: ProjectId,
+        gate: String,
+        place: usize,
+        #[arg(long = "as", help = AS_PERSON)]
+        person: Option<PlumeName>,
+    },
+}
+
+#[derive(Debug, Subcommand)]
 enum ProjectCommand {
     #[command(about = "List the projects with their open work and the questions waiting.")]
     Projects {
@@ -462,6 +489,13 @@ enum ProjectCommand {
         #[arg(long = "as", help = AS_PERSON)]
         person: Option<PlumeName>,
     },
+    #[command(
+        subcommand,
+        about = "Show or change a project's merge gates: what work must pass before it merges by \
+                 itself. The gates are fits-on-main, checks-are-green, matches-its-spec, \
+                 design-sign-off and your-approval."
+    )]
+    Gates(GatesCommand),
     #[command(
         about = "Say something in a project's chat without naming a thread. It starts a new \
                  thread, and the designer answers there and gives it a title."

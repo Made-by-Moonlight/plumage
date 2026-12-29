@@ -12,7 +12,7 @@ use plumage_kernel::{
     Prose, Remark, RepoName, Tag, TextError, Title, TitleError, UnixMillis, Verdict, VerifyWhen,
 };
 use plumage_kernel::{
-    Craft, EffortLevel, MergeWait, ModelName, PlumePresence, PlumeRole, Withdrawal,
+    Craft, EffortLevel, GateKind, MergeWait, ModelName, PlumePresence, PlumeRole, Withdrawal,
 };
 
 use crate::question::OpenQuestions;
@@ -63,12 +63,20 @@ pub struct ItemRow {
     held_back_by: String,
     design_project: Option<String>,
     design_name: Option<String>,
+    merge_gate: Option<String>,
     harness: Option<String>,
     model: Option<String>,
     effort: Option<String>,
     issues: String,
     level: String,
     priority: bool,
+}
+
+fn held_at(item: &Item) -> Option<&'static str> {
+    item.merge_wait
+        .as_ref()
+        .and_then(|wait| wait.gate)
+        .map(GateKind::slug)
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -92,6 +100,14 @@ pub enum CorruptRow {
         column: &'static str,
         #[source]
         source: TextError,
+    },
+    #[error("stored gates {row:?} name no gate {value:?}")]
+    Gate { row: String, value: String },
+    #[error("stored gates {row:?} are not a valid list")]
+    Gates {
+        row: String,
+        #[source]
+        source: plumage_kernel::GateError,
     },
     #[error("stored picture of message {row:?} is not valid")]
     Image {
@@ -126,6 +142,8 @@ pub enum CorruptRow {
     State { row: String, state: String },
     #[error("stored item {row:?} has a status in unknown phase {phase:?}")]
     Phase { row: String, phase: String },
+    #[error("stored step {row:?} is of unknown kind {kind:?}")]
+    StepKind { row: String, kind: String },
     #[error("stored item {row:?} has unknown verdict {verdict:?}")]
     Verdict { row: String, verdict: String },
     #[error("stored item {row:?} has unknown level {level:?}")]
@@ -213,6 +231,7 @@ pub struct Columns<'a> {
     pub held_back_by: String,
     pub design_project: Option<&'a str>,
     pub design_name: Option<&'a str>,
+    pub merge_gate: Option<&'a str>,
     pub harness: Option<&'a str>,
     pub model: Option<&'a str>,
     pub effort: Option<&'a str>,
@@ -285,6 +304,7 @@ impl<'a> Columns<'a> {
                 .worked
                 .map(|spent| i64::try_from(spent.as_millis()).unwrap_or(i64::MAX)),
             merge_why: item.merge_wait.as_ref().map(|wait| wait.why.as_str()),
+            merge_gate: held_at(item),
             merge_pull: item
                 .merge_wait
                 .as_ref()
@@ -545,6 +565,16 @@ impl ItemRow {
         Ok(Some(Box::new(MergeWait {
             why: Line::parse(why).map_err(bad_text(row, "merge_why"))?,
             pull_request: Line::parse(pull).map_err(bad_text(row, "merge_pull"))?,
+            gate: self
+                .merge_gate
+                .as_deref()
+                .map(|slug| {
+                    GateKind::from_slug(slug).ok_or_else(|| CorruptRow::Gate {
+                        row: row.to_owned(),
+                        value: slug.to_owned(),
+                    })
+                })
+                .transpose()?,
         })))
     }
 

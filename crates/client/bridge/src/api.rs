@@ -101,6 +101,7 @@ pub struct CardDto {
     pub tags: Vec<String>,
     pub question_id: Option<String>,
     pub merge_why: Option<String>,
+    pub merge_gate: Option<String>,
     pub merge_pull_request: Option<String>,
     pub withdrawn: bool,
     pub link_lines: Vec<String>,
@@ -642,6 +643,11 @@ fn card_dto(card: &Card, view: &BoardView) -> CardDto {
         tags: card.tags.iter().map(ToString::to_string).collect(),
         question_id: card.question().map(|question| question.id.to_string()),
         merge_why: card.merge_wait.as_ref().map(|wait| wait.why.to_string()),
+        merge_gate: card
+            .merge_wait
+            .as_ref()
+            .and_then(|wait| wait.gate)
+            .map(|gate| gate.title().to_owned()),
         merge_pull_request: card
             .merge_wait
             .as_ref()
@@ -1006,9 +1012,12 @@ fn links_section(detail: &ItemDetail) -> Option<SectionDto> {
                 links.decided_in.as_ref().map(|one| row("decided in", one)),
                 card.design.as_ref().map(|design| {
                     let state = if design.signed_off {
-                        "signed off"
+                        "it no longer holds the work".to_owned()
                     } else {
-                        "not signed off yet"
+                        format!(
+                            "held at the gate {} until a person signs it off",
+                            plumage_kernel::GateKind::DesignSignOff.title()
+                        )
                     };
                     row(
                         "waits for design",
@@ -1898,6 +1907,22 @@ impl BoardClient {
             })
     }
 
+    pub fn resume_roost(&self) -> Result<(), PauseFailure> {
+        let Some(roost) = self.roost.as_ref() else {
+            return Err(PauseFailure {
+                reason: RoostControlError::NotRunning.pause_refusal_words(),
+            });
+        };
+        runtime()
+            .map_err(|_unstartable| PauseFailure {
+                reason: "the app has no async runtime".to_owned(),
+            })?
+            .block_on(roost.resume())
+            .map_err(|error| PauseFailure {
+                reason: error.pause_refusal_words(),
+            })
+    }
+
     fn roost_and_plume(&self, plume: &str) -> Result<(&RoostSocket, PlumeName), PauseFailure> {
         let Some(roost) = self.roost.as_ref() else {
             return Err(PauseFailure {
@@ -2188,6 +2213,7 @@ mod tests {
         unmerged.card.merge_wait = Some(plumage_kernel::MergeWait {
             why: plumage_kernel::Line::parse("it changes guarded files: Cargo.toml").unwrap(),
             pull_request: plumage_kernel::Line::parse("https://forge.test/pull/7").unwrap(),
+            gate: None,
         });
         assert_eq!(
             waiting_rows(&unmerged),

@@ -1,15 +1,15 @@
 use std::future::Future;
 
 use plumage_backend_domain::{
-    DesignUsage, Item, ModelPrice, Noted, ProgressEntry, Question, SessionUsage, StatusReport,
-    WorkResult,
+    DesignUsage, Item, MarkedStep, ModelPrice, Noted, ProgressEntry, Question, SessionUsage,
+    StatusReport, WorkResult,
 };
 use plumage_kernel::ItemEdit;
 use plumage_kernel::{
     Awaited, ChatMessage, ChatProposal, Decision, Design, DesignPreview, DesignVersion, Fault,
-    Handled, IssueRef, ItemName, KeptDesign, Line, PlumeName, PlumePresence, Previewed, Project,
-    ProjectId, ProposalId, QuestionId, RepoName, SentItem, SignOff, UnixMillis, Work, WorkId,
-    WorkIdeas,
+    GateRecord, Handled, IssueRef, ItemName, KeptDesign, Line, MergeGates, PlumeName,
+    PlumePresence, Previewed, Project, ProjectId, ProposalId, QuestionId, RepoName, SentItem,
+    SignOff, StepKind, UnixMillis, Work, WorkId, WorkIdeas,
 };
 
 /// The time now. Comes in through a port so tests and simulations control it.
@@ -396,6 +396,35 @@ pub trait ChatStore: Send + Sync {
         project: &ProjectId,
     ) -> impl Future<Output = Result<Vec<SignOff>, ItemStoreError>> + Send;
 
+    /// The project's merge gates, or the standard five for a project that never changed them. None
+    /// for a project the store lacks.
+    fn merge_gates(
+        &self,
+        project: &ProjectId,
+    ) -> impl Future<Output = Result<Option<MergeGates>, ItemStoreError>> + Send;
+
+    /// Keeps `gates` as the project's gates and `record` with them, in one transaction, only if
+    /// the gates are `expected` now: else fails with `Changed` and stores nothing.
+    fn change_merge_gates(
+        &self,
+        project: &ProjectId,
+        expected: &MergeGates,
+        gates: &MergeGates,
+        record: &GateRecord,
+    ) -> impl Future<Output = Result<(), ChatWriteError>> + Send;
+
+    /// Every change made to the project's gates, oldest first; none for a project the store lacks.
+    fn merge_gate_changes(
+        &self,
+        project: &ProjectId,
+    ) -> impl Future<Output = Result<Vec<GateRecord>, ItemStoreError>> + Send;
+
+    /// The project whose chat sent the item, if one did.
+    fn project_of_item(
+        &self,
+        item: &ItemName,
+    ) -> impl Future<Output = Result<Option<ProjectId>, ItemStoreError>> + Send;
+
     /// Files every message of the work `from` under the new work `into` and deletes `from`, in
     /// one transaction. Fails with `Changed` and stores nothing if the project already has work
     /// `into`: messages are never moved into existing work.
@@ -505,6 +534,28 @@ pub trait UsageStore: Send + Sync {
         &self,
         since: UnixMillis,
     ) -> impl Future<Output = Result<Vec<DesignUsage>, ItemStoreError>> + Send;
+
+    /// Starts a step of the item at `at`, unless a step of this kind is already open.
+    fn begin_step(
+        &self,
+        item: &ItemName,
+        kind: StepKind,
+        at: UnixMillis,
+    ) -> impl Future<Output = Result<(), ItemStoreError>> + Send;
+
+    /// Ends at `at` every open step of this kind that the item has. Nothing happens if none is.
+    fn end_steps(
+        &self,
+        item: &ItemName,
+        kind: StepKind,
+        at: UnixMillis,
+    ) -> impl Future<Output = Result<(), ItemStoreError>> + Send;
+
+    /// Every step begun for the item, oldest first.
+    fn marked_steps(
+        &self,
+        item: &ItemName,
+    ) -> impl Future<Output = Result<Vec<MarkedStep>, ItemStoreError>> + Send;
 
     /// The price of every model, ordered by model.
     fn prices(&self) -> impl Future<Output = Result<Vec<ModelPrice>, ItemStoreError>> + Send;
