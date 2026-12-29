@@ -4,10 +4,10 @@ mod presence {
     use std::time::Duration;
 
     use futures_executor::block_on;
-    use plumage_backend_app::{AssignItem, ListPlumes, ListPlumesError, PresenceStore, TakeWork};
+    use plumage_backend_app::{AssignItem, ListPlumes, ListPlumesError, TakeWork};
     use plumage_backend_domain::{Assignee, Lease};
     use plumage_backend_testing::{FixedClock, InMemoryItemStore};
-    use plumage_kernel::{Craft, PlumeName, PlumePresence, PlumeRole, RepoName, Tag, UnixMillis};
+    use plumage_kernel::{Craft, PlumeName, PlumeRole, RepoName, Tag, UnixMillis};
 
     const LEASE: Lease = Lease {
         ttl: Duration::from_secs(60),
@@ -49,15 +49,6 @@ mod presence {
             explains_questions: false,
         };
         assert!(block_on(take.run(&designer)).unwrap().is_none());
-        block_on(store.note_plume(&PlumePresence {
-            craft: None,
-            plume: PlumeName::parse("noted-before").unwrap(),
-            role: PlumeRole::Designer,
-            repos: repos.clone(),
-            tags: BTreeSet::new(),
-            asked_at: UnixMillis::new(2_000),
-        }))
-        .unwrap();
         clock.advance(Duration::from_secs(1));
         let older = Assignee {
             craft: None,
