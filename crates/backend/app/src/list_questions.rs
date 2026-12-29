@@ -1,9 +1,9 @@
 use std::collections::BTreeMap;
 
 use plumage_backend_domain::{Item, ItemState, Question, Stage, Task};
-use plumage_kernel::{Fault, ItemName, Outcome, PlumeName, Title, UnixMillis};
+use plumage_kernel::{Fault, Given, ItemName, Outcome, PlumeName, Title, UnixMillis};
 
-use crate::{Clock, ItemStore, ItemStoreError};
+use crate::{Clock, ItemStore, ItemStoreError, PresenceStore};
 
 const MOST_SETTLED: usize = 30;
 
@@ -16,6 +16,8 @@ pub struct AskedQuestion {
     pub outcome: Option<Outcome>,
     /// The plume at work on explaining it, if one is.
     pub explainer: Option<PlumeName>,
+    /// The answer, with who gave it and whether an agent did, if the question was answered.
+    pub given: Option<Given>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -38,19 +40,20 @@ pub struct ListQuestions<'a, S, C> {
     pub clock: &'a C,
 }
 
-impl<S: ItemStore, C: Clock> ListQuestions<'_, S, C> {
+impl<S: ItemStore + PresenceStore, C: Clock> ListQuestions<'_, S, C> {
     pub async fn run(&self) -> Result<Questions, ListQuestionsError> {
         let now = self.clock.now();
         let questions = self.store.questions(MOST_SETTLED).await;
         let questions = questions.map_err(unavailable)?;
         let items = self.store.list().await.map_err(unavailable)?;
+        let agents = agents(self.store).await.map_err(unavailable)?;
         let items: BTreeMap<&ItemName, &Item> = items
             .iter()
             .map(|stored| (&stored.item.name, &stored.item))
             .collect();
         let mut asked: Vec<AskedQuestion> = questions
             .into_iter()
-            .filter_map(|question| asked_about(question, &items, now))
+            .filter_map(|question| asked_about(question, &items, &agents, now))
             .collect();
         asked.sort_by_key(|asked| match asked.question.stage() {
             Stage::AwaitsPerson => 0,
@@ -64,6 +67,7 @@ impl<S: ItemStore, C: Clock> ListQuestions<'_, S, C> {
 pub(crate) fn asked_about(
     question: Question,
     items: &BTreeMap<&ItemName, &Item>,
+    agents: &[PlumeName],
     now: UnixMillis,
 ) -> Option<AskedQuestion> {
     let asked_about = items.get(&question.item)?;
@@ -76,11 +80,18 @@ pub(crate) fn asked_about(
         _ => None,
     };
     Some(AskedQuestion {
+        given: question.given(agents),
         explainer,
         question,
         title: asked_about.title.clone(),
         outcome,
     })
+}
+
+/// The plumes and designers a name may belong to.
+pub(crate) async fn agents<S: PresenceStore>(store: &S) -> Result<Vec<PlumeName>, ItemStoreError> {
+    let present = store.plumes().await?;
+    Ok(present.into_iter().map(|presence| presence.plume).collect())
 }
 
 fn unavailable(error: ItemStoreError) -> ListQuestionsError {

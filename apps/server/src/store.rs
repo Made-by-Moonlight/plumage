@@ -1,14 +1,15 @@
 use plumage_backend_app::{
     Change, ChatStore, ChatWriteError, Detail, IdeasWrite, InsertError, ItemStore, ItemStoreError,
-    PresenceStore, Revision, Stored, TakeError, UpdateError, UsageStore, WorkAsked,
+    PresenceStore, Revision, SpecStore, Stored, TakeError, UpdateError, UsageStore, WorkAsked,
 };
 use plumage_backend_domain::{DesignUsage, Item, MarkedStep, ModelPrice, Question, SessionUsage};
 use plumage_backend_postgres::PgItemStore;
 use plumage_backend_sqlite::SqliteItemStore;
 use plumage_kernel::{
-    Awaited, ChatMessage, Design, DesignPreview, DesignVersion, GateRecord, ItemName, KeptDesign,
-    Line, MergeGates, PlumeName, PlumePresence, Previewed, Project, ProjectId, QuestionId, SignOff,
-    StepKind, UnixMillis, Work, WorkId, WorkIdeas,
+    Awaited, BuiltDifferently, ChatMessage, Design, DesignPreview, DesignVersion, GateRecord,
+    ItemName, KeptDesign, Line, MergeGates, PlumeName, PlumePresence, Previewed, Project,
+    ProjectId, QuestionId, SignOff, SpecLine, SpecLineId, SpecWording, StepKind, UnixMillis, Work,
+    WorkId, WorkIdeas,
 };
 
 pub enum AnyStore {
@@ -240,6 +241,61 @@ impl PresenceStore for AnyStore {
         match self {
             AnyStore::Sqlite(store) => store.plumes().await,
             AnyStore::Postgres(store) => store.plumes().await,
+        }
+    }
+}
+
+impl SpecStore for AnyStore {
+    async fn spec(
+        &self,
+        project: &ProjectId,
+        work: &WorkId,
+    ) -> Result<Vec<SpecLine>, ItemStoreError> {
+        match self {
+            AnyStore::Sqlite(store) => store.spec(project, work).await,
+            AnyStore::Postgres(store) => store.spec(project, work).await,
+        }
+    }
+
+    async fn add_spec_line(&self, project: &ProjectId, line: &SpecLine) -> Result<(), UpdateError> {
+        match self {
+            AnyStore::Sqlite(store) => store.add_spec_line(project, line).await,
+            AnyStore::Postgres(store) => store.add_spec_line(project, line).await,
+        }
+    }
+
+    async fn add_spec_rewrite(
+        &self,
+        project: &ProjectId,
+        line: &SpecLineId,
+        held: usize,
+        wording: &SpecWording,
+    ) -> Result<(), UpdateError> {
+        match self {
+            AnyStore::Sqlite(store) => store.add_spec_rewrite(project, line, held, wording).await,
+            AnyStore::Postgres(store) => store.add_spec_rewrite(project, line, held, wording).await,
+        }
+    }
+
+    async fn built_differently(
+        &self,
+        project: &ProjectId,
+        work: &WorkId,
+    ) -> Result<Vec<BuiltDifferently>, ItemStoreError> {
+        match self {
+            AnyStore::Sqlite(store) => store.built_differently(project, work).await,
+            AnyStore::Postgres(store) => store.built_differently(project, work).await,
+        }
+    }
+
+    async fn add_built_differently(
+        &self,
+        project: &ProjectId,
+        built: &BuiltDifferently,
+    ) -> Result<(), UpdateError> {
+        match self {
+            AnyStore::Sqlite(store) => store.add_built_differently(project, built).await,
+            AnyStore::Postgres(store) => store.add_built_differently(project, built).await,
         }
     }
 }

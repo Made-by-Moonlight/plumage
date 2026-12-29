@@ -69,7 +69,7 @@ impl Placed {
                 .get(&question.id)
                 .or_else(|| sent_from.get(&question.item))
                 .cloned();
-            let Some(asked) = asked_about(question, &items, now) else {
+            let Some(asked) = asked_about(question, &items, &[], now) else {
                 continue;
             };
             match place {
