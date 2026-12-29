@@ -432,6 +432,7 @@ impl Prose {
 
 const MOST_OF_EACH_VERDICT: usize = 450;
 const MOST_OF_EACH_DELIVERY: usize = 4_800;
+const MOST_OF_A_FAULT: usize = 200;
 
 fn shortened(text: &str, most: usize) -> String {
     if text.chars().count() <= most {
@@ -449,28 +450,32 @@ impl Prose {
         ))
     }
 
-    /// Why a rework that keeps failing waits for a person, in one or two plain sentences.
-    pub fn rework_stuck(stuck: ReworkStuck) -> Self {
-        Self(
-            match stuck {
-                ReworkStuck::SameFault => {
-                    "The verdict names a fault the one before it named too, so another rework \
-                     would likely fail the same way. Nobody takes this until it is answered, \
-                     the item is edited, or its decision is reworded."
-                }
-                ReworkStuck::NothingToFix => {
-                    "The verdict failed the rework but says nothing a builder could fix, so \
-                     another rework would have nothing to go on. Nobody takes this until it is \
-                     answered, the item is edited, or its decision is reworded."
-                }
-                ReworkStuck::ThirdFailed => {
-                    "Three reworks have failed, so Plumage stops fixing it by itself. Nobody \
-                     takes this until it is answered, the item is edited, or its decision is \
-                     reworded."
-                }
+    /// Why a rework that keeps failing waits for a person, in one or two plain sentences, naming
+    /// the fault that keeps failing when the verdict states one.
+    pub fn rework_stuck(stuck: ReworkStuck, keeps_failing: Option<&str>) -> Self {
+        const UNTIL: &str = "Nobody takes this until it is answered, the item is edited, or its decision is reworded.";
+        let fault = keeps_failing.map(|fault| shortened(fault.trim(), MOST_OF_A_FAULT));
+        Self(match (stuck, fault) {
+            (ReworkStuck::SameFault, Some(fault)) => format!(
+                "Both verdicts name this fault: \"{fault}\". Another rework would likely fail the \
+                 same way. {UNTIL}"
+            ),
+            (ReworkStuck::SameFault, None) => format!(
+                "The verdict names a fault the one before it named too, so another rework would \
+                 likely fail the same way. {UNTIL}"
+            ),
+            (ReworkStuck::NothingToFix, _) => format!(
+                "The verdict failed the rework but says nothing a builder could fix, so another \
+                 rework would have nothing to go on. {UNTIL}"
+            ),
+            (ReworkStuck::ThirdFailed, Some(fault)) => format!(
+                "Three reworks have failed, the last one on: \"{fault}\". Plumage stops fixing it \
+                 by itself. {UNTIL}"
+            ),
+            (ReworkStuck::ThirdFailed, None) => {
+                format!("Three reworks have failed, so Plumage stops fixing it by itself. {UNTIL}")
             }
-            .to_owned(),
-        )
+        })
     }
 
     /// Why a rework waits for a person instead of being offered to plumes.
@@ -677,7 +682,12 @@ mod tests {
         ] {
             let asked = QuestionText::failed_again(stuck);
             assert_eq!(QuestionText::parse(asked.as_str()), Ok(asked));
-            let why = Prose::rework_stuck(stuck);
+            for fault in [None, Some("The tokens never rotate at all.")] {
+                let why = Prose::rework_stuck(stuck, fault);
+                assert_eq!(Prose::parse(why.as_str()), Ok(why));
+            }
+            let long = "word ".repeat(400);
+            let why = Prose::rework_stuck(stuck, Some(&long));
             assert_eq!(Prose::parse(why.as_str()), Ok(why));
         }
         let handed_in = QuestionText::handed_in_unchanged();

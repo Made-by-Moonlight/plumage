@@ -6,7 +6,7 @@ use plumage_kernel::{
     ReworkStuck, Tag, Title, UnixMillis, Verdict, VerifyAgainReason,
 };
 
-use crate::hold::why_not_fixed_again;
+use crate::hold::{Stuck, first_fault, why_not_fixed_again};
 use crate::{
     Brief, ClaimError, FailedVerdict, Item, ItemState, Lease, Links, ProgressEntry, ProgressNote,
     Task, WorkResult,
@@ -497,7 +497,10 @@ impl<'a> Backlog<'a> {
         }
         let (rework, reworks_so_far) = self.next_rework(failed, judged.final_commit.clone());
         let stuck = if reworks_so_far >= REWORKS_WITHOUT_ASKING {
-            Some(ReworkStuck::ThirdFailed)
+            Some(Stuck {
+                why: ReworkStuck::ThirdFailed,
+                keeps_failing: first_fault(&judged.summary),
+            })
         } else if reworks_so_far == 0 {
             None
         } else {
@@ -513,7 +516,7 @@ impl<'a> Backlog<'a> {
             ),
             None => judged.summary.clone(),
         };
-        let waiting = rework.waiting_for_news(by, self.now, stuck, verdicts);
+        let waiting = rework.waiting_for_news(by, self.now, &stuck, verdicts);
         (waiting, entry)
     }
 
@@ -1321,7 +1324,18 @@ mod tests {
         );
         assert_eq!(
             question.opening.statement.why_it_matters,
-            Prose::rework_stuck(ReworkStuck::SameFault)
+            Prose::rework_stuck(
+                ReworkStuck::SameFault,
+                Some("The tokens never rotate at all.")
+            )
+        );
+        assert!(
+            question
+                .opening
+                .statement
+                .why_it_matters
+                .as_str()
+                .contains("The tokens never rotate at all.")
         );
         assert_eq!(
             (&question.opening.by, question.opening.at),
@@ -1348,6 +1362,43 @@ mod tests {
     }
 
     #[test]
+    fn passing_points_and_headings_do_not_count_as_the_same_fault() {
+        let items = reworked_times(1);
+        let next = failing_with(
+            &items,
+            "x-rework-1",
+            "## Points\nThe outcome holds for rotation of tokens.\nJust check passed on the commit.\nThe tokens never rotate at all.",
+            "## Points\nThe outcome holds for rotation of tokens.\nJust check passed on the commit.\nThe expiry check ignores the clock.",
+        );
+        assert!(!next.needs_person);
+        assert_eq!(next.state, ItemState::Open);
+    }
+
+    #[test]
+    fn a_rework_keeps_the_whole_verdict_for_its_builder() {
+        let failed = done(&work("x", 0), "snowy");
+        let long = format!(
+            "{}\nThe expiry check ignores the clock.",
+            "Fine. ".repeat(200)
+        );
+        let judged = WorkResult {
+            by: Some(plume("barn")),
+            summary: Prose::parse(&long).unwrap(),
+            final_commit: Some(commit()),
+            checked: None,
+        };
+        let items = [failed.clone()];
+        let (_, entry) = Backlog::new(&items, NOW).rework_for(
+            &failed,
+            &name("verify-it"),
+            None,
+            &judged,
+            &plume("barn"),
+        );
+        assert_eq!(entry.note.learned, Some(judged.summary));
+    }
+
+    #[test]
     fn a_verdict_naming_nothing_to_fix_waits_for_a_person() {
         let items = reworked_times(1);
         let second = failing_with(&items, "x-rework-1", "The tokens never rotate.", "No.");
@@ -1369,9 +1420,18 @@ mod tests {
         );
         assert_eq!(third.name, name("x-rework-4"));
         assert!(third.is_waiting_for_news());
+        let asked = third.open_question().unwrap();
         assert_eq!(
-            third.open_question().unwrap().opening.statement.question,
+            asked.opening.statement.question,
             QuestionText::failed_again(ReworkStuck::ThirdFailed)
+        );
+        assert!(
+            asked
+                .opening
+                .statement
+                .why_it_matters
+                .as_str()
+                .contains("The expiry check ignores the clock.")
         );
         let fresh = failing_with(
             &reworked_times(2),

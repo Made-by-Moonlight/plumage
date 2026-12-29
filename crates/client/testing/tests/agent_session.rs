@@ -1124,6 +1124,53 @@ mod agent_session {
     }
 
     #[test]
+    fn a_rework_brief_gives_the_whole_of_a_long_verdict() {
+        let world = World::with_item("a");
+        let mut first = world.working("barn");
+        world.files.write(first.folder(), "feature", "half right");
+        block_on(first.submit(prose("Done."), None, None)).unwrap();
+        world.board.finish(&name("a"));
+        let failed = world.item("a").result.unwrap().final_commit.unwrap();
+        let links = Links {
+            reworks: Some(name("a")),
+            ..Links::default()
+        };
+        world.add_from("a-rework-1", links, Some(failed));
+        let verdict = format!(
+            "{}\nThe expiry check ignores the clock.",
+            "The docs still name the old limit.\n".repeat(40)
+        );
+        let note = ProgressNote {
+            done: prose("snowy judged a for verify-a, and it failed."),
+            learned: Some(prose(&verdict)),
+            left: None,
+            branch: None,
+            commit: None,
+        };
+        block_on(world.board.claim(&name("a-rework-1"), &plume("snowy"))).unwrap();
+        block_on(
+            world
+                .board
+                .save_progress(&name("a-rework-1"), &plume("snowy"), &note),
+        )
+        .unwrap();
+        block_on(world.board.act(
+            &name("a-rework-1"),
+            &plume("snowy"),
+            ClaimAction::Release(plumage_kernel::ReleaseReason::GaveUp),
+        ))
+        .unwrap();
+
+        let mut session = world.open("tawny");
+        let brief = say(&mut session, AgentCall::Whoami).text;
+        assert!(
+            brief.contains("The expiry check ignores the clock."),
+            "{brief}"
+        );
+        assert!(brief.contains("Go through each point of the verdict against the code"));
+    }
+
+    #[test]
     fn a_rework_starts_from_the_failed_commit_with_the_reasons() {
         let world = World::with_item("a");
         let mut first = world.working("barn");
