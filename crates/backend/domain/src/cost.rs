@@ -112,17 +112,12 @@ pub fn design_cost(designs: &[DesignUsage], prices: &[ModelPrice]) -> ItemCost {
 
 pub fn plume_costs(
     sessions: &[SessionUsage],
-    designs: &[DesignUsage],
     prices: &[ModelPrice],
 ) -> BTreeMap<PlumeName, ItemCost> {
     let mut costs: BTreeMap<PlumeName, ItemCost> = BTreeMap::new();
     for session in sessions {
         let total = costs.entry(session.plume.clone()).or_default();
         *total = total.with(session.cost(prices));
-    }
-    for design in designs {
-        let total = costs.entry(design.plume.clone()).or_default();
-        *total = total.with(design.cost(prices));
     }
     costs
 }
@@ -260,7 +255,7 @@ mod tests {
             session(Some("m"), None),
             finch,
         ];
-        let costs = plume_costs(&sessions, &[], &[price()]);
+        let costs = plume_costs(&sessions, &[price()]);
         let wren = costs[&PlumeName::parse("wren").expect("valid")];
         assert_eq!(wren.priced, Micros(10_000_000));
         assert_eq!(wren.not_reported, 1);
