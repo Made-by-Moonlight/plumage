@@ -2,8 +2,8 @@ use std::collections::BTreeSet;
 use std::time::Duration;
 
 use plumage_kernel::{
-    Craft, DecisionId, DesignWait, ItemKind, ItemLevel, ItemName, Line, MergeWait, PlumeName,
-    Question, RepoName, Stage, Tag, Title, UnixMillis, Verdict, Withdrawal,
+    Craft, DecisionId, DesignWait, GateKind, ItemKind, ItemLevel, ItemName, Line, MergeWait,
+    PlumeName, Question, RepoName, Stage, Tag, Title, UnixMillis, Verdict, Withdrawal,
 };
 
 use std::collections::BTreeMap;
@@ -86,8 +86,9 @@ impl AwaitedDesign {
     pub fn reason(&self) -> Option<String> {
         (!self.signed_off).then(|| {
             format!(
-                "Waits for a person to sign off the design {}",
-                self.wait.name
+                "Waits for a person to sign off the design {} at the gate {}",
+                self.wait.name,
+                GateKind::DesignSignOff.title()
             )
         })
     }
@@ -807,6 +808,40 @@ mod tests {
             "waits for a person to merge it, done 4 d ago"
         );
         assert_eq!(view.waiting.cards[1].name.as_str(), "c");
+    }
+
+    #[test]
+    fn work_held_at_a_gate_names_the_gate_and_so_does_a_design_that_holds_it() {
+        let done = CardState::Done {
+            plume: tawny(),
+            at: UnixMillis::new(HOUR),
+            verdict: Some(Verdict::Pass),
+            craft: None,
+        };
+        let held = Card {
+            merge_wait: Some(plumage_kernel::MergeWait {
+                why: Line::parse("it changes guarded files: Cargo.toml").unwrap(),
+                pull_request: Line::parse("https://forge.test/pull/7").unwrap(),
+                gate: Some(plumage_kernel::GateKind::YourApproval),
+            }),
+            ..card("a", 0, done)
+        };
+        assert_eq!(
+            held.subtitle(),
+            "Needs a person to merge it at the gate Your approval: it changes guarded files: \
+             Cargo.toml (https://forge.test/pull/7)"
+        );
+        let design = super::AwaitedDesign {
+            wait: plumage_kernel::DesignWait {
+                project: "shop".parse().unwrap(),
+                name: "checkout".parse().unwrap(),
+            },
+            signed_off: false,
+        };
+        assert_eq!(
+            design.reason().as_deref(),
+            Some("Waits for a person to sign off the design checkout at the gate Design sign-off")
+        );
     }
 
     #[test]

@@ -1,4 +1,4 @@
-use plumage_client_domain::{CardState, Guarded};
+use plumage_client_domain::{Card, CardState, Guarded};
 use plumage_kernel::{
     BranchName, CommitId, GateKind, ItemName, Line, MergeGates, MergeWait, PlumeName, Prose,
     Remark, RepoName, ReworkReason, Verdict, VerifyAgainReason,
@@ -306,12 +306,15 @@ impl<P: RoostPorts> Keeper<P> {
             .load_with_cards()
             .await
             .map_err(|error| Trouble::server(&error))?;
-        let waiting: Vec<ItemName> = board
+        let waiting: Vec<(ItemName, Option<GateKind>)> = board
             .waiting
             .cards
             .iter()
-            .filter(|card| card.merge_wait.is_some())
-            .map(|card| card.name.clone())
+            .filter_map(|card| {
+                card.merge_wait
+                    .as_ref()
+                    .map(|wait| (card.name.clone(), wait.gate))
+            })
             .collect();
         let closed = Remark::pull_request_closed();
         let withdrawn: Vec<ItemName> = board
@@ -329,7 +332,7 @@ impl<P: RoostPorts> Keeper<P> {
         for work in withdrawn {
             self.reopen_if_open_again(&work).await?;
         }
-        for work in waiting {
+        for (work, held_at) in waiting {
             let item = self.read(&work).await?;
             let Some(repo) = item.brief.repo else {
                 continue;
@@ -345,12 +348,72 @@ impl<P: RoostPorts> Keeper<P> {
                 .await
                 .map_err(opened)?;
             match state {
-                PullState::Open => {}
+                PullState::Open => {
+                    if let Some(gate) = held_at {
+                        self.merge_if_gate_is_gone(&work, &source, gate, &cards)
+                            .await?;
+                    }
+                }
                 PullState::Merged | PullState::Missing => self.merge_settled(&work).await?,
                 PullState::Closed => self.let_go(&work).await?,
             }
         }
         self.close_pulls_of_withdrawn_and_replaced(&cards).await
+    }
+
+    /// Merges the pull request of work held at a gate its project has since removed, at the commit
+    /// a verifier passed, once it passes the gates the project has now.
+    async fn merge_if_gate_is_gone(
+        &mut self,
+        work: &ItemName,
+        source: &RepoSource,
+        gate: GateKind,
+        cards: &[Card],
+    ) -> Result<(), Trouble> {
+        let gates = self.gates_of(work).await?;
+        if gates.in_order().contains(&gate) {
+            return Ok(());
+        }
+        let passed = cards.iter().find(|card| {
+            card.verifies.as_ref() == Some(work)
+                && matches!(
+                    card.state,
+                    CardState::Done {
+                        verdict: Some(Verdict::Pass),
+                        ..
+                    }
+                )
+        });
+        let Some(passed) = passed else {
+            return Ok(());
+        };
+        let reviewed = self
+            .read(&passed.name)
+            .await?
+            .result
+            .and_then(|result| result.final_commit);
+        let Some(commit) = reviewed else {
+            return Ok(());
+        };
+        let branch = BranchName::for_item(work);
+        let pull = self
+            .ports
+            .forge()
+            .find_or_open(source, &branch, "")
+            .await
+            .map_err(opened)?;
+        match self.land(source, &commit, &pull, &gates).await? {
+            Landing::Merged(_) => {
+                self.close_pulls_after_a_merge().await?;
+                self.merge_settled(work).await
+            }
+            Landing::Waiting
+            | Landing::Guarded(_)
+            | Landing::Changed(..)
+            | Landing::ChecksFailed(_)
+            | Landing::Conflicts(_)
+            | Landing::Blocked(_) => Ok(()),
+        }
     }
 
     async fn merge_settled(&self, work: &ItemName) -> Result<(), Trouble> {

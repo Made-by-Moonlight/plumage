@@ -1222,7 +1222,7 @@ mod tests {
         assert!(!design.signed_off);
         assert_eq!(
             read.subtitle(),
-            "Waits for a person to sign off the design checkout"
+            "Waits for a person to sign off the design checkout at the gate Design sign-off"
         );
     }
 

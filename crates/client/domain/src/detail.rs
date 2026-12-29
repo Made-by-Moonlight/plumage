@@ -505,6 +505,18 @@ mod tests {
                  changes guarded files: Cargo.toml"
             )
         );
+        unmerged.card.merge_wait = Some(plumage_kernel::MergeWait {
+            why: Line::parse("it changes guarded files: Cargo.toml").unwrap(),
+            pull_request: Line::parse("https://forge.test/pull/7").unwrap(),
+            gate: Some(plumage_kernel::GateKind::YourApproval),
+        });
+        assert_eq!(
+            unmerged.needs_person_reason().as_deref(),
+            Some(
+                "waits at the gate Your approval for a person to merge its pull request, \
+                 https://forge.test/pull/7: it changes guarded files: Cargo.toml"
+            )
+        );
         assert_eq!(
             open.given_back(),
             [

@@ -1006,9 +1006,12 @@ fn links_section(detail: &ItemDetail) -> Option<SectionDto> {
                 links.decided_in.as_ref().map(|one| row("decided in", one)),
                 card.design.as_ref().map(|design| {
                     let state = if design.signed_off {
-                        "signed off"
+                        "it no longer holds the work".to_owned()
                     } else {
-                        "not signed off yet"
+                        format!(
+                            "held at the gate {} until a person signs it off",
+                            plumage_kernel::GateKind::DesignSignOff.title()
+                        )
                     };
                     row(
                         "waits for design",

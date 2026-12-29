@@ -4,13 +4,15 @@ mod merge_gates {
 
     use futures_executor::block_on;
     use plumage_backend_app::{
-        ChangeMergeGates, ChangeMergeGatesError, ChatStore, ItemMergeGates, PresenceStore,
-        ReadMergeGates, ReadMergeGatesError,
+        ChangeMergeGates, ChangeMergeGatesError, ChatStore, IdeasWrite, ItemMergeGates, ItemStore,
+        PresenceStore, ReadMergeGates, ReadMergeGatesError,
     };
+    use plumage_backend_domain::{Brief, Item, Links, Task};
     use plumage_backend_testing::{FixedClock, InMemoryItemStore};
     use plumage_kernel::{
-        GateChange, GateError, GateKind, ItemName, PlumeName, PlumePresence, PlumeRole, Project,
-        ProjectId, Title, UnixMillis,
+        ChatProposal, DecisionId, DraftItem, GateChange, GateError, GateKind, Handled, ItemName,
+        Outcome, PlumeName, PlumePresence, PlumeRole, Project, ProjectId, ProposalId, SentItem,
+        Title, UnixMillis, Work, WorkId, WorkState,
     };
 
     fn project(raw: &str) -> ProjectId {
@@ -237,6 +239,156 @@ mod merge_gates {
                 .to_string()
                 .contains("try again")
         );
+    }
+
+    fn sent_item(store: &InMemoryItemStore, in_project: &str, raw: &str) {
+        let id = WorkId::parse("tokens").unwrap();
+        let owner = project(in_project);
+        block_on(store.add_work(&Work {
+            id: id.clone(),
+            project: owner.clone(),
+            label: Title::parse("Tokens").unwrap(),
+            state: WorkState::Open,
+            waiting: None,
+            archived: false,
+            awaited: None,
+        }))
+        .unwrap();
+        let draft = DraftItem {
+            name: ItemName::parse(raw).unwrap(),
+            title: Title::parse("Rotate tokens").unwrap(),
+            decision: DecisionId::of(&id, 1),
+            tags: BTreeSet::new(),
+            outcome: Outcome::parse("No token lives longer than a day.").unwrap(),
+            why: None,
+            repo: None,
+            checks: Vec::new(),
+            paths: Vec::new(),
+            out_of_scope: Vec::new(),
+            judge: Vec::new(),
+            reads: BTreeSet::new(),
+            needs: BTreeSet::new(),
+            issues: BTreeSet::new(),
+            priority: false,
+        };
+        let proposal = ProposalId::of(&id, 1);
+        block_on(store.write_ideas(
+            &owner,
+            &id,
+            &IdeasWrite::Propose(ChatProposal {
+                id: proposal.clone(),
+                by: person("kite"),
+                at: UnixMillis::new(2),
+                ruling: None,
+                drafts: vec![draft.clone()],
+                handled: None,
+            }),
+            &[],
+        ))
+        .unwrap();
+        block_on(store.write_ideas(
+            &owner,
+            &id,
+            &IdeasWrite::Accept {
+                proposal,
+                decision: None,
+                sent: vec![SentItem {
+                    draft,
+                    by: person("sam"),
+                    at: UnixMillis::new(3),
+                }],
+                handled: Handled {
+                    by: person("sam"),
+                    at: UnixMillis::new(3),
+                    accepted: true,
+                },
+            },
+            &[],
+        ))
+        .unwrap();
+    }
+
+    fn follow_up(store: &InMemoryItemStore, raw: &str, links: Links) {
+        block_on(
+            store.insert(
+                &Item::new(
+                    ItemName::parse(raw).unwrap(),
+                    Title::parse("Follow up").unwrap(),
+                    Task::Work,
+                    BTreeSet::new(),
+                    Brief {
+                        outcome: Some(Outcome::parse("Done.").unwrap()),
+                        ..Brief::default()
+                    },
+                    links,
+                    UnixMillis::new(4),
+                )
+                .unwrap(),
+            ),
+        )
+        .unwrap();
+    }
+
+    fn gates_of(store: &InMemoryItemStore, raw: &str) -> Vec<GateKind> {
+        block_on(ItemMergeGates { store }.run(&ItemName::parse(raw).unwrap()))
+            .unwrap()
+            .in_order()
+            .to_vec()
+    }
+
+    #[test]
+    fn a_sent_item_its_rework_and_its_split_parts_have_the_gates_of_the_project_that_sent_it() {
+        let store = stocked();
+        sent_item(&store, "careful", "rotate");
+        follow_up(
+            &store,
+            "rotate-rework-1",
+            Links {
+                reworks: Some(ItemName::parse("rotate").unwrap()),
+                ..Links::default()
+            },
+        );
+        follow_up(
+            &store,
+            "rotate-part",
+            Links {
+                parent: Some(ItemName::parse("rotate-rework-1").unwrap()),
+                ..Links::default()
+            },
+        );
+        change(
+            &store,
+            "careful",
+            GateChange::Remove(GateKind::YourApproval),
+            "sam",
+        )
+        .unwrap();
+        for item in ["rotate", "rotate-rework-1", "rotate-part"] {
+            assert!(!gates_of(&store, item).contains(&GateKind::YourApproval));
+        }
+        assert_eq!(gates_of(&store, "loose"), GateKind::ALL);
+    }
+
+    #[test]
+    fn an_item_whose_links_loop_without_a_sender_has_the_standard_gates() {
+        let store = stocked();
+        follow_up(
+            &store,
+            "a",
+            Links {
+                reworks: Some(ItemName::parse("b").unwrap()),
+                ..Links::default()
+            },
+        );
+        follow_up(
+            &store,
+            "b",
+            Links {
+                reworks: Some(ItemName::parse("a").unwrap()),
+                ..Links::default()
+            },
+        );
+        assert_eq!(gates_of(&store, "a"), GateKind::ALL);
     }
 
     #[test]

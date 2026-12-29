@@ -1225,6 +1225,43 @@ fn a_project_without_your_approval_merges_the_same_work_by_itself() {
 }
 
 #[test]
+fn work_held_at_your_approval_merges_by_itself_once_its_project_drops_that_gate() {
+    let world = World::with_item("a");
+    let project = in_project(&world, "careful", &[]);
+    world.built_by_someone_else();
+    guarded_change(&world);
+    world.verify_with(Verdict::Pass);
+    assert_eq!(world.0.forge.merges(), []);
+    assert!(world.item("a").card.merge_wait.is_some());
+
+    block_on(world.0.projects.change_merge_gates(
+        &project,
+        GateChange::Remove(GateKind::YourApproval),
+        &plume("tawny"),
+    ))
+    .unwrap();
+    world.doing_after(HOUR);
+
+    assert_eq!(world.0.forge.merges().len(), 1);
+    assert_eq!(world.item("a").card.merge_wait, None);
+}
+
+#[test]
+fn work_held_at_your_approval_stays_held_while_its_project_keeps_that_gate() {
+    let world = World::with_item("a");
+    in_project(&world, "careful", &[]);
+    world.built_by_someone_else();
+    guarded_change(&world);
+    world.verify_with(Verdict::Pass);
+
+    world.doing_after(HOUR);
+
+    assert_eq!(world.0.forge.merges(), []);
+    let wait = world.item("a").card.merge_wait.expect("it waits");
+    assert_eq!(wait.gate, Some(GateKind::YourApproval));
+}
+
+#[test]
 fn work_that_no_project_sent_passes_the_five_standard_gates() {
     let world = World::with_item("a");
     world.built_by_someone_else();
