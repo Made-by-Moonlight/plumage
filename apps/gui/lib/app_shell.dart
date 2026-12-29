@@ -45,6 +45,7 @@ class AppShell extends StatefulWidget {
     this.brainRefresh,
     this.projectRefresh,
     this.updatesDesk,
+    this.onResume,
     this.updatesRefresh = const Duration(minutes: 5),
     this.imageSources = const SystemImageSources(),
   });
@@ -71,6 +72,7 @@ class AppShell extends StatefulWidget {
   final Duration? brainRefresh;
   final Duration? projectRefresh;
   final UpdatesDesk? updatesDesk;
+  final Future<String?> Function()? onResume;
   final Duration updatesRefresh;
   final ImageSources imageSources;
 
@@ -91,6 +93,8 @@ class _AppShellState extends State<AppShell> {
   int openings = 0;
   bool awaitsQuestions = false;
   String? restartWords;
+  String? resumeFailure;
+  bool isResuming = false;
   Timer? updatesTimer;
 
   @override
@@ -136,6 +140,24 @@ class _AppShellState extends State<AppShell> {
     if (awaitsQuestions && widget.questions != null) {
       awaitsQuestions = false;
       showOldestQuestion();
+    }
+  }
+
+  Future<void> resume() async {
+    final onResume = widget.onResume;
+    if (onResume == null || isResuming) {
+      return;
+    }
+    setState(() {
+      isResuming = true;
+      resumeFailure = null;
+    });
+    final failure = await onResume();
+    if (mounted) {
+      setState(() {
+        isResuming = false;
+        resumeFailure = failure;
+      });
     }
   }
 
@@ -250,6 +272,10 @@ class _AppShellState extends State<AppShell> {
                   plumesPresent: presentPlumeCount(
                     widget.clusters?.areas ?? const [],
                   ),
+                  pausedWords: widget.plumes?.paused,
+                  resumeFailure: resumeFailure,
+                  isResuming: isResuming,
+                  onResume: widget.onResume == null ? null : resume,
                 ),
                 if (restartWords case final words?)
                   RestartLine(words: words, desk: widget.updatesDesk!),
@@ -277,6 +303,7 @@ class _AppShellState extends State<AppShell> {
                       desk: widget.atlasDesk,
                       onOpenDesign: openDesign,
                       onOpenQuestion: openQuestion,
+                      isPaused: widget.plumes?.paused != null,
                     ),
                     Section.design => ProjectScreen(
                       key: ValueKey<int>(openings),
@@ -333,6 +360,7 @@ class _AppShellState extends State<AppShell> {
                       offer: widget.offer,
                       onOpenQuestion: openQuestion,
                       desk: widget.boardDesk,
+                      isPaused: widget.plumes?.paused != null,
                     ),
                   },
                 ),
@@ -351,15 +379,62 @@ class HeaderBar extends StatelessWidget {
     required this.project,
     required this.title,
     required this.plumesPresent,
+    this.pausedWords,
+    this.resumeFailure,
+    this.isResuming = false,
+    this.onResume,
   });
 
   final String project;
   final String title;
   final int? plumesPresent;
+  final String? pausedWords;
+  final String? resumeFailure;
+  final bool isResuming;
+  final VoidCallback? onResume;
 
   @override
   Widget build(BuildContext context) {
     final colors = PlumageTheme.of(context);
+    final words = pausedWords;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [_bar(colors), if (words != null) _pausedBand(colors, words)],
+    );
+  }
+
+  Widget _pausedBand(PlumageColors colors, String words) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 4),
+      decoration: BoxDecoration(
+        color: colors.panel,
+        border: Border(bottom: BorderSide(color: colors.line)),
+      ),
+      child: Row(
+        children: [
+          Flexible(
+            child: Text(
+              resumeFailure ?? 'Everything is paused. $words',
+              key: const Key('paused-header'),
+              style: TextStyle(
+                color: colors.attention,
+                fontSize: 13,
+                fontWeight: FontWeight.w500,
+              ),
+            ),
+          ),
+          if (onResume != null)
+            TextButton(
+              key: const Key('resume-all'),
+              onPressed: isResuming ? null : onResume,
+              child: Text(isResuming ? 'Resuming…' : 'Resume'),
+            ),
+        ],
+      ),
+    );
+  }
+
+  Widget _bar(PlumageColors colors) {
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
       decoration: BoxDecoration(
@@ -373,7 +448,7 @@ class HeaderBar extends StatelessWidget {
             height: 8,
             margin: const EdgeInsets.only(left: 8, right: 8),
             decoration: BoxDecoration(
-              color: colors.working,
+              color: pausedWords == null ? colors.working : colors.attention,
               shape: BoxShape.circle,
             ),
           ),
@@ -415,13 +490,15 @@ class HeaderBar extends StatelessWidget {
               width: 8,
               height: 8,
               decoration: BoxDecoration(
-                color: colors.working,
+                color: pausedWords == null ? colors.working : colors.attention,
                 shape: BoxShape.circle,
               ),
             ),
             const SizedBox(width: 6),
             Text(
-              '$plumesPresent ${plumesPresent == 1 ? 'plume' : 'plumes'} present',
+              pausedWords == null
+                  ? '$plumesPresent ${plumesPresent == 1 ? 'plume' : 'plumes'} present'
+                  : '$plumesPresent ${plumesPresent == 1 ? 'plume' : 'plumes'} paused',
               maxLines: 1,
               style: TextStyle(color: colors.text2, fontSize: 13),
             ),

@@ -87,8 +87,10 @@ class AtlasScreen extends StatefulWidget {
     required this.desk,
     this.onOpenDesign,
     this.onOpenQuestion,
+    this.isPaused = false,
   });
 
+  final bool isPaused;
   final ClustersDto? clusters;
   final BoardFailure? failure;
   final StartOffer offer;
@@ -404,10 +406,13 @@ class _AtlasScreenState extends State<AtlasScreen> {
             detail: 'Tagged items appear here as areas, linked by the tags they share.',
           );
         }
-        return ClustersCanvas(
-          layout: layout,
-          selection: _clustersSelection,
-          onSelect: _selectInClusters,
+        return PausedRoost(
+          isPaused: widget.isPaused,
+          child: ClustersCanvas(
+            layout: layout,
+            selection: _clustersSelection,
+            onSelect: _selectInClusters,
+          ),
         );
       case AtlasView.focus:
         final clusters = widget.clusters;
@@ -447,11 +452,14 @@ class _AtlasScreenState extends State<AtlasScreen> {
             detail: 'Decisions, work items, verifications and questions appear here once they exist.',
           );
         }
-        return LineageGraphCanvas(
-          lineage: lineage,
-          holders: _holders(),
-          selection: normalizeLineageSelection(lineage, _lineageSelection),
-          onSelect: (chosen) => setState(() => _lineageSelection = chosen),
+        return PausedRoost(
+          isPaused: widget.isPaused,
+          child: LineageGraphCanvas(
+            lineage: lineage,
+            holders: _holders(),
+            selection: normalizeLineageSelection(lineage, _lineageSelection),
+            onSelect: (chosen) => setState(() => _lineageSelection = chosen),
+          ),
         );
     }
   }
@@ -480,6 +488,7 @@ class _AtlasScreenState extends State<AtlasScreen> {
           onSelect: _selectInClusters,
           onFocusArea: _focusArea,
           building: _building(),
+          isPaused: widget.isPaused,
           checks: _checks(),
           recent: _recent(),
           onOpenItem: widget.onShowItems,
@@ -517,12 +526,15 @@ class _AtlasScreenState extends State<AtlasScreen> {
         if (_isLineageEmpty(lineage)) {
           return const _EmptyInspector(subtitle: 'No items yet');
         }
-        return LineageInspectorPanel(
-          lineage: lineage,
-          selection: normalizeLineageSelection(lineage, _lineageSelection),
-          onSelect: (chosen) => setState(() => _lineageSelection = chosen),
-          onOpenDesign: widget.onOpenDesign,
-          onOpenQuestion: widget.onOpenQuestion,
+        return PausedRoost(
+          isPaused: widget.isPaused,
+          child: LineageInspectorPanel(
+            lineage: lineage,
+            selection: normalizeLineageSelection(lineage, _lineageSelection),
+            onSelect: (chosen) => setState(() => _lineageSelection = chosen),
+            onOpenDesign: widget.onOpenDesign,
+            onOpenQuestion: widget.onOpenQuestion,
+          ),
         );
     }
   }
