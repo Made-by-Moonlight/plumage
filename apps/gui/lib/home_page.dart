@@ -9,6 +9,7 @@ import 'atlas_screen.dart';
 import 'brain_desk.dart';
 import 'brain_screen.dart';
 import 'failures.dart';
+import 'feature_page.dart';
 import 'item_sheet.dart';
 import 'project_screen.dart';
 import 'plume_watch_screen.dart';
@@ -551,6 +552,24 @@ class ClientBoardDesk implements BoardDesk {
       return (item: await current.item(name: name), failure: null);
     } on CurateFailure catch (failure) {
       return (item: null, failure: failure);
+    }
+  }
+
+  @override
+  Future<FeatureOpened> openFeature(String name) async {
+    final current = client();
+    if (current == null) {
+      return (
+        page: null,
+        failure: const FeaturePageFailure(
+          problem: FeaturePageProblem.serverUnreachable,
+        ),
+      );
+    }
+    try {
+      return (page: await current.featurePage(name: name), failure: null);
+    } on FeaturePageFailure catch (failure) {
+      return (page: null, failure: failure);
     }
   }
 
