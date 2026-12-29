@@ -190,6 +190,8 @@ message MergeWait {
   string why = 1;
   // The address of the work's pull request.
   string pull_request = 2;
+  // The slug of the merge gate that holds the work, such as "your-approval"; empty if no gate does.
+  string gate = 3;
 }
 
 enum ItemLevel {

@@ -978,6 +978,93 @@ mod project {
     }
 
     #[tokio::test]
+    async fn a_project_without_the_design_gate_offers_an_item_that_waits_for_a_design() {
+        let (mut chat, api) = designer_chat().await;
+        wait_for_the_designer(&mut chat, &api).await;
+        chat.answer_chat_reply(reply(vec![design("login", "<p>one</p>")]))
+            .await
+            .unwrap();
+        let login = Line::parse("login").unwrap();
+        let waiting = plumage_client_app::Draft {
+            name: ItemName::parse("build-login").unwrap(),
+            title: Title::parse("Build the login").unwrap(),
+            verifies: None,
+            level: ItemLevel::Standard,
+            tags: Vec::new(),
+            brief: plumage_client_app::Brief {
+                outcome: Some(Outcome::parse("The login works as drawn.").unwrap()),
+                repo: Some(RepoName::parse("plumage").unwrap()),
+                ..plumage_client_app::Brief::default()
+            },
+            links: plumage_client_app::Links {
+                design: Some(plumage_kernel::DesignWait {
+                    project: project(),
+                    name: login.clone(),
+                }),
+                ..plumage_client_app::Links::default()
+            },
+        };
+        api.add(&waiting).await.unwrap();
+        let assignee = plumage_client_app::Assignee {
+            plume: PlumeName::parse("tawny").unwrap(),
+            repos: vec![RepoName::parse("plumage").unwrap()],
+            tags: Vec::new(),
+            craft: None,
+        };
+
+        assert!(api.assign_item(&assignee).await.unwrap().is_none());
+        api.change_merge_gates(
+            &project(),
+            plumage_kernel::GateChange::Remove(plumage_kernel::GateKind::DesignSignOff),
+            &PlumeName::parse("sam").unwrap(),
+        )
+        .await
+        .unwrap();
+
+        let offered = api.assign_item(&assignee).await.unwrap().unwrap();
+        assert_eq!(offered.card.name.as_str(), "build-login");
+    }
+
+    #[tokio::test]
+    async fn a_person_changes_a_projects_gates_over_the_wire_and_each_change_is_kept() {
+        let (_chat, api) = designer_chat().await;
+        let sam = PlumeName::parse("sam").unwrap();
+
+        let start = api.merge_gates(&project()).await.unwrap();
+        assert_eq!(start.gates.in_order(), plumage_kernel::GateKind::ALL);
+        assert_eq!(start.changes, []);
+
+        let changed = api
+            .change_merge_gates(
+                &project(),
+                plumage_kernel::GateChange::Remove(plumage_kernel::GateKind::YourApproval),
+                &sam,
+            )
+            .await
+            .unwrap();
+        assert!(!changed.gates.has(plumage_kernel::GateKind::YourApproval));
+        assert_eq!(changed.changes.len(), 1);
+        assert_eq!(changed.changes[0].by, sam);
+        assert_eq!(changed.changes[0].what.as_str(), "removed Your approval");
+        assert_eq!(api.merge_gates(&project()).await.unwrap(), changed);
+
+        let refused = api
+            .change_merge_gates(
+                &project(),
+                plumage_kernel::GateChange::Remove(plumage_kernel::GateKind::FitsOnMain),
+                &sam,
+            )
+            .await
+            .unwrap_err();
+        assert!(matches!(refused, ProjectApiError::InvalidFields(_)));
+        let loose = api
+            .item_merge_gates(&ItemName::parse("no-project-sent-this").unwrap())
+            .await
+            .unwrap();
+        assert_eq!(loose.in_order(), plumage_kernel::GateKind::ALL);
+    }
+
+    #[tokio::test]
     async fn the_roost_reads_designs_and_uploads_a_picture_or_why_there_is_none() {
         let (mut chat, api) = designer_chat().await;
         wait_for_the_designer(&mut chat, &api).await;
