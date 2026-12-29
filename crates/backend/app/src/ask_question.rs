@@ -1,8 +1,8 @@
 use plumage_backend_domain::{Asking, HoldError, Question, Settled, Stage, TooLong, question_fits};
-use plumage_kernel::{Fault, ItemName, PlumeName, QuestionId};
+use plumage_kernel::{Fault, ItemName, PlumeName, QuestionId, StepKind};
 
 use crate::ports::Recorded;
-use crate::{Clock, Detail, ItemStore, ItemStoreError, MAX_ATTEMPTS, UpdateError};
+use crate::{Clock, Detail, ItemStore, ItemStoreError, MAX_ATTEMPTS, UpdateError, UsageStore};
 
 /// A question was not put to a person.
 #[derive(Debug, thiserror::Error)]
@@ -53,7 +53,7 @@ pub struct AskQuestion<'a, S, C> {
     pub clock: &'a C,
 }
 
-impl<S: ItemStore, C: Clock> AskQuestion<'_, S, C> {
+impl<S: ItemStore + UsageStore, C: Clock> AskQuestion<'_, S, C> {
     pub async fn run(
         &self,
         name: &ItemName,
@@ -97,7 +97,13 @@ impl<S: ItemStore, C: Clock> AskQuestion<'_, S, C> {
             };
             let change = noted.change(stored.revision);
             match self.store.apply(&[change]).await {
-                Ok(()) => return Ok(noted.question),
+                Ok(()) => {
+                    self.store
+                        .begin_step(name, StepKind::WaitingForPerson, now)
+                        .await
+                        .map_err(unavailable)?;
+                    return Ok(noted.question);
+                }
                 Err(UpdateError::Stale) => {}
                 Err(UpdateError::Unavailable(fault)) => {
                     return Err(AskQuestionError::Unavailable(fault));

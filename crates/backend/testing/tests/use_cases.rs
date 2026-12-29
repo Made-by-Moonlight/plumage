@@ -13,18 +13,19 @@ mod board {
         OpenReworkError, RepoWanted, ReportChecks, ReportChecksError, ReportMerge,
         ReportMergeError, ReportStatus, ReportStatusError, RequestContext, RequestContextError,
         Revision, SaveProgress, SaveProgressError, SplitItem, Submission, SubmitItem,
-        SubmitItemError, TakeError, UpdateError, VerifyAgain, VerifyAgainError, WithdrawItem,
-        WithdrawQuestion, WithdrawQuestionError,
+        SubmitItemError, TakeError, UpdateError, UsageStore, VerifyAgain, VerifyAgainError,
+        WithdrawItem, WithdrawQuestion, WithdrawQuestionError,
     };
     use plumage_backend_domain::{
         Asking, Assignee, Brief, CheckRun, CheckRuns, DefaultChecks, Item, ItemChanges, ItemState,
-        Lease, Links, PauseLimit, ProgressNote, Question, RepoGap, Stage, Statement, Task,
+        Lease, Links, MarkedStep, PauseLimit, ProgressNote, Question, RepoGap, Stage, Statement,
+        Task,
     };
     use plumage_backend_testing::{FixedClock, InMemoryItemStore, item_store_contract};
     use plumage_kernel::{
         CheckCommand, Choices, CommitId, DecisionId, ItemName, Line, MergeWait, Outcome, Phase,
         PlumeName, Prose, QuestionId, QuestionText, ReleaseReason, RepoName, ReworkReason,
-        StatusSource, Title, UnixMillis, Verdict, VerifyAgainReason, VerifyWhen, WorkId,
+        StatusSource, StepKind, Title, UnixMillis, Verdict, VerifyAgainReason, VerifyWhen, WorkId,
     };
 
     const LEASE: Lease = Lease {
@@ -348,11 +349,19 @@ mod board {
         }
 
         fn report_merge(&self, raw: &str, wait: Option<MergeWait>) -> Result<(), ReportMergeError> {
-            block_on(ReportMerge { store: &self.store }.run(&name(raw), wait))
+            let merge = ReportMerge {
+                store: &self.store,
+                clock: &self.clock,
+            };
+            block_on(merge.run(&name(raw), wait))
         }
 
         fn allow(&self, raw: &str) -> Result<Item, AllowItemError> {
-            block_on(AllowItem { store: &self.store }.run(&name(raw)))
+            let allow = AllowItem {
+                store: &self.store,
+                clock: &self.clock,
+            };
+            block_on(allow.run(&name(raw)))
         }
 
         fn open_rework(
@@ -2525,5 +2534,95 @@ mod board {
         )
         .unwrap();
         assert!(board.verified.contains(&rework));
+    }
+
+    fn marks(world: &World, raw: &str) -> Vec<MarkedStep> {
+        block_on(world.store.marked_steps(&name(raw))).unwrap()
+    }
+
+    fn mark(kind: StepKind, started: i64, ended: Option<i64>) -> MarkedStep {
+        MarkedStep {
+            kind,
+            started_at: UnixMillis::new(started),
+            ended_at: ended.map(UnixMillis::new),
+        }
+    }
+
+    #[test]
+    fn a_question_is_a_wait_for_the_person_until_it_is_answered() {
+        let world = World::new();
+        world.add_here("x", Task::Work);
+        assert_eq!(world.assign("tawny").unwrap().as_deref(), Some("x"));
+        world.clock.advance(Duration::from_millis(100));
+        let asked = world.ask("x", "tawny", "Which name?").unwrap();
+        assert_eq!(
+            marks(&world, "x"),
+            [mark(StepKind::WaitingForPerson, 100, None)]
+        );
+
+        world.clock.advance(Duration::from_millis(50));
+        world
+            .answer(asked.id.as_str(), "owl", "The first.")
+            .unwrap();
+        assert_eq!(
+            marks(&world, "x"),
+            [mark(StepKind::WaitingForPerson, 100, Some(150))]
+        );
+    }
+
+    #[test]
+    fn a_withdrawn_question_ends_the_wait_for_the_person() {
+        let world = unclear(None);
+        world.assign("tawny").unwrap();
+        world.clock.advance(Duration::from_millis(30));
+        world.withdraw("x-q1", "tawny").unwrap();
+        assert_eq!(
+            marks(&world, "x"),
+            [mark(StepKind::WaitingForPerson, 0, Some(30))]
+        );
+    }
+
+    #[test]
+    fn work_waits_for_a_person_to_merge_it_and_is_merged_when_that_is_reported() {
+        let world = World::new();
+        world.add("x", Task::Work).unwrap();
+        world.build("x", "tawny");
+        world.report_merge("x", Some(merge_wait())).unwrap();
+        world.clock.advance(Duration::from_millis(70));
+        world.report_merge("x", Some(merge_wait())).unwrap();
+        world.report_merge("x", None).unwrap();
+        world.report_merge("x", None).unwrap();
+        assert_eq!(
+            marks(&world, "x"),
+            [
+                mark(StepKind::WaitingForPerson, 0, Some(70)),
+                mark(StepKind::Merged, 70, Some(70)),
+            ]
+        );
+    }
+
+    #[test]
+    fn allowing_an_item_ends_its_wait_for_the_person() {
+        let world = World::new();
+        world.add_here("y", Task::Work);
+        let gave_up = ClaimAction::Release(ReleaseReason::GaveUp);
+        world.claim("y", "tawny").unwrap();
+        world.act("y", "tawny", gave_up).unwrap();
+        world.claim("y", "snowy").unwrap();
+        world
+            .act("y", "snowy", ClaimAction::Release(ReleaseReason::GaveUp))
+            .unwrap();
+        block_on(world.store.begin_step(
+            &name("y"),
+            StepKind::WaitingForPerson,
+            UnixMillis::new(0),
+        ))
+        .unwrap();
+        world.clock.advance(Duration::from_millis(5));
+        world.allow("y").unwrap();
+        assert_eq!(
+            marks(&world, "y"),
+            [mark(StepKind::WaitingForPerson, 0, Some(5))]
+        );
     }
 }

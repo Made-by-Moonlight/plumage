@@ -1064,6 +1064,8 @@ message ReportUsageRequest {
   optional string model = 6;
   // Not set if the harness reported no tokens.
   optional TokenUsage tokens = 7;
+  // When this run ended. Not set for a report from before runs were told to end.
+  optional int64 ended_at_ms = 8;
 }
 
 message ReportUsageResponse {}
@@ -1082,6 +1084,8 @@ message ReportDesignUsageRequest {
   optional string model = 6;
   // Not set if the harness reported no tokens.
   optional TokenUsage tokens = 7;
+  // When this run ended. Not set for a report from before runs were told to end.
+  optional int64 ended_at_ms = 9;
 }
 
 message ReportDesignUsageResponse {}

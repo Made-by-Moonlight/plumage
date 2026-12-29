@@ -544,6 +544,7 @@ pub fn session_usage(request: &pb::ReportUsageRequest) -> Result<SessionUsage, t
         plume,
         session: request.session.clone(),
         started_at: UnixMillis::new(request.started_at_ms),
+        ended_at: request.ended_at_ms.map(UnixMillis::new),
         harness: request.harness.clone(),
         model: request.model.clone(),
         usage: request.tokens.as_ref().map(|used| TokenUsage {
@@ -567,6 +568,7 @@ pub fn design_usage(request: &pb::ReportDesignUsageRequest) -> Result<DesignUsag
         plume,
         session: request.session.clone(),
         started_at: UnixMillis::new(request.started_at_ms),
+        ended_at: request.ended_at_ms.map(UnixMillis::new),
         harness: request.harness.clone(),
         model: request.model.clone(),
         usage: request.tokens.as_ref().map(|used| TokenUsage {

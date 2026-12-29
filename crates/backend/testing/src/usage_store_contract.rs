@@ -1,6 +1,6 @@
 use plumage_backend_app::UsageStore;
-use plumage_backend_domain::{DesignUsage, ModelPrice, SessionUsage};
-use plumage_kernel::{ItemName, Micros, PlumeName, TokenUsage, UnixMillis, WorkId};
+use plumage_backend_domain::{DesignUsage, MarkedStep, ModelPrice, SessionUsage};
+use plumage_kernel::{ItemName, Micros, PlumeName, StepKind, TokenUsage, UnixMillis, WorkId};
 
 pub use crate::item_store_contract::Breach;
 use crate::item_store_contract::{ensure, must};
@@ -21,6 +21,7 @@ fn report(
         plume: valid(PlumeName::parse("wren"))?,
         session: session.to_owned(),
         started_at: UnixMillis::new(started),
+        ended_at: None,
         harness: "claude".to_owned(),
         model: model.map(str::to_owned),
         usage,
@@ -82,6 +83,7 @@ fn design_report(
         plume: valid(PlumeName::parse("finch"))?,
         session: session.to_owned(),
         started_at: UnixMillis::new(started),
+        ended_at: None,
         harness: "claude".to_owned(),
         model: Some("m".to_owned()),
         usage,
@@ -171,10 +173,88 @@ async fn replaces_the_price_of_a_model<S: UsageStore>(store: &S) -> Result<(), B
     ensure(found == [&price("contract-model", 2, 9)], check, &found)
 }
 
+async fn keeps_when_a_run_ended<S: UsageStore>(store: &S) -> Result<(), Breach> {
+    let check = "keeps when a run ended, and replaces it with the last report";
+    let item = valid(ItemName::parse("ended-item"))?;
+    let mut run = report("ended-item", "s1", 10, Some("m"), None)?;
+    must(store.record_usage(&run).await, check)?;
+    run.ended_at = Some(UnixMillis::new(25));
+    must(store.record_usage(&run).await, check)?;
+    let found = must(store.usages(&item).await, check)?;
+    ensure(found == [run], check, &found)?;
+    let mut design = design_report("ended-work", "d1", 10, None)?;
+    design.ended_at = Some(UnixMillis::new(12));
+    must(store.record_design_usage(&design).await, check)?;
+    let found = must(
+        store
+            .design_usages(&valid(WorkId::parse("ended-work"))?)
+            .await,
+        check,
+    )?;
+    ensure(found == [design], check, &found)
+}
+
+async fn keeps_the_steps_of_an_item<S: UsageStore>(store: &S) -> Result<(), Breach> {
+    let check = "keeps each step of an item with its end, and opens no second step of a kind";
+    let item = valid(ItemName::parse("stepped-item"))?;
+    let other = valid(ItemName::parse("other-stepped-item"))?;
+    let at = UnixMillis::new;
+    must(
+        store
+            .begin_step(&item, StepKind::WaitingForPerson, at(10))
+            .await,
+        check,
+    )?;
+    must(
+        store
+            .begin_step(&item, StepKind::WaitingForPerson, at(11))
+            .await,
+        check,
+    )?;
+    must(
+        store
+            .begin_step(&other, StepKind::WaitingForPerson, at(12))
+            .await,
+        check,
+    )?;
+    must(
+        store
+            .end_steps(&item, StepKind::WaitingForPerson, at(20))
+            .await,
+        check,
+    )?;
+    must(
+        store
+            .end_steps(&item, StepKind::WaitingForPerson, at(30))
+            .await,
+        check,
+    )?;
+    must(
+        store.begin_step(&item, StepKind::Merged, at(40)).await,
+        check,
+    )?;
+    let found = must(store.marked_steps(&item).await, check)?;
+    let expected = [
+        MarkedStep {
+            kind: StepKind::WaitingForPerson,
+            started_at: at(10),
+            ended_at: Some(at(20)),
+        },
+        MarkedStep {
+            kind: StepKind::Merged,
+            started_at: at(40),
+            ended_at: None,
+        },
+    ];
+    ensure(found == expected, check, &found)
+}
+
 pub async fn run<S: UsageStore>(store: &S) -> Result<(), Breach> {
     keeps_the_last_report_of_each_run(store).await?;
     knows_no_runs_of_an_item_nobody_reported(store).await?;
     keeps_the_last_design_report_of_each_run(store).await?;
+    keeps_when_a_run_ended(store).await?;
+    keeps_the_steps_of_an_item(store).await?;
     lists_only_the_runs_that_started_since_a_time(store).await?;
     orders_prices_by_model(store).await?;
     replaces_the_price_of_a_model(store).await

@@ -1,6 +1,6 @@
-use plumage_kernel::{Fault, ItemName, MergeWait};
+use plumage_kernel::{Fault, ItemName, MergeWait, StepKind};
 
-use crate::{ItemStore, ItemStoreError, MAX_ATTEMPTS, UpdateError};
+use crate::{Clock, ItemStore, ItemStoreError, MAX_ATTEMPTS, UpdateError, UsageStore};
 use plumage_backend_domain::MergeWaitError;
 
 #[derive(Debug, thiserror::Error)]
@@ -18,11 +18,12 @@ pub enum ReportMergeError {
 /// A roost says that work a verifier passed waits for a person to merge it, and why, or that its
 /// pull request is merged or closed and nothing waits any more. Saying the same again changes
 /// nothing.
-pub struct ReportMerge<'a, S> {
+pub struct ReportMerge<'a, S, C> {
     pub store: &'a S,
+    pub clock: &'a C,
 }
 
-impl<S: ItemStore> ReportMerge<'_, S> {
+impl<S: ItemStore + UsageStore, C: Clock> ReportMerge<'_, S, C> {
     pub async fn run(
         &self,
         name: &ItemName,
@@ -48,7 +49,7 @@ impl<S: ItemStore> ReportMerge<'_, S> {
                 return Ok(());
             }
             match self.store.update(&changed, stored.revision).await {
-                Ok(()) => return Ok(()),
+                Ok(()) => return self.record(name, wait.is_some()).await,
                 Err(UpdateError::Stale) => {}
                 Err(UpdateError::Unavailable(fault)) => {
                     return Err(ReportMergeError::Unavailable(fault));
@@ -56,5 +57,34 @@ impl<S: ItemStore> ReportMerge<'_, S> {
             }
         }
         Err(ReportMergeError::Contended)
+    }
+}
+
+impl<S: ItemStore + UsageStore, C: Clock> ReportMerge<'_, S, C> {
+    async fn record(&self, name: &ItemName, waits: bool) -> Result<(), ReportMergeError> {
+        let unavailable = |error| match error {
+            ItemStoreError::Unavailable(fault) => ReportMergeError::Unavailable(fault),
+        };
+        let now = self.clock.now();
+        let person = StepKind::WaitingForPerson;
+        if waits {
+            return self
+                .store
+                .begin_step(name, person, now)
+                .await
+                .map_err(unavailable);
+        }
+        self.store
+            .end_steps(name, person, now)
+            .await
+            .map_err(unavailable)?;
+        self.store
+            .begin_step(name, StepKind::Merged, now)
+            .await
+            .map_err(unavailable)?;
+        self.store
+            .end_steps(name, StepKind::Merged, now)
+            .await
+            .map_err(unavailable)
     }
 }
