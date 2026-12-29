@@ -5,7 +5,7 @@ use plumage_kernel::{
     ProposalId, Recorded, Ruling, SentItem, UnixMillis, WorkIdeas,
 };
 
-use crate::{Brief, DefaultChecks, Item, ItemState, Links, Task};
+use crate::{Brief, DefaultChecks, Item, ItemState, Links, Listing, Task};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ChatProposed {
@@ -224,6 +224,7 @@ fn item_from_draft(draft: &DraftItem, at: UnixMillis, defaults: &DefaultChecks) 
         to_explain: None,
         withdrawn: None,
         claimed_before: false,
+        listing: Listing::Listed,
         first_claimed_at: None,
         worked: Some(std::time::Duration::ZERO),
     }

@@ -1083,6 +1083,12 @@ async fn withdraws_edits_and_deletes<S: ItemStore>(store: &S) -> Result<(), Brea
         "keeps who withdrew an item, when and why",
     )
     .await?;
+    let removed = withdrawn.removed_from_board();
+    must(
+        store.update(&removed, Revision::FIRST.next()).await,
+        "updates at the expected revision",
+    )?;
+    read_back(store, &removed, "keeps an item removed from the board").await?;
 
     let edits = [
         edit("kit", 4, &["just test", "just check"])?,
@@ -1102,7 +1108,7 @@ async fn withdraws_edits_and_deletes<S: ItemStore>(store: &S) -> Result<(), Brea
 
     let stale = store
         .delete(&[
-            (name("epsilon")?, Revision::FIRST.next()),
+            (name("epsilon")?, Revision::FIRST.next().next()),
             (name("zeta")?, Revision::FIRST),
         ])
         .await;
@@ -1111,12 +1117,12 @@ async fn withdraws_edits_and_deletes<S: ItemStore>(store: &S) -> Result<(), Brea
         "deletes nothing if one item moved on",
         &stale,
     )?;
-    read_back(store, &withdrawn, "deletes nothing if one item moved on").await?;
+    read_back(store, &removed, "deletes nothing if one item moved on").await?;
     let check = "deletes items with their edits";
     must(
         store
             .delete(&[
-                (name("epsilon")?, Revision::FIRST.next()),
+                (name("epsilon")?, Revision::FIRST.next().next()),
                 (name("zeta")?, at),
             ])
             .await,

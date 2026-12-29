@@ -5,7 +5,7 @@ use plumage_kernel::{
     QuestionId, Remark, RepoName, Tag, UnixMillis, Withdrawal,
 };
 
-use crate::{Item, ItemState, Task};
+use crate::{Item, ItemState, Listing, Task};
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ItemChanges {
@@ -262,6 +262,14 @@ impl Item {
                 .is_some_and(|checks| !checks.is_empty())
     }
 
+    #[must_use]
+    pub fn removed_from_board(&self) -> Item {
+        Item {
+            listing: Listing::Removed,
+            ..self.clone()
+        }
+    }
+
     pub fn has_history(&self) -> bool {
         self.claimed_before
             || !self.built_by.is_empty()
@@ -290,7 +298,10 @@ pub fn deletable<'a>(
     doomed: &[&'a Item],
     board: impl IntoIterator<Item = &'a Item>,
 ) -> Result<(), DeleteError> {
-    if let Some(item) = doomed.iter().find(|item| item.has_history()) {
+    if let Some(item) = doomed
+        .iter()
+        .find(|item| item.has_history() && item.withdrawn.is_none())
+    {
         return Err(DeleteError::HasHistory {
             item: item.name.clone(),
         });
@@ -330,7 +341,8 @@ mod tests {
         CurateError, DeleteError, FieldChange, ItemChanges, ItemField, TakenError, deletable,
     };
     use crate::{
-        Assignee, Backlog, Brief, ClaimError, Completion, Item, ItemState, Lease, Links, Task,
+        Assignee, Backlog, Brief, ClaimError, Completion, Item, ItemState, Lease, Links, Listing,
+        Task,
     };
 
     const LEASE: Lease = Lease {
@@ -661,6 +673,11 @@ mod tests {
                 item: name("second"),
             })
         );
+        let withdrawn = given_back
+            .withdraw_item(&plume("kit"), at(3), &Remark::parse("Not needed.").unwrap())
+            .unwrap();
+        assert_eq!(deletable(&[&withdrawn], &board), Ok(()));
+        assert_eq!(withdrawn.removed_from_board().listing, Listing::Removed);
         let verification = Item {
             task: Task::Verify(name("first")),
             ..work("verify-first", &[])

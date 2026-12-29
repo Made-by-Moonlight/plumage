@@ -10,7 +10,8 @@ mod curation {
         WithdrawItemError,
     };
     use plumage_backend_domain::{
-        Asking, Assignee, Brief, DefaultChecks, Item, ItemChanges, Lease, Links, Statement, Task,
+        Asking, Assignee, Brief, DefaultChecks, Item, ItemChanges, Lease, Links, Listing,
+        Statement, Task,
     };
     use plumage_backend_testing::{FixedClock, InMemoryItemStore};
     use plumage_kernel::ItemField;
@@ -319,6 +320,35 @@ mod curation {
         let left = block_on(world.store.list()).unwrap();
         let names: Vec<&str> = left.iter().map(|one| one.item.name.as_str()).collect();
         assert_eq!(names, ["taken"]);
+    }
+
+    #[test]
+    fn a_withdrawn_item_once_claimed_is_removed_from_the_board_and_keeps_its_history() {
+        let world = World::new();
+        world.add("taken", &[]);
+        world.add("needy", &["taken"]);
+        world.claim("taken", "tawny").unwrap();
+        world.clock.advance(Duration::from_mins(5));
+        world.withdraw("taken", "kit").unwrap();
+        assert!(matches!(
+            world.delete(&["taken"]),
+            Err(DeleteItemsError::NeededBy { item, by }) if item == name("taken") && by == [name("needy")]
+        ));
+        world.delete(&["needy"]).unwrap();
+        world.delete(&["taken"]).unwrap();
+        world.delete(&["taken"]).unwrap();
+        let board = block_on(
+            plumage_backend_app::ListBoard {
+                store: &world.store,
+                clock: &world.clock,
+            }
+            .run(),
+        )
+        .unwrap();
+        assert_eq!(board.items.len(), 0);
+        let kept = block_on(world.store.list()).unwrap();
+        assert_eq!(kept.len(), 1);
+        assert!(kept[0].item.listing == Listing::Removed && kept[0].item.claimed_before);
     }
 
     #[test]

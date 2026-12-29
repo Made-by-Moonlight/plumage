@@ -9,7 +9,9 @@ mod chat_ideas {
         AnswerInChatError, ChatStore, DiscardChatProposal, DiscardChatProposalError, GetItem,
         IdeasWrite, ItemStore, ReadProject, ReadWorkBrief, SayInProject, TakeWork, WorkBrief,
     };
-    use plumage_backend_domain::{Assignee, ChatProposed, DefaultChecks, Lease, ProposeError};
+    use plumage_backend_domain::{
+        Assignee, ChatProposed, DefaultChecks, Lease, Listing, ProposeError,
+    };
     use plumage_backend_testing::{FixedClock, InMemoryItemStore};
     use plumage_kernel::{
         ChatFiling, ChatProposal, DecisionId, DraftItem, FeatureItemState, ItemName, Line, Outcome,
@@ -467,6 +469,7 @@ mod chat_ideas {
             to_explain: None,
             withdrawn: None,
             claimed_before: false,
+            listing: Listing::Listed,
             first_claimed_at: None,
             worked: Some(std::time::Duration::ZERO),
         };

@@ -699,7 +699,8 @@ impl FakeBoardApi {
                 .iter()
                 .find(|item| &item.card.name == name)
                 .ok_or(BoardApiError::NotFound)?;
-            if item.card.claimed_before || item.card.state != CardState::Open {
+            let kept = item.card.withdrawn.is_none();
+            if kept && (item.card.claimed_before || item.card.state != CardState::Open) {
                 return Err(BoardApiError::HasHistory { item: name.clone() });
             }
             let by: Vec<ItemName> = state

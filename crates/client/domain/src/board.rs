@@ -109,7 +109,7 @@ impl Card {
     }
 
     pub fn can_delete(&self) -> bool {
-        matches!(self.state, CardState::Open) && !self.claimed_before
+        self.withdrawn.is_some() || (matches!(self.state, CardState::Open) && !self.claimed_before)
     }
 
     pub fn subtitle(&self) -> String {
@@ -481,6 +481,11 @@ mod tests {
         );
         assert!(!withdrawn.can_change());
         assert!(withdrawn.can_delete());
+        let claimed_then_withdrawn = Card {
+            claimed_before: true,
+            ..withdrawn
+        };
+        assert!(claimed_then_withdrawn.can_delete());
         let waiting = Card {
             waits_on_withdrawn: vec![ItemName::parse("first").unwrap()],
             needs: Vec::new(),

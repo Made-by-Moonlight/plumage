@@ -379,14 +379,18 @@ class WithdrawnSection extends StatefulWidget {
 }
 
 class _WithdrawnSectionState extends State<WithdrawnSection> {
-  String? failure;
+  CurateFailure? failure;
+  List<String> attempted = [];
 
-  Future<void> remove(String name) async {
-    final refused = await widget.desk.delete([name]);
+  Future<void> remove(List<String> names) async {
+    final refused = await widget.desk.delete(names);
     if (!mounted) {
       return;
     }
-    setState(() => failure = refused == null ? null : '$name was not removed');
+    setState(() {
+      failure = refused;
+      attempted = names;
+    });
   }
 
   @override
@@ -398,8 +402,15 @@ class _WithdrawnSectionState extends State<WithdrawnSection> {
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         ColumnHeading(column: widget.withdrawn, color: colors.textMuted),
-        if (problem != null)
-          Text(problem, style: TextStyle(color: colors.attention)),
+        if (problem != null) ...[
+          Text(problem.reason, style: TextStyle(color: colors.attention)),
+          if (problem.neededBy.isNotEmpty)
+            TextButton(
+              onPressed: () =>
+                  unawaited(remove([...attempted, ...problem.neededBy])),
+              child: Text('Remove it with ${problem.neededBy.join(', ')}'),
+            ),
+        ],
         const SizedBox(height: 10),
         Flexible(
           child: ListView.separated(
@@ -423,7 +434,7 @@ class _WithdrawnSectionState extends State<WithdrawnSection> {
                   ),
                   if (card.canDelete)
                     TextButton(
-                      onPressed: () => unawaited(remove(card.name)),
+                      onPressed: () => unawaited(remove([card.name])),
                       child: const Text('Remove'),
                     ),
                 ],

@@ -108,6 +108,64 @@ void main() {
     expect(find.text('Remove'), findsOneWidget);
   });
 
+  group('the withdrawn section', () {
+    const gone = CardDto(
+      name: 'gone',
+      title: 'Gone work',
+      subtitle: 'Withdrawn: Not needed.',
+      kind: CardKind.work,
+      level: CardLevel.standard,
+      priority: false,
+      status: CardStatus.open,
+      when: 'withdrawn by kit 2 h ago',
+      tags: [],
+      withdrawn: true,
+      canDelete: true,
+      linkLines: [],
+      chain: [],
+    );
+    const board = BoardDto(
+      withdrawn: ColumnDto(
+        id: ColumnId.withdrawn,
+        heading: 'Withdrawn',
+        cards: [gone],
+      ),
+      decisions: [],
+      waiting: ColumnDto(
+        id: ColumnId.waiting,
+        heading: 'Waiting on a design decision',
+        cards: [],
+      ),
+      columns: [ColumnDto(id: ColumnId.open, heading: 'Open', cards: [])],
+    );
+
+    testWidgets('remove asks the desk to delete the item', (tester) async {
+      final desk = FakeBoardDesk();
+      await tester.pumpWidget(app(board: board, boardDesk: desk));
+      await tester.tap(find.text('Remove'));
+      await tester.pumpAndSettle();
+      expect(desk.calls, ['delete gone']);
+    });
+
+    testWidgets('a refused remove says why and offers to take along what '
+        'needs the item', (tester) async {
+      final desk = FakeBoardDesk(
+        failure: const CurateFailure(
+          reason: 'second needs gone',
+          neededBy: ['second'],
+        ),
+      );
+      await tester.pumpWidget(app(board: board, boardDesk: desk));
+      await tester.tap(find.text('Remove'));
+      await tester.pumpAndSettle();
+      expect(find.text('second needs gone'), findsOneWidget);
+      await tester.tap(find.text('Remove it with second'));
+      await tester.pumpAndSettle();
+      expect(desk.calls.last, 'delete gone second');
+      expect(find.text('second needs gone'), findsNothing);
+    });
+  });
+
   testWidgets('a priority card carries a priority marker', (tester) async {
     const urgent = CardDto(
       name: 'token-renewal-frame',

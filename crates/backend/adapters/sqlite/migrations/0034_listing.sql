@@ -1,0 +1,1 @@
+ALTER TABLE items ADD COLUMN listing TEXT NOT NULL DEFAULT 'listed';

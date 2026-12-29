@@ -7,8 +7,8 @@ use plumage_kernel::{
 };
 
 use crate::{
-    Brief, ClaimError, FailedVerdict, Item, ItemState, Lease, Links, ProgressEntry, ProgressNote,
-    Task, WorkResult,
+    Brief, ClaimError, FailedVerdict, Item, ItemState, Lease, Links, Listing, ProgressEntry,
+    ProgressNote, Task, WorkResult,
 };
 
 pub const REWORKS_WITHOUT_NEWS: usize = 1;
@@ -358,6 +358,7 @@ impl<'a> Backlog<'a> {
             to_explain: None,
             withdrawn: None,
             claimed_before: false,
+            listing: Listing::Listed,
             first_claimed_at: None,
             worked: Some(Duration::ZERO),
         }
@@ -446,6 +447,7 @@ impl<'a> Backlog<'a> {
             to_explain: None,
             withdrawn: None,
             claimed_before: false,
+            listing: Listing::Listed,
             first_claimed_at: None,
             worked: Some(Duration::ZERO),
         };

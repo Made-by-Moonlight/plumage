@@ -1,4 +1,4 @@
-use plumage_backend_domain::{Backlog, Item, ItemState};
+use plumage_backend_domain::{Backlog, Item, ItemState, Listing};
 use std::collections::{BTreeMap, BTreeSet};
 
 use plumage_kernel::{Fault, ItemName, UnixMillis};
@@ -65,6 +65,10 @@ impl<S: ItemStore, C: Clock> ListBoard<'_, S, C> {
             .iter()
             .filter(|item| backlog.has_passed_verification(&item.name))
             .map(|item| item.name.clone())
+            .collect();
+        let items = items
+            .into_iter()
+            .filter(|item| item.listing == Listing::Listed)
             .collect();
         Ok(Board {
             now,

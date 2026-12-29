@@ -110,9 +110,11 @@ pub fn prices_text(prices: &[ModelPrice]) -> String {
 
 pub fn board_text(view: &BoardView) -> String {
     let waiting = (!view.waiting.cards.is_empty()).then_some(&view.waiting);
+    let withdrawn = (!view.withdrawn.cards.is_empty()).then_some(&view.withdrawn);
     waiting
         .into_iter()
         .chain(&view.columns)
+        .chain(withdrawn)
         .flat_map(|column| {
             let heading = format!("{} ({})\n", column.kind.heading(), column.cards.len());
             let cards = column.cards.iter().map(|card| {
