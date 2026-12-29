@@ -1,11 +1,15 @@
 use std::path::{Path, PathBuf};
 
 use plumage_client_app::{
-    CheckoutError, CheckoutOrder, DeleteBranchError, DiscardError, Leftovers, Needed, Opening,
-    Place, PrepareError, Prepared, PublishError, ReadOrder, RepoSource, ResumeError, Review,
-    ReviewError, ReviewOrder, SavedKind, SharedCopy, StartFrom, UnsavedWork, WorkOrder, Workspaces,
+    CheckoutError, CheckoutOrder, DeleteBranchError, DesignOrder, DiscardError, Leftovers, Needed,
+    Opening, Place, PrepareError, Prepared, PublishError, ReadOrder, RepoSource, ResumeError,
+    Review, ReviewError, ReviewOrder, SavedKind, SharedCopy, StartFrom, UnsavedWork, WorkOrder,
+    Workspaces,
 };
-use plumage_kernel::{BranchName, CommitId, ItemName, PlumeName, RepoName};
+use plumage_kernel::{
+    BranchName, CommitId, DesignVersion, ItemName, KeptDesign, Line, PlumeName, RepoName,
+    UnixMillis,
+};
 
 pub use crate::contract::Breach;
 use crate::contract::{ensure, must};
@@ -92,6 +96,9 @@ pub async fn run<W: Workspaces, H: Hands>(
     scene.a_review_is_exact_and_separate().await?;
     scene.a_session_stays_in_one_folder().await?;
     scene.a_repo_to_read_is_fresh_apart_and_never_kept().await?;
+    scene
+        .a_signed_design_is_written_whole_beside_the_work()
+        .await?;
     scene.checks_run_on_exactly_one_commit().await?;
     scene
         .a_workspace_is_packed_up_before_it_is_discarded()
@@ -805,6 +812,60 @@ impl<W: Workspaces, H: Hands> Scene<'_, W, H> {
             resumed.is_ok(),
             "closing repos to read leaves the work alone",
             &resumed,
+        )
+    }
+
+    async fn a_signed_design_is_written_whole_beside_the_work(&self) -> Result<(), Breach> {
+        let held = self.prepare("designed", StartFrom::DefaultBranch).await?;
+        let order = |html: &str| -> Result<DesignOrder, Breach> {
+            Ok(DesignOrder {
+                plume: self.plume.clone(),
+                beside: self.repo.name.clone(),
+                design: KeptDesign {
+                    version: DesignVersion {
+                        name: must(Line::parse("login"), "the contract's names are valid")?,
+                        version: 2,
+                        by: self.other.clone(),
+                        at: UnixMillis::new(1),
+                    },
+                    html: html.to_owned(),
+                },
+            })
+        };
+        let page = "<!doctype html>\r\n<p>caf\u{e9}  </p>\n\n\t";
+        let file = must(
+            self.workspaces.put_design(&order(page)?).await,
+            "a signed-off design is put beside the work",
+        )?;
+        let folder = file.parent().map(Path::to_path_buf).unwrap_or_default();
+        let name = file
+            .file_name()
+            .map(|name| name.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        ensure(
+            !file.starts_with(&held.path)
+                && self.hands.read(&folder, &name).as_deref() == Some(page),
+            "the page is kept byte for byte, apart from the work",
+            &file,
+        )?;
+        let other = "<p>newer</p>";
+        let again = must(
+            self.workspaces.put_design(&order(other)?).await,
+            "a design is put again",
+        )?;
+        ensure(
+            again == file && self.hands.read(&folder, &name).as_deref() == Some(other),
+            "putting a design again replaces the page at the same path",
+            &again,
+        )?;
+        must(
+            self.workspaces.close_reads(&self.place()).await,
+            "the design is closed with the repos to read",
+        )?;
+        ensure(
+            self.hands.read(&folder, &name).is_none(),
+            "a closed design is gone",
+            &file,
         )
     }
 

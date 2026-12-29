@@ -16,10 +16,10 @@ use plumage_client_domain::{
 };
 use plumage_kernel::{
     AnswerText, BrainEntry, BrainField, BrainFreshness, BrainOverlap, CheckCommand, CommitId,
-    Decision, EntryDraft, EntryName, Fault, FieldChange, ItemEdit, ItemField, ItemKind, ItemName,
-    MergeWait, Opening, PlumeName, PlumePresence, PlumeRole, Prose, Question, QuestionId, Remark,
-    RepoName, ReworkReason, Settled, Stage, Step, UnixMillis, Verdict, VerifyAgainReason,
-    Withdrawal, WorkId,
+    Decision, DesignWait, EntryDraft, EntryName, Fault, FieldChange, ItemEdit, ItemField, ItemKind,
+    ItemName, KeptDesign, MergeWait, Opening, PlumeName, PlumePresence, PlumeRole, Prose, Question,
+    QuestionId, Remark, RepoName, ReworkReason, Settled, Stage, Step, UnixMillis, Verdict,
+    VerifyAgainReason, Withdrawal, WorkId,
 };
 
 use crate::{FakeClock, InjectedFault};
@@ -126,6 +126,8 @@ struct State {
     brain_freshness: Option<BrainFreshness>,
     brain_failures: VecDeque<BrainApiError>,
     brain_broken: Vec<BrokenPage>,
+    signed_designs: BTreeMap<DesignWait, KeptDesign>,
+    design_failure: Option<BoardApiError>,
 }
 
 impl State {
@@ -1349,6 +1351,16 @@ impl BoardApi for FakeBoardApi {
         self.detail_now(name)
     }
 
+    async fn signed_design(&self, wait: &DesignWait) -> Result<Option<KeptDesign>, BoardApiError> {
+        self.answering().await;
+        let mut state = self.state();
+        state.calls.push("signed_design");
+        if let Some(error) = state.design_failure.take() {
+            return Err(error);
+        }
+        Ok(state.signed_designs.get(wait).cloned())
+    }
+
     async fn add(&self, draft: &Draft) -> Result<Card, BoardApiError> {
         self.answering().await;
         self.add_now(draft)
@@ -1699,6 +1711,14 @@ impl BoardApi for FakeBoardApi {
 }
 
 impl FakeBoardApi {
+    pub fn fail_next_signed_design(&self, error: BoardApiError) {
+        self.state().design_failure = Some(error);
+    }
+
+    pub fn sign_off_design(&self, wait: DesignWait, kept: KeptDesign) {
+        self.state().signed_designs.insert(wait, kept);
+    }
+
     pub fn put_brain_entry(&self, entry: BrainEntry) {
         self.state().brain.insert(entry.name.clone(), entry);
     }

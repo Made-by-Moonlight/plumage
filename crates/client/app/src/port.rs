@@ -10,7 +10,7 @@ use plumage_kernel::{
     ReleaseReason, Remark, RepoName, ReworkReason, Ruling, Statement, StatusSource, Tag, Title,
     TokenUsage, UnixMillis, Verdict, VerifyAgainReason, WorkId,
 };
-use plumage_kernel::{CheckCommand, ItemEdit, Line, Outcome};
+use plumage_kernel::{CheckCommand, DesignWait, ItemEdit, KeptDesign, Line, Outcome};
 
 /// The board as the server last saw it, with the server's own clock.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -377,6 +377,13 @@ pub trait BoardApi: Send + Sync {
         &self,
         name: &ItemName,
     ) -> impl Future<Output = Result<ItemDetail, BoardApiError>> + Send;
+
+    /// The version of the awaited design that a person signed off, with its page exactly as it was
+    /// kept, or `None` while none is signed off.
+    fn signed_design(
+        &self,
+        wait: &DesignWait,
+    ) -> impl Future<Output = Result<Option<KeptDesign>, BoardApiError>> + Send;
 
     fn add(&self, draft: &Draft) -> impl Future<Output = Result<Card, BoardApiError>> + Send;
 

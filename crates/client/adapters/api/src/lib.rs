@@ -9,13 +9,14 @@ use std::time::Duration;
 
 use plumage_client_app::{
     Asking, Assigned, Assignee, BoardApi, BoardApiError, BoardChanges, CheckReport, ClaimAction,
-    Draft, Edited, ItemChanges, Judgement, ModelPrice, PriceChange, ProgressNote, Questions,
-    RunReport, Snapshot, SplitMade, Splitting, StatusSaid, Submission,
+    Draft, Edited, ItemChanges, Judgement, ModelPrice, PriceChange, ProgressNote, ProjectApi,
+    ProjectApiError, Questions, RunReport, Snapshot, SplitMade, Splitting, StatusSaid, Submission,
 };
 use plumage_client_domain::{Card, CheckRun, ItemDetail};
 use plumage_kernel::{
-    AnswerText, CommitId, Fault, ItemCost, ItemName, MergeWait, PlumeName, PlumePresence, Prose,
-    Question, QuestionId, Remark, ReworkReason, UnixMillis, VerifyAgainReason, WorkId,
+    AnswerText, CommitId, DesignWait, Fault, ItemCost, ItemName, KeptDesign, MergeWait, PlumeName,
+    PlumePresence, Prose, Question, QuestionId, Remark, ReworkReason, UnixMillis,
+    VerifyAgainReason, WorkId,
 };
 use plumage_protocol::board::v1 as pb;
 use plumage_protocol::board::v1::board_service_client::BoardServiceClient;
@@ -139,6 +140,25 @@ impl BoardChanges for GrpcBoardChanges {
     }
 }
 
+fn design_unread(error: ProjectApiError) -> BoardApiError {
+    match error {
+        ProjectApiError::InvalidFields(fields) => BoardApiError::InvalidFields(fields),
+        ProjectApiError::BoardUnavailable => BoardApiError::BoardUnavailable,
+        ProjectApiError::Unreachable(fault) => BoardApiError::Unreachable(fault),
+        ProjectApiError::BadResponse(fault) => BoardApiError::BadResponse(fault),
+        ProjectApiError::UnknownProject
+        | ProjectApiError::UnknownWork
+        | ProjectApiError::ProposalNotFound
+        | ProjectApiError::ProposalHandled { .. }
+        | ProjectApiError::ProposalRefused(_)
+        | ProjectApiError::NotAPerson { .. }
+        | ProjectApiError::Contended
+        | ProjectApiError::NotHeld { .. }
+        | ProjectApiError::BrainRefused
+        | ProjectApiError::Unimplemented => BoardApiError::BadResponse(Fault::new(error)),
+    }
+}
+
 impl BoardApi for GrpcBoardApi {
     type Changes = GrpcBoardChanges;
 
@@ -168,6 +188,23 @@ impl BoardApi for GrpcBoardApi {
             now: UnixMillis::new(response.now_ms),
             cards,
         })
+    }
+
+    async fn signed_design(&self, wait: &DesignWait) -> Result<Option<KeptDesign>, BoardApiError> {
+        let signed = self
+            .list_sign_offs(&wait.project)
+            .await
+            .map_err(design_unread)?;
+        let Some(sign_off) = signed
+            .into_iter()
+            .find(|sign_off| sign_off.name == wait.name)
+        else {
+            return Ok(None);
+        };
+        self.read_design(&wait.project, &wait.name, sign_off.version)
+            .await
+            .map(Some)
+            .map_err(design_unread)
     }
 
     async fn detail(&self, name: &ItemName) -> Result<ItemDetail, BoardApiError> {
