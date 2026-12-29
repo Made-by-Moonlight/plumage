@@ -1,15 +1,11 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-programs=(plumage plumage-roost plumage-relay plumage-server)
-packages=(-p plumage-tui -p plumage-roost -p plumage-client-mcp -p plumage-server)
+programs=(plumage plumage-roost plumage-relay plumage-server plumage-tray)
+packages=(-p plumage-tui -p plumage-roost -p plumage-client-mcp -p plumage-server -p plumage-tray)
 oldest_glibc=2.17
 
 target=${1:?usage: package.sh x86_64-unknown-linux-gnu|aarch64-apple-darwin}
-if [[ $target == *-linux-gnu ]]; then
-  programs+=(plumage-tray)
-  packages+=(-p plumage-tray)
-fi
 cd "$(dirname "$0")/../.."
 version=$(cargo metadata --locked --no-deps --format-version 1 |
   jq -er '[.packages[].version] | unique | if length == 1 then .[0] else error("crates differ in version") end')
@@ -56,12 +52,12 @@ pack() {
 }
 lay_out plumage plumage plumage-roost plumage-relay plumage-server
 pack
+lay_out plumage-tray plumage-tray
 if [[ $target == *-linux-gnu ]]; then
   start=com.madebymoonlight.plumage.start
-  lay_out plumage-tray plumage-tray
   install -D -m 644 "apps/tray/linux/$start.desktop" "$files/share/applications/$start.desktop"
   for size in 64 128 256; do
     install -D -m 644 "apps/gui/linux/icons/plumage-$size.png" "$files/share/icons/hicolor/${size}x$size/apps/$start.png"
   done
-  pack
 fi
+pack
