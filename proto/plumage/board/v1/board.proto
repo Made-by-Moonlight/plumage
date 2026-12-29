@@ -173,6 +173,8 @@ message Item {
   optional int64 picked_up_at_ms = 23;
   // Set while verified work waits for a person to merge it, with why and where its pull request is.
   MergeWait merge_wait = 24;
+  // The design the item waits for, with whether a version of it is signed off yet.
+  DesignWait waits_for_design = 28;
   // Set on an open item that names no repo, and no repo can be taken from the work it verifies, so
   // no plume can ever be offered it.
   bool names_no_repo = 25;
@@ -348,6 +350,17 @@ message Links {
   // Tracker issues the item is about, as GitHub, GitLab or Linear issue URLs. Stored and returned in
   // their canonical form; a URL that is none of those is refused as an invalid field.
   repeated string issues = 6;
+  // The design the item waits for. No plume is offered the item until a version of it is signed
+  // off. A design that is not drawn yet may be named.
+  DesignWait design = 7;
+}
+
+// A design of a project, as the chat names it.
+message DesignWait {
+  string project = 1;
+  string name = 2;
+  // Set by the server: true once a version of the design is signed off. Ignored when sent.
+  bool signed_off = 3;
 }
 
 // What was decided, why, and what else was considered.
@@ -455,6 +468,41 @@ message GetItemResponse {
   // How long the item took with its reworks and verifications. Not set until one was picked up
   // with its time kept.
   Taking taking = 16;
+  // Every step the item went through, with its reworks and verifications, oldest first. Work from
+  // before steps were kept shows only what was known: older runs have no end, and waits that were
+  // not noted are left out.
+  repeated WorkStep steps = 17;
+}
+
+enum StepKind {
+  STEP_KIND_UNSPECIFIED = 0;
+  STEP_KIND_WORKED_OUT = 1;
+  STEP_KIND_WAITING = 2;
+  STEP_KIND_BUILT = 3;
+  STEP_KIND_CHECKED = 4;
+  STEP_KIND_FIXED = 5;
+  STEP_KIND_WAITING_FOR_PERSON = 6;
+  STEP_KIND_MERGED = 7;
+}
+
+// One step of an item: what it was, when it began and ended, who did it, on which harness and
+// model, and what it cost. Waits and merges have no plume, harness, model or cost.
+message WorkStep {
+  StepKind kind = 1;
+  int64 started_at_ms = 2;
+  // Not set while the step goes on, and for runs from before ends were kept.
+  optional int64 ended_at_ms = 3;
+  optional string plume = 4;
+  optional string harness = 5;
+  optional string model = 6;
+  // Not set for a step that costs nothing, and for a designer's run in work that sent several
+  // items, whose cost is in shared_design.
+  oneof price {
+    // Millionths of a dollar.
+    uint64 priced_micros = 7;
+    Unpriced unpriced = 8;
+    NotReported not_reported = 9;
+  }
 }
 
 // Where the time of an item went, from the first pickup of it or what followed it.
@@ -1051,6 +1099,8 @@ message ReportUsageRequest {
   optional string model = 6;
   // Not set if the harness reported no tokens.
   optional TokenUsage tokens = 7;
+  // When this run ended. Not set for a report from before runs were told to end.
+  optional int64 ended_at_ms = 8;
 }
 
 message ReportUsageResponse {}
@@ -1069,6 +1119,8 @@ message ReportDesignUsageRequest {
   optional string model = 6;
   // Not set if the harness reported no tokens.
   optional TokenUsage tokens = 7;
+  // When this run ended. Not set for a report from before runs were told to end.
+  optional int64 ended_at_ms = 9;
 }
 
 message ReportDesignUsageResponse {}

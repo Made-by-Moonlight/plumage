@@ -776,6 +776,19 @@ void main() {
     expect(designPage, findsOneWidget);
   });
 
+  testWidgets('the design count includes designs awaiting sign-off', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(1440, 1200);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    await tester.pumpWidget(app(designSignOffs: 1));
+    expect(mark, findsOneWidget);
+
+    await tester.pumpWidget(app(designSignOffs: 0));
+    expect(mark, findsNothing);
+  });
+
   testWidgets('finished work waiting for a merge shows why and its link', (
     tester,
   ) async {
@@ -1043,6 +1056,7 @@ void main() {
               WorkDto(
                 id: work.id,
                 label: work.label,
+                awaitingSignOff: const [],
                 archived: work.archived,
                 waiting: work.waiting,
                 replies: work.replies,
@@ -2914,6 +2928,113 @@ void main() {
       );
       expect(find.text('Paused since 2 h ago'), findsOneWidget);
       expect(find.text('No plumes yet.'), findsOneWidget);
+    });
+  });
+
+  group('while everything is paused', () {
+    const kept = CardDto(
+      name: 'token-rotation',
+      title: 'Rotate plume tokens daily',
+      subtitle: 'Rotate plume tokens daily',
+      kind: CardKind.work,
+      level: CardLevel.standard,
+      priority: false,
+      status: CardStatus.inProgress,
+      holder: 'ethan-tawny',
+      when: 'renewed 20 s ago',
+      tags: [],
+      withdrawn: false,
+      linkLines: [],
+      chain: [],
+    );
+    final board = BoardDto(
+      decisions: const [],
+      waiting: const ColumnDto(
+        id: ColumnId.waiting,
+        heading: 'Waiting on a design decision',
+        cards: [],
+      ),
+      columns: const [
+        ColumnDto(
+          id: ColumnId.inProgress,
+          heading: 'In progress',
+          cards: [kept],
+        ),
+      ],
+    );
+    const paused = PlumesDto(
+      paused: 'Paused since 2 min ago',
+      plumes: [],
+      here: true,
+    );
+    const running = PlumesDto(plumes: [], here: true);
+
+    int workingColoured(WidgetTester tester) {
+      final working = PlumageTheme.of(
+        tester.element(find.byType(Scaffold).first),
+      ).working;
+      final texts = tester
+          .widgetList<Text>(find.byType(Text))
+          .where((text) => text.style?.color == working);
+      final boxes = tester
+          .widgetList<DecoratedBox>(find.byType(DecoratedBox))
+          .where((box) {
+            final decoration = box.decoration;
+            return decoration is BoxDecoration && decoration.color == working;
+          });
+      return texts.length + boxes.length;
+    }
+
+    testWidgets('the header says so, and the kept card is paused', (
+      tester,
+    ) async {
+      await tester.pumpWidget(
+        app(board: board, plumes: paused, onResume: () async => null),
+      );
+
+      expect(
+        find.text('Everything is paused. Paused since 2 min ago'),
+        findsOneWidget,
+      );
+      expect(find.byKey(const Key('resume-all')), findsOneWidget);
+      expect(find.text('paused'), findsOneWidget);
+      expect(find.text('Paused'), findsOneWidget);
+      expect(find.text('0 plumes paused'), findsOneWidget);
+      expect(find.text('in progress', skipOffstage: false), findsNothing);
+      expect(find.text('In progress', skipOffstage: false), findsNothing);
+      expect(find.textContaining('present'), findsNothing);
+      expect(workingColoured(tester), 0);
+    });
+
+    testWidgets('the header and card go back once resumed', (tester) async {
+      await tester.pumpWidget(
+        app(board: board, plumes: running, onResume: () async => null),
+      );
+
+      expect(find.byKey(const Key('paused-header')), findsNothing);
+      expect(find.byKey(const Key('resume-all')), findsNothing);
+      expect(find.text('in progress'), findsOneWidget);
+      expect(find.text('In progress'), findsOneWidget);
+      expect(find.text('0 plumes present'), findsOneWidget);
+      expect(workingColoured(tester), greaterThan(0));
+    });
+
+    testWidgets('resume asks to resume everything', (tester) async {
+      var asked = 0;
+      await tester.pumpWidget(
+        app(
+          board: board,
+          plumes: paused,
+          onResume: () async {
+            asked += 1;
+            return null;
+          },
+        ),
+      );
+      await tester.tap(find.byKey(const Key('resume-all')));
+      await tester.pump();
+
+      expect(asked, 1);
     });
   });
 }

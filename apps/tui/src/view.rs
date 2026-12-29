@@ -239,6 +239,7 @@ mod tests {
             claimed_before: false,
             picked_up_at: None,
             priority: false,
+            design: None,
         }
     }
 

@@ -7,9 +7,9 @@ use plumage_backend_domain::{
     Brief, CheckRunsError, Claim, Completion, Item, ItemState, Links, Stage, Task, Term,
 };
 use plumage_kernel::{
-    CheckCommand, ChoicesError, CommitId, CommitIdError, DecisionId, ImageError, IssueRef,
-    IssueRefError, ItemLevel, ItemName, Line, NameError, Outcome, PlumeName, Prose, Remark,
-    RepoName, Tag, TextError, Title, TitleError, UnixMillis, Verdict, VerifyWhen,
+    CheckCommand, ChoicesError, CommitId, CommitIdError, DecisionId, DesignWait, ImageError,
+    IssueRef, IssueRefError, ItemLevel, ItemName, Line, NameError, Outcome, PlumeName, ProjectId,
+    Prose, Remark, RepoName, Tag, TextError, Title, TitleError, UnixMillis, Verdict, VerifyWhen,
 };
 use plumage_kernel::{
     Craft, EffortLevel, MergeWait, ModelName, PlumePresence, PlumeRole, Withdrawal,
@@ -61,6 +61,8 @@ pub struct ItemRow {
     merge_why: Option<String>,
     merge_pull: Option<String>,
     held_back_by: String,
+    design_project: Option<String>,
+    design_name: Option<String>,
     harness: Option<String>,
     model: Option<String>,
     effort: Option<String>,
@@ -124,6 +126,8 @@ pub enum CorruptRow {
     State { row: String, state: String },
     #[error("stored item {row:?} has a status in unknown phase {phase:?}")]
     Phase { row: String, phase: String },
+    #[error("stored step {row:?} is of unknown kind {kind:?}")]
+    StepKind { row: String, kind: String },
     #[error("stored item {row:?} has unknown verdict {verdict:?}")]
     Verdict { row: String, verdict: String },
     #[error("stored item {row:?} has unknown level {level:?}")]
@@ -209,11 +213,20 @@ pub struct Columns<'a> {
     pub merge_why: Option<&'a str>,
     pub merge_pull: Option<&'a str>,
     pub held_back_by: String,
+    pub design_project: Option<&'a str>,
+    pub design_name: Option<&'a str>,
     pub harness: Option<&'a str>,
     pub model: Option<&'a str>,
     pub effort: Option<&'a str>,
     pub level: &'static str,
     pub priority: bool,
+}
+
+fn verified(task: &Task) -> Option<&str> {
+    match task {
+        Task::Work => None,
+        Task::Verify(work) => Some(work.as_str()),
+    }
 }
 
 pub fn revision_column(revision: Revision) -> i64 {
@@ -226,10 +239,7 @@ pub fn joined<'t>(parts: impl Iterator<Item = &'t str>, separator: &str) -> Stri
 
 impl<'a> Columns<'a> {
     pub fn of(item: &'a Item) -> Self {
-        let verifies = match &item.task {
-            Task::Work => None,
-            Task::Verify(work) => Some(work.as_str()),
-        };
+        let verifies = verified(&item.task);
         let Item { brief, links, .. } = item;
         let base = Columns {
             name: item.name.as_str(),
@@ -261,6 +271,8 @@ impl<'a> Columns<'a> {
             done_at: None,
             given_up_by: given_up_column(&item.given_up_by),
             held_back_by: given_up_column(&item.held_back_by),
+            design_project: links.design.as_ref().map(|wait| wait.project.as_str()),
+            design_name: links.design.as_ref().map(|wait| wait.name.as_str()),
             paused_at: None,
             built_by: joined(item.built_by.iter().map(PlumeName::as_str), " "),
             needs_person: item.needs_person,
@@ -577,7 +589,18 @@ impl ItemRow {
             decided_in: optional(self.decided_in.as_deref(), DecisionId::parse)
                 .map_err(bad_name(row, "decided_in"))?,
             issues: issues(row, "issues", &self.issues)?,
+            design: self.design(row)?,
         })
+    }
+
+    fn design(&self, row: &str) -> Result<Option<DesignWait>, CorruptRow> {
+        let project = optional(self.design_project.as_deref(), ProjectId::parse)
+            .map_err(bad_name(row, "design_project"))?;
+        let name = optional(self.design_name.as_deref(), Line::parse)
+            .map_err(bad_text(row, "design_name"))?;
+        Ok(project
+            .zip(name)
+            .map(|(project, name)| DesignWait { project, name }))
     }
 
     fn craft(&self) -> Result<Option<Craft>, CorruptRow> {

@@ -99,6 +99,23 @@ fn work_the_default_branch_already_delivered_is_finished_when_verified_without_a
 }
 
 #[test]
+fn work_the_default_branch_already_delivered_is_reported_as_merged_when_verified() {
+    let world = World::with_item("a");
+    world.delivered_by_default_branch();
+
+    world.verify_with(Verdict::Pass);
+
+    let reports = world
+        .0
+        .board
+        .calls()
+        .into_iter()
+        .filter(|call| *call == "report_merge")
+        .count();
+    assert_eq!(reports, 1);
+}
+
+#[test]
 fn work_the_default_branch_already_delivered_is_not_finished_when_it_fails_verification() {
     let world = World::with_item("a");
     world.delivered_by_default_branch();

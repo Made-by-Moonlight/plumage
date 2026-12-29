@@ -4,7 +4,7 @@ mod sign_off {
 
     use futures_executor::block_on;
     use plumage_backend_app::{
-        ChatStore, ListSignOffs, ListSignOffsError, PresenceStore, SignOffDesign,
+        ChatStore, ListSignOffs, ListSignOffsError, PresenceStore, ReadProject, SignOffDesign,
         SignOffDesignError,
     };
     use plumage_backend_testing::{FixedClock, InMemoryItemStore};
@@ -196,5 +196,34 @@ mod sign_off {
         let made = words("Sign off login v1.", "sam").unwrap().unwrap();
         assert_eq!((made.version, made.at), (1, UnixMillis::new(7)));
         assert_eq!(signed(&store), [("login".into(), 1, "sam".into())]);
+    }
+
+    fn waiting_designs(store: &InMemoryItemStore) -> Vec<(String, u32)> {
+        let view = block_on(
+            ReadProject {
+                store,
+                clock: &FixedClock::at(UnixMillis::new(100)),
+            }
+            .run(&project(), None, false),
+        )
+        .unwrap();
+        view.open
+            .iter()
+            .flat_map(|open| &open.awaiting_sign_off)
+            .map(|version| (version.name.as_str().to_owned(), version.version))
+            .collect()
+    }
+
+    #[test]
+    fn a_thread_shows_each_design_awaiting_sign_off_until_a_person_signs_it_off() {
+        let store = stocked();
+        assert_eq!(
+            waiting_designs(&store),
+            [("home".to_owned(), 1), ("login".to_owned(), 2)]
+        );
+        sign(&store, "login", None, "sam").unwrap();
+        assert_eq!(waiting_designs(&store), [("home".to_owned(), 1)]);
+        sign(&store, "home", None, "sam").unwrap();
+        assert_eq!(waiting_designs(&store), Vec::<(String, u32)>::new());
     }
 }

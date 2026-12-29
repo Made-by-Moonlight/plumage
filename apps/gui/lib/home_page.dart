@@ -16,6 +16,8 @@ import 'plumes_screen.dart';
 import 'settings_screen.dart';
 import 'updates.dart';
 
+const plumesRefresh = Duration(seconds: 3);
+
 class HomePage extends StatefulWidget {
   const HomePage({
     super.key,
@@ -35,6 +37,7 @@ class _HomePageState extends State<HomePage> {
   BoardDto? board;
   BoardFailure? boardFailure;
   QuestionsDto? questions;
+  int designSignOffs = 0;
   BoardFailure? designFailure;
   ClustersDto? clusters;
   BoardFailure? atlasFailure;
@@ -44,6 +47,7 @@ class _HomePageState extends State<HomePage> {
   bool isStarting = false;
   String? startFailure;
   StreamSubscription<BoardPulse>? pulses;
+  Timer? plumesTimer;
   bool isLoading = false;
   bool isStale = false;
   int revision = 0;
@@ -52,10 +56,32 @@ class _HomePageState extends State<HomePage> {
   void initState() {
     super.initState();
     unawaited(start());
+    plumesTimer = Timer.periodic(
+      plumesRefresh,
+      (_) => unawaited(loadPlumesIfIdle()),
+    );
+  }
+
+  Future<void> loadPlumesIfIdle() async {
+    final current = client;
+    if (current != null && !isLoading) {
+      await loadPlumes(current);
+    }
+  }
+
+  Future<String?> resumeAll() async {
+    final current = client;
+    if (current == null) {
+      return 'Plumage is not connected.';
+    }
+    final failure = await _ClientPausing.run(current.resumeRoost);
+    await load();
+    return failure;
   }
 
   @override
   void dispose() {
+    plumesTimer?.cancel();
     unawaited(pulses?.cancel());
     super.dispose();
   }
@@ -95,6 +121,7 @@ class _HomePageState extends State<HomePage> {
         await Future.wait([
           loadBoard(current),
           loadQuestions(current),
+          loadSignOffs(current),
           loadAtlas(current),
           loadPlumes(current),
         ]);
@@ -169,6 +196,23 @@ class _HomePageState extends State<HomePage> {
     }
   }
 
+  Future<void> loadSignOffs(BoardClient current) async {
+    try {
+      final loaded = await current.listProjects(archived: false);
+      if (mounted) {
+        setState(() {
+          designSignOffs = [
+            for (final project in loaded)
+              for (final work in project.open)
+                if (!work.archived) work.awaitingSignOff.length,
+          ].fold(0, (sum, count) => sum + count);
+        });
+      }
+    } on ProjectFailure {
+      return;
+    }
+  }
+
   Future<void> loadAtlas(BoardClient current) async {
     try {
       final loaded = await current.atlasClusters();
@@ -208,6 +252,7 @@ class _HomePageState extends State<HomePage> {
       board: board,
       boardFailure: boardFailure,
       questions: questions,
+      designSignOffs: designSignOffs,
       designFailure: designFailure,
       clusters: clusters,
       atlasFailure: atlasFailure,
@@ -224,6 +269,7 @@ class _HomePageState extends State<HomePage> {
       brainRefresh: brainRefresh,
       projectRefresh: brainRefresh,
       updatesDesk: const ClientUpdatesDesk(),
+      onResume: resumeAll,
       offer: StartOffer(
         server: serverHere,
         isStarting: isStarting,

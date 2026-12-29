@@ -1,13 +1,14 @@
 use std::collections::BTreeMap;
 
 use plumage_backend_domain::{
-    Backlog, DesignShare, DesignUsage, Item, RepoGap, SessionUsage, Taking, Task, design_cost,
-    design_share, item_cost, taking,
+    Backlog, DesignShare, DesignUsage, Item, Reading, RepoGap, SessionUsage, Taking, Task,
+    WorkStep, design_cost, design_share, item_cost, steps_of, taking,
 };
 use plumage_kernel::{
     Decision, DecisionId, Fault, ItemCost, ItemName, RepoName, SessionCost, UnixMillis, WorkId,
 };
 
+use crate::signed_designs::signed_off_designs;
 use crate::{ChatStore, Clock, Detail, ItemStore, ItemStoreError, Stored, UsageStore, work_ideas};
 
 /// Everything known about one item, with its state as of `now`: a lapsed claim reads as open, and
@@ -20,6 +21,8 @@ pub struct ItemView {
     pub decision: Option<Decision>,
     /// The items it needs that were withdrawn, so that it waits for good.
     pub waits_on_withdrawn: Vec<ItemName>,
+    /// Whether it waits for a design that has no signed-off version yet.
+    pub awaiting_design: bool,
     /// Every repo a roost needs to take the item: its own, or that of the work it verifies, and
     /// those it reads.
     pub repos: Vec<RepoWanted>,
@@ -36,6 +39,11 @@ pub struct ItemView {
     pub design: Vec<PricedDesign>,
     /// The pieces of work that sent this item together with others. Their cost is not in `cost`.
     pub shared_design: Vec<SharedDesign>,
+    /// Every step the item went through, with its reworks and verifications, oldest first: when
+    /// it began and ended, what kind it was, who did it, on which harness and model, and what it
+    /// cost. What was not kept is left out or open, so older work shows less. A designer's run in
+    /// work that sent several items is listed without a cost, which `shared_design` holds once.
+    pub steps: Vec<WorkStep>,
     /// What every session in `sessions` and `design` cost, which includes the verifications and
     /// reworks of the item.
     pub cost: ItemCost,
@@ -128,7 +136,12 @@ impl<S: ItemStore + UsageStore + ChatStore, C: Clock> GetItem<'_, S, C> {
             })
             .collect();
         let listed = self.store.list().await.map_err(unavailable)?;
-        let backlog = Backlog::new(listed.iter().map(|stored| &stored.item), now);
+        let signed_off = signed_off_designs(self.store, listed.iter().map(|stored| &stored.item))
+            .await
+            .map_err(unavailable)?;
+        let backlog =
+            Backlog::new(listed.iter().map(|stored| &stored.item), now).with_signed_off(signed_off);
+        let awaiting_design = backlog.awaits_design(&detail.item);
         let verified = backlog.has_passed_verification(&detail.item.name);
         let seen: BTreeMap<RepoName, UnixMillis> = asked
             .iter()
@@ -156,6 +169,7 @@ impl<S: ItemStore + UsageStore + ChatStore, C: Clock> GetItem<'_, S, C> {
         let taking = taking(&followed, now);
         Ok(ItemView {
             now,
+            steps: costs.steps,
             sessions: costs.sessions,
             design: costs.design,
             shared_design: costs.shared_design,
@@ -163,6 +177,7 @@ impl<S: ItemStore + UsageStore + ChatStore, C: Clock> GetItem<'_, S, C> {
             taking,
             decision,
             waits_on_withdrawn,
+            awaiting_design,
             repos,
             repo_gap,
             verified,
@@ -204,6 +219,7 @@ impl<S: ItemStore + UsageStore + ChatStore, C: Clock> GetItem<'_, S, C> {
 }
 
 struct Costs {
+    steps: Vec<WorkStep>,
     sessions: Vec<PricedSession>,
     design: Vec<PricedDesign>,
     shared_design: Vec<SharedDesign>,
@@ -228,6 +244,7 @@ impl<S: ItemStore + UsageStore + ChatStore, C: Clock> GetItem<'_, S, C> {
         let all: Vec<&Item> = listed.iter().map(|stored| &stored.item).collect();
         let mut designs = Vec::new();
         let mut shared_design = Vec::new();
+        let mut shared_runs = Vec::new();
         let prices = self.store.prices().await.map_err(unavailable)?;
         let mut works = Vec::new();
         for project in ChatStore::projects(self.store).await.map_err(unavailable)? {
@@ -245,6 +262,7 @@ impl<S: ItemStore + UsageStore + ChatStore, C: Clock> GetItem<'_, S, C> {
                 DesignShare::Shared(sent) if sent.iter().any(|sent| family.contains(sent)) => {
                     let kept = self.store.design_usages(work).await;
                     let kept = kept.map_err(unavailable)?;
+                    shared_runs.extend(kept.iter().cloned());
                     shared_design.push(SharedDesign {
                         work: work.clone(),
                         items: u32::try_from(sent.len()).unwrap_or(u32::MAX),
@@ -255,8 +273,35 @@ impl<S: ItemStore + UsageStore + ChatStore, C: Clock> GetItem<'_, S, C> {
             }
         }
         designs.sort_by_key(|run| run.started_at);
+        shared_runs.sort_by_key(|run: &DesignUsage| run.started_at);
         let cost = item_cost(&runs, &designs, &prices);
+        let mut marks = Vec::new();
+        for worked in &family {
+            let kept = self.store.marked_steps(worked).await.map_err(unavailable)?;
+            marks.extend(kept.into_iter().map(|mark| ((*worked).clone(), mark)));
+        }
+        let members: Vec<&Item> = all
+            .iter()
+            .copied()
+            .filter(|item| family.contains(&item.name))
+            .collect();
+        let signed = signed_off_designs(self.store, members.iter().copied())
+            .await
+            .map_err(unavailable)?;
+        let steps = steps_of(
+            &members,
+            &runs,
+            &designs,
+            &shared_runs,
+            &marks,
+            &prices,
+            &Reading {
+                signed: &signed,
+                now: self.clock.now(),
+            },
+        );
         Ok(Costs {
+            steps,
             sessions: runs
                 .into_iter()
                 .map(|usage| PricedSession {

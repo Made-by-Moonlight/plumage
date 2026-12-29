@@ -7,18 +7,20 @@ use plumage_client_app::{
     Questions, RunReport, Splitting, StatusSaid,
 };
 use plumage_client_domain::{
-    AfterMerge, AskedQuestion, Brief, Card, CardState, CheckRun, Checked, GaveUp, HeldBack,
-    IssueReading, IssueText, ItemDetail, LinkedIssue, Links, Pausing, ProgressEntry, RepoGap,
-    RepoWanted, RunCost, SharedDesign, ShownStatus, Split, Taking, UnreadIssue, WorkResult,
+    AfterMerge, AskedQuestion, AwaitedDesign, Brief, Card, CardState, CheckRun, Checked, GaveUp,
+    HeldBack, IssueReading, IssueText, ItemDetail, LinkedIssue, Links, Pausing, ProgressEntry,
+    RepoGap, RepoWanted, RunCost, SharedDesign, ShownStatus, Split, Taking, UnreadIssue,
+    WorkResult,
 };
 use plumage_kernel::{
     AnswerText, BranchName, CheckCommand, CheckOutput, Choice, Choices, ChoicesError, CommitId,
-    CommitIdError, Craft, Decision, DecisionId, EntryName, FieldChange, ImageError, IssueRef,
-    IssueRefError, ItemCost, ItemEdit, ItemField, ItemKind, ItemLevel, ItemName, Line, MergeWait,
-    Micros, NameError, Opening, Outcome, Phase, PlumeName, PlumePresence, PlumeRole, Prose,
-    Question, QuestionId, QuestionText, Recorded, ReleaseReason, Remark, RepoName, ReworkReason,
-    Ruling, SessionCost, Stage, Statement, StatusSource, Step, Tag, TextError, Title, TitleError,
-    TokenUsage, Turn, UnixMillis, Verdict, VerifyAgainReason, VerifyWhen, Withdrawal, WorkId,
+    CommitIdError, Craft, Decision, DecisionId, DesignWait, EntryName, FieldChange, ImageError,
+    IssueRef, IssueRefError, ItemCost, ItemEdit, ItemField, ItemKind, ItemLevel, ItemName, Line,
+    MergeWait, Micros, NameError, Opening, Outcome, Phase, PlumeName, PlumePresence, PlumeRole,
+    ProjectId, Prose, Question, QuestionId, QuestionText, Recorded, ReleaseReason, Remark,
+    RepoName, ReworkReason, Ruling, SessionCost, Stage, Statement, StatusSource, Step, Tag,
+    TextError, Title, TitleError, TokenUsage, Turn, UnixMillis, Verdict, VerifyAgainReason,
+    VerifyWhen, Withdrawal, WorkId,
 };
 use plumage_protocol::board::v1 as pb;
 
@@ -147,6 +149,23 @@ pub fn merge_wait(wait: &MergeWait) -> pb::MergeWait {
         why: wait.why.to_string(),
         pull_request: wait.pull_request.to_string(),
     }
+}
+
+fn design_wait(wait: &pb::DesignWait) -> Result<DesignWait, WireError> {
+    Ok(DesignWait {
+        project: ProjectId::parse(&wait.project).map_err(|source| WireError::BadName {
+            field: "design.project",
+            source,
+        })?,
+        name: text("design.name", Line::parse)(&wait.name)?,
+    })
+}
+
+fn awaited_design(wait: &pb::DesignWait) -> Result<AwaitedDesign, WireError> {
+    Ok(AwaitedDesign {
+        wait: design_wait(wait)?,
+        signed_off: wait.signed_off,
+    })
 }
 
 fn merge_wait_of(wait: &pb::MergeWait) -> Result<MergeWait, WireError> {
@@ -383,6 +402,28 @@ pub fn linked_issue(linked: pb::LinkedIssue) -> Result<LinkedIssue, WireError> {
     Ok(LinkedIssue { issue, reading })
 }
 
+fn claimed_state(claim: &pb::Claimed) -> Result<CardState, WireError> {
+    Ok(CardState::Claimed {
+        plume: plume("plume", &claim.plume)?,
+        renewed_at: UnixMillis::new(claim.renewed_at_ms),
+        paused: claim.paused_at_ms.map(|since| Pausing {
+            since: UnixMillis::new(since),
+            until: UnixMillis::new(claim.expires_at_ms),
+        }),
+        failed_tries: claim.failed_tries,
+        craft: claim.craft.as_ref().map(craft_of).transpose()?,
+    })
+}
+
+fn done_state(done: &pb::Done) -> Result<CardState, WireError> {
+    Ok(CardState::Done {
+        plume: plume("plume", &done.plume)?,
+        at: UnixMillis::new(done.done_at_ms),
+        verdict: verdict(done.verdict)?,
+        craft: done.craft.as_ref().map(craft_of).transpose()?,
+    })
+}
+
 pub fn card(item: pb::Item) -> Result<Card, WireError> {
     let open_question = item.question.as_ref().map(question).transpose()?;
     let open_question = open_question.map(Box::new);
@@ -393,22 +434,8 @@ pub fn card(item: pb::Item) -> Result<Card, WireError> {
     let state = match item.state {
         None => return Err(WireError::MissingState { item: item.name }),
         Some(pb::item::State::Open(_)) => awaited.map_or(CardState::Open, CardState::Waiting),
-        Some(pb::item::State::Claimed(claim)) => CardState::Claimed {
-            plume: plume("plume", &claim.plume)?,
-            renewed_at: UnixMillis::new(claim.renewed_at_ms),
-            paused: claim.paused_at_ms.map(|since| Pausing {
-                since: UnixMillis::new(since),
-                until: UnixMillis::new(claim.expires_at_ms),
-            }),
-            failed_tries: claim.failed_tries,
-            craft: claim.craft.as_ref().map(craft_of).transpose()?,
-        },
-        Some(pb::item::State::Done(done)) => CardState::Done {
-            plume: plume("plume", &done.plume)?,
-            at: UnixMillis::new(done.done_at_ms),
-            verdict: verdict(done.verdict)?,
-            craft: done.craft.as_ref().map(craft_of).transpose()?,
-        },
+        Some(pb::item::State::Claimed(claim)) => claimed_state(&claim)?,
+        Some(pb::item::State::Done(done)) => done_state(&done)?,
     };
     let verifies = if item.verifies.is_empty() {
         None
@@ -451,6 +478,12 @@ pub fn card(item: pb::Item) -> Result<Card, WireError> {
         claimed_before: item.claimed_before,
         picked_up_at: item.picked_up_at_ms.map(UnixMillis::new),
         merge_wait: item.merge_wait.as_ref().map(merge_wait_of).transpose()?,
+        design: item
+            .waits_for_design
+            .as_ref()
+            .map(awaited_design)
+            .transpose()?
+            .map(Box::new),
         after_merge: given(
             &item.verify_after_merge,
             text("verify_after_merge", Line::parse),
@@ -646,6 +679,7 @@ fn links(links: &pb::Links) -> Result<Links, WireError> {
         decision: given(&links.decision, text("decision", Line::parse))?,
         decided_in: given(&links.decided_in, |raw| decision_id("decided_in", raw))?,
         issues: issues("issues", &links.issues)?,
+        design: links.design.as_ref().map(design_wait).transpose()?,
     })
 }
 
@@ -838,6 +872,7 @@ pub fn usage_request(
         plume: plume.to_string(),
         session: run.session.clone(),
         started_at_ms: run.started_at.get(),
+        ended_at_ms: Some(run.ended_at.get()),
         harness: run.harness.clone(),
         model: run.model.clone(),
         tokens: run.tokens.map(token_request),
@@ -854,6 +889,7 @@ pub fn design_usage_request(
         plume: plume.to_string(),
         session: run.session.clone(),
         started_at_ms: run.started_at.get(),
+        ended_at_ms: Some(run.ended_at.get()),
         harness: run.harness.clone(),
         model: run.model.clone(),
         tokens: run.tokens.map(token_request),
@@ -1072,6 +1108,11 @@ pub fn links_request(links: &Links) -> pb::Links {
         decision: sent(links.decision.as_ref()),
         decided_in: sent(links.decided_in.as_ref()),
         issues: links.issues.iter().map(ToString::to_string).collect(),
+        design: links.design.as_ref().map(|wait| pb::DesignWait {
+            project: wait.project.to_string(),
+            name: wait.name.to_string(),
+            signed_off: false,
+        }),
     }
 }
 
@@ -1137,7 +1178,29 @@ mod tests {
             level: pb::ItemLevel::Unspecified.into(),
             priority: false,
             merge_wait: None,
+            waits_for_design: None,
         }
+    }
+
+    #[test]
+    fn reads_the_design_an_item_waits_for() {
+        let open = Some(pb::item::State::Open(pb::Open {}));
+        let mut waiting = item(open);
+        waiting.waits_for_design = Some(pb::DesignWait {
+            project: "shop".to_owned(),
+            name: "checkout".to_owned(),
+            signed_off: false,
+        });
+
+        let read = card(waiting).unwrap();
+        let design = read.design.as_ref().unwrap();
+
+        assert_eq!(design.wait.name.as_str(), "checkout");
+        assert!(!design.signed_off);
+        assert_eq!(
+            read.subtitle(),
+            "Waits for a person to sign off the design checkout"
+        );
     }
 
     #[test]
@@ -1323,6 +1386,7 @@ mod tests {
             sessions: Vec::new(),
             cost: None,
             taking: None,
+            steps: Vec::new(),
             shared_design: Vec::new(),
         })
         .unwrap();
@@ -1474,6 +1538,7 @@ mod tests {
             sessions: Vec::new(),
             cost: None,
             taking: None,
+            steps: Vec::new(),
             shared_design: Vec::new(),
         };
         let mut bad = full();

@@ -275,7 +275,7 @@ where
     /// Whether nothing runs except what `leaves` says may go on.
     async fn is_quiet_but(&self, leaves: impl Fn(&Doing) -> bool + Send) -> bool {
         match self.machine.roost.status().await {
-            Ok(status) => status.plumes.iter().all(|plume| {
+            Ok(status) => status.plumes.iter().chain(&status.designer).all(|plume| {
                 leaves(&plume.doing)
                     || (!plume.doing.is_at_work() && plume.doing != Doing::ClearingUp)
             }),

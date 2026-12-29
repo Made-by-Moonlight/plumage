@@ -453,6 +453,7 @@ mod roost {
         let built = plumage_client_app::RunReport {
             session: "built".to_owned(),
             started_at: plumage_kernel::UnixMillis::new(1),
+            ended_at: plumage_kernel::UnixMillis::new(2),
             harness: "claude".to_owned(),
             model: Some("sonnet".to_owned()),
             tokens: None,
@@ -541,6 +542,7 @@ mod roost {
         let built = plumage_client_app::RunReport {
             session: "again".to_owned(),
             started_at: plumage_kernel::UnixMillis::new(2),
+            ended_at: plumage_kernel::UnixMillis::new(2),
             harness: "codex".to_owned(),
             model: None,
             tokens: None,

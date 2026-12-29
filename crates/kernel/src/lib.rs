@@ -16,6 +16,7 @@ mod project;
 mod question;
 mod release_reason;
 mod rework_reason;
+mod step_kind;
 mod text;
 mod time;
 mod title;
@@ -33,8 +34,8 @@ pub use craft::Craft;
 pub use curation::{FieldChange, ItemEdit, ItemField, Withdrawal};
 pub use decision::{Awaited, Decision, DraftItem, Handled, Recorded, ReplyHold, Ruling, SentItem};
 pub use design::{
-    Design, DesignError, DesignPreview, DesignVersion, KeptDesign, Preview, PreviewFailure,
-    Previewed, SignOff,
+    Design, DesignError, DesignPreview, DesignVersion, DesignWait, KeptDesign, Preview,
+    PreviewFailure, Previewed, SignOff,
 };
 pub use fault::Fault;
 pub use issue_ref::{IssueRef, IssueRefError, Tracker};
@@ -53,7 +54,8 @@ pub use project::{
 };
 pub use question::{Opening, Question, Settled, Stage, Statement, Step, Turn};
 pub use release_reason::ReleaseReason;
-pub use rework_reason::ReworkReason;
+pub use rework_reason::{ReworkReason, ReworkStuck};
+pub use step_kind::StepKind;
 pub use text::{
     AnswerText, BranchName, CheckCommand, CheckOutput, Choice, Choices, ChoicesError, EffortLevel,
     HarnessName, Line, MOST_ANSWER, MOST_CHOICES, MOST_FACTS, MOST_QUESTION, MOST_REPLY, ModelName,

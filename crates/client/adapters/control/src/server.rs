@@ -49,10 +49,6 @@ async fn act(request: Request, roost: &impl RoostControl) -> Result<Reply, Roost
             let (setup, bringing) = wire::setup(spawning, Role::Builder).map_err(misread)?;
             roost.spawn(&setup, bringing.as_ref()).await?;
         }
-        Request::SpawnDesigner(spawning) => {
-            let (setup, bringing) = wire::setup(spawning, Role::Designer).map_err(misread)?;
-            roost.spawn(&setup, bringing.as_ref()).await?;
-        }
         Request::RepoAdd(repo) => {
             let repo = repo.parse().map_err(misread)?;
             roost.add_repo(&repo).await?;
@@ -71,8 +67,9 @@ async fn act(request: Request, roost: &impl RoostControl) -> Result<Reply, Roost
             return Ok(Reply::Plumes {
                 paused: status.paused.map(UnixMillis::get),
                 plumes: status.plumes.into_iter().map(Plume::of).collect(),
+                designer: status.designer.map(|one| Box::new(Plume::of(one))),
                 advice: status.advice,
-                toolchain: wire::StoredToolchain::of(&status.toolchain),
+                toolchain: Box::new(wire::StoredToolchain::of(&status.toolchain)),
                 identity: status.identity.as_ref().map(wire::WireIdentity::of),
                 repos: status.repos.iter().map(wire::WireRepo::of).collect(),
                 work_limit: status.work_limit.map(NonZeroU32::get),
@@ -85,7 +82,6 @@ async fn act(request: Request, roost: &impl RoostControl) -> Result<Reply, Roost
             return Ok(Reply::watching(&roost.watch(&plume).await?));
         }
         Request::Pause => roost.pause().await?,
-        Request::PauseDesign => roost.pause_design().await?,
         Request::Resume => roost.resume().await?,
         Request::PausePlume { plume } => {
             let plume = wire::parse("plume", &plume).map_err(misread)?;

@@ -287,6 +287,28 @@ mod board {
     }
 
     impl UsageStore for SharedStore {
+        async fn begin_step(
+            &self,
+            item: &ItemName,
+            kind: plumage_kernel::StepKind,
+            at: UnixMillis,
+        ) -> Result<(), ItemStoreError> {
+            self.store.begin_step(item, kind, at).await
+        }
+        async fn end_steps(
+            &self,
+            item: &ItemName,
+            kind: plumage_kernel::StepKind,
+            at: UnixMillis,
+        ) -> Result<(), ItemStoreError> {
+            self.store.end_steps(item, kind, at).await
+        }
+        async fn marked_steps(
+            &self,
+            item: &ItemName,
+        ) -> Result<Vec<plumage_backend_domain::MarkedStep>, ItemStoreError> {
+            self.store.marked_steps(item).await
+        }
         async fn record_usage(&self, usage: &SessionUsage) -> Result<(), ItemStoreError> {
             self.store.record_usage(usage).await
         }
@@ -854,6 +876,7 @@ mod board {
         let run = |session: &str, started: i64, tokens: Option<TokenUsage>| RunReport {
             session: session.to_owned(),
             started_at: UnixMillis::new(started),
+            ended_at: UnixMillis::new(9_000),
             harness: "claude".to_owned(),
             model: Some("claude-sonnet-5-5".to_owned()),
             tokens,
@@ -903,6 +926,7 @@ mod board {
         let run = |session: &str, started: i64, tokens: Option<TokenUsage>| RunReport {
             session: session.to_owned(),
             started_at: UnixMillis::new(started),
+            ended_at: UnixMillis::new(9_000),
             harness: "claude".to_owned(),
             model: Some("claude-sonnet-5-5".to_owned()),
             tokens,
@@ -956,6 +980,7 @@ mod board {
         let run = |session: &str, tokens: Option<TokenUsage>| RunReport {
             session: session.to_owned(),
             started_at: UnixMillis::new(1),
+            ended_at: UnixMillis::new(9_000),
             harness: "claude".to_owned(),
             model: Some("claude-sonnet-5-5".to_owned()),
             tokens,
@@ -993,6 +1018,7 @@ mod board {
         let report = RunReport {
             session: "d1".to_owned(),
             started_at: UnixMillis::new(1),
+            ended_at: UnixMillis::new(9_000),
             harness: "claude".to_owned(),
             model: None,
             tokens: None,
@@ -1011,6 +1037,7 @@ mod board {
         let report = RunReport {
             session: "s1".to_owned(),
             started_at: UnixMillis::new(1),
+            ended_at: UnixMillis::new(9_000),
             harness: "claude".to_owned(),
             model: None,
             tokens: None,
@@ -1092,7 +1119,7 @@ mod board {
     }
 
     #[tokio::test]
-    async fn a_builder_and_a_designer_are_listed_with_their_tags_and_craft() {
+    async fn only_a_builder_is_listed_with_its_tags_and_craft() {
         let world = World::start();
         world.assign("wren").await;
         world.clock.advance(Duration::from_secs(5));
@@ -1133,24 +1160,14 @@ mod board {
         let repo = BTreeSet::from([RepoName::parse("plumage").unwrap()]);
         assert_eq!(
             listed,
-            [
-                PlumePresence {
-                    craft: Some(Craft::parse("codex", Some("gpt-5"), None).unwrap()),
-                    plume: PlumeName::parse("kite").unwrap(),
-                    role: PlumeRole::Designer,
-                    repos: repo.clone(),
-                    tags: BTreeSet::from([Tag::parse("ui").unwrap()]),
-                    asked_at: UnixMillis::new(1_005_000),
-                },
-                PlumePresence {
-                    craft: None,
-                    plume: PlumeName::parse("wren").unwrap(),
-                    role: PlumeRole::Builder,
-                    repos: repo,
-                    tags: BTreeSet::from([Tag::parse("auth").unwrap()]),
-                    asked_at: UnixMillis::new(1_000_000),
-                },
-            ]
+            [PlumePresence {
+                craft: None,
+                plume: PlumeName::parse("wren").unwrap(),
+                role: PlumeRole::Builder,
+                repos: repo,
+                tags: BTreeSet::from([Tag::parse("auth").unwrap()]),
+                asked_at: UnixMillis::new(1_000_000),
+            },]
         );
     }
 
@@ -1186,6 +1203,7 @@ mod board {
                 ]
                 .map(|raw| raw.parse().unwrap())
                 .into(),
+                design: None,
             },
             ..draft("token-rotation", None)
         };
