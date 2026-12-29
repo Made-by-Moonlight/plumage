@@ -22,7 +22,7 @@ mod taking;
 
 pub use backlog::{
     Assignee, Backlog, GIVING_UP_LASTS, HELD_BACK_LASTS, MOST_REWORKS_TO_LAND, MOST_VERIFICATIONS,
-    Offer, REWORKS_WITHOUT_NEWS, Rank, RepoGap,
+    Offer, REWORKS_WITHOUT_ASKING, Rank, RepoGap,
 };
 pub use brain::{
     ENTRY_LIMIT, Entry, EntryDraft, EntryError, EntryKind, Merge, mark_stale, paths_overlap,

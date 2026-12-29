@@ -1,6 +1,8 @@
+use std::collections::BTreeSet;
+
 use plumage_kernel::{
     AnswerText, Choice, Choices, CommitId, ItemName, Opening, PlumeName, Prose, Question,
-    QuestionId, QuestionText, Remark, Statement, Step, UnixMillis,
+    QuestionId, QuestionText, Remark, ReworkStuck, Statement, Step, UnixMillis,
 };
 
 use crate::{
@@ -13,13 +15,57 @@ pub struct FailedVerdict<'a> {
     pub reasons: &'a Prose,
 }
 
+const SAME_FAULT_SHARE: f64 = 0.6;
+const FEWEST_WORDS_IN_A_FAULT: usize = 3;
+const FEWEST_LETTERS_IN_A_WORD: usize = 3;
+
+fn faults_named(verdict: &Prose) -> Vec<BTreeSet<String>> {
+    verdict
+        .as_str()
+        .lines()
+        .map(|line| {
+            line.split(|c: char| !c.is_alphanumeric())
+                .filter(|word| word.chars().count() >= FEWEST_LETTERS_IN_A_WORD)
+                .map(str::to_lowercase)
+                .collect::<BTreeSet<String>>()
+        })
+        .filter(|words| words.len() >= FEWEST_WORDS_IN_A_FAULT)
+        .collect()
+}
+
+fn same_fault(first: &BTreeSet<String>, second: &BTreeSet<String>) -> bool {
+    let shared = first.intersection(second).count();
+    let either = first.union(second).count();
+    let share =
+        u32::try_from(shared).map_or(1.0, f64::from) / u32::try_from(either).map_or(1.0, f64::from);
+    share >= SAME_FAULT_SHARE
+}
+
+pub fn why_not_fixed_again(earlier: Option<&Prose>, now: &Prose) -> Option<ReworkStuck> {
+    let named = faults_named(now);
+    if named.is_empty() {
+        return Some(ReworkStuck::NothingToFix);
+    }
+    let before = earlier.map(faults_named).unwrap_or_default();
+    let repeated = named
+        .iter()
+        .any(|fault| before.iter().any(|old| same_fault(fault, old)));
+    repeated.then_some(ReworkStuck::SameFault)
+}
+
 impl Item {
     pub fn is_waiting_for_news(&self) -> bool {
         self.needs_person && matches!(self.state, ItemState::Waiting(_))
     }
 
     #[must_use]
-    pub(crate) fn waiting_for_news(self, by: &PlumeName, at: UnixMillis, verdicts: Prose) -> Item {
+    pub(crate) fn waiting_for_news(
+        self,
+        by: &PlumeName,
+        at: UnixMillis,
+        stuck: ReworkStuck,
+        verdicts: Prose,
+    ) -> Item {
         let question = Question {
             id: QuestionId::of(&self.name, 1),
             item: self.name.clone(),
@@ -27,8 +73,8 @@ impl Item {
                 by: by.clone(),
                 at,
                 statement: Statement {
-                    question: QuestionText::failed_again(),
-                    why_it_matters: Prose::rework_waits(),
+                    question: QuestionText::failed_again(stuck),
+                    why_it_matters: Prose::rework_stuck(stuck),
                     facts: verdicts,
                     choices: Choices::default(),
                 },

@@ -1105,6 +1105,25 @@ mod agent_session {
     }
 
     #[test]
+    fn a_rework_brief_asks_for_each_point_of_the_verdict_to_be_gone_through() {
+        let world = World::with_item("a");
+        let mut first = world.working("barn");
+        world.files.write(first.folder(), "feature", "half right");
+        block_on(first.submit(prose("Done."), None, None)).unwrap();
+        world.board.finish(&name("a"));
+        let failed = world.item("a").result.unwrap().final_commit.unwrap();
+        let links = Links {
+            reworks: Some(name("a")),
+            ..Links::default()
+        };
+        world.add_from("a-rework-1", links, Some(failed));
+
+        let mut session = world.open("tawny");
+        let brief = say(&mut session, AgentCall::Whoami).text;
+        assert!(brief.contains("Go through each point of the verdict against the code"));
+    }
+
+    #[test]
     fn a_rework_starts_from_the_failed_commit_with_the_reasons() {
         let world = World::with_item("a");
         let mut first = world.working("barn");

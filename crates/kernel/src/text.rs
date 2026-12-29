@@ -1,7 +1,9 @@
 use std::fmt;
 use std::str::FromStr;
 
-use crate::{CommitId, DecisionId, ItemName, QuestionId, ReworkReason, VerifyAgainReason};
+use crate::{
+    CommitId, DecisionId, ItemName, QuestionId, ReworkReason, ReworkStuck, VerifyAgainReason,
+};
 
 /// Why a piece of text cannot be kept on an item.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -428,7 +430,7 @@ impl Prose {
     }
 }
 
-const MOST_OF_EACH_VERDICT: usize = 250;
+const MOST_OF_EACH_VERDICT: usize = 450;
 const MOST_OF_EACH_DELIVERY: usize = 4_800;
 
 fn shortened(text: &str, most: usize) -> String {
@@ -445,6 +447,30 @@ impl Prose {
         Self(format!(
             "{count} plumes each gave this feature up, so no plume may take it until a person allows it."
         ))
+    }
+
+    /// Why a rework that keeps failing waits for a person, in one or two plain sentences.
+    pub fn rework_stuck(stuck: ReworkStuck) -> Self {
+        Self(
+            match stuck {
+                ReworkStuck::SameFault => {
+                    "The verdict names a fault the one before it named too, so another rework \
+                     would likely fail the same way. Nobody takes this until it is answered, \
+                     the item is edited, or its decision is reworded."
+                }
+                ReworkStuck::NothingToFix => {
+                    "The verdict failed the rework but says nothing a builder could fix, so \
+                     another rework would have nothing to go on. Nobody takes this until it is \
+                     answered, the item is edited, or its decision is reworded."
+                }
+                ReworkStuck::ThirdFailed => {
+                    "Three reworks have failed, so Plumage stops fixing it by itself. Nobody \
+                     takes this until it is answered, the item is edited, or its decision is \
+                     reworded."
+                }
+            }
+            .to_owned(),
+        )
     }
 
     /// Why a rework waits for a person instead of being offered to plumes.
@@ -488,11 +514,21 @@ impl Remark {
 }
 
 impl QuestionText {
-    /// Asked when the verification of a rework fails too.
-    pub fn failed_again() -> Self {
+    /// Asked when the verification of a rework fails and fixing it again would not help.
+    pub fn failed_again(stuck: ReworkStuck) -> Self {
         Self(
-            "The rework failed verification too; what should the next one do differently?"
-                .to_owned(),
+            match stuck {
+                ReworkStuck::SameFault => {
+                    "The same fault came back after the rework; what should the next one do differently?"
+                }
+                ReworkStuck::NothingToFix => {
+                    "The rework failed verification, but the verdict names nothing to fix; what should change?"
+                }
+                ReworkStuck::ThirdFailed => {
+                    "The third rework failed verification too; what should the next one do differently?"
+                }
+            }
+            .to_owned(),
         )
     }
 
@@ -589,7 +625,7 @@ mod tests {
         AnswerText, BranchName, CheckCommand, CheckOutput, Choice, Choices, ChoicesError, Line,
         Outcome, Prose, QuestionText, Remark, RepoName, TextError,
     };
-    use crate::{DecisionId, ItemName, QuestionId};
+    use crate::{DecisionId, ItemName, QuestionId, ReworkStuck};
 
     #[test]
     fn the_longest_question_and_answer_still_fit_in_the_log() {
@@ -634,12 +670,18 @@ mod tests {
         let work = crate::WorkId::parse(&"t".repeat(64)).unwrap();
         let reworded = Remark::decision_reworded(&DecisionId::of(&work, u32::MAX));
         assert_eq!(Remark::parse(reworded.as_str()), Ok(reworded));
-        for asked in [
-            QuestionText::failed_again(),
-            QuestionText::handed_in_unchanged(),
+        for stuck in [
+            ReworkStuck::SameFault,
+            ReworkStuck::NothingToFix,
+            ReworkStuck::ThirdFailed,
         ] {
+            let asked = QuestionText::failed_again(stuck);
             assert_eq!(QuestionText::parse(asked.as_str()), Ok(asked));
+            let why = Prose::rework_stuck(stuck);
+            assert_eq!(Prose::parse(why.as_str()), Ok(why));
         }
+        let handed_in = QuestionText::handed_in_unchanged();
+        assert_eq!(QuestionText::parse(handed_in.as_str()), Ok(handed_in));
     }
 
     #[test]
