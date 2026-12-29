@@ -91,6 +91,36 @@ impl<P: RoostPorts> Keeper<P> {
         Ok(())
     }
 
+    /// Whether a later version of the work has had its pull request merged, so that a closed
+    /// pull request of this one was Plumage's doing and not a person giving up.
+    pub(super) async fn replaced_by_a_merged_version(
+        &self,
+        work: &ItemName,
+        cards: &[Card],
+    ) -> Result<bool, Trouble> {
+        for later in later_versions(work, cards) {
+            if later.merge_wait.is_some()
+                || later.withdrawn.is_some()
+                || !matches!(later.state, CardState::Done { .. })
+            {
+                continue;
+            }
+            let Some(source) = self.source_of(&later.name).await? else {
+                continue;
+            };
+            let state = self
+                .ports
+                .forge()
+                .pull_state(&source, &BranchName::for_item(&later.name))
+                .await
+                .map_err(opened)?;
+            if state == PullState::Merged {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
     async fn close_pull(
         &self,
         source: &RepoSource,
@@ -127,4 +157,37 @@ fn work_judged_by(named: &ItemName, by_name: &BTreeMap<&ItemName, &Card>) -> Ite
         .get(named)
         .and_then(|card| card.verifies.clone())
         .unwrap_or_else(|| named.clone())
+}
+
+fn later_versions<'a>(work: &ItemName, cards: &'a [Card]) -> Vec<&'a Card> {
+    let mut judging: Vec<&ItemName> = vec![work];
+    judging.extend(
+        cards
+            .iter()
+            .filter(|card| card.verifies.as_ref() == Some(work))
+            .map(|card| &card.name),
+    );
+    let mut later: Vec<&Card> = Vec::new();
+    let mut grew = true;
+    while grew {
+        grew = false;
+        for card in cards {
+            let follows = card
+                .reworks
+                .as_ref()
+                .is_some_and(|before| judging.contains(&before));
+            if follows && !later.iter().any(|seen| seen.name == card.name) {
+                later.push(card);
+                judging.push(&card.name);
+                judging.extend(
+                    cards
+                        .iter()
+                        .filter(|check| check.verifies.as_ref() == Some(&card.name))
+                        .map(|check| &check.name),
+                );
+                grew = true;
+            }
+        }
+    }
+    later
 }

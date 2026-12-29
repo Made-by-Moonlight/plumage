@@ -327,14 +327,14 @@ impl<'a> Backlog<'a> {
         let ItemState::Done(done) = &item.state else {
             return false;
         };
-        if item.withdrawn.is_some() {
-            return false;
-        }
         match &item.task {
             Task::Work => {
                 let mut reworks = self.reworks_of(name).peekable();
                 if reworks.peek().is_some() {
                     return reworks.all(|rework| self.is_finished(&rework.name));
+                }
+                if item.withdrawn.is_some() {
+                    return false;
                 }
                 let verdicts: BTreeSet<bool> = self
                     .verifications_of(name)
@@ -343,6 +343,7 @@ impl<'a> Backlog<'a> {
                     .collect();
                 verdicts == [true].into()
             }
+            Task::Verify(_) if item.withdrawn.is_some() => false,
             Task::Verify(work) => match done.verdict {
                 Some(Verdict::Pass) => true,
                 Some(Verdict::Fail) => self.is_finished(work),
@@ -1150,6 +1151,33 @@ mod tests {
             Backlog::new(&finished, NOW).withdrawn_behind(&name("x")),
             Vec::<&ItemName>::new()
         );
+    }
+
+    #[test]
+    fn work_whose_latest_version_landed_frees_what_needs_it_though_an_earlier_one_was_withdrawn() {
+        let items = vec![
+            withdrawn(&done(&work("x", 0), "snowy")),
+            withdrawn(&done(&rework("x-rework-1", "x"), "snowy")),
+            done(&rework("x-rework-2", "x-rework-1"), "snowy"),
+            judged("verify-x-rework-2", "x-rework-2", Verdict::Pass),
+            needing("on-x", &["x"]),
+        ];
+        let backlog = Backlog::new(&items, NOW);
+        assert!(backlog.is_finished(&name("x")));
+        assert_eq!(
+            backlog.withdrawn_behind(&name("x")),
+            Vec::<&ItemName>::new()
+        );
+        assert_eq!(offered(&items, &assignee(&[])), ["on-x"]);
+    }
+
+    #[test]
+    fn work_withdrawn_with_no_later_version_is_not_finished() {
+        let items = vec![
+            withdrawn(&done(&work("x", 0), "snowy")),
+            judged("verify-x", "x", Verdict::Pass),
+        ];
+        assert!(!Backlog::new(&items, NOW).is_finished(&name("x")));
     }
 
     fn held_at(item: &Item, gate: GateKind) -> Item {
