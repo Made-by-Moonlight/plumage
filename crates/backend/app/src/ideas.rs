@@ -1,14 +1,16 @@
-use plumage_backend_domain::{DefaultChecks, take_in};
+use std::collections::{BTreeMap, BTreeSet};
+
+use plumage_backend_domain::{Backlog, DefaultChecks, Item, Task, take_in, waiting_of};
 use plumage_kernel::{
-    Fault, Idea, IdeaLevel, IdeaSource, PlumeName, ProjectId, Prose, Title, Told, TrackerName,
-    Work, WorkId, WorkIdeas, WorkRef, WorkState, WorkWait,
+    Fault, Idea, IdeaLevel, IdeaSource, ItemName, PlumeName, ProjectId, Prose, StepKind, Title,
+    Told, TrackerName, Work, WorkId, WorkIdeas, WorkRef, WorkState, WorkWait,
 };
 
 use crate::{
     AcceptChatProposal, AcceptChatProposalError, AddWorkWait, AddWorkWaitError, ChatStore,
     ChatWriteError, Clock, IdeaStore, ItemStore, ItemStoreError, MAX_ATTEMPTS, PresenceStore,
     SayInProject, SayInProjectError, SeenIdeas, Tracker, TrackerError, UpdateError, UsageStore,
-    WorkWaitStore,
+    WorkWaitStore, signed_designs::signed_off_designs,
 };
 
 /// How many ideas the designer has worked out and waiting for the person, and no more, so that
@@ -433,7 +435,9 @@ where
             .await
             .map_err(unavailable)?;
         let found = work.iter().find(|found| found.id == id);
-        if found.is_some_and(|found| found.waiting.is_some()) {
+        if found.is_some_and(|found| found.waiting.is_some())
+            || self.standing(project, &id).await?.needs_person
+        {
             return Ok(Some(idea));
         }
         if found.is_none() {
@@ -467,9 +471,7 @@ where
             text.title,
             body
         );
-        let Ok(message) = Prose::parse(&message) else {
-            return Ok(Some(with_work));
-        };
+        let message = Prose::lossy(&message.replace("\r\n", "\n").replace('\r', "\n"));
         SayInProject {
             store: self.store,
             clock: self.clock,
@@ -563,9 +565,10 @@ where
             .iter()
             .find(|ideas| ideas.work == id)
             .is_some_and(|ideas| ideas.proposals.iter().any(|it| it.handled.is_none()));
-        let wanted = if work.state == WorkState::Done {
+        let standing = self.standing(project, &id).await?;
+        let wanted = if work.state == WorkState::Done || standing.merged {
             Told::Closed
-        } else if work.waiting.is_some() || unhandled {
+        } else if work.waiting.is_some() || unhandled || standing.needs_person {
             Told::NeedsPerson
         } else {
             Told::Started
@@ -603,6 +606,68 @@ where
                 error,
             })),
         }
+    }
+
+    async fn standing(
+        &self,
+        project: &ProjectId,
+        work: &WorkId,
+    ) -> Result<Standing, SyncIdeasError> {
+        let sent: Vec<ItemName> = self
+            .store
+            .work_ideas(project)
+            .await
+            .map_err(unavailable)?
+            .into_iter()
+            .filter(|ideas| &ideas.work == work)
+            .flat_map(|ideas| ideas.sent)
+            .map(|sent| sent.draft.name)
+            .collect();
+        if sent.is_empty() {
+            return Ok(Standing::default());
+        }
+        let stored = self.store.list().await.map_err(unavailable)?;
+        let items: Vec<&Item> = stored.iter().map(|stored| &stored.item).collect();
+        let chains = Chains::of(&items);
+        let family: Vec<&Item> = items
+            .iter()
+            .copied()
+            .filter(|item| {
+                chains
+                    .root_of(&item.name)
+                    .is_some_and(|root| sent.contains(root))
+            })
+            .collect();
+        let now = self.clock.now();
+        let signed = signed_off_designs(self.store, family.iter().copied())
+            .await
+            .map_err(unavailable)?;
+        let needs_person = family
+            .iter()
+            .any(|item| waiting_of(item, &signed, now) == Some(StepKind::WaitingForPerson));
+        let backlog = Backlog::new(items.iter().copied(), now);
+        let mut merged = true;
+        for root in &sent {
+            let mut marked = false;
+            for item in family
+                .iter()
+                .filter(|item| item.task == Task::Work && chains.root_of(&item.name) == Some(root))
+            {
+                marked = marked
+                    || self
+                        .store
+                        .marked_steps(&item.name)
+                        .await
+                        .map_err(unavailable)?
+                        .iter()
+                        .any(|step| step.kind == StepKind::Merged);
+            }
+            merged = merged && marked && backlog.has_landed(root);
+        }
+        Ok(Standing {
+            needs_person,
+            merged,
+        })
     }
 
     async fn link(&self, project: &ProjectId) -> Result<(), SyncIdeasError> {
@@ -646,4 +711,51 @@ fn took(ideas: &WorkIdeas) -> bool {
             .as_ref()
             .is_some_and(|handled| handled.accepted)
     })
+}
+
+#[derive(Debug, Default)]
+struct Standing {
+    needs_person: bool,
+    merged: bool,
+}
+
+struct Chains<'a> {
+    origin: BTreeMap<&'a ItemName, &'a ItemName>,
+}
+
+impl<'a> Chains<'a> {
+    fn of(items: &[&'a Item]) -> Self {
+        let tasks: BTreeMap<&ItemName, &Task> =
+            items.iter().map(|item| (&item.name, &item.task)).collect();
+        let origin = items
+            .iter()
+            .filter_map(|item| {
+                let origin = match &item.task {
+                    Task::Verify(work) => Some(work),
+                    Task::Work => item
+                        .links
+                        .reworks
+                        .as_ref()
+                        .map(|named| match tasks.get(named) {
+                            Some(Task::Verify(work)) => work,
+                            Some(Task::Work) | None => named,
+                        }),
+                }?;
+                Some((&item.name, tasks.get_key_value(origin)?.0.to_owned()))
+            })
+            .collect();
+        Self { origin }
+    }
+
+    fn root_of(&self, name: &'a ItemName) -> Option<&'a ItemName> {
+        let mut seen = BTreeSet::new();
+        let mut at = name;
+        while seen.insert(at) {
+            match self.origin.get(at) {
+                Some(next) => at = next,
+                None => return Some(at),
+            }
+        }
+        None
+    }
 }

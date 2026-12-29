@@ -5,20 +5,22 @@ mod ideas {
 
     use futures_executor::block_on;
     use plumage_backend_app::{
-        AnswerInChat, ChatStore, ConnectIdeas, ConnectIdeasError, DisconnectIdeas,
-        DisconnectIdeasError, IdeaStore, ItemStore, MOST_WORKED_OUT_AHEAD, ReadIdeas,
-        ReadIdeasError, SetIdeaLevel, SetIdeaLevelError, SyncIdeas, SyncIdeasError, TakeWork,
-        TrackerError, WorkWaitStore,
+        AnswerInChat, AskQuestion, ChatStore, ClaimItem, ConnectIdeas, ConnectIdeasError,
+        DisconnectIdeas, DisconnectIdeasError, IdeaStore, ItemStore, MOST_WORKED_OUT_AHEAD,
+        ReadIdeas, ReadIdeasError, ReportChecks, ReportMerge, SetIdeaLevel, SetIdeaLevelError,
+        Submission, SubmitItem, SyncIdeas, SyncIdeasError, TakeWork, TrackerError, WorkWaitStore,
     };
     use plumage_backend_domain::{
-        Assignee, ChatProposed, DefaultChecks, Lease, SeenEdit, SeenIdea, SeenLabel,
+        Asking, Assignee, ChatProposed, CheckRuns, DefaultChecks, Lease, SeenEdit, SeenIdea,
+        SeenLabel, Statement,
     };
     use plumage_backend_testing::{
         FixedClock, InMemoryItemStore, InMemoryTracker, idea_store_contract,
     };
     use plumage_kernel::{
-        DecisionId, DraftItem, IdeaLevel, Line, Outcome, PlumeName, Project, ProjectId, Prose,
-        RepoName, Ruling, Title, Told, TrackerName, UnixMillis, WorkId, WorkState,
+        Choices, CommitId, DecisionId, DraftItem, IdeaLevel, ItemName, Line, Outcome, PlumeName,
+        Project, ProjectId, Prose, RepoName, Ruling, Title, Told, TrackerName, UnixMillis, Verdict,
+        WorkId,
     };
 
     const LEASE: Lease = Lease {
@@ -390,9 +392,9 @@ mod ideas {
         tracker.set_open(labelled(11, "ada", IdeaLevel::BuildIt, "ada"));
         sync(&store, &tracker, 3_000).unwrap();
         propose(&store, 11, 3_010);
-        let mut asking = block_on(store.project_work(&project())).unwrap().remove(0);
-        asking.waiting = Some("idea-11-q1".parse().unwrap());
-        block_on(store.replace_work(&asking)).unwrap();
+        sync(&store, &tracker, 3_020).unwrap();
+        claim(&store, "thing-11", "tawny", 3_030);
+        ask(&store, "thing-11", "tawny", 3_040);
         tracker.set_open(labelled(12, "ada", IdeaLevel::BuildIt, "ada"));
 
         sync(&store, &tracker, 3_100).unwrap();
@@ -449,7 +451,7 @@ mod ideas {
     }
 
     #[test]
-    fn the_tracker_is_told_only_when_work_starts_needs_the_person_and_has_merged() {
+    fn the_tracker_is_told_only_when_work_starts_and_needs_the_person() {
         let (store, tracker) = connected();
         tracker.set_open(labelled(30, "ada", IdeaLevel::WorkItOut, "ada"));
         sync(&store, &tracker, 3_000).unwrap();
@@ -460,15 +462,181 @@ mod ideas {
         sync(&store, &tracker, 3_400).unwrap();
         assert_eq!(tracker.comments().len(), 2);
         assert_eq!(tracker.closed(), Vec::<u64>::new());
+    }
 
-        let mut done = block_on(store.project_work(&project())).unwrap().remove(0);
-        done.state = WorkState::Done;
-        block_on(store.replace_work(&done)).unwrap();
-        sync(&store, &tracker, 3_500).unwrap();
+    fn commit(digit: &str) -> CommitId {
+        CommitId::parse(&digit.repeat(40)).unwrap()
+    }
+
+    fn claim(store: &InMemoryItemStore, item: &str, who: &str, millis: i64) {
+        block_on(
+            ClaimItem {
+                store,
+                clock: &at(millis),
+                lease: LEASE,
+            }
+            .run(&item.parse().unwrap(), &PlumeName::parse(who).unwrap()),
+        )
+        .unwrap();
+    }
+
+    fn ask(store: &InMemoryItemStore, item: &str, who: &str, millis: i64) {
+        let asking = Asking {
+            statement: Statement {
+                question: "Hello or hi?".parse().unwrap(),
+                why_it_matters: "It shows first.".parse().unwrap(),
+                facts: "Both are used.".parse().unwrap(),
+                choices: Choices::default(),
+            },
+            so_far: None,
+            branch: None,
+            commit: Some(commit("c")),
+        };
+        block_on(
+            AskQuestion {
+                store,
+                clock: &at(millis),
+            }
+            .run(
+                &item.parse().unwrap(),
+                &PlumeName::parse(who).unwrap(),
+                &asking,
+                None,
+            ),
+        )
+        .unwrap();
+    }
+
+    fn built_and_verified(store: &InMemoryItemStore, item: &str, millis: i64) -> ItemName {
+        claim(store, item, "tawny", millis);
+        let builder = PlumeName::parse("tawny").unwrap();
+        let name: ItemName = item.parse().unwrap();
+        block_on(
+            SubmitItem {
+                store,
+                clock: &at(millis + 1),
+            }
+            .run(
+                &name,
+                &builder,
+                &Submission {
+                    summary: Prose::parse("Done.").unwrap(),
+                    final_commit: Some(commit("a")),
+                    verdict: None,
+                },
+            ),
+        )
+        .unwrap();
+        let verification = block_on(
+            ReportChecks {
+                store,
+                clock: &at(millis + 2),
+            }
+            .run(
+                &name,
+                &builder,
+                Some(&commit("a")),
+                &CheckRuns::new(Vec::new()).unwrap(),
+                None,
+            ),
+        )
+        .unwrap()
+        .verification
+        .unwrap();
+        claim(store, verification.as_str(), "snowy", millis + 3);
+        block_on(
+            SubmitItem {
+                store,
+                clock: &at(millis + 4),
+            }
+            .run(
+                &verification,
+                &PlumeName::parse("snowy").unwrap(),
+                &Submission {
+                    summary: Prose::parse("Matches.").unwrap(),
+                    final_commit: Some(commit("a")),
+                    verdict: Some(Verdict::Pass),
+                },
+            ),
+        )
+        .unwrap();
+        name
+    }
+
+    fn built(number: u64) -> (InMemoryItemStore, InMemoryTracker) {
+        let (store, tracker) = connected();
+        tracker.set_open(labelled(number, "ada", IdeaLevel::BuildIt, "ada"));
+        sync(&store, &tracker, 3_000).unwrap();
+        propose(&store, number, 3_100);
+        sync(&store, &tracker, 3_200).unwrap();
+        (store, tracker)
+    }
+
+    #[test]
+    fn the_issue_is_closed_once_the_features_work_has_really_merged() {
+        let (store, tracker) = built(50);
+        let name = built_and_verified(&store, "thing-50", 3_300);
+        sync(&store, &tracker, 3_400).unwrap();
+        assert_eq!(tracker.closed(), Vec::<u64>::new());
+
+        block_on(
+            ReportMerge {
+                store: &store,
+                clock: &at(3_500),
+            }
+            .run(&name, None),
+        )
+        .unwrap();
         sync(&store, &tracker, 3_600).unwrap();
+        sync(&store, &tracker, 3_700).unwrap();
 
-        assert_eq!(tracker.closed(), vec![30]);
-        assert_eq!(tracker.comments().len(), 2);
+        assert_eq!(tracker.closed(), vec![50]);
+        assert_eq!(idea(&store, 50).told, Told::Closed);
+    }
+
+    #[test]
+    fn a_plume_asking_a_question_on_the_feature_asks_the_person_and_an_edit_is_not_its_answer() {
+        let (store, tracker) = built(51);
+        claim(&store, "thing-51", "tawny", 3_300);
+        ask(&store, "thing-51", "tawny", 3_310);
+        let said = messages(&store, &work(51)).len();
+
+        sync(&store, &tracker, 3_400).unwrap();
+        assert!(
+            tracker
+                .comments()
+                .iter()
+                .any(|(number, text)| *number == 51 && text.contains("needs you"))
+        );
+
+        tracker.set_open(SeenIdea {
+            body: "Actually build something else.".into(),
+            edits: vec![SeenEdit {
+                by: Some(login("ada")),
+                at: UnixMillis::new(LATER + 5),
+            }],
+            ..labelled(51, "ada", IdeaLevel::BuildIt, "ada")
+        });
+        sync(&store, &tracker, 3_500).unwrap();
+
+        assert_eq!(messages(&store, &work(51)).len(), said);
+    }
+
+    #[test]
+    fn an_issue_written_in_the_github_web_page_reaches_the_designer_whole() {
+        let (store, tracker) = connected();
+        tracker.set_open(SeenIdea {
+            body: "First line.\r\nSecond line.\r\n\r\nThird.".into(),
+            ..labelled(52, "ada", IdeaLevel::WorkItOut, "ada")
+        });
+
+        sync(&store, &tracker, 3_000).unwrap();
+
+        let said = messages(&store, &work(52));
+        assert_eq!(said.len(), 1);
+        assert!(said[0].contains("First line.\nSecond line.\n\nThird."));
+        assert!(!said[0].contains('\r'));
+        assert!(idea(&store, 52).sent);
     }
 
     #[test]

@@ -18,8 +18,9 @@ const QUERY: &str = "query($owner: String!, $repo: String!, $after: String) { \
           number title body createdAt \
           author { login } \
           labels(first: 50) { nodes { name } } \
-          userContentEdits(first: 50) { nodes { createdAt editor { login } } } \
+          userContentEdits(first: 50) { pageInfo { hasNextPage } nodes { createdAt editor { login } } } \
           timelineItems(first: 100, itemTypes: [LABELED_EVENT, UNLABELED_EVENT, RENAMED_TITLE_EVENT]) { \
+            pageInfo { hasNextPage } \
             nodes { __typename \
               ... on LabeledEvent { createdAt actor { login } label { name } } \
               ... on UnlabeledEvent { createdAt actor { login } label { name } } \
@@ -80,6 +81,20 @@ struct Nodes<T> {
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
+struct History<T> {
+    nodes: Vec<T>,
+    #[serde(default)]
+    page_info: More,
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct More {
+    has_next_page: bool,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
 struct Node {
     number: u64,
     title: String,
@@ -87,8 +102,8 @@ struct Node {
     created_at: String,
     author: Option<Actor>,
     labels: Nodes<Named>,
-    user_content_edits: Nodes<Edit>,
-    timeline_items: Nodes<Event>,
+    user_content_edits: History<Edit>,
+    timeline_items: History<Event>,
     blocked_by: Nodes<Blocker>,
 }
 
@@ -145,6 +160,14 @@ impl Node {
     fn seen(self, source: &IdeaSource) -> Result<SeenIdea, TrackerError> {
         let mut labelled: Vec<(String, Option<SeenLabel>)> = Vec::new();
         let mut edits = Vec::new();
+        if self.user_content_edits.page_info.has_next_page
+            || self.timeline_items.page_info.has_next_page
+        {
+            edits.push(SeenEdit {
+                by: None,
+                at: UnixMillis::new(i64::MAX),
+            });
+        }
         for edit in self.user_content_edits.nodes {
             edits.push(SeenEdit {
                 by: person(edit.editor),

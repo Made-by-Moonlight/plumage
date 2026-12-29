@@ -193,6 +193,34 @@ mod ideas {
     }
 
     #[tokio::test]
+    async fn history_cut_short_is_an_edit_nobody_can_approve_past() {
+        let cut = ISSUE
+            .replace(
+                r#""userContentEdits": {"nodes""#,
+                r#""userContentEdits": {"pageInfo": {"hasNextPage": true}, "nodes""#,
+            )
+            .replace(
+                r#""timelineItems": {"nodes""#,
+                r#""timelineItems": {"pageInfo": {"hasNextPage": true}, "nodes""#,
+            );
+        let server = fake(vec![
+            route(LIST, "200 OK", "", "[]"),
+            route("/graphql", "200 OK", "", &page(&cut, None)),
+        ])
+        .await;
+
+        let SeenIdeas::Fresh { ideas, .. } = tracker(&server).ideas(&source(), None).await.unwrap()
+        else {
+            panic!("the repo changed");
+        };
+
+        let latest = ideas[0].edits.iter().max_by_key(|edit| edit.at).unwrap();
+        assert_eq!(latest.by, None);
+        assert_eq!(latest.at, UnixMillis::new(i64::MAX));
+        assert!(server.requests()[1].contains("hasNextPage"));
+    }
+
+    #[tokio::test]
     async fn a_label_put_back_by_somebody_else_is_theirs() {
         let issue = r#"{
             "number": 8, "title": "T", "body": null, "createdAt": "2026-12-29T20:00:00Z",
