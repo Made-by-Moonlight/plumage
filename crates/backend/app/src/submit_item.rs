@@ -6,9 +6,13 @@ use plumage_kernel::{
     CommitId, Fault, ItemName, PlumeName, Prose, QuestionId, UnixMillis, Verdict,
 };
 
+use crate::following::{follow_changes, held};
 use crate::ports::Recorded as _;
 use crate::report_checks::find;
-use crate::{Change, Clock, ItemStore, ItemStoreError, MAX_ATTEMPTS, Stored, UpdateError};
+use crate::{
+    Change, ChatStore, Clock, ItemStore, ItemStoreError, MAX_ATTEMPTS, Stored, UpdateError,
+    UsageStore,
+};
 
 /// What a plume hands in.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -66,7 +70,7 @@ pub struct SubmitItem<'a, S, C> {
     pub clock: &'a C,
 }
 
-impl<S: ItemStore, C: Clock> SubmitItem<'_, S, C> {
+impl<S: ItemStore + UsageStore + ChatStore, C: Clock> SubmitItem<'_, S, C> {
     pub async fn run(
         &self,
         name: &ItemName,
@@ -95,8 +99,14 @@ impl<S: ItemStore, C: Clock> SubmitItem<'_, S, C> {
                     }
                 }
             };
+            let before = held(self.store, &changes).await.map_err(unavailable)?;
             match self.store.apply(&changes).await {
-                Ok(()) => return Ok(rework),
+                Ok(()) => {
+                    follow_changes(self.store, now, &before, &changes)
+                        .await
+                        .map_err(unavailable)?;
+                    return Ok(rework);
+                }
                 Err(UpdateError::Stale) => {}
                 Err(UpdateError::Unavailable(fault)) => {
                     return Err(SubmitItemError::Unavailable(fault));
