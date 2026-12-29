@@ -1,4 +1,4 @@
-use plumage_kernel::{Outcome, PlumeName, Question, Stage, Title, UnixMillis};
+use plumage_kernel::{Giver, Outcome, PlumeName, Question, Stage, Title, UnixMillis};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AskedQuestion {
@@ -6,6 +6,7 @@ pub struct AskedQuestion {
     pub title: Title,
     pub outcome: Option<Outcome>,
     pub explainer: Option<PlumeName>,
+    pub answered_by: Option<Giver>,
 }
 
 impl AskedQuestion {
@@ -79,6 +80,7 @@ mod tests {
             title: Title::parse("Greet").unwrap(),
             outcome: None,
             explainer: None,
+            answered_by: None,
         }
     }
 

@@ -315,6 +315,48 @@ mod board {
         }
     }
 
+    impl plumage_backend_app::SpecStore for SharedStore {
+        async fn spec(
+            &self,
+            project: &plumage_kernel::ProjectId,
+            work: &plumage_kernel::WorkId,
+        ) -> Result<Vec<plumage_kernel::SpecLine>, ItemStoreError> {
+            self.store.spec(project, work).await
+        }
+        async fn add_spec_line(
+            &self,
+            project: &plumage_kernel::ProjectId,
+            line: &plumage_kernel::SpecLine,
+        ) -> Result<(), UpdateError> {
+            self.store.add_spec_line(project, line).await
+        }
+        async fn add_spec_rewrite(
+            &self,
+            project: &plumage_kernel::ProjectId,
+            line: &plumage_kernel::SpecLineId,
+            held: usize,
+            wording: &plumage_kernel::SpecWording,
+        ) -> Result<(), UpdateError> {
+            self.store
+                .add_spec_rewrite(project, line, held, wording)
+                .await
+        }
+        async fn built_differently(
+            &self,
+            project: &plumage_kernel::ProjectId,
+            work: &plumage_kernel::WorkId,
+        ) -> Result<Vec<plumage_kernel::BuiltDifferently>, ItemStoreError> {
+            self.store.built_differently(project, work).await
+        }
+        async fn add_built_differently(
+            &self,
+            project: &plumage_kernel::ProjectId,
+            built: &plumage_kernel::BuiltDifferently,
+        ) -> Result<(), UpdateError> {
+            self.store.add_built_differently(project, built).await
+        }
+    }
+
     impl UsageStore for SharedStore {
         async fn begin_step(
             &self,
@@ -2624,6 +2666,43 @@ mod board {
         assert_eq!(listed.asked[0].question, item.questions[0]);
         assert_eq!(listed.asked[0].outcome, item.brief.outcome);
         world.claim("work", "tawny").await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn who_answered_crosses_the_wire_in_the_list_and_on_the_item() {
+        use plumage_kernel::Giver;
+        let world = World::start();
+        let name = ItemName::parse("work").unwrap();
+        world.add("work", None).await.unwrap();
+        world.claim("work", "tawny").await.unwrap();
+        let asked = world.ask("work", "tawny").await.unwrap();
+        let before = world.api.detail(&name).await.unwrap();
+        assert_eq!(before.answerer(&asked.id), None);
+
+        let by: PlumeName = "kite-for-ethan".parse().unwrap();
+        let said = "That.".parse().unwrap();
+        world.api.answer(&asked.id, &by, &said).await.unwrap();
+        let giver = Giver::Agent {
+            plume: "kite".parse().unwrap(),
+            for_person: Some("ethan".parse().unwrap()),
+        };
+        let item = world.api.detail(&name).await.unwrap();
+        assert_eq!(item.answerer(&asked.id), Some(&giver));
+        let listed = world.api.questions().await.unwrap();
+        assert_eq!(listed.asked[0].answered_by.as_ref(), Some(&giver));
+
+        world.add("other", None).await.unwrap();
+        world.claim("other", "tawny").await.unwrap();
+        let other = world.ask("other", "tawny").await.unwrap();
+        let person: PlumeName = "ethan".parse().unwrap();
+        world.api.answer(&other.id, &person, &said).await.unwrap();
+        let listed = world.api.questions().await.unwrap();
+        let found = listed
+            .asked
+            .iter()
+            .find(|asked| asked.question.id == other.id);
+        let found = found.and_then(|asked| asked.answered_by.as_ref());
+        assert_eq!(found, Some(&Giver::Person(person)));
     }
 
     #[tokio::test]

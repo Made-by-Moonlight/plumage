@@ -4,10 +4,11 @@ use plumage_client_domain::AskedQuestion;
 
 use crate::Assignee;
 use plumage_kernel::{
-    ChatFiling, ChatImage, ChatMessage, Decision, DesignPreview, DesignVersion, DraftItem, Fault,
-    FeatureItem, GateChange, GateRecord, ItemName, KeptDesign, Line, MergeGates, PlumeName,
-    Previewed, Project, ProjectId, ProposalId, Prose, Question, QuestionId, Ruling, SignOff, Title,
-    UnixMillis, Work, WorkId, WorkIdeas,
+    BuiltDifferently, ChatFiling, ChatImage, ChatMessage, Decision, DesignPreview, DesignVersion,
+    DraftItem, Fault, FeatureItem, GateChange, GateRecord, ItemName, KeptDesign, Line, MergeGates,
+    PlumeName, Previewed, Project, ProjectId, ProposalId, Prose, Question, QuestionId, Ruling,
+    Settlement, SignOff, Spec, SpecCause, SpecLine, SpecLineId, Title, UnixMillis, Work, WorkId,
+    WorkIdeas,
 };
 
 /// A piece of work that is not done, with the question of a plume that waits on a person for it.
@@ -338,6 +339,48 @@ pub trait ProjectApi: Send + Sync {
         &self,
         project: &ProjectId,
     ) -> impl Future<Output = Result<Vec<SignOff>, ProjectApiError>> + Send;
+
+    /// Adds a line to the work's spec, saying what caused it. Refused with `InvalidFields` if the
+    /// cause does not exist.
+    fn write_spec_line(
+        &self,
+        project: &ProjectId,
+        work: &WorkId,
+        by: &PlumeName,
+        text: &Line,
+        cause: &SpecCause,
+    ) -> impl Future<Output = Result<SpecLine, ProjectApiError>> + Send;
+
+    /// Rewrites a spec line because an answer or a failed check changed what is built. The old
+    /// wording is kept and the new one links its cause.
+    fn rewrite_spec_line(
+        &self,
+        project: &ProjectId,
+        line: &SpecLineId,
+        by: &PlumeName,
+        text: &Line,
+        cause: &SpecCause,
+    ) -> impl Future<Output = Result<SpecLine, ProjectApiError>> + Send;
+
+    /// The work's spec as it is now, with who gave each answer behind a rewrite and what was built
+    /// differently. Work from before specs were kept has no lines.
+    fn read_spec(
+        &self,
+        project: &ProjectId,
+        work: &WorkId,
+    ) -> impl Future<Output = Result<Spec, ProjectApiError>> + Send;
+
+    /// A plume says it built `line` differently. It is kept with the decision that agreed to it or
+    /// the question the plume asked about it.
+    fn report_built_differently(
+        &self,
+        project: &ProjectId,
+        item: &ItemName,
+        by: &PlumeName,
+        line: &SpecLineId,
+        how: &Line,
+        settled: &Settlement,
+    ) -> impl Future<Output = Result<BuiltDifferently, ProjectApiError>> + Send;
 
     /// The project's merge gates in order, with every change made to them.
     fn merge_gates(

@@ -474,6 +474,8 @@ message GetItemResponse {
   // before steps were kept shows only what was known: older runs have no end, and waits that were
   // not noted are left out.
   repeated WorkStep steps = 17;
+  // Who gave the answer of each answered question in `questions`, one for each.
+  repeated Answerer answers = 18;
 }
 
 enum StepKind {
@@ -917,6 +919,19 @@ message AskedQuestion {
   string outcome = 3;
   // The plume at work on explaining it, if one is.
   string explainer = 4;
+  // Who answered it, if it was answered.
+  Answerer answered_by = 5;
+}
+
+// Who gave the answer of a question.
+message Answerer {
+  string question = 1;
+  // The name the answer was given under.
+  string by = 2;
+  // True when a plume or the designer gave it, not a person.
+  bool by_agent = 3;
+  // Whom an agent answered for, when its name says; empty otherwise.
+  string for_person = 4;
 }
 
 message ListQuestionsResponse {

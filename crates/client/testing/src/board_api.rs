@@ -192,6 +192,7 @@ impl State {
             observed: None,
             result: None,
             questions: Vec::new(),
+            answered_by: Vec::new(),
             decision: None,
             edits: Vec::new(),
             repos: Vec::new(),
@@ -454,8 +455,15 @@ impl FakeBoardApi {
                 cost: plumage_kernel::SessionCost::NotReported,
             })
             .collect();
+        let answered_by = item
+            .questions
+            .iter()
+            .filter_map(|question| question.given(&[]))
+            .map(|given| (given.question, given.giver))
+            .collect();
         Ok(ItemDetail {
             sessions,
+            answered_by,
             cost: plumage_kernel::ItemCost::default(),
             now,
             card: state.as_seen(&item.card),
@@ -1276,6 +1284,7 @@ impl FakeBoardApi {
                 title: item.card.title.clone(),
                 outcome: item.brief.outcome.clone(),
                 explainer: item.card.holder().cloned(),
+                answered_by: question.given(&[]).map(|given| given.giver),
             })
         });
         Ok(Questions {

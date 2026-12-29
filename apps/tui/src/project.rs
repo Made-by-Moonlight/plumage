@@ -5,14 +5,15 @@ use plumage_client_app::{
     ProjectList, ProjectView, RoostControl, ShownDesign, age_label, chat_notice, show_designs,
 };
 use plumage_kernel::{
-    ChatMessage, ChatProposal, GateChange, GateKind, Line, PlumeName, Preview, ProjectId,
-    ProposalId, SentItem, Title, UnixMillis, WorkId, WorkIdeas, WorkState,
+    BuiltDifferently, ChatMessage, ChatProposal, GateChange, GateKind, Given, Line, PlumeName,
+    Preview, ProjectId, ProposalId, SentItem, Settlement, Spec, SpecCause, SpecLine, SpecLineId,
+    Title, UnixMillis, WorkId, WorkIdeas, WorkState,
 };
 
 use crate::commands::{named, print, say};
 use crate::markdown::plain;
 use crate::questions::{needs, question_rows};
-use crate::{GatesCommand, ProjectCommand};
+use crate::{GatesCommand, ProjectCommand, SpecCommand};
 
 fn names(work: &[WorkId]) -> String {
     work.iter()
@@ -25,7 +26,10 @@ fn asked_text(asked: &AskedQuestion, now: UnixMillis, more: bool) -> String {
     let question = &asked.question;
     let ago = age_label(now, question.opening.at);
     if more {
-        let rows: String = question_rows(question, now).into_iter().flatten().collect();
+        let rows: String = question_rows(question, asked.answered_by.as_ref(), now)
+            .into_iter()
+            .flatten()
+            .collect();
         return format!(
             "      {}: {}, asked {ago} ago\n{rows}",
             asked.title.as_str(),
@@ -486,6 +490,155 @@ async fn page<A: ProjectApi>(
     }
 }
 
+fn given_text(given: &Given) -> String {
+    format!("answered by {}", given.giver.described())
+}
+
+fn cause_text(cause: &SpecCause, spec: &Spec) -> String {
+    match cause {
+        SpecCause::Agreed(decision) => format!("agreed in {decision}"),
+        SpecCause::Answered(question) => {
+            let given = spec
+                .answers
+                .iter()
+                .find(|given| &given.question == question);
+            let who = given.map_or_else(String::new, |given| format!(", {}", given_text(given)));
+            format!("answered {question}{who}")
+        }
+        SpecCause::FailedCheck(item) => format!("{item} failed a check"),
+    }
+}
+
+fn settled_text(settled: &Settlement) -> String {
+    match settled {
+        Settlement::Agreed(decision) => format!("agreed in {decision}"),
+        Settlement::Asked(question) => format!("asked in {question}"),
+    }
+}
+
+fn line_text(line: &SpecLine, spec: &Spec) -> String {
+    let wordings = line
+        .wordings()
+        .map(|wording| {
+            format!(
+                "    {} wrote {:?}: {}\n",
+                wording.by,
+                wording.text.as_str(),
+                cause_text(&wording.cause, spec)
+            )
+        })
+        .collect::<Vec<String>>()
+        .concat();
+    format!("{}  {}\n{wordings}", line.id, line.latest().text.as_str())
+}
+
+fn built_text(built: &BuiltDifferently) -> String {
+    format!(
+        "built differently: {} by {} in {}: {} ({})\n",
+        built.line,
+        built.by,
+        built.item,
+        built.how.as_str(),
+        settled_text(&built.settled)
+    )
+}
+
+fn spec_text(spec: &Spec, work: &WorkId) -> String {
+    if spec.lines.is_empty() {
+        return format!("{work} has no spec lines\n");
+    }
+    let lines = spec.lines.iter().map(|line| line_text(line, spec));
+    let built = spec.built_differently.iter().map(built_text);
+    lines.chain(built).collect()
+}
+
+async fn write_spec<A: ProjectApi>(
+    api: &A,
+    project: &ProjectId,
+    work: &WorkId,
+    text: &Line,
+    cause: Option<SpecCause>,
+    person: Option<PlumeName>,
+) -> ExitCode {
+    let Some(cause) = cause else {
+        eprintln!("plumage: a spec line needs its cause");
+        return ExitCode::FAILURE;
+    };
+    say(api
+        .write_spec_line(project, work, &named(person), text, &cause)
+        .await
+        .map(|line| format!("wrote {}", line.id)))
+}
+
+async fn rewrite_spec<A: ProjectApi>(
+    api: &A,
+    project: &ProjectId,
+    line: &SpecLineId,
+    text: &Line,
+    cause: Option<SpecCause>,
+    person: Option<PlumeName>,
+) -> ExitCode {
+    let Some(cause) = cause else {
+        eprintln!("plumage: a rewritten line needs its cause");
+        return ExitCode::FAILURE;
+    };
+    say(api
+        .rewrite_spec_line(project, line, &named(person), text, &cause)
+        .await
+        .map(|line| {
+            format!(
+                "rewrote {}; it was written {} times",
+                line.id,
+                line.wordings().count()
+            )
+        }))
+}
+
+async fn spec_run<A: ProjectApi>(api: &A, command: SpecCommand) -> ExitCode {
+    match command {
+        SpecCommand::Show { project, work } => print(
+            api.read_spec(&project, &work)
+                .await
+                .map(|spec| spec_text(&spec, &work)),
+        ),
+        SpecCommand::Write {
+            project,
+            work,
+            text,
+            cause,
+            person,
+        } => write_spec(api, &project, &work, &text, cause.cause(), person).await,
+        SpecCommand::Rewrite {
+            project,
+            line,
+            text,
+            cause,
+            person,
+        } => rewrite_spec(api, &project, &line, &text, cause.cause(), person).await,
+        SpecCommand::BuiltDifferently {
+            project,
+            item,
+            line,
+            how,
+            agreed,
+            asked,
+            plume,
+        } => {
+            let settled = agreed
+                .map(Settlement::Agreed)
+                .or_else(|| asked.map(Settlement::Asked));
+            let Some(settled) = settled else {
+                eprintln!("plumage: say which decision agreed to it or which question you asked");
+                return ExitCode::FAILURE;
+            };
+            say(api
+                .report_built_differently(&project, &item, &plume, &line, &how, &settled)
+                .await
+                .map(|kept| format!("kept that {} was built differently", kept.line)))
+        }
+    }
+}
+
 pub async fn run<A: ProjectApi, R: RoostControl>(
     api: &A,
     roost: Option<&R>,
@@ -525,6 +678,7 @@ pub async fn run<A: ProjectApi, R: RoostControl>(
             version,
             person,
         } => sign_off(api, &project, &name, version, person).await,
+        ProjectCommand::Spec(spec) => spec_run(api, spec).await,
         ProjectCommand::SayInProject {
             project,
             work,
@@ -614,6 +768,7 @@ mod tests {
                 title: Title::parse("Rotate tokens").unwrap(),
                 outcome: None,
                 explainer: None,
+                answered_by: None,
             })
             .into_iter()
             .collect();
@@ -880,6 +1035,67 @@ mod tests {
         let text = view_text(&view, &[drawn(1, None)], None, false);
 
         assert!(!text.contains("design board"), "{text}");
+    }
+
+    #[test]
+    fn a_spec_shows_each_line_with_its_old_wording_its_cause_and_who_answered() {
+        use plumage_kernel::{
+            AnswerText, BuiltDifferently, DecisionId, Given, Giver, QuestionId, Settlement, Spec,
+            SpecCause, SpecLine, SpecLineId, SpecWording,
+        };
+        let work: plumage_kernel::WorkId = "tokens".parse().unwrap();
+        let item: plumage_kernel::ItemName = "tokens-build".parse().unwrap();
+        let wording = |text: &str, cause: SpecCause| SpecWording {
+            by: "aerie".parse().unwrap(),
+            at: UnixMillis::new(1),
+            text: Line::parse(text).unwrap(),
+            cause,
+        };
+        let question = QuestionId::of(&item, 1);
+        let spec = Spec {
+            lines: vec![SpecLine {
+                id: SpecLineId::of(&work, 1),
+                first: wording(
+                    "Tokens live a day",
+                    SpecCause::Agreed(DecisionId::of(&work, 1)),
+                ),
+                rewrites: vec![wording(
+                    "Tokens live an hour",
+                    SpecCause::Answered(question.clone()),
+                )],
+            }],
+            answers: vec![Given {
+                question: question.clone(),
+                giver: Giver::Agent {
+                    plume: "kite".parse().unwrap(),
+                    for_person: Some("tawny".parse().unwrap()),
+                },
+                at: UnixMillis::new(2),
+                text: AnswerText::parse("An hour.").unwrap(),
+            }],
+            built_differently: vec![BuiltDifferently {
+                line: SpecLineId::of(&work, 1),
+                item: item.clone(),
+                by: "owl".parse().unwrap(),
+                at: UnixMillis::new(3),
+                how: Line::parse("Tokens live ten minutes").unwrap(),
+                settled: Settlement::Asked(question),
+            }],
+        };
+        let text = super::spec_text(&spec, &work);
+        assert!(text.contains("tokens-s1  Tokens live an hour\n"));
+        assert!(text.contains("wrote \"Tokens live a day\": agreed in tokens-d1"));
+        assert!(text.contains(
+            "wrote \"Tokens live an hour\": answered tokens-build-q1, answered by kite, an agent, for tawny"
+        ));
+        assert!(text.contains("built differently: tokens-s1 by owl in tokens-build"));
+        assert!(text.contains("asked in tokens-build-q1"));
+        let none = Spec {
+            lines: Vec::new(),
+            answers: Vec::new(),
+            built_differently: Vec::new(),
+        };
+        assert_eq!(super::spec_text(&none, &work), "tokens has no spec lines\n");
     }
 
     #[test]
