@@ -311,10 +311,11 @@ impl<'a> Backlog<'a> {
         }
         match &item.task {
             Task::Work => {
+                let mut reworks = self.reworks_of(name).peekable();
+                if reworks.peek().is_some() {
+                    return reworks.any(|rework| self.is_held_at_a_gate(&rework.name, seen));
+                }
                 item.merge_wait.is_some()
-                    || self
-                        .reworks_of(name)
-                        .any(|rework| self.is_held_at_a_gate(&rework.name, seen))
             }
             Task::Verify(work) => self.is_held_at_a_gate(work, seen),
         }
@@ -1168,6 +1169,20 @@ mod tests {
             backlog.withdrawn_behind(&name("x")),
             Vec::<&ItemName>::new()
         );
+        assert_eq!(offered(&items, &assignee(&[])), ["on-x"]);
+    }
+
+    #[test]
+    fn a_version_held_at_a_gate_does_not_hold_up_what_needs_it_once_its_rework_landed() {
+        let items = vec![
+            held_at(&done(&work("x", 0), "snowy"), GateKind::YourApproval),
+            judged("verify-x", "x", Verdict::Pass),
+            done(&rework("x-rework-1", "x"), "snowy"),
+            judged("verify-x-rework-1", "x-rework-1", Verdict::Pass),
+            needing("on-x", &["x"]),
+        ];
+        let backlog = Backlog::new(&items, NOW);
+        assert!(backlog.has_landed(&name("x")));
         assert_eq!(offered(&items, &assignee(&[])), ["on-x"]);
     }
 

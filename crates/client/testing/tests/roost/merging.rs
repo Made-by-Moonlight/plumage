@@ -1172,7 +1172,6 @@ fn a_version_waiting_to_be_merged_is_settled_not_withdrawn_when_its_rework_merge
     .unwrap();
 
     world.doing_after(HOUR);
-    world.doing_after(HOUR);
 
     assert!(!world.0.forge.is_open(&branch()));
     let card = world.item("a").card;

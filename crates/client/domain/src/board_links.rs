@@ -110,8 +110,8 @@ pub fn links_of(cards: &[Card]) -> BTreeMap<ItemName, CardLinks> {
             .map(|name| Need {
                 name: name.clone(),
                 state: match by_name.get(name) {
-                    Some(needed) if needed.withdrawn.is_some() => NeedState::Withdrawn,
                     Some(needed) if finished(needed, cards) => NeedState::Done,
+                    Some(needed) if needed.withdrawn.is_some() => NeedState::Withdrawn,
                     Some(needed) if withdrawn_behind(needed, cards) => NeedState::Withdrawn,
                     Some(needed) if being_reworked(needed, cards) => NeedState::Reworking,
                     Some(Card {
@@ -153,10 +153,10 @@ fn finished(card: &Card, cards: &[Card]) -> bool {
     let CardState::Done { verdict, .. } = &card.state else {
         return false;
     };
-    if card.merge_wait.is_some() {
-        return false;
-    }
     if let Some(work) = &card.verifies {
+        if card.merge_wait.is_some() || card.withdrawn.is_some() {
+            return false;
+        }
         return match verdict {
             Some(Verdict::Pass) => cards
                 .iter()
@@ -175,6 +175,9 @@ fn finished(card: &Card, cards: &[Card]) -> bool {
         .collect();
     if !reworks.is_empty() {
         return reworks.iter().all(|rework| finished(rework, cards));
+    }
+    if card.merge_wait.is_some() || card.withdrawn.is_some() {
+        return false;
     }
     let verdicts: BTreeSet<bool> = cards
         .iter()

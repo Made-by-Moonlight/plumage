@@ -82,6 +82,7 @@ impl<P: RoostPorts> Keeper<P> {
                         break;
                     }
                     self.close_pull(&source, &replaced, &comment).await?;
+                    self.merge_settled(&replaced).await?;
                     attempt = by_name.get(&replaced).and_then(|card| card.reworks.clone());
                     seen.push(replaced);
                 }
@@ -99,10 +100,7 @@ impl<P: RoostPorts> Keeper<P> {
         cards: &[Card],
     ) -> Result<bool, Trouble> {
         for later in later_versions(work, cards) {
-            if later.merge_wait.is_some()
-                || later.withdrawn.is_some()
-                || !matches!(later.state, CardState::Done { .. })
-            {
+            if later.withdrawn.is_some() || !matches!(later.state, CardState::Done { .. }) {
                 continue;
             }
             let Some(source) = self.source_of(&later.name).await? else {
@@ -147,9 +145,7 @@ impl<P: RoostPorts> Keeper<P> {
 }
 
 fn replaces_another(card: &Card) -> bool {
-    card.reworks.is_some()
-        && card.merge_wait.is_none()
-        && matches!(card.state, CardState::Done { .. })
+    card.reworks.is_some() && matches!(card.state, CardState::Done { .. })
 }
 
 fn work_judged_by(named: &ItemName, by_name: &BTreeMap<&ItemName, &Card>) -> ItemName {
