@@ -4,8 +4,8 @@ use plumage_client_domain::{CardState, Checked, ItemDetail, LinkedIssue};
 
 use crate::{BriefBrain, Crossing, Needed};
 use plumage_kernel::{
-    BranchName, CheckCommand, CommitId, Decision, ItemName, Outcome, PlumeName, Prose, Question,
-    RepoName,
+    BranchName, CheckCommand, CommitId, Decision, ItemName, Line, Outcome, PlumeName, ProjectId,
+    Prose, Question, RepoName,
 };
 
 /// Everything one agent is told about the one item it works on.
@@ -31,6 +31,9 @@ pub struct Assignment {
     pub job: Job,
     /// The other repos the item reads, each checked out fresh beside the workspace.
     pub reads: Vec<ReadCheckout>,
+    /// The design the item waited for, as a person signed it off, in a file beside the workspace.
+    /// For a verification, the design the verified work waited for.
+    pub design: Option<SignedDesign>,
     /// Other plumes' items in this repo that change some of the same files, as of the last
     /// `whoami`. Nothing here is a reason to stop: the plume that submits later brings the default
     /// branch in first.
@@ -43,6 +46,15 @@ pub struct Assignment {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ReadCheckout {
     pub repo: RepoName,
+    pub path: PathBuf,
+}
+
+/// The signed-off version of a design, written byte for byte in a file that is only to be read.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SignedDesign {
+    pub project: ProjectId,
+    pub name: Line,
+    pub version: u32,
     pub path: PathBuf,
 }
 
