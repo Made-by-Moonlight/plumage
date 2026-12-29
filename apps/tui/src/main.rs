@@ -118,6 +118,20 @@ struct AddArgs {
     parent: Option<ItemName>,
     #[arg(long = "needs", help = "An item to finish before this one")]
     needs: Vec<ItemName>,
+    #[arg(
+        long = "waits-for-design",
+        value_name = "NAME",
+        requires = "design_project",
+        help = "A design to wait for: no plume is offered this until a person signs off a version"
+    )]
+    design: Option<Line>,
+    #[arg(
+        long = "design-project",
+        value_name = "PROJECT",
+        requires = "design",
+        help = "The project the design is in"
+    )]
+    design_project: Option<ProjectId>,
     #[arg(long, help = "The item whose failed verification this puts right")]
     reworks: Option<ItemName>,
     #[arg(long, help = "Where the decision behind this is written down")]
@@ -216,8 +230,6 @@ struct SpawnArgs {
         help = "It is given items with this tag first; repeat for more"
     )]
     tags: Vec<Tag>,
-    #[arg(long, help = "It answers in projects' chat, and takes no items")]
-    designer: bool,
 }
 
 #[derive(Debug, Subcommand)]
@@ -233,16 +245,10 @@ enum PlumeCommand {
     )]
     Pause {
         #[arg(
-            conflicts_with = "design",
             help = "Pause only this plume: its session ends, its work is kept, and the others \
                     carry on"
         )]
         name: Option<PlumeName>,
-        #[arg(
-            long,
-            help = "Stop the designers too, so that nothing answers in projects' chat"
-        )]
-        design: bool,
     },
     #[command(
         about = "Have every plume on this machine carry on after `plumage pause`, or only the \

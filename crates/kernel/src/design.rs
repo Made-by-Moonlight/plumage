@@ -83,6 +83,14 @@ pub struct SignOff {
     pub at: UnixMillis,
 }
 
+/// The design of a project that an item waits for: the item is not offered to a plume until a
+/// version of it is signed off.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub struct DesignWait {
+    pub project: ProjectId,
+    pub name: Line,
+}
+
 /// Why one version of a design has no picture, and where its full page is.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PreviewFailure {

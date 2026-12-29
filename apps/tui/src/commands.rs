@@ -6,8 +6,8 @@ use plumage_client_app::{
     ItemChanges, Judgement, Links, ModelPrice, PriceChange, Submission, date_label, price_dollars,
 };
 use plumage_kernel::{
-    AnswerText, CommitId, ItemEdit, ItemField, ItemName, PlumeName, Prose, QuestionId, Remark,
-    Title, VerifyWhen,
+    AnswerText, CommitId, DesignWait, ItemEdit, ItemField, ItemName, PlumeName, Prose, QuestionId,
+    Remark, Title, VerifyWhen,
 };
 
 use crate::detail::item_text;
@@ -172,6 +172,10 @@ fn draft(args: AddArgs, title: Title) -> Draft {
             decision: args.decision,
             decided_in: None,
             issues: std::collections::BTreeSet::default(),
+            design: args
+                .design_project
+                .zip(args.design)
+                .map(|(project, name)| DesignWait { project, name }),
         },
     }
 }

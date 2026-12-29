@@ -1191,7 +1191,9 @@ const ABOUT_UNREAD_ISSUES: &str = "\n\nSome linked issues could not be read, and
 fn unread_reason(why: UnreadIssue) -> &'static str {
     match why {
         UnreadIssue::NotFound => "because the tracker has no such issue",
-        UnreadIssue::NoAccess => "because Plumage has no access to it",
+        UnreadIssue::NoAccess => {
+            "because no access is set up for it; a person can run `gh auth login` on the server machine, or set PLUMAGE_GITHUB_TOKEN for GitHub"
+        }
         UnreadIssue::Unavailable => "because the tracker did not answer",
     }
 }
@@ -1218,6 +1220,33 @@ fn reads_text(reads: &[ReadCheckout]) -> String {
          submit how it matches.",
     );
     text
+}
+
+fn design_text(assignment: &Assignment) -> String {
+    let Some(design) = &assignment.design else {
+        return String::new();
+    };
+    let page = format!(
+        "\n\nThe design {} of the project {}, version {}, is the one a person signed off. It is \
+         a self-contained HTML page, kept exactly as the designer drew it, in this file: {}\n\
+         It is for reading only: do not change it or commit it, and open it as it is.",
+        design.name,
+        design.project,
+        design.version,
+        design.path.to_string_lossy().escape_debug(),
+    );
+    let ask = match &assignment.job {
+        Job::Build { .. } => {
+            " Build what the item asks so that what a person sees matches it, and say in what you \
+             submit how it matches."
+        }
+        Job::Verify { .. } => {
+            " Judge the work against it: what a person sees must match it, and a difference in what \
+             it shows or does is a reason to fail the work. Say in `summary` how it matches or \
+             differs."
+        }
+    };
+    format!("{page}{ask}")
 }
 
 fn brief(assignment: &Assignment) -> String {
@@ -1250,6 +1279,7 @@ fn brief(assignment: &Assignment) -> String {
         ),
     };
     text.push_str(&reads_text(&assignment.reads));
+    text.push_str(&design_text(assignment));
     text.push_str(&crossings_text(&assignment.crossings));
     append_brief_guidance(&mut text, assignment, to_explain.is_some());
     let mut content = Content::default();
@@ -1592,6 +1622,9 @@ fn built_from(assignment: &Assignment) -> String {
     }
     if !assignment.reads.is_empty() {
         sources.push("the other repos to read, listed below");
+    }
+    if assignment.design.is_some() {
+        sources.push("the signed-off design, whose file is named below");
     }
     if !assignment.brain.entries.is_empty() {
         sources.push("the brain entries under `From the brain`");

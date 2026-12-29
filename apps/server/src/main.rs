@@ -66,7 +66,7 @@ struct Args {
         env = "PLUMAGE_GITHUB_TOKEN",
         hide_env_values = true,
         value_name = "TOKEN",
-        help = "The token the server reads linked GitHub issues with"
+        help = "The token the server reads linked GitHub issues with; the machine's `gh` login, then no login, when left out"
     )]
     github_token: Option<String>,
     #[arg(
@@ -176,10 +176,11 @@ fn serve(args: &Args) -> Result<(), ServeError> {
             vectors: FolderVectors::new(vectors_file),
         };
         let trackers = IssueTrackers {
-            github: args.github_token.as_ref().map(|token| {
-                eprintln!("plumage-server: reading linked GitHub issues with the configured token");
-                GitHubTracker::new(GITHUB_API, token)
-            }),
+            github: Some(GitHubTracker::new(
+                GITHUB_API,
+                args.github_token.clone(),
+                "gh",
+            )),
             gitlab: gitlab_tracker,
         };
         plumage_server::serve_with_brain(

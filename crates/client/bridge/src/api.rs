@@ -1004,6 +1004,17 @@ fn links_section(detail: &ItemDetail) -> Option<SectionDto> {
                 links.reworks.as_ref().map(|one| row("reworks", one)),
                 links.decision.as_ref().map(|one| row("decision", one)),
                 links.decided_in.as_ref().map(|one| row("decided in", one)),
+                card.design.as_ref().map(|design| {
+                    let state = if design.signed_off {
+                        "signed off"
+                    } else {
+                        "not signed off yet"
+                    };
+                    row(
+                        "waits for design",
+                        format!("{} in {}, {state}", design.wait.name, design.wait.project),
+                    )
+                }),
             ],
         ]
         .concat(),
@@ -1887,6 +1898,22 @@ impl BoardClient {
             })
     }
 
+    pub fn resume_roost(&self) -> Result<(), PauseFailure> {
+        let Some(roost) = self.roost.as_ref() else {
+            return Err(PauseFailure {
+                reason: RoostControlError::NotRunning.pause_refusal_words(),
+            });
+        };
+        runtime()
+            .map_err(|_unstartable| PauseFailure {
+                reason: "the app has no async runtime".to_owned(),
+            })?
+            .block_on(roost.resume())
+            .map_err(|error| PauseFailure {
+                reason: error.pause_refusal_words(),
+            })
+    }
+
     fn roost_and_plume(&self, plume: &str) -> Result<(&RoostSocket, PlumeName), PauseFailure> {
         let Some(roost) = self.roost.as_ref() else {
             return Err(PauseFailure {
@@ -2013,6 +2040,7 @@ mod tests {
                 held_back: Vec::new(),
                 after_merge: None,
                 merge_wait: None,
+                design: None,
                 level: plumage_kernel::ItemLevel::Standard,
                 priority: false,
             },

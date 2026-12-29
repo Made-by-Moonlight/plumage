@@ -384,6 +384,7 @@ mod tests {
             held_back: Vec::new(),
             after_merge: None,
             merge_wait: None,
+            design: None,
             priority: false,
         }
     }
