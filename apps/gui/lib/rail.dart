@@ -16,8 +16,8 @@ enum Section {
 
 String waitingWords(int count) => switch (count) {
   0 => '',
-  1 => ', 1 waits for your answer',
-  _ => ', $count wait for your answer',
+  1 => ', 1 waits for you',
+  _ => ', $count wait for you',
 };
 
 class Rail extends StatelessWidget {

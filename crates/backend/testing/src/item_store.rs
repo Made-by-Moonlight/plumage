@@ -9,15 +9,15 @@ use plumage_backend_app::{
     PresenceStore, Revision, Stored, TakeError, UpdateError, UsageStore, WorkAsked,
 };
 use plumage_backend_domain::{
-    DesignUsage, Item, ItemState, ModelPrice, ProgressEntry, Question, SessionUsage, StatusReport,
-    WorkResult,
+    DesignUsage, Item, ItemState, MarkedStep, ModelPrice, ProgressEntry, Question, SessionUsage,
+    StatusReport, WorkResult,
 };
-use plumage_kernel::ItemEdit;
 use plumage_kernel::{
     Awaited, ChatMessage, DecisionId, Design, DesignPreview, DesignVersion, Fault, GateRecord,
     ItemName, KeptDesign, Line, MergeGates, PlumeName, PlumePresence, Previewed, Project,
     ProjectId, QuestionId, RepoName, SignOff, UnixMillis, Work, WorkId, WorkIdeas,
 };
+use plumage_kernel::{ItemEdit, StepKind};
 
 use crate::InjectedFault;
 
@@ -83,6 +83,7 @@ pub struct InMemoryItemStore {
     plumes: Mutex<BTreeMap<PlumeName, PlumePresence>>,
     usages: Mutex<Vec<SessionUsage>>,
     design_usages: Mutex<Vec<DesignUsage>>,
+    steps: Mutex<Vec<(ItemName, MarkedStep)>>,
     prices: Mutex<BTreeMap<String, ModelPrice>>,
     unavailable: AtomicBool,
     stale_updates: AtomicUsize,
@@ -318,6 +319,10 @@ impl InMemoryItemStore {
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .retain(|run| !doomed.iter().any(|(name, _)| name == &run.item));
+        self.steps
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .retain(|(item, _)| !doomed.iter().any(|(name, _)| name == item));
         Ok(())
     }
 
@@ -968,6 +973,67 @@ impl PresenceStore for InMemoryItemStore {
 }
 
 impl UsageStore for InMemoryItemStore {
+    fn begin_step(
+        &self,
+        item: &ItemName,
+        kind: StepKind,
+        at: UnixMillis,
+    ) -> impl Future<Output = Result<(), ItemStoreError>> {
+        let begun = self.available().map(|()| {
+            let mut steps = self.steps.lock().unwrap_or_else(PoisonError::into_inner);
+            let open = steps
+                .iter()
+                .any(|(named, step)| named == item && step.kind == kind && step.ended_at.is_none());
+            if !open {
+                steps.push((
+                    item.clone(),
+                    MarkedStep {
+                        kind,
+                        started_at: at,
+                        ended_at: None,
+                    },
+                ));
+            }
+        });
+        ready(begun)
+    }
+
+    fn end_steps(
+        &self,
+        item: &ItemName,
+        kind: StepKind,
+        at: UnixMillis,
+    ) -> impl Future<Output = Result<(), ItemStoreError>> {
+        let ended = self.available().map(|()| {
+            let mut steps = self.steps.lock().unwrap_or_else(PoisonError::into_inner);
+            for (_, step) in steps
+                .iter_mut()
+                .filter(|(named, step)| named == item && step.kind == kind)
+                .filter(|(_, step)| step.ended_at.is_none())
+            {
+                step.ended_at = Some(at);
+            }
+        });
+        ready(ended)
+    }
+
+    fn marked_steps(
+        &self,
+        item: &ItemName,
+    ) -> impl Future<Output = Result<Vec<MarkedStep>, ItemStoreError>> {
+        let found = self.available().map(|()| {
+            let steps = self.steps.lock().unwrap_or_else(PoisonError::into_inner);
+            let mut mine: Vec<MarkedStep> = steps
+                .iter()
+                .filter(|(named, _)| named == item)
+                .map(|(_, step)| step.clone())
+                .collect();
+            mine.sort_by_key(|step| (step.started_at, step.kind));
+            mine
+        });
+        ready(found)
+    }
+
     fn record_usage(
         &self,
         usage: &SessionUsage,

@@ -155,6 +155,7 @@ impl State {
                         .and_then(|awaited| awaited.hold.as_ref())
                         .filter(|hold| now < hold.until)
                         .map(|hold| hold.by.clone()),
+                    awaiting_sign_off: Vec::new(),
                 }
             })
             .collect()

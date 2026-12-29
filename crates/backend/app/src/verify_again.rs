@@ -1,7 +1,10 @@
 use plumage_backend_domain::Backlog;
 use plumage_kernel::{CommitId, Fault, ItemName, PlumeName, VerifyAgainReason};
 
-use crate::{Change, Clock, ItemStore, ItemStoreError, MAX_ATTEMPTS, UpdateError};
+use crate::following::{follow_changes, held};
+use crate::{
+    Change, ChatStore, Clock, ItemStore, ItemStoreError, MAX_ATTEMPTS, UpdateError, UsageStore,
+};
 
 #[derive(Debug, thiserror::Error)]
 pub enum VerifyAgainError {
@@ -30,7 +33,7 @@ pub struct VerifyAgain<'a, S, C> {
     pub clock: &'a C,
 }
 
-impl<S: ItemStore, C: Clock> VerifyAgain<'_, S, C> {
+impl<S: ItemStore + UsageStore + ChatStore, C: Clock> VerifyAgain<'_, S, C> {
     pub async fn run(
         &self,
         work: &ItemName,
@@ -69,8 +72,16 @@ impl<S: ItemStore, C: Clock> VerifyAgain<'_, S, C> {
                 progress: Some(entry),
                 ..Change::to(item, None)
             };
-            match self.store.apply(&[change]).await {
-                Ok(()) => return Ok(name),
+            let changes = [change];
+            let before = held(self.store, &changes).await.map_err(unavailable)?;
+            match self.store.apply(&changes).await {
+                Ok(()) => {
+                    let at = self.clock.now();
+                    follow_changes(self.store, at, &before, &changes)
+                        .await
+                        .map_err(unavailable)?;
+                    return Ok(name);
+                }
                 Err(UpdateError::Stale) => {}
                 Err(UpdateError::Unavailable(fault)) => {
                     return Err(VerifyAgainError::Unavailable(fault));

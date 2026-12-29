@@ -327,7 +327,7 @@ mod top_bar {
             (paused(None), "Paused, nothing in hand", Look::Fine),
             (
                 paused(Some(item())),
-                "token-rotation: paused mid-work",
+                "Paused, keeping: token-rotation",
                 Look::Fine,
             ),
             (held, "Nothing started, next try in 40 s", Look::Problem),

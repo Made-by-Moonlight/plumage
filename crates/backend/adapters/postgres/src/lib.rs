@@ -698,6 +698,7 @@ async fn delete_in(
             "DELETE FROM item_status WHERE item = $1",
             "DELETE FROM item_observed WHERE item = $1",
             "DELETE FROM item_usage WHERE item = $1",
+            "DELETE FROM item_steps WHERE item = $1",
             "DELETE FROM item_check_runs WHERE item = $1",
             "DELETE FROM question_turns WHERE question IN (SELECT id FROM questions WHERE item = $1)",
             "DELETE FROM questions WHERE item = $1",

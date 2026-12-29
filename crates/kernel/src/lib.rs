@@ -17,6 +17,7 @@ mod project;
 mod question;
 mod release_reason;
 mod rework_reason;
+mod step_kind;
 mod text;
 mod time;
 mod title;
@@ -56,6 +57,7 @@ pub use project::{
 pub use question::{Opening, Question, Settled, Stage, Statement, Step, Turn};
 pub use release_reason::ReleaseReason;
 pub use rework_reason::ReworkReason;
+pub use step_kind::StepKind;
 pub use text::{
     AnswerText, BranchName, CheckCommand, CheckOutput, Choice, Choices, ChoicesError, EffortLevel,
     HarnessName, Line, MOST_ANSWER, MOST_CHOICES, MOST_FACTS, MOST_QUESTION, MOST_REPLY, ModelName,

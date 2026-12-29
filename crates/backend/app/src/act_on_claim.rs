@@ -1,7 +1,10 @@
 use plumage_backend_domain::{HoldError, Item, Lease, PauseLimit, ProgressEntry, ProgressNote};
 use plumage_kernel::{Fault, ItemName, PlumeName, Prose, ReleaseReason};
 
-use crate::{Change, Clock, ItemStore, ItemStoreError, MAX_ATTEMPTS, UpdateError};
+use crate::following::follow;
+use crate::{
+    Change, ChatStore, Clock, ItemStore, ItemStoreError, MAX_ATTEMPTS, UpdateError, UsageStore,
+};
 
 /// What a plume does with an item it holds.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -42,7 +45,7 @@ pub struct ActOnClaim<'a, S, C> {
     pub pause_limit: PauseLimit,
 }
 
-impl<S: ItemStore, C: Clock> ActOnClaim<'_, S, C> {
+impl<S: ItemStore + UsageStore + ChatStore, C: Clock> ActOnClaim<'_, S, C> {
     pub async fn run(
         &self,
         name: &ItemName,
@@ -84,7 +87,12 @@ impl<S: ItemStore, C: Clock> ActOnClaim<'_, S, C> {
                 });
             }
             match self.store.apply(&[change]).await {
-                Ok(()) => return Ok(changed),
+                Ok(()) => {
+                    follow(self.store, now, Some(&stored.item), &changed)
+                        .await
+                        .map_err(unavailable)?;
+                    return Ok(changed);
+                }
                 Err(UpdateError::Stale) => {}
                 Err(UpdateError::Unavailable(fault)) => {
                     return Err(ActOnClaimError::Unavailable(fault));

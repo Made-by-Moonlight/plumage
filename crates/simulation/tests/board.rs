@@ -316,6 +316,28 @@ mod board {
     }
 
     impl UsageStore for SharedStore {
+        async fn begin_step(
+            &self,
+            item: &ItemName,
+            kind: plumage_kernel::StepKind,
+            at: UnixMillis,
+        ) -> Result<(), ItemStoreError> {
+            self.store.begin_step(item, kind, at).await
+        }
+        async fn end_steps(
+            &self,
+            item: &ItemName,
+            kind: plumage_kernel::StepKind,
+            at: UnixMillis,
+        ) -> Result<(), ItemStoreError> {
+            self.store.end_steps(item, kind, at).await
+        }
+        async fn marked_steps(
+            &self,
+            item: &ItemName,
+        ) -> Result<Vec<plumage_backend_domain::MarkedStep>, ItemStoreError> {
+            self.store.marked_steps(item).await
+        }
         async fn record_usage(&self, usage: &SessionUsage) -> Result<(), ItemStoreError> {
             self.store.record_usage(usage).await
         }
@@ -883,6 +905,7 @@ mod board {
         let run = |session: &str, started: i64, tokens: Option<TokenUsage>| RunReport {
             session: session.to_owned(),
             started_at: UnixMillis::new(started),
+            ended_at: UnixMillis::new(9_000),
             harness: "claude".to_owned(),
             model: Some("claude-sonnet-5-5".to_owned()),
             tokens,
@@ -932,6 +955,7 @@ mod board {
         let run = |session: &str, started: i64, tokens: Option<TokenUsage>| RunReport {
             session: session.to_owned(),
             started_at: UnixMillis::new(started),
+            ended_at: UnixMillis::new(9_000),
             harness: "claude".to_owned(),
             model: Some("claude-sonnet-5-5".to_owned()),
             tokens,
@@ -985,6 +1009,7 @@ mod board {
         let run = |session: &str, tokens: Option<TokenUsage>| RunReport {
             session: session.to_owned(),
             started_at: UnixMillis::new(1),
+            ended_at: UnixMillis::new(9_000),
             harness: "claude".to_owned(),
             model: Some("claude-sonnet-5-5".to_owned()),
             tokens,
@@ -1022,6 +1047,7 @@ mod board {
         let report = RunReport {
             session: "d1".to_owned(),
             started_at: UnixMillis::new(1),
+            ended_at: UnixMillis::new(9_000),
             harness: "claude".to_owned(),
             model: None,
             tokens: None,
@@ -1040,6 +1066,7 @@ mod board {
         let report = RunReport {
             session: "s1".to_owned(),
             started_at: UnixMillis::new(1),
+            ended_at: UnixMillis::new(9_000),
             harness: "claude".to_owned(),
             model: None,
             tokens: None,

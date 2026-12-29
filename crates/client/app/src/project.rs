@@ -21,6 +21,9 @@ pub struct OpenWork {
     pub latest_reply: Option<ChatMessage>,
     /// The designer holding this work to write a reply now; not set when none does.
     pub designer: Option<PlumeName>,
+    /// The latest version of each design made in this thread that waits for a person to sign it
+    /// off.
+    pub awaiting_sign_off: Vec<DesignVersion>,
 }
 
 /// What a person sees of a project: its open work with the questions waiting, and its chat.

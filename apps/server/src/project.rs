@@ -6,7 +6,7 @@ use plumage_backend_app::{
     KeepPreview, ListDesigns, ListPreviewed, ListProjects, ListSignOffs, OpenWork, OtherWork,
     PresenceStore, ProjectGates, ProjectOpen, ProjectView, ReadDesign, ReadMergeGates, ReadPreview,
     ReadProject, ReadWorkBrief, RemoveProject, RemoveWork, Reply, RestoreWork, SayInProject,
-    SignOffDesign, StartProject, TakeWork, WorkBrief,
+    SignOffDesign, StartProject, TakeWork, UsageStore, WorkBrief,
 };
 use plumage_backend_domain::{Assignee, ChatProposed, DefaultChecks, Lease};
 use plumage_kernel::MergeGates;
@@ -252,6 +252,7 @@ fn open_work(open: &OpenWork) -> pb::OpenWork {
         replies: open.replies,
         latest_reply: open.latest_reply.as_ref().map(message),
         designer: wire::text(open.designer.as_ref()),
+        awaiting_sign_off: open.awaiting_sign_off.iter().map(design_version).collect(),
     }
 }
 
@@ -392,7 +393,7 @@ fn invalid(reader: &Reader) -> Status {
 #[tonic::async_trait]
 impl<S, C, B> ProjectService for ProjectHandler<S, C, B>
 where
-    S: ChatStore + ItemStore + PresenceStore + 'static,
+    S: ChatStore + ItemStore + PresenceStore + UsageStore + 'static,
     C: Clock + 'static,
     B: BrainStore + 'static,
 {

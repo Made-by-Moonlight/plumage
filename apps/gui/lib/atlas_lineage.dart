@@ -89,12 +89,27 @@ LineageSelection? normalizeLineageSelection(
   return exists ? current : defaultLineageSelection(lineage);
 }
 
-String lineageStatusLabel(CardStatus status) => switch (status) {
-  CardStatus.done => 'done',
-  CardStatus.inProgress => 'in progress',
-  CardStatus.open => 'open',
-  CardStatus.waiting => 'waiting',
-};
+class PausedRoost extends InheritedWidget {
+  const PausedRoost({super.key, required this.isPaused, required super.child});
+
+  final bool isPaused;
+
+  static bool of(BuildContext context) =>
+      context.dependOnInheritedWidgetOfExactType<PausedRoost>()?.isPaused ??
+      false;
+
+  @override
+  bool updateShouldNotify(PausedRoost oldWidget) =>
+      isPaused != oldWidget.isPaused;
+}
+
+String lineageStatusLabel(CardStatus status, {bool isPaused = false}) =>
+    switch (status) {
+      CardStatus.done => 'done',
+      CardStatus.inProgress => isPaused ? 'paused' : 'in progress',
+      CardStatus.open => 'open',
+      CardStatus.waiting => 'waiting',
+    };
 
 enum LineageEdgeKind {
   decisionToWork,
@@ -674,7 +689,7 @@ class _LineageGraphCanvasState extends State<LineageGraphCanvas> {
           ),
         ),
         const SizedBox(height: 12),
-        const _LineageLegend(),
+        _LineageLegend(isPaused: PausedRoost.of(context)),
       ],
     );
   }
@@ -999,7 +1014,10 @@ class _ItemNodeWidget extends StatelessWidget {
     final textColor = isWaiting
         ? colors.attention
         : (isSelected ? colors.text : colors.text2);
-    final statusText = lineageStatusLabel(item.status);
+    final statusText = lineageStatusLabel(
+      item.status,
+      isPaused: PausedRoost.of(context),
+    );
 
     return Positioned(
       left: center.dx - labelWidth / 2,
@@ -1068,7 +1086,9 @@ class _ItemNodeWidget extends StatelessWidget {
 }
 
 class _LineageLegend extends StatelessWidget {
-  const _LineageLegend();
+  const _LineageLegend({required this.isPaused});
+
+  final bool isPaused;
 
   @override
   Widget build(BuildContext context) {
@@ -1080,7 +1100,7 @@ class _LineageLegend extends StatelessWidget {
       children: [
         _LegendSwatch(label: 'done', fill: colors.work, stroke: colors.work),
         _LegendSwatch(
-          label: 'in progress',
+          label: isPaused ? 'paused' : 'in progress',
           fill: Color.lerp(colors.canvas, colors.work, 0.45)!,
           stroke: colors.work,
         ),
@@ -1471,7 +1491,7 @@ class _ItemInspector extends StatelessWidget {
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         Text(
-          '$kindLabel · ${lineageStatusLabel(item.status)}',
+          '$kindLabel · ${lineageStatusLabel(item.status, isPaused: PausedRoost.of(context))}',
           style: TextStyle(
             color: statusColor,
             fontSize: 12,
@@ -1685,7 +1705,7 @@ class _LinkedItemRow extends StatelessWidget {
             if (status != null) ...[
               const SizedBox(width: 12),
               Text(
-                lineageStatusLabel(status!),
+                lineageStatusLabel(status!, isPaused: PausedRoost.of(context)),
                 style: TextStyle(color: statusColor, fontSize: 12),
               ),
             ],

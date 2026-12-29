@@ -2,13 +2,13 @@ use plumage_backend_app::{
     Change, ChatStore, ChatWriteError, Detail, IdeasWrite, InsertError, ItemStore, ItemStoreError,
     PresenceStore, Revision, Stored, TakeError, UpdateError, UsageStore, WorkAsked,
 };
-use plumage_backend_domain::{DesignUsage, Item, ModelPrice, Question, SessionUsage};
+use plumage_backend_domain::{DesignUsage, Item, MarkedStep, ModelPrice, Question, SessionUsage};
 use plumage_backend_postgres::PgItemStore;
 use plumage_backend_sqlite::SqliteItemStore;
 use plumage_kernel::{
     Awaited, ChatMessage, Design, DesignPreview, DesignVersion, GateRecord, ItemName, KeptDesign,
     Line, MergeGates, PlumeName, PlumePresence, Previewed, Project, ProjectId, QuestionId, SignOff,
-    UnixMillis, Work, WorkId, WorkIdeas,
+    StepKind, UnixMillis, Work, WorkId, WorkIdeas,
 };
 
 pub enum AnyStore {
@@ -137,6 +137,37 @@ impl ItemStore for AnyStore {
 }
 
 impl UsageStore for AnyStore {
+    async fn begin_step(
+        &self,
+        item: &ItemName,
+        kind: StepKind,
+        at: UnixMillis,
+    ) -> Result<(), ItemStoreError> {
+        match self {
+            AnyStore::Sqlite(store) => store.begin_step(item, kind, at).await,
+            AnyStore::Postgres(store) => store.begin_step(item, kind, at).await,
+        }
+    }
+
+    async fn end_steps(
+        &self,
+        item: &ItemName,
+        kind: StepKind,
+        at: UnixMillis,
+    ) -> Result<(), ItemStoreError> {
+        match self {
+            AnyStore::Sqlite(store) => store.end_steps(item, kind, at).await,
+            AnyStore::Postgres(store) => store.end_steps(item, kind, at).await,
+        }
+    }
+
+    async fn marked_steps(&self, item: &ItemName) -> Result<Vec<MarkedStep>, ItemStoreError> {
+        match self {
+            AnyStore::Sqlite(store) => store.marked_steps(item).await,
+            AnyStore::Postgres(store) => store.marked_steps(item).await,
+        }
+    }
+
     async fn record_usage(&self, usage: &SessionUsage) -> Result<(), ItemStoreError> {
         match self {
             AnyStore::Sqlite(store) => store.record_usage(usage).await,
