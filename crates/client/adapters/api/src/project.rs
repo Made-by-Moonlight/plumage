@@ -5,10 +5,10 @@ use plumage_client_app::{
 use plumage_kernel::{
     AnswerText, BuiltDifferently, ChatFiling, ChatImage, ChatMessage, ChatProposal, CheckCommand,
     DesignPreview, DesignVersion, DraftItem, Fault, FeatureItem, GateChange, GateRecord, Given,
-    Giver, Handled, ItemName, KeptDesign, Line, MergeGates, Outcome, PlumeName, Preview,
+    Giver, Handled, ItemName, KeptDesign, Line, MergeGates, NamedWork, Outcome, PlumeName, Preview,
     PreviewFailure, Previewed, Project, ProjectId, ProposalId, Prose, QuestionId, RepoName,
     SentItem, Settlement, SignOff, Spec, SpecCause, SpecLine, SpecLineId, SpecWording, Title,
-    UnixMillis, Work, WorkId, WorkIdeas, WorkState,
+    UnixMillis, Work, WorkId, WorkIdeas, WorkRef, WorkState, WorkWait, WorkWaits,
 };
 use plumage_protocol::brain::v1::FeatureItem as BrainFeatureItem;
 use plumage_protocol::project::v1 as pb;
@@ -206,6 +206,28 @@ fn wire_link((kind, name): (&'static str, String)) -> pb::SpecLink {
         kind: kind.to_owned(),
         name,
     }
+}
+
+fn wire_work_ref(feature: &WorkRef) -> pb::WorkRef {
+    pb::WorkRef {
+        project: feature.project.to_string(),
+        work: feature.work.to_string(),
+    }
+}
+
+fn work_ref(field: &'static str, sent: Option<&pb::WorkRef>) -> Result<WorkRef, WireError> {
+    let sent = sent.ok_or(WireError::MissingWorkRef(field))?;
+    Ok(WorkRef {
+        project: project_id(field, &sent.project)?,
+        work: work_id(field, &sent.work)?,
+    })
+}
+
+fn named_work(sent: &pb::NamedWorkRef) -> Result<NamedWork, WireError> {
+    Ok(NamedWork {
+        work: work_ref("work_waits.work", sent.work.as_ref())?,
+        label: sent.label.clone(),
+    })
 }
 
 fn project_id(field: &'static str, raw: &str) -> Result<ProjectId, WireError> {
@@ -589,6 +611,49 @@ impl ProjectApi for GrpcBoardApi {
             .await
             .map_err(into_project_error)?;
         Ok(())
+    }
+
+    async fn add_work_wait(&self, wait: &WorkWait) -> Result<(), ProjectApiError> {
+        self.project
+            .clone()
+            .add_work_wait(pb::AddWorkWaitRequest {
+                work: Some(wire_work_ref(&wait.work)),
+                needs: Some(wire_work_ref(&wait.needs)),
+            })
+            .await
+            .map_err(into_project_error)?;
+        Ok(())
+    }
+
+    async fn remove_work_wait(&self, wait: &WorkWait) -> Result<(), ProjectApiError> {
+        self.project
+            .clone()
+            .remove_work_wait(pb::RemoveWorkWaitRequest {
+                work: Some(wire_work_ref(&wait.work)),
+                needs: Some(wire_work_ref(&wait.needs)),
+            })
+            .await
+            .map_err(into_project_error)?;
+        Ok(())
+    }
+
+    async fn read_work_waits(&self, feature: &WorkRef) -> Result<WorkWaits, ProjectApiError> {
+        let response = self
+            .project
+            .clone()
+            .read_work_waits(pb::ReadWorkWaitsRequest {
+                work: Some(wire_work_ref(feature)),
+            })
+            .await
+            .map_err(into_project_error)?
+            .into_inner();
+        let named = |sent: &[pb::NamedWorkRef]| -> Result<Vec<NamedWork>, WireError> {
+            sent.iter().map(named_work).collect()
+        };
+        Ok(WorkWaits {
+            needs: named(&response.needs).map_err(unreadable)?,
+            needed_by: named(&response.needed_by).map_err(unreadable)?,
+        })
     }
 
     async fn restore_work(

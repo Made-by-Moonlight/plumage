@@ -397,4 +397,58 @@ mod project_api {
         let kept = block_on(api.read_spec(&project(), &work("alpha"))).unwrap();
         assert_eq!(kept.built_differently, vec![first]);
     }
+
+    #[test]
+    fn features_waits_are_kept_read_and_taken_away_and_a_loop_is_refused() {
+        use plumage_kernel::{WorkRef, WorkWait};
+        let (_, api) = served();
+        let feature = |raw: &str| WorkRef::new(&project(), &work(raw));
+        let wait = |work: &str, needs: &str| WorkWait {
+            work: feature(work),
+            needs: feature(needs),
+        };
+        block_on(api.add_work_wait(&wait("alpha", "beta"))).unwrap();
+        block_on(api.add_work_wait(&wait("alpha", "beta"))).unwrap();
+
+        let alpha = block_on(api.read_work_waits(&feature("alpha"))).unwrap();
+        assert_eq!(alpha.needs.len(), 1);
+        assert_eq!(alpha.needs[0].work, feature("beta"));
+        assert_eq!(alpha.needed_by.len(), 0);
+        let beta = block_on(api.read_work_waits(&feature("beta"))).unwrap();
+        assert_eq!(beta.needed_by[0].work, feature("alpha"));
+
+        let refused = block_on(api.add_work_wait(&wait("beta", "alpha")));
+        assert!(
+            matches!(refused, Err(ProjectApiError::WorkWaitLoop(_))),
+            "{refused:?}"
+        );
+        let joined = block_on(api.join_work(&project(), &work("beta"), &work("alpha")));
+        assert!(joined.is_ok(), "{joined:?}");
+        let unknown = block_on(api.read_work_waits(&feature("beta")));
+        assert!(matches!(unknown, Err(ProjectApiError::UnknownWork)));
+    }
+
+    #[test]
+    fn joining_features_that_wait_through_another_is_refused_and_a_missing_link_cannot_be_taken_away()
+     {
+        use plumage_kernel::{WorkRef, WorkWait};
+        let (_, api) = served();
+        let api = api.with_work(open("gamma"));
+        let wait = |work: &str, needs: &str| WorkWait {
+            work: WorkRef::new(&project(), &self::work(work)),
+            needs: WorkRef::new(&project(), &self::work(needs)),
+        };
+        block_on(api.add_work_wait(&wait("alpha", "gamma"))).unwrap();
+        block_on(api.add_work_wait(&wait("gamma", "beta"))).unwrap();
+
+        let refused = block_on(api.join_work(&project(), &work("beta"), &work("alpha")));
+        assert!(
+            matches!(refused, Err(ProjectApiError::WorkWaitLoop(_))),
+            "{refused:?}"
+        );
+        let missing = block_on(api.remove_work_wait(&wait("beta", "alpha")));
+        assert!(matches!(missing, Err(ProjectApiError::InvalidFields(_))));
+        block_on(api.remove_work_wait(&wait("gamma", "beta"))).unwrap();
+        block_on(api.join_work(&project(), &work("beta"), &work("alpha"))).unwrap();
+    }
 }

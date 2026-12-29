@@ -54,6 +54,7 @@ mod take_work;
 mod verify_again;
 mod waiting_questions;
 mod withdraw_question;
+mod work_waits;
 
 pub use accept_chat_proposal::{
     AcceptChatProposal, AcceptChatProposalError, AcceptedChatProposal, DiscardChatProposal,
@@ -103,7 +104,7 @@ pub use plume_costs::{ListPlumeCosts, ListPlumeCostsError};
 pub use ports::{
     Change, ChatStore, ChatWriteError, Clock, Detail, IdeasWrite, InsertError, ItemStore,
     ItemStoreError, PresenceStore, Revision, SpecStore, Stored, TakeError, TrackedIssue, Tracker,
-    TrackerError, UpdateError, UsageStore, WorkAsked,
+    TrackerError, UpdateError, UsageStore, WorkAsked, WorkWaitStore,
 };
 pub use prices::{ListPrices, ListPricesError, NewPrice, SetPrice, SetPriceError};
 pub use read_design::{ReadDesign, ReadDesignError};
@@ -137,3 +138,7 @@ pub use withdraw_question::{WithdrawQuestion, WithdrawQuestionError};
 
 /// How many times a use case rereads an item after losing a race to update it.
 pub const MAX_ATTEMPTS: usize = 3;
+pub use work_waits::{
+    AddWorkWait, AddWorkWaitError, ReadWorkWaits, ReadWorkWaitsError, RemoveWorkWait,
+    RemoveWorkWaitError,
+};

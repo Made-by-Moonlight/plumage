@@ -106,6 +106,7 @@ impl Designer {
                 | ProjectCommand::ArchiveWork { .. }
                 | ProjectCommand::RestoreWork { .. }
                 | ProjectCommand::JoinWork { .. }
+                | ProjectCommand::Waits(_)
                 | ProjectCommand::RemoveWork { .. }
                 | ProjectCommand::RemoveProject { .. } => Ok(()),
             },
@@ -352,6 +353,22 @@ mod tests {
         for (args, refusal) in refused {
             let mut parsed = command(&args);
             assert_eq!(kite().prepare(&mut parsed), Err(refusal), "{args:?}");
+        }
+    }
+
+    #[test]
+    fn a_designer_reads_and_changes_what_features_wait_on() {
+        for args in [
+            vec!["waits", "show", "shop", "cart"],
+            vec!["waits", "add", "shop", "cart", "accounts", "login"],
+            vec!["waits", "remove", "shop", "cart", "accounts", "login"],
+        ] {
+            let mut waits = command(&args);
+            assert_eq!(kite().prepare(&mut waits), Ok(()), "{args:?}");
+            assert!(
+                matches!(waits, Command::Project(ProjectCommand::Waits(_))),
+                "{waits:?}"
+            );
         }
     }
 }

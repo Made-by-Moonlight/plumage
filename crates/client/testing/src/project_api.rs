@@ -10,9 +10,10 @@ use plumage_client_app::{
 use plumage_kernel::{
     Awaited, BuiltDifferently, ChatFiling, ChatImage, ChatMessage, ChatProposal, Decision,
     DesignPreview, DesignVersion, DraftItem, Fault, GateChange, GateRecord, Handled, ItemName,
-    KeptDesign, Line, MergeGates, PlumeName, Previewed, Project, ProjectId, ProposalId, Prose,
-    Recorded, ReplyHold, SentItem, Settlement, SignOff, Spec, SpecCause, SpecLine, SpecLineId,
-    SpecWording, Title, Work, WorkId, WorkIdeas, WorkState,
+    KeptDesign, Line, MergeGates, NamedWork, PlumeName, Previewed, Project, ProjectId, ProposalId,
+    Prose, Recorded, ReplyHold, SentItem, Settlement, SignOff, Spec, SpecCause, SpecLine,
+    SpecLineId, SpecWording, Title, Work, WorkId, WorkIdeas, WorkRef, WorkState, WorkWait,
+    WorkWaits,
 };
 
 use crate::FakeClock;
@@ -33,6 +34,7 @@ struct State {
     gates: Vec<(ProjectId, MergeGates)>,
     gate_changes: Vec<(ProjectId, GateRecord)>,
     item_projects: Vec<(ItemName, ProjectId)>,
+    waits: Vec<WorkWait>,
 }
 
 impl State {
@@ -61,6 +63,30 @@ impl State {
             Ok(())
         } else {
             Err(ProjectApiError::InvalidFields(vec!["cause".to_owned()]))
+        }
+    }
+
+    fn known_feature(&self, feature: &WorkRef) -> Result<(), ProjectApiError> {
+        self.project(&feature.project)?;
+        self.work
+            .iter()
+            .any(|work| work.project == feature.project && work.id == feature.work)
+            .then_some(())
+            .ok_or(ProjectApiError::UnknownWork)
+    }
+
+    fn named_feature(&self, feature: &WorkRef) -> NamedWork {
+        let label = self
+            .work
+            .iter()
+            .find(|work| work.project == feature.project && work.id == feature.work)
+            .map_or_else(
+                || feature.work.to_string(),
+                |work| work.label.as_str().to_owned(),
+            );
+        NamedWork {
+            work: feature.clone(),
+            label,
         }
     }
 
@@ -258,6 +284,7 @@ impl FakeProjectApi {
             gates: Vec::new(),
             gate_changes: Vec::new(),
             item_projects: Vec::new(),
+            waits: Vec::new(),
         })))
     }
 
@@ -525,6 +552,8 @@ impl FakeProjectApi {
         if from == into {
             return Err(ProjectApiError::InvalidFields(vec!["into".to_owned()]));
         }
+        state.waits = WorkWait::joined(&state.waits, project, from, into)
+            .map_err(|error| ProjectApiError::WorkWaitLoop(error.to_string()))?;
         state
             .work
             .retain(|found| !(&found.project == project && &found.id == from));
@@ -1246,6 +1275,61 @@ impl ProjectApi for FakeProjectApi {
             found.sort_by(|a, b| a.name.as_str().cmp(b.name.as_str()));
             found
         }))
+    }
+
+    fn add_work_wait(
+        &self,
+        wait: &WorkWait,
+    ) -> impl Future<Output = Result<(), ProjectApiError>> + Send {
+        let mut state = self.state();
+        let added = state.known_feature(&wait.work).and_then(|()| {
+            state.known_feature(&wait.needs)?;
+            if state.waits.contains(wait) {
+                return Ok(());
+            }
+            wait.allowed_beside(&state.waits)
+                .map_err(|error| ProjectApiError::WorkWaitLoop(error.to_string()))?;
+            state.waits.push(wait.clone());
+            Ok(())
+        });
+        std::future::ready(added)
+    }
+
+    fn remove_work_wait(
+        &self,
+        wait: &WorkWait,
+    ) -> impl Future<Output = Result<(), ProjectApiError>> + Send {
+        let mut state = self.state();
+        let before = state.waits.len();
+        state.waits.retain(|kept| kept != wait);
+        let removed = if state.waits.len() < before {
+            Ok(())
+        } else {
+            Err(ProjectApiError::InvalidFields(vec!["needs".to_owned()]))
+        };
+        std::future::ready(removed)
+    }
+
+    fn read_work_waits(
+        &self,
+        feature: &WorkRef,
+    ) -> impl Future<Output = Result<WorkWaits, ProjectApiError>> + Send {
+        let state = self.state();
+        let read = state.known_feature(feature).map(|()| {
+            let mut held = state.waits.clone();
+            held.sort();
+            let mut waits = WorkWaits::default();
+            for link in &held {
+                if &link.work == feature {
+                    waits.needs.push(state.named_feature(&link.needs));
+                }
+                if &link.needs == feature {
+                    waits.needed_by.push(state.named_feature(&link.work));
+                }
+            }
+            waits
+        });
+        std::future::ready(read)
     }
 
     fn merge_gates(

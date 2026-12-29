@@ -7,6 +7,7 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 use plumage_backend_app::{
     Change, ChatStore, ChatWriteError, Detail, IdeasWrite, InsertError, ItemStore, ItemStoreError,
     PresenceStore, Revision, SpecStore, Stored, TakeError, UpdateError, UsageStore, WorkAsked,
+    WorkWaitStore,
 };
 use plumage_backend_domain::{
     DesignUsage, Item, ItemState, MarkedStep, ModelPrice, ProgressEntry, Question, SessionUsage,
@@ -16,7 +17,7 @@ use plumage_kernel::{
     Awaited, BuiltDifferently, ChatMessage, DecisionId, Design, DesignPreview, DesignVersion,
     Fault, GateRecord, ItemName, KeptDesign, Line, MergeGates, PlumeName, PlumePresence, Previewed,
     Project, ProjectId, QuestionId, RepoName, Settlement, SignOff, SpecCause, SpecLine, SpecLineId,
-    SpecWording, UnixMillis, Work, WorkId, WorkIdeas,
+    SpecWording, UnixMillis, Work, WorkId, WorkIdeas, WorkRef, WorkWait,
 };
 use plumage_kernel::{ItemEdit, StepKind};
 
@@ -86,6 +87,7 @@ pub struct InMemoryItemStore {
     design_usages: Mutex<Vec<DesignUsage>>,
     steps: Mutex<Vec<(ItemName, MarkedStep)>>,
     specs: Mutex<Vec<(ProjectId, SpecLine)>>,
+    waits: Mutex<Vec<WorkWait>>,
     built: Mutex<Vec<(ProjectId, BuiltDifferently)>>,
     prices: Mutex<BTreeMap<String, ModelPrice>>,
     unavailable: AtomicBool,
@@ -132,6 +134,25 @@ impl InMemoryItemStore {
             Some(fault) => Err(ItemStoreError::Unavailable(fault)),
             None => Ok(read(&self.chats())),
         }
+    }
+
+    fn move_waits(
+        &self,
+        project: &ProjectId,
+        from: &WorkId,
+        into: &WorkId,
+    ) -> Result<(), ChatWriteError> {
+        let mut waits = self.waits.lock().unwrap_or_else(PoisonError::into_inner);
+        *waits = WorkWait::joined(&waits, project, from, into)
+            .map_err(|_looped| ChatWriteError::Changed)?;
+        Ok(())
+    }
+
+    fn drop_waits(&self, of: impl Fn(&WorkRef) -> bool) {
+        self.waits
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .retain(|link| !of(&link.work) && !of(&link.needs));
     }
 
     fn move_spec(&self, project: &ProjectId, from: &WorkId, into: &WorkId, decisions: u32) {
@@ -869,6 +890,7 @@ impl ChatStore for InMemoryItemStore {
                 .work
                 .retain(|stored| !(&stored.project == project && &stored.id == from));
             self.move_spec(project, from, &into.id, 0);
+            self.move_waits(project, from, &into.id)?;
             Ok(())
         }))
     }
@@ -883,6 +905,10 @@ impl ChatStore for InMemoryItemStore {
             if !chats.has_work(project, from) || !chats.has_work(project, into) {
                 return Err(ChatWriteError::UnknownWork);
             }
+            if self.take_stale() {
+                return Err(ChatWriteError::Changed);
+            }
+            self.move_waits(project, from, into)?;
             let gone = chats
                 .work
                 .iter()
@@ -971,6 +997,7 @@ impl ChatStore for InMemoryItemStore {
                 .messages
                 .retain(|(of, message)| !(of == project && &message.work == work));
             chats.ideas.remove(&(project.clone(), work.clone()));
+            self.drop_waits(|feature| &feature.project == project && &feature.work == work);
             self.specs
                 .lock()
                 .unwrap_or_else(PoisonError::into_inner)
@@ -1000,6 +1027,7 @@ impl ChatStore for InMemoryItemStore {
             chats.gates.remove(project);
             chats.gate_changes.retain(|(of, _)| of != project);
             chats.ideas.retain(|(of, _), _| of != project);
+            self.drop_waits(|feature| &feature.project == project);
             self.specs
                 .lock()
                 .unwrap_or_else(PoisonError::into_inner)
@@ -1033,6 +1061,54 @@ impl PresenceStore for InMemoryItemStore {
             plumes.values().cloned().collect()
         });
         ready(noted)
+    }
+}
+
+impl WorkWaitStore for InMemoryItemStore {
+    fn work_waits(&self) -> impl Future<Output = Result<Vec<WorkWait>, ItemStoreError>> {
+        ready(self.available().map(|()| {
+            self.waits
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .clone()
+        }))
+    }
+
+    fn add_work_wait(
+        &self,
+        wait: &WorkWait,
+        held: &[WorkWait],
+    ) -> impl Future<Output = Result<(), UpdateError>> {
+        let result = match self.available() {
+            Err(ItemStoreError::Unavailable(fault)) => Err(UpdateError::Unavailable(fault)),
+            Ok(()) if self.take_stale() => Err(UpdateError::Stale),
+            Ok(()) => {
+                let mut waits = self.waits.lock().unwrap_or_else(PoisonError::into_inner);
+                let unchanged =
+                    waits.len() == held.len() && held.iter().all(|link| waits.contains(link));
+                if unchanged {
+                    if !waits.contains(wait) {
+                        waits.push(wait.clone());
+                    }
+                    Ok(())
+                } else {
+                    Err(UpdateError::Stale)
+                }
+            }
+        };
+        ready(result)
+    }
+
+    fn remove_work_wait(
+        &self,
+        wait: &WorkWait,
+    ) -> impl Future<Output = Result<bool, ItemStoreError>> {
+        ready(self.available().map(|()| {
+            let mut waits = self.waits.lock().unwrap_or_else(PoisonError::into_inner);
+            let before = waits.len();
+            waits.retain(|link| link != wait);
+            waits.len() != before
+        }))
     }
 }
 
