@@ -200,6 +200,9 @@ impl ItemDetail {
                     .to_owned(),
             );
         }
+        if let Some(gap @ RepoGap::Busy { .. }) = &self.card.repo_gap {
+            return Some(gap.reason());
+        }
         let unserved = self.repos_unserved();
         if unserved.is_empty() {
             return None;
@@ -212,8 +215,8 @@ impl ItemDetail {
             })
             .collect();
         Some(format!(
-            "it waits for a roost with every repo it needs; none asked for work lately in {}; \
-             add a repo to a roost with `plumage repo add NAME REMOTE`",
+            "it waits for a machine with every repo it needs; none asked for work lately in {}; \
+             add the repo with `plumage repo add NAME REMOTE`",
             each.join(" or ")
         ))
     }
@@ -448,9 +451,8 @@ mod tests {
         assert_eq!(claimed.waits_for_repos(), None);
         assert_eq!(
             open.waits_for_repos().unwrap(),
-            "it waits for a roost with every repo it needs; none asked for work lately in design \
-             (last 10 min ago) or docs (never); add a repo to a roost with `plumage repo add NAME \
-             REMOTE`"
+            "it waits for a machine with every repo it needs; none asked for work lately in design \
+             (last 10 min ago) or docs (never); add the repo with `plumage repo add NAME REMOTE`"
         );
     }
 

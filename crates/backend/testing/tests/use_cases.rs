@@ -1486,6 +1486,35 @@ mod board {
     }
 
     #[test]
+    fn an_open_item_whose_repo_is_held_by_busy_plumes_says_so_and_whether_plumage_is_paused() {
+        let world = World::new();
+        world.add_here("served", Task::Work);
+        world.claim("served", "wren").unwrap();
+        world.add_here("waiting", Task::Work);
+        let list = ListBoard {
+            store: &world.store,
+            clock: &world.clock,
+        };
+        let board = block_on(list.run()).unwrap();
+        assert_eq!(
+            board.repo_gaps.get(&name("waiting")),
+            Some(&RepoGap::Busy { paused: false })
+        );
+        world.act("served", "wren", ClaimAction::Pause).unwrap();
+        let board = block_on(list.run()).unwrap();
+        assert_eq!(
+            board.repo_gaps.get(&name("waiting")),
+            Some(&RepoGap::Busy { paused: true })
+        );
+        let get = GetItem {
+            store: &world.store,
+            clock: &world.clock,
+        };
+        let view = block_on(get.run(&name("waiting"))).unwrap();
+        assert_eq!(view.repo_gap, Some(RepoGap::Busy { paused: true }));
+    }
+
+    #[test]
     fn verified_work_gets_one_rework_for_a_commit_and_reason() {
         let world = World::new();
         world.add_here("x", Task::Work);

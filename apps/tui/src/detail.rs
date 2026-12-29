@@ -611,7 +611,7 @@ mod tests {
         unclaimed, added 2 min ago
 
         Waiting
-          why            it waits for a roost with every repo it needs; none asked for work lately in design (never); add a repo to a roost with `plumage repo add NAME REMOTE`
+          why            it waits for a machine with every repo it needs; none asked for work lately in design (never); add the repo with `plumage repo add NAME REMOTE`
 
         Scope
           level          standard

@@ -18,7 +18,7 @@ pub struct Board {
     /// Every work item with a passing verification.
     pub verified: BTreeSet<ItemName>,
     /// For each open item no plume can be offered for want of a repo, what is missing: it names no
-    /// repo, or no roost asked for work lately in some repo it needs.
+    /// repo, no machine has a repo it needs, or the machines that have them are all busy.
     pub repo_gaps: BTreeMap<ItemName, RepoGap>,
     /// The items that wait for a design none of whose versions is signed off yet. Nobody is
     /// offered them until one is.
@@ -89,9 +89,10 @@ impl<S: ItemStore + ChatStore, C: Clock> ListBoard<'_, S, C> {
             .filter(|item| backlog.has_passed_verification(&item.name))
             .map(|item| item.name.clone())
             .collect();
+        let busy = backlog.busy_repos();
         let repo_gaps = items
             .iter()
-            .filter_map(|item| Some((item.name.clone(), backlog.repo_gap(item, &asked)?)))
+            .filter_map(|item| Some((item.name.clone(), backlog.repo_gap(item, &asked, &busy)?)))
             .collect();
         let awaiting_design = items
             .iter()

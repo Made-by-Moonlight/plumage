@@ -230,12 +230,22 @@ pub fn item_level(level: ItemLevel) -> pb::ItemLevel {
     }
 }
 
-fn repo_gap(names_no_repo: bool, unserved: &[String]) -> Result<Option<RepoGap>, WireError> {
+fn repo_gap(
+    names_no_repo: bool,
+    unserved: &[String],
+    repos_busy: bool,
+    plumage_paused: bool,
+) -> Result<Option<RepoGap>, WireError> {
     if names_no_repo {
         return Ok(Some(RepoGap::NamesNone));
     }
     let unserved = each(unserved, text("unserved_repos", RepoName::parse))?;
-    Ok((!unserved.is_empty()).then_some(RepoGap::Unserved(unserved)))
+    if !unserved.is_empty() {
+        return Ok(Some(RepoGap::Unserved(unserved)));
+    }
+    Ok(repos_busy.then_some(RepoGap::Busy {
+        paused: plumage_paused,
+    }))
 }
 
 pub fn repo(field: &'static str, raw: &str) -> Result<RepoName, WireError> {
@@ -470,7 +480,12 @@ pub fn card(item: pb::Item) -> Result<Card, WireError> {
         waits_on_withdrawn: each(&item.waits_on_withdrawn, |raw| {
             name("waits_on_withdrawn", raw)
         })?,
-        repo_gap: repo_gap(item.names_no_repo, &item.unserved_repos)?,
+        repo_gap: repo_gap(
+            item.names_no_repo,
+            &item.unserved_repos,
+            item.repos_busy,
+            item.plumage_paused,
+        )?,
         needs: each(&item.needs, |raw| name("needs", raw))?,
         reworks: given(&item.reworks, |raw| name("reworks", raw))?,
         decided_in: given(&item.decided_in, |raw| decision_id("decided_in", raw))?,
@@ -1163,6 +1178,8 @@ mod tests {
             waits_on_withdrawn: Vec::new(),
             names_no_repo: false,
             unserved_repos: Vec::new(),
+            repos_busy: false,
+            plumage_paused: false,
             needs: Vec::new(),
             reworks: String::new(),
             decided_in: String::new(),
@@ -1219,6 +1236,19 @@ mod tests {
             unserved.repo_gap,
             Some(RepoGap::Unserved(vec![RepoName::parse("docs").unwrap()]))
         );
+        let busy = card(pb::Item {
+            repos_busy: true,
+            ..item(open.clone())
+        })
+        .unwrap();
+        assert_eq!(busy.repo_gap, Some(RepoGap::Busy { paused: false }));
+        let paused = card(pb::Item {
+            repos_busy: true,
+            plumage_paused: true,
+            ..item(open.clone())
+        })
+        .unwrap();
+        assert_eq!(paused.repo_gap, Some(RepoGap::Busy { paused: true }));
         assert_eq!(card(item(open)).unwrap().repo_gap, None);
     }
 

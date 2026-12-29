@@ -8,7 +8,7 @@ use plumage_kernel::{
 
 use crate::{
     Brief, ClaimError, FailedVerdict, Item, ItemState, Lease, Links, ProgressEntry, ProgressNote,
-    Task, WorkResult,
+    Task, Term, WorkResult,
 };
 
 pub const REWORKS_WITHOUT_NEWS: usize = 1;
@@ -25,6 +25,7 @@ pub const HELD_BACK_LASTS: Duration = Duration::from_mins(5);
 pub enum RepoGap {
     NamesNone,
     Unserved(Vec<RepoName>),
+    Busy { paused: bool },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -354,10 +355,28 @@ impl<'a> Backlog<'a> {
         found
     }
 
+    pub fn busy_repos(&self) -> BTreeMap<RepoName, bool> {
+        let mut busy: BTreeMap<RepoName, bool> = BTreeMap::new();
+        for item in self.items.values().copied() {
+            let ItemState::Claimed(claim) = item.state_at(self.now) else {
+                continue;
+            };
+            let Some(repo) = self.repo_of(item) else {
+                continue;
+            };
+            let paused = matches!(claim.term, Term::Paused { .. });
+            busy.entry(repo.clone())
+                .and_modify(|all_paused| *all_paused &= paused)
+                .or_insert(paused);
+        }
+        busy
+    }
+
     pub fn repo_gap(
         &self,
         item: &'a Item,
         asked: &BTreeMap<RepoName, UnixMillis>,
+        busy: &BTreeMap<RepoName, bool>,
     ) -> Option<RepoGap> {
         if item.state_at(self.now) != ItemState::Open || item.withdrawn.is_some() {
             return None;
@@ -373,7 +392,21 @@ impl<'a> Backlog<'a> {
                     .is_none_or(|at| self.now.since(*at) > ROOST_SILENT)
             })
             .collect();
-        (!silent.is_empty()).then_some(RepoGap::Unserved(silent))
+        let unserved: Vec<RepoName> = silent
+            .iter()
+            .filter(|repo| !busy.contains_key(*repo))
+            .cloned()
+            .collect();
+        if !unserved.is_empty() {
+            return Some(RepoGap::Unserved(unserved));
+        }
+        if silent.is_empty() {
+            return None;
+        }
+        let paused = silent
+            .iter()
+            .all(|repo| busy.get(repo).is_some_and(|all_paused| *all_paused));
+        Some(RepoGap::Busy { paused })
     }
 
     pub fn withdrawn_behind(&self, need: &ItemName) -> Vec<&'a ItemName> {

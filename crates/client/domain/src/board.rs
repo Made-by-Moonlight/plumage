@@ -59,6 +59,7 @@ pub struct AfterMerge {
 pub enum RepoGap {
     NamesNone,
     Unserved(Vec<RepoName>),
+    Busy { paused: bool },
 }
 
 impl RepoGap {
@@ -68,9 +69,16 @@ impl RepoGap {
             Self::Unserved(repos) => {
                 let names: Vec<&str> = repos.iter().map(RepoName::as_str).collect();
                 format!(
-                    "No roost has asked for work in {} lately, so no plume can take it",
+                    "No machine has the repo {}, so no plume can take it; add it with `plumage \
+                     repo add NAME REMOTE`",
                     names.join(" or ")
                 )
+            }
+            Self::Busy { paused: true } => {
+                "Plumage is paused, so none of the plumes that have the repo can take it".to_owned()
+            }
+            Self::Busy { paused: false } => {
+                "All plumes that have the repo are busy, so none can take it yet".to_owned()
             }
         }
     }
@@ -609,7 +617,24 @@ mod tests {
         };
         assert_eq!(
             unserved.subtitle(),
-            "No roost has asked for work in docs or design lately, so no plume can take it"
+            "No machine has the repo docs or design, so no plume can take it; add it with \
+             `plumage repo add NAME REMOTE`"
+        );
+        let busy = Card {
+            repo_gap: Some(RepoGap::Busy { paused: false }),
+            ..card("c", 0, CardState::Open)
+        };
+        assert_eq!(
+            busy.subtitle(),
+            "All plumes that have the repo are busy, so none can take it yet"
+        );
+        let paused = Card {
+            repo_gap: Some(RepoGap::Busy { paused: true }),
+            ..card("d", 0, CardState::Open)
+        };
+        assert_eq!(
+            paused.subtitle(),
+            "Plumage is paused, so none of the plumes that have the repo can take it"
         );
     }
 

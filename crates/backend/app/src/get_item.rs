@@ -142,7 +142,7 @@ impl<S: ItemStore + UsageStore + ChatStore, C: Clock> GetItem<'_, S, C> {
             .iter()
             .map(|seen| (seen.repo.clone(), seen.at))
             .collect();
-        let repo_gap = backlog.repo_gap(&detail.item, &seen);
+        let repo_gap = backlog.repo_gap(&detail.item, &seen, &backlog.busy_repos());
         let mut waits_on_withdrawn: Vec<ItemName> = detail
             .item
             .links
