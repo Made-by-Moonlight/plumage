@@ -22,6 +22,7 @@ FeatureDto feature(
   String waited = '3 h',
   List<StretchDto>? stretches,
   SignOffDto? signOff,
+  GateStopDto? gate,
 }) => FeatureDto(
   name: name,
   title: 'Title of $name',
@@ -30,6 +31,7 @@ FeatureDto feature(
   reason: reason,
   waited: waited,
   signOff: signOff,
+  gate: gate,
   stretches:
       stretches ??
       const [
@@ -42,10 +44,14 @@ ProjectFeaturesDto project(
   String? title,
   List<FeatureDto> features, {
   Uint32List? activity,
+  List<GateDto> gates = const [],
+  List<GateAddDto> addable = const [],
 }) => ProjectFeaturesDto(
   id: title?.toLowerCase(),
   title: title,
   features: features,
+  gates: gates,
+  addableGates: addable,
   needingYou: features
       .where((one) => one.attention == AttentionDto.needsYou)
       .length,
@@ -62,6 +68,43 @@ UnderWayDto underWayOf(List<ProjectFeaturesDto> projects, {int working = 0}) =>
       needingYou: projects.fold(0, (sum, one) => sum + one.needingYou),
       workingNow: working,
     );
+
+GateDto gateOf(
+  String slug,
+  String title,
+  GateWho who, {
+  bool earlier = false,
+  bool later = false,
+  bool removable = false,
+}) => GateDto(
+  slug: slug,
+  title: title,
+  detail: 'About $title',
+  who: who,
+  canMoveEarlier: earlier,
+  canMoveLater: later,
+  canRemove: removable,
+);
+
+final standardGates = [
+  gateOf('fits-on-main', 'Fits onto main', GateWho.plumage),
+  gateOf('checks-are-green', 'Checks are green', GateWho.plumage),
+  gateOf('matches-its-spec', 'Matches its spec', GateWho.aPlume),
+  gateOf(
+    'design-sign-off',
+    'Design sign-off',
+    GateWho.you,
+    later: true,
+    removable: true,
+  ),
+  gateOf(
+    'your-approval',
+    'Your approval',
+    GateWho.you,
+    earlier: true,
+    removable: true,
+  ),
+];
 
 final asking = feature(
   'asking',
@@ -462,5 +505,97 @@ void main() {
     await tester.sendKeyEvent(LogicalKeyboardKey.enter);
     await tester.pumpAndSettle();
     expect(desk.calls, isNotEmpty);
+  });
+
+  testWidgets('a project shows its merge gates in order', (tester) async {
+    await shown(
+      tester,
+      underWayOf([
+        project('Plumage', [moving], gates: standardGates),
+      ]),
+    );
+
+    expect(find.text('Merge gates'), findsOneWidget);
+    expect(
+      find.textContaining('Fits onto main', findRichText: true),
+      findsOneWidget,
+    );
+    expect(
+      find.textContaining('Your approval', findRichText: true),
+      findsOneWidget,
+    );
+    expect(find.text('Change'), findsOneWidget);
+  });
+
+  testWidgets('a piece at a gate shows where it is, in words and dots', (
+    tester,
+  ) async {
+    final held = feature(
+      'held',
+      attention: AttentionDto.needsYou,
+      reason: 'Waits for a person to approve it',
+      gate: const GateStopDto(
+        place: 5,
+        title: 'Your approval',
+        waitsForYou: true,
+      ),
+      waited: '20 h',
+    );
+    await shown(
+      tester,
+      underWayOf([
+        project('Plumage', [held], gates: standardGates),
+      ]),
+    );
+
+    expect(
+      find.textContaining('needs you at Your approval, 20 h'),
+      findsOneWidget,
+    );
+    expect(
+      find.bySemanticsLabel(RegExp('At gate 5 of 5, Your approval')),
+      findsOneWidget,
+    );
+  });
+
+  testWidgets('changing opens the gates and each action is sent', (
+    tester,
+  ) async {
+    final desk = FakeProjectDesk();
+    await shown(
+      tester,
+      underWayOf([
+        project(
+          'Plumage',
+          [moving],
+          gates: standardGates,
+          addable: const [GateAddDto(slug: 'x-gate', title: 'Extra gate')],
+        ),
+      ]),
+      projectDesk: desk,
+    );
+
+    await tester.tap(find.text('Change'));
+    await tester.pump();
+    expect(find.text('Done'), findsOneWidget);
+    expect(find.text('in every project'), findsNWidgets(3));
+    expect(find.text('Add a gate'), findsOneWidget);
+
+    await tester.tap(find.text('Earlier'));
+    await tester.tap(find.text('Later'));
+    await tester.tap(find.text('Remove').first);
+    await tester.tap(find.text('Extra gate'));
+    await tester.pump();
+
+    expect(desk.calls, [
+      'gates plumage move your-approval 4',
+      'gates plumage move design-sign-off 5',
+      'gates plumage remove design-sign-off 0',
+      'gates plumage add x-gate 0',
+    ]);
+
+    await tester.tap(find.text('Done'));
+    await tester.pump();
+    expect(find.text('Add a gate'), findsNothing);
   });
 }

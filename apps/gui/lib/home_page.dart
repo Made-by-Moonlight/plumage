@@ -481,6 +481,21 @@ class ClientProjectDesk implements ProjectDesk {
   );
 
   @override
+  Future<ProjectFailure?> changeMergeGates(
+    String project,
+    GateOperation operation,
+    String gate,
+    int place,
+  ) => call(
+    (client) => client.changeMergeGates(
+      project: project,
+      operation: operation,
+      gate: gate,
+      place: place,
+    ),
+  );
+
+  @override
   Future<ProjectFailure?> acceptProposal(String project, String proposal) =>
       call(
         (client) =>

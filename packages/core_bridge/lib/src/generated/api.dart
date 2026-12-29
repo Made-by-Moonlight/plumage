@@ -64,6 +64,13 @@ abstract class BoardClient implements RustOpaqueInterface {
     required String query,
   });
 
+  Future<void> changeMergeGates({
+    required String project,
+    required GateOperation operation,
+    required String gate,
+    required int place,
+  });
+
   Future<void> checkChatImage({required ImageDto image});
 
   static Future<BoardClient> connect({required String server}) =>
