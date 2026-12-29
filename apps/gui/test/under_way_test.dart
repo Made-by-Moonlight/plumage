@@ -209,6 +209,30 @@ void main() {
     expect(find.text('Planned'), findsOneWidget);
   });
 
+  testWidgets('a feature opens inside the app, under Work, and goes back', (
+    tester,
+  ) async {
+    await shown(
+      tester,
+      underWayOf([
+        project('Plumage', [moving]),
+      ]),
+    );
+
+    await tester.tap(find.byType(FeatureRow));
+    await tester.pumpAndSettle();
+
+    expect(find.text('The spec'), findsOneWidget);
+    expect(find.text('Atlas'), findsOneWidget);
+    expect(find.text('Settings'), findsOneWidget);
+    expect(find.byType(AppBar), findsNothing);
+
+    await tester.tap(find.text('All work'));
+    await tester.pumpAndSettle();
+    expect(find.text('The spec'), findsNothing);
+    expect(find.text('1 feature under way, 0 need you'), findsOneWidget);
+  });
+
   testWidgets('what needs you comes first, with its reason in words', (
     tester,
   ) async {

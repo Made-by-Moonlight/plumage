@@ -29,19 +29,26 @@ String featureFailureMessage(FeaturePageProblem problem) => switch (problem) {
   FeaturePageProblem.noSuchFeature => 'There is no feature of that name.',
 };
 
-int? causeOf(FeatureLineDto line) =>
-    line.changedBy ?? line.addedBy ?? line.causedBy.firstOrNull;
+int? causeOf(FeatureLineDto line, SpecView view) {
+  if (view == SpecView.first) {
+    return line.causedBy.firstOrNull;
+  }
+  return line.changedBy ?? line.addedBy ?? line.causedBy.firstOrNull;
+}
 
-String originWords(FeatureLineDto line) {
-  final changed = line.changedBy;
-  if (changed != null) {
-    return 'changed by $changed';
+String originWords(FeatureLineDto line, SpecView view) {
+  if (view == SpecView.first && line.agreedAtStart) {
+    return 'agreed at the start';
   }
   final added = line.addedBy;
-  if (added != null) {
-    return 'added by $added';
-  }
-  return 'agreed at the start';
+  final changed = line.changedBy;
+  return switch ((added, changed)) {
+    (final int added?, final int changed?) =>
+      'added by $added, changed by $changed',
+    (final int added?, null) => 'added by $added',
+    (null, final int changed?) => 'changed by $changed',
+    (null, null) => 'agreed at the start',
+  };
 }
 
 bool isNew(FeatureLineDto line) =>
@@ -63,17 +70,15 @@ int firstSelected(FeaturePageDto page) =>
     page.events.firstOrNull?.number ??
     0;
 
-Future<void> showFeature(
-  BuildContext context,
-  Future<FeatureOpened> Function() open,
-) => Navigator.of(context).push(
-  MaterialPageRoute<void>(builder: (context) => FeaturePageScreen(open: open)),
-);
-
 class FeaturePageScreen extends StatefulWidget {
-  const FeaturePageScreen({super.key, required this.open});
+  const FeaturePageScreen({
+    super.key,
+    required this.open,
+    required this.onClose,
+  });
 
   final Future<FeatureOpened> Function() open;
+  final VoidCallback onClose;
 
   @override
   State<FeaturePageScreen> createState() => _FeaturePageScreenState();
@@ -111,25 +116,34 @@ class _FeaturePageScreenState extends State<FeaturePageScreen> {
     final colors = PlumageTheme.of(context);
     final shown = page;
     final problem = failure;
-    return Scaffold(
-      backgroundColor: colors.bg,
-      appBar: AppBar(backgroundColor: colors.panel, title: const Text('Work')),
-      body: shown == null
-          ? Center(
+    if (shown == null) {
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(28, 22, 28, 0),
+            child: Breadcrumb(project: null, onClose: widget.onClose),
+          ),
+          Expanded(
+            child: Center(
               child: Text(
                 problem == null
                     ? 'Loading the feature'
                     : featureFailureMessage(problem.problem),
                 style: TextStyle(color: colors.textMuted),
               ),
-            )
-          : FeatureBody(
-              page: shown,
-              view: view,
-              selected: selected,
-              onView: (next) => setState(() => view = next),
-              onSelect: (number) => setState(() => selected = number),
             ),
+          ),
+        ],
+      );
+    }
+    return FeatureBody(
+      page: shown,
+      view: view,
+      selected: selected,
+      onClose: widget.onClose,
+      onView: (next) => setState(() => view = next),
+      onSelect: (number) => setState(() => selected = number),
     );
   }
 }
@@ -140,6 +154,7 @@ class FeatureBody extends StatelessWidget {
     required this.page,
     required this.view,
     required this.selected,
+    required this.onClose,
     required this.onView,
     required this.onSelect,
   });
@@ -147,6 +162,7 @@ class FeatureBody extends StatelessWidget {
   final FeaturePageDto page;
   final SpecView view;
   final int selected;
+  final VoidCallback onClose;
   final ValueChanged<SpecView> onView;
   final ValueChanged<int> onSelect;
 
@@ -155,92 +171,131 @@ class FeatureBody extends StatelessWidget {
     final colors = PlumageTheme.of(context);
     final why = page.why;
     final what = page.what;
-    return ListView(
-      padding: const EdgeInsets.fromLTRB(28, 22, 28, 32),
+    final heading = Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Row(
-          children: [
-            TextButton(
-              onPressed: () => Navigator.of(context).maybePop(),
-              child: const Text('All work'),
+        Semantics(
+          header: true,
+          child: Text(
+            page.title,
+            style: TextStyle(
+              color: colors.text,
+              fontSize: 30,
+              fontWeight: FontWeight.w600,
             ),
-            Text('/', style: TextStyle(color: colors.textMuted)),
-            const SizedBox(width: 8),
-            Text(
-              page.project ?? otherWork,
-              style: TextStyle(color: colors.textMuted),
-            ),
-          ],
+          ),
         ),
-        const SizedBox(height: 16),
-        Wrap(
-          spacing: 48,
-          runSpacing: 16,
+        if (what != null) ...[
+          const SizedBox(height: 8),
+          Text(what, style: TextStyle(color: colors.text, fontSize: 18)),
+        ],
+      ],
+    );
+    final reason = why == null
+        ? null
+        : Padding(
+            padding: const EdgeInsets.only(top: 6),
+            child: Text(
+              why,
+              style: TextStyle(color: colors.text2, fontSize: 14),
+            ),
+          );
+    final spec = SpecPanel(
+      page: page,
+      view: view,
+      selected: selected,
+      onView: onView,
+      onSelect: onSelect,
+    );
+    final events = EventsPanel(
+      page: page,
+      selected: selected,
+      onSelect: onSelect,
+    );
+    return LayoutBuilder(
+      builder: (context, box) {
+        final wide = box.maxWidth >= 900;
+        return ListView(
+          padding: const EdgeInsets.fromLTRB(28, 22, 28, 32),
           children: [
-            ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 760),
-              child: Column(
+            Breadcrumb(project: page.project ?? otherWork, onClose: onClose),
+            const SizedBox(height: 16),
+            if (wide && reason != null)
+              Row(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Semantics(
-                    header: true,
-                    child: Text(
-                      page.title,
-                      style: TextStyle(
-                        color: colors.text,
-                        fontSize: 30,
-                        fontWeight: FontWeight.w600,
-                      ),
-                    ),
-                  ),
-                  if (what != null) ...[
-                    const SizedBox(height: 8),
-                    Text(
-                      what,
-                      style: TextStyle(color: colors.text, fontSize: 18),
-                    ),
-                  ],
+                  Expanded(flex: 2, child: heading),
+                  const SizedBox(width: 48),
+                  Expanded(child: reason),
                 ],
-              ),
-            ),
-            if (why != null)
-              ConstrainedBox(
-                constraints: const BoxConstraints(maxWidth: 420),
-                child: Text(
-                  why,
-                  style: TextStyle(color: colors.text2, fontSize: 14),
-                ),
-              ),
+              )
+            else ...[
+              heading,
+              ?reason,
+            ],
+            const SizedBox(height: 24),
+            FeatureTimeline(page: page, selected: selected, onSelect: onSelect),
+            const SizedBox(height: 24),
+            if (wide)
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Expanded(flex: 3, child: spec),
+                  const SizedBox(width: 48),
+                  Expanded(flex: 2, child: events),
+                ],
+              )
+            else ...[
+              spec,
+              const SizedBox(height: 32),
+              events,
+            ],
           ],
-        ),
-        const SizedBox(height: 24),
-        FeatureTimeline(page: page, selected: selected, onSelect: onSelect),
-        const SizedBox(height: 24),
-        Wrap(
-          spacing: 48,
-          runSpacing: 32,
-          crossAxisAlignment: WrapCrossAlignment.start,
-          children: [
-            ConstrainedBox(
-              constraints: const BoxConstraints(minWidth: 400, maxWidth: 640),
-              child: SpecPanel(
-                page: page,
-                view: view,
-                selected: selected,
-                onView: onView,
-                onSelect: onSelect,
+        );
+      },
+    );
+  }
+}
+
+class Breadcrumb extends StatelessWidget {
+  const Breadcrumb({super.key, required this.project, required this.onClose});
+
+  final String? project;
+  final VoidCallback onClose;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = PlumageTheme.of(context);
+    final where = project;
+    return Row(
+      children: [
+        Semantics(
+          button: true,
+          label: 'All work',
+          excludeSemantics: true,
+          onTap: onClose,
+          child: InkWell(
+            onTap: onClose,
+            focusColor: colors.accent.withValues(alpha: 0.25),
+            child: Container(
+              constraints: const BoxConstraints(minHeight: 44),
+              alignment: Alignment.center,
+              child: Text(
+                'All work',
+                style: TextStyle(color: colors.accent, fontSize: 13.5),
               ),
             ),
-            ConstrainedBox(
-              constraints: const BoxConstraints(minWidth: 320, maxWidth: 520),
-              child: EventsPanel(
-                page: page,
-                selected: selected,
-                onSelect: onSelect,
-              ),
-            ),
-          ],
+          ),
         ),
+        if (where != null) ...[
+          const SizedBox(width: 8),
+          Text('/', style: TextStyle(color: colors.textMuted, fontSize: 13.5)),
+          const SizedBox(width: 8),
+          Text(
+            where,
+            style: TextStyle(color: colors.textMuted, fontSize: 13.5),
+          ),
+        ],
       ],
     );
   }
@@ -293,91 +348,142 @@ class FeatureTimeline extends StatelessWidget {
     final colors = PlumageTheme.of(context);
     final waited = page.waited;
     final ended = page.ended;
-    return SingleChildScrollView(
-      scrollDirection: Axis.horizontal,
-      child: LayoutBuilder(
-        builder: (context, box) {
-          final width = box.maxWidth.isFinite && box.maxWidth > 760
-              ? box.maxWidth
-              : 760.0;
-          return SizedBox(
-            width: width,
-            height: 96,
-            child: Stack(
-              children: [
-                Positioned.fill(
-                  child: ExcludeSemantics(
-                    child: CustomPaint(
-                      painter: FeatureStepsPainter(
-                        stretches: page.stretches,
-                        colors: [
-                          for (final kind in StepKindDto.values)
-                            stepColor(colors, kind),
-                        ],
-                      ),
-                    ),
-                  ),
-                ),
-                for (final event in page.events)
-                  Positioned(
-                    left: ((event.place / wholeWeek) * width - 22).clamp(
-                      0.0,
-                      width - 44,
-                    ),
-                    top: 0,
-                    child: Semantics(
-                      button: true,
-                      selected: event.number == selected,
-                      label: '${event.number}: ${event.title}',
-                      excludeSemantics: true,
-                      onTap: () => onSelect(event.number),
-                      child: InkWell(
-                        customBorder: const CircleBorder(),
-                        onTap: () => onSelect(event.number),
-                        child: SizedBox(
-                          width: 44,
-                          height: 44,
-                          child: Center(
-                            child: NumberMark(
-                              number: event.number,
-                              isSelected: event.number == selected,
-                            ),
+    final present = [
+      for (final kind in StepKindDto.values)
+        if (page.stretches.any((stretch) => stretch.kind == kind)) kind,
+    ];
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        LayoutBuilder(
+          builder: (context, box) {
+            final width = box.maxWidth > 760 ? box.maxWidth : 760.0;
+            return SingleChildScrollView(
+              scrollDirection: Axis.horizontal,
+              child: SizedBox(
+                width: width,
+                height: 96,
+                child: Stack(
+                  children: [
+                    Positioned.fill(
+                      child: ExcludeSemantics(
+                        child: CustomPaint(
+                          painter: FeatureStepsPainter(
+                            stretches: page.stretches,
+                            colors: [
+                              for (final kind in StepKindDto.values)
+                                stepColor(colors, kind),
+                            ],
                           ),
                         ),
                       ),
                     ),
-                  ),
-                Positioned(
-                  left: 0,
-                  top: 70,
-                  child: Text(
-                    page.began,
-                    style: TextStyle(color: colors.textMuted, fontSize: 12.5),
-                  ),
+                    for (final stretch in page.stretches)
+                      Positioned(
+                        left: stretch.from / wholeWeek * width,
+                        top: 46,
+                        width: ((stretch.to - stretch.from) / wholeWeek * width)
+                            .clamp(3.0, width),
+                        height: 13,
+                        child: Tooltip(
+                          message: stepWords(stretch.kind),
+                          child: const SizedBox.expand(),
+                        ),
+                      ),
+                    for (final event in page.events)
+                      Positioned(
+                        left: ((event.place / wholeWeek) * width - 22).clamp(
+                          0.0,
+                          width - 44,
+                        ),
+                        top: 0,
+                        child: Semantics(
+                          button: true,
+                          selected: event.number == selected,
+                          label: '${event.number}: ${event.title}',
+                          excludeSemantics: true,
+                          onTap: () => onSelect(event.number),
+                          child: InkWell(
+                            customBorder: const CircleBorder(),
+                            focusColor: colors.accent.withValues(alpha: 0.25),
+                            onTap: () => onSelect(event.number),
+                            child: SizedBox(
+                              width: 44,
+                              height: 44,
+                              child: Center(
+                                child: NumberMark(
+                                  number: event.number,
+                                  isSelected: event.number == selected,
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                    Positioned(
+                      left: 0,
+                      top: 70,
+                      child: Text(
+                        page.began,
+                        style: TextStyle(
+                          color: colors.textMuted,
+                          fontSize: 12.5,
+                        ),
+                      ),
+                    ),
+                    if (waited != null)
+                      Positioned(
+                        left: width * 0.4,
+                        top: 70,
+                        child: Text(
+                          waited,
+                          style: TextStyle(
+                            color: colors.attention,
+                            fontSize: 12.5,
+                          ),
+                        ),
+                      ),
+                    if (ended != null)
+                      Positioned(
+                        right: 0,
+                        top: 70,
+                        child: Text(
+                          ended,
+                          style: TextStyle(color: colors.done, fontSize: 12.5),
+                        ),
+                      ),
+                  ],
                 ),
-                if (waited != null)
-                  Positioned(
-                    left: width * 0.4,
-                    top: 70,
-                    child: Text(
-                      waited,
-                      style: TextStyle(color: colors.attention, fontSize: 12.5),
+              ),
+            );
+          },
+        ),
+        Wrap(
+          spacing: 18,
+          runSpacing: 6,
+          children: [
+            for (final kind in present)
+              Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Container(
+                    width: 18,
+                    height: kind == StepKindDto.waiting ? 3 : 10,
+                    decoration: BoxDecoration(
+                      color: stepColor(colors, kind),
+                      borderRadius: BorderRadius.circular(2),
                     ),
                   ),
-                if (ended != null)
-                  Positioned(
-                    right: 0,
-                    top: 70,
-                    child: Text(
-                      ended,
-                      style: TextStyle(color: colors.done, fontSize: 12.5),
-                    ),
+                  const SizedBox(width: 7),
+                  Text(
+                    stepWords(kind),
+                    style: TextStyle(color: colors.text2, fontSize: 13),
                   ),
-              ],
-            ),
-          );
-        },
-      ),
+                ],
+              ),
+          ],
+        ),
+      ],
     );
   }
 }
@@ -453,19 +559,10 @@ class SpecPanel extends StatelessWidget {
               spacing: 4,
               children: [
                 for (final choice in SpecView.values)
-                  Semantics(
-                    button: true,
-                    selected: choice == view,
-                    child: TextButton(
-                      style: TextButton.styleFrom(
-                        minimumSize: const Size(0, 44),
-                        backgroundColor: choice == view
-                            ? colors.raised
-                            : Colors.transparent,
-                      ),
-                      onPressed: () => onView(choice),
-                      child: Text(choice.label),
-                    ),
+                  ViewTab(
+                    label: choice.label,
+                    isSelected: choice == view,
+                    onTap: () => onView(choice),
                   ),
               ],
             ),
@@ -487,7 +584,7 @@ class SpecPanel extends StatelessWidget {
             view: view,
             isSelected: line.causedBy.contains(selected),
             onTap: () {
-              final cause = causeOf(line);
+              final cause = causeOf(line, view);
               if (cause != null) {
                 onSelect(cause);
               }
@@ -543,7 +640,7 @@ class SpecLineRow extends StatelessWidget {
     final flag = view == SpecView.first ? null : line.flag;
     final text = view == SpecView.first ? line.first : line.now;
     final green = changes && isNew(line);
-    final origin = originWords(line);
+    final origin = originWords(line, view);
     return Semantics(
       button: true,
       selected: isSelected,
@@ -554,6 +651,7 @@ class SpecLineRow extends StatelessWidget {
       onTap: onTap,
       child: InkWell(
         onTap: onTap,
+        focusColor: colors.accent.withValues(alpha: 0.25),
         child: Container(
           padding: const EdgeInsets.all(12),
           decoration: BoxDecoration(
@@ -695,6 +793,7 @@ class EventCard extends StatelessWidget {
             onTap: onTap,
             child: InkWell(
               onTap: onTap,
+              focusColor: colors.accent.withValues(alpha: 0.25),
               child: Padding(
                 padding: const EdgeInsets.all(12),
                 child: Row(

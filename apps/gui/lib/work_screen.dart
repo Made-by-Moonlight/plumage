@@ -150,9 +150,30 @@ class WorkScreen extends StatefulWidget {
 
 class _WorkScreenState extends State<WorkScreen> {
   late WorkView view = widget.initialView;
+  String? feature;
 
   @override
   Widget build(BuildContext context) {
+    final opened = feature;
+    return Stack(
+      fit: StackFit.expand,
+      children: [
+        Visibility(
+          visible: opened == null,
+          maintainState: true,
+          child: _views(context),
+        ),
+        if (opened != null)
+          FeaturePageScreen(
+            key: ValueKey<String>(opened),
+            open: () => widget.desk.openFeature(opened),
+            onClose: () => setState(() => feature = null),
+          ),
+      ],
+    );
+  }
+
+  Widget _views(BuildContext context) {
     final colors = PlumageTheme.of(context);
     final working = widget.underWay?.workingNow ?? 0;
     return Column(
@@ -174,7 +195,7 @@ class _WorkScreenState extends State<WorkScreen> {
                   child: Text('$working working now'),
                 ),
               for (final choice in WorkView.values)
-                _ViewTab(
+                ViewTab(
                   label: choice == WorkView.planned ? 'Planned' : 'Under way',
                   isSelected: choice == view,
                   onTap: () => setState(() => view = choice),
@@ -199,6 +220,7 @@ class _WorkScreenState extends State<WorkScreen> {
               desk: widget.desk,
               onSignOff: widget.onSignOff,
               onChangeGates: widget.onChangeGates,
+              onOpenFeature: (name) => setState(() => feature = name),
               isPaused: widget.isPaused,
             ),
           },
@@ -208,8 +230,9 @@ class _WorkScreenState extends State<WorkScreen> {
   }
 }
 
-class _ViewTab extends StatelessWidget {
-  const _ViewTab({
+class ViewTab extends StatelessWidget {
+  const ViewTab({
+    super.key,
     required this.label,
     required this.isSelected,
     required this.onTap,
@@ -262,6 +285,7 @@ class UnderWayView extends StatefulWidget {
     required this.desk,
     required this.onSignOff,
     required this.onChangeGates,
+    required this.onOpenFeature,
     this.isPaused = false,
   });
 
@@ -271,6 +295,7 @@ class UnderWayView extends StatefulWidget {
   final BoardDesk desk;
   final SignOffDesign onSignOff;
   final ChangeGates onChangeGates;
+  final ValueChanged<String> onOpenFeature;
   final bool isPaused;
 
   @override
@@ -348,7 +373,7 @@ class _UnderWayViewState extends State<UnderWayView> {
                     spacing: 4,
                     children: [
                       for (final choice in WorkFilter.values)
-                        _ViewTab(
+                        ViewTab(
                           label: choice.label,
                           isSelected: choice == filter,
                           onTap: () => setState(() => filter = choice),
@@ -444,9 +469,7 @@ class _UnderWayViewState extends State<UnderWayView> {
           }),
           onChangeGates: (operation, gate, place) =>
               unawaited(changeGates(key, operation, gate, place)),
-          onOpen: (name) => unawaited(
-            showFeature(context, () => widget.desk.openFeature(name)),
-          ),
+          onOpen: widget.onOpenFeature,
         ),
       );
     }

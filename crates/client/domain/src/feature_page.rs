@@ -1,9 +1,11 @@
 use std::collections::BTreeMap;
 
-use plumage_kernel::{ItemName, Question, Spec, SpecCause, SpecLine, StepKind, Title, UnixMillis};
+use plumage_kernel::{
+    ItemName, Question, Spec, SpecCause, SpecLine, StepKind, Title, UnixMillis, Verdict,
+};
 
 use crate::under_way::{family_of, stretches_between};
-use crate::{Card, ItemDetail, Stretch, age_label, date_label, span_label};
+use crate::{Card, CardState, ItemDetail, Stretch, age_label, date_label, span_label};
 
 const HOUR_MS: i64 = 3_600_000;
 const DAY_MS: i64 = 24 * HOUR_MS;
@@ -171,15 +173,20 @@ fn raw_events(
             raws.push(question_event(detail, question));
         }
     }
-    let failed: Vec<&ItemName> = spec
-        .lines
+    let mut failed: Vec<&ItemName> = members
         .iter()
-        .flat_map(SpecLine::wordings)
-        .filter_map(|wording| match &wording.cause {
-            SpecCause::FailedCheck(item) => Some(item),
-            SpecCause::Agreed(_) | SpecCause::Answered(_) => None,
-        })
+        .filter(|detail| sent_back(detail))
+        .map(|detail| &detail.card.name)
         .collect();
+    failed.extend(
+        spec.lines
+            .iter()
+            .flat_map(SpecLine::wordings)
+            .filter_map(|wording| match &wording.cause {
+                SpecCause::FailedCheck(item) => Some(item),
+                SpecCause::Agreed(_) | SpecCause::Answered(_) => None,
+            }),
+    );
     for item in failed {
         if raws
             .iter()
@@ -246,12 +253,26 @@ fn question_event(detail: &ItemDetail, question: &Question) -> Raw {
     }
 }
 
+fn sent_back(detail: &ItemDetail) -> bool {
+    matches!(
+        detail.card.state,
+        CardState::Done {
+            verdict: Some(Verdict::Fail),
+            ..
+        }
+    )
+}
+
 fn check_event(detail: &ItemDetail, item: &ItemName) -> Raw {
     let checked = detail
         .result
         .as_ref()
         .and_then(|result| result.checked.as_ref());
-    let at = checked.map_or(detail.card.added_at, |checked| checked.at);
+    let at = match (&detail.card.state, checked) {
+        (CardState::Done { at, .. }, _) => *at,
+        (_, Some(checked)) => checked.at,
+        (_, None) => detail.card.added_at,
+    };
     let commands: Vec<String> = checked
         .map(|checked| {
             checked
@@ -262,17 +283,27 @@ fn check_event(detail: &ItemDetail, item: &ItemName) -> Raw {
                 .collect()
         })
         .unwrap_or_default();
+    let said = detail
+        .result
+        .as_ref()
+        .map(|result| result.summary.as_str().to_owned());
+    let body = match (said, commands.is_empty()) {
+        (Some(said), true) => said,
+        (Some(said), false) => format!("{said} Failed: {}", commands.join(", ")),
+        (None, true) => format!("The work of {item} did not pass its check."),
+        (None, false) => format!("Failed: {}", commands.join(", ")),
+    };
+    let found = match detail.card.holder() {
+        Some(plume) => format!("{}, found by {plume}", when_label(at)),
+        None => when_label(at),
+    };
     Raw {
         kind: EventKind::FailedCheck,
         at,
         cause: Some(key("failed-check", item)),
         title: "A check sent it back".to_owned(),
-        when: when_label(at),
-        body: if commands.is_empty() {
-            format!("The work of {item} did not pass its check.")
-        } else {
-            format!("Failed: {}", commands.join(", "))
-        },
+        when: found,
+        body,
         choices: Vec::new(),
         answer: None,
     }
@@ -412,7 +443,7 @@ mod tests {
         Choice, Choices, Decision, DecisionId, ItemCost, ItemKind, ItemLevel, ItemName, Line,
         Opening, Outcome, PlumeName, Prose, Question, QuestionId, Recorded, Ruling, Settlement,
         Spec, SpecCause, SpecLine, SpecLineId, SpecWording, Statement, Step, StepKind, Title,
-        UnixMillis, WorkId,
+        UnixMillis, Verdict, WorkId,
     };
 
     use super::{EventKind, FeaturePage};
@@ -707,6 +738,46 @@ mod tests {
         assert!(!shown.has_spec);
         assert_eq!(shown.lines.len(), 0);
         assert_eq!(shown.events.len(), 2);
+    }
+
+    #[test]
+    fn a_failed_check_of_the_family_shows_when_who_and_why() {
+        let mut verifying = detail(Vec::new());
+        verifying.card = card("tickets-check");
+        verifying.card.verifies = Some(name("tickets"));
+        verifying.card.state = CardState::Done {
+            plume: plume("kite"),
+            at: UnixMillis::new(10 * HOUR),
+            verdict: Some(Verdict::Fail),
+            craft: None,
+        };
+        verifying.questions = Vec::new();
+        verifying.answered_by = Vec::new();
+        verifying.decision = None;
+        verifying.result = Some(crate::WorkResult {
+            summary: Prose::parse("A waiting ticket still showed a tick.").unwrap(),
+            final_commit: None,
+            checked: None,
+        });
+        let cards = [detail(Vec::new()).card, verifying.card.clone()];
+        let shown = FeaturePage::of(
+            &name("tickets"),
+            &cards,
+            &[detail(built()), verifying],
+            &spec(),
+            None,
+            UnixMillis::new(40 * HOUR),
+        )
+        .unwrap();
+        let failed = shown
+            .events
+            .iter()
+            .find(|event| event.kind == EventKind::FailedCheck)
+            .unwrap();
+        assert_eq!(failed.at, UnixMillis::new(10 * HOUR));
+        assert!(failed.when.ends_with("found by kite"));
+        assert_eq!(failed.body, "A waiting ticket still showed a tick.");
+        assert!(shown.events.windows(2).all(|pair| pair[0].at <= pair[1].at));
     }
 
     #[test]

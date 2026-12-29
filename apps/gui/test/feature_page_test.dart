@@ -1,10 +1,15 @@
+import 'dart:typed_data';
+
 import 'package:core_bridge/core_bridge.dart';
 import 'package:design_system/design_system.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:plumage_gui/feature_page.dart';
 
 import 'samples.dart';
+
+int closed = 0;
 
 Future<void> shown(
   WidgetTester tester,
@@ -18,7 +23,13 @@ Future<void> shown(
     PlumageTheme(
       colors: colors,
       child: MaterialApp(
-        home: FeaturePageScreen(open: () async => (page: page, failure: null)),
+        theme: ThemeData(brightness: colors.brightness),
+        home: Scaffold(
+          body: FeaturePageScreen(
+            open: () async => (page: page, failure: null),
+            onClose: () => closed += 1,
+          ),
+        ),
       ),
     ),
   );
@@ -130,11 +141,14 @@ void main() {
       PlumageTheme(
         colors: PlumageColors.night,
         child: MaterialApp(
-          home: FeaturePageScreen(
-            open: () async => (
-              page: null,
-              failure: const FeaturePageFailure(
-                problem: FeaturePageProblem.serverUnreachable,
+          home: Scaffold(
+            body: FeaturePageScreen(
+              onClose: () {},
+              open: () async => (
+                page: null,
+                failure: const FeaturePageFailure(
+                  problem: FeaturePageProblem.serverUnreachable,
+                ),
               ),
             ),
           ),
@@ -143,5 +157,61 @@ void main() {
     );
     await tester.pumpAndSettle();
     expect(find.text('Cannot reach the server.'), findsOneWidget);
+  });
+
+  testWidgets(
+    'as first agreed, a rewritten line says it was agreed at the start',
+    (tester) async {
+      await shown(tester, sampleFeaturePage);
+
+      await tester.tap(find.text('As first agreed'));
+      await tester.pumpAndSettle();
+      expect(find.text('agreed at the start'), findsWidgets);
+      expect(find.textContaining('changed by'), findsNothing);
+    },
+  );
+
+  test('a line added and then changed says both', () {
+    final both = FeatureLineDto(
+      first: 'a',
+      now: 'b',
+      agreedAtStart: false,
+      addedBy: 3,
+      changedBy: 4,
+      causedBy: Uint32List.fromList([3, 4]),
+    );
+    expect(originWords(both, SpecView.changed), 'added by 3, changed by 4');
+    expect(causeOf(both, SpecView.changed), 4);
+  });
+
+  testWidgets('the timeline spans the page and its steps are said in words', (
+    tester,
+  ) async {
+    await shown(tester, sampleFeaturePage);
+
+    final timeline = tester.getSize(find.byType(FeatureTimeline));
+    expect(timeline.width, greaterThan(1200));
+    expect(find.text('waiting'), findsWidgets);
+    expect(find.byType(Tooltip), findsWidgets);
+  });
+
+  testWidgets('every control can be reached and used from the keyboard', (
+    tester,
+  ) async {
+    await shown(tester, sampleFeaturePage);
+
+    await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+    await tester.pump();
+    expect(FocusManager.instance.primaryFocus, isNotNull);
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.pump();
+    expect(closed, greaterThan(0));
+  });
+
+  testWidgets('All work goes back', (tester) async {
+    closed = 0;
+    await shown(tester, sampleFeaturePage);
+    await tester.tap(find.text('All work'));
+    expect(closed, 1);
   });
 }
