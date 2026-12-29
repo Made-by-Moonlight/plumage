@@ -51,6 +51,7 @@ impl<S: ItemStore + UsageStore + ChatStore, C: Clock> ReportMerge<'_, S, C> {
             let now = self.clock.now();
             if changed == stored.item {
                 let landed = wait.is_none()
+                    && stored.item.withdrawn.is_none()
                     && matches!(
                         (&stored.item.task, &stored.item.state),
                         (Task::Work, ItemState::Done(_))

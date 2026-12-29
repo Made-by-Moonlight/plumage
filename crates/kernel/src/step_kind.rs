@@ -13,7 +13,7 @@ pub enum StepKind {
     Fixed,
     /// Nothing moves until a person answers, allows, signs off or merges.
     WaitingForPerson,
-    /// Its pull request was merged or closed.
+    /// Its work reached the default branch.
     Merged,
 }
 

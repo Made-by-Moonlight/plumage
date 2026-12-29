@@ -176,7 +176,7 @@ impl UsageStore for SqliteItemStore {
         sqlx::query(
             "INSERT INTO item_steps (item, kind, started_at) SELECT ?1, ?2, ?3 \
              WHERE NOT EXISTS (SELECT 1 FROM item_steps WHERE item = ?1 AND kind = ?2 \
-             AND ended_at IS NULL) ON CONFLICT DO NOTHING",
+             AND ended_at IS NULL)",
         )
         .bind(item.as_str())
         .bind(kind.name())
@@ -209,7 +209,7 @@ impl UsageStore for SqliteItemStore {
     async fn marked_steps(&self, item: &ItemName) -> Result<Vec<MarkedStep>, ItemStoreError> {
         let rows: Vec<StepRow> = sqlx::query_as(
             "SELECT kind, started_at, ended_at FROM item_steps WHERE item = ?1 \
-             ORDER BY started_at, kind",
+             ORDER BY started_at, kind, seq",
         )
         .bind(item.as_str())
         .fetch_all(&self.pool)

@@ -68,11 +68,11 @@ fn session_kind(item: &Item) -> StepKind {
     }
 }
 
-pub fn waiting_of(item: &Item, signed: &BTreeSet<DesignWait>) -> Option<StepKind> {
+pub fn waiting_of(item: &Item, signed: &BTreeSet<DesignWait>, now: UnixMillis) -> Option<StepKind> {
     if item.withdrawn.is_some() {
         return None;
     }
-    match &item.state {
+    match item.state_at(now) {
         ItemState::Done(_) if item.merge_wait.is_some() => Some(StepKind::WaitingForPerson),
         ItemState::Done(_) | ItemState::Claimed(_) => None,
         ItemState::Waiting(_) => Some(StepKind::WaitingForPerson),
@@ -91,27 +91,24 @@ pub fn waiting_of(item: &Item, signed: &BTreeSet<DesignWait>) -> Option<StepKind
     }
 }
 
-pub fn waited_to_be_taken(item: &Item, recorded: &[MarkedStep]) -> Option<MarkedStep> {
-    let kept_from_birth = recorded.iter().any(|mark| mark.started_at == item.added_at);
-    let may_have_waited_for_a_person =
-        item.needs_person || item.links.design.is_some() || item.links.reworks.is_some();
-    if item.withdrawn.is_some() || kept_from_birth || may_have_waited_for_a_person {
-        return None;
+pub fn lapsed_wait(
+    item: &Item,
+    signed: &BTreeSet<DesignWait>,
+    now: UnixMillis,
+) -> Option<(StepKind, UnixMillis)> {
+    match &item.state {
+        ItemState::Claimed(claim) if now >= claim.lapses_at() => {
+            waiting_of(item, signed, now).map(|kind| (kind, claim.lapses_at()))
+        }
+        ItemState::Claimed(_) | ItemState::Open | ItemState::Waiting(_) | ItemState::Done(_) => {
+            None
+        }
     }
-    let started_at = item.added_at;
-    match (item.first_claimed_at, &item.state) {
-        (Some(taken), _) => Some(MarkedStep {
-            kind: StepKind::Waiting,
-            started_at,
-            ended_at: Some(taken),
-        }),
-        (None, ItemState::Open) => Some(MarkedStep {
-            kind: StepKind::Waiting,
-            started_at,
-            ended_at: None,
-        }),
-        (None, ItemState::Waiting(_) | ItemState::Claimed(_) | ItemState::Done(_)) => None,
-    }
+}
+
+pub struct Reading<'a> {
+    pub signed: &'a BTreeSet<DesignWait>,
+    pub now: UnixMillis,
 }
 
 pub fn steps_of(
@@ -121,19 +118,24 @@ pub fn steps_of(
     shared_designs: &[DesignUsage],
     marks: &[(ItemName, MarkedStep)],
     prices: &[ModelPrice],
+    reading: &Reading<'_>,
 ) -> Vec<WorkStep> {
     let mut all: Vec<WorkStep> = Vec::new();
     for item in family {
-        let own: Vec<MarkedStep> = marks
-            .iter()
-            .filter(|(named, _)| named == &item.name)
-            .map(|(_, mark)| mark.clone())
-            .collect();
-        all.extend(
-            waited_to_be_taken(item, &own)
-                .as_ref()
-                .map(WorkStep::marked),
-        );
+        let kept = |kind: StepKind, since: UnixMillis| {
+            marks.iter().any(|(named, mark)| {
+                named == &item.name && mark.kind == kind && mark.started_at == since
+            })
+        };
+        if let Some((kind, since)) = lapsed_wait(item, reading.signed, reading.now)
+            .filter(|(kind, since)| !kept(*kind, *since))
+        {
+            all.push(WorkStep::marked(&MarkedStep {
+                kind,
+                started_at: since,
+                ended_at: None,
+            }));
+        }
         for run in runs.iter().filter(|run| run.item == item.name) {
             all.push(WorkStep::built(item, run, prices));
         }
@@ -158,15 +160,20 @@ mod tests {
     use std::collections::BTreeSet;
 
     use plumage_kernel::{
-        CheckCommand, ItemName, Outcome, PlumeName, Remark, SessionCost, StepKind, Title,
-        UnixMillis, Withdrawal, WorkId,
+        CheckCommand, DesignWait, ItemName, Outcome, PlumeName, Remark, SessionCost, StepKind,
+        Title, UnixMillis, Withdrawal, WorkId,
     };
 
-    use super::{MarkedStep, steps_of as steps, waited_to_be_taken, waiting_of};
-    use crate::{Brief, Completion, DesignUsage, Item, ItemState, Links, SessionUsage, Task};
+    use super::{MarkedStep, Reading, lapsed_wait, steps_of as steps, waiting_of};
+    use crate::{Brief, Claim, DesignUsage, Item, ItemState, Links, SessionUsage, Task, Term};
 
     fn at(millis: i64) -> UnixMillis {
         UnixMillis::new(millis)
+    }
+
+    fn reading(now: UnixMillis) -> Reading<'static> {
+        static NONE: BTreeSet<DesignWait> = BTreeSet::new();
+        Reading { signed: &NONE, now }
     }
 
     fn work(name: &str) -> Item {
@@ -213,44 +220,6 @@ mod tests {
     }
 
     #[test]
-    fn an_item_nobody_took_yet_waits_with_an_open_end() {
-        assert_eq!(
-            waited_to_be_taken(&work("one"), &[]),
-            Some(MarkedStep {
-                kind: StepKind::Waiting,
-                started_at: at(0),
-                ended_at: None,
-            })
-        );
-    }
-
-    #[test]
-    fn an_item_waited_until_its_first_pickup() {
-        let taken = Item {
-            first_claimed_at: Some(at(40)),
-            ..work("one")
-        };
-        assert_eq!(
-            waited_to_be_taken(&taken, &[]).and_then(|wait| wait.ended_at),
-            Some(at(40))
-        );
-    }
-
-    #[test]
-    fn work_done_before_pickups_were_kept_has_no_wait() {
-        let done = Item {
-            state: ItemState::Done(Completion {
-                by: PlumeName::parse("wren").unwrap(),
-                at: at(9),
-                verdict: None,
-                craft: None,
-            }),
-            ..work("one")
-        };
-        assert_eq!(waited_to_be_taken(&done, &[]), None);
-    }
-
-    #[test]
     fn a_run_is_a_step_of_the_kind_of_its_item_with_who_where_and_what_it_cost() {
         let built = work("one");
         let checked = Item {
@@ -275,17 +244,12 @@ mod tests {
             &[],
             &[],
             &[],
+            &reading(at(0)),
         );
         let kinds: Vec<StepKind> = got.iter().map(|step| step.kind).collect();
         assert_eq!(
             kinds,
-            [
-                StepKind::Waiting,
-                StepKind::Waiting,
-                StepKind::Built,
-                StepKind::Checked,
-                StepKind::Fixed,
-            ]
+            [StepKind::Built, StepKind::Checked, StepKind::Fixed,]
         );
         let built_step = got
             .iter()
@@ -318,6 +282,7 @@ mod tests {
                 },
             )],
             &[],
+            &reading(at(0)),
         );
         let shown: Vec<(StepKind, Option<SessionCost>)> =
             got.iter().map(|step| (step.kind, step.cost)).collect();
@@ -343,43 +308,88 @@ mod tests {
     }
 
     #[test]
-    fn a_withdrawn_item_nobody_took_has_no_wait() {
-        assert_eq!(waited_to_be_taken(&withdrawn(work("one")), &[]), None);
-    }
-
-    #[test]
-    fn an_item_that_may_have_waited_for_a_person_first_has_no_derived_wait() {
-        let held = Item {
-            needs_person: true,
-            first_claimed_at: Some(at(40)),
-            ..work("one")
-        };
-        assert_eq!(waited_to_be_taken(&held, &[]), None);
-    }
-
-    #[test]
-    fn an_item_whose_waits_were_kept_from_the_start_is_not_derived_again() {
-        let kept = [MarkedStep {
-            kind: StepKind::WaitingForPerson,
-            started_at: at(0),
-            ended_at: Some(at(5)),
-        }];
-        let taken = Item {
-            first_claimed_at: Some(at(40)),
-            ..work("one")
-        };
-        assert_eq!(waited_to_be_taken(&taken, &kept), None);
-    }
-
-    #[test]
     fn what_an_item_waits_for_follows_its_state() {
         let none = BTreeSet::new();
-        assert_eq!(waiting_of(&work("one"), &none), Some(StepKind::Waiting));
+        assert_eq!(
+            waiting_of(&work("one"), &none, at(0)),
+            Some(StepKind::Waiting)
+        );
         let held = Item {
             needs_person: true,
             ..work("one")
         };
-        assert_eq!(waiting_of(&held, &none), Some(StepKind::WaitingForPerson));
-        assert_eq!(waiting_of(&withdrawn(held), &none), None);
+        assert_eq!(
+            waiting_of(&held, &none, at(0)),
+            Some(StepKind::WaitingForPerson)
+        );
+        assert_eq!(waiting_of(&withdrawn(held), &none, at(0)), None);
+    }
+
+    fn claimed_until(item: Item, lapses: i64) -> Item {
+        Item {
+            state: ItemState::Claimed(Claim {
+                plume: PlumeName::parse("wren").unwrap(),
+                claimed_at: at(1),
+                renewed_at: at(1),
+                term: Term::Leased {
+                    expires_at: at(lapses),
+                },
+                failed_tries: 0,
+                craft: None,
+            }),
+            ..item
+        }
+    }
+
+    #[test]
+    fn a_lapsed_claim_makes_the_wait_begin_when_it_lapsed() {
+        let none = BTreeSet::new();
+        let item = claimed_until(work("one"), 50);
+        assert_eq!(lapsed_wait(&item, &none, at(49)), None);
+        assert_eq!(
+            lapsed_wait(&item, &none, at(90)),
+            Some((StepKind::Waiting, at(50)))
+        );
+        assert_eq!(waiting_of(&item, &none, at(90)), Some(StepKind::Waiting));
+        assert_eq!(waiting_of(&item, &none, at(49)), None);
+    }
+
+    #[test]
+    fn a_lapsed_claim_is_shown_as_an_open_wait_from_the_lapse_until_it_is_kept() {
+        let item = claimed_until(work("one"), 50);
+        let shown = steps(&[&item], &[], &[], &[], &[], &[], &reading(at(90)));
+        assert_eq!(
+            shown
+                .iter()
+                .map(|step| (step.kind, step.started_at, step.ended_at))
+                .collect::<Vec<_>>(),
+            [(StepKind::Waiting, at(50), None)]
+        );
+        let kept = [(
+            item.name.clone(),
+            MarkedStep {
+                kind: StepKind::Waiting,
+                started_at: at(50),
+                ended_at: Some(at(70)),
+            },
+        )];
+        let again = steps(&[&item], &[], &[], &[], &kept, &[], &reading(at(90)));
+        assert_eq!(again.len(), 1);
+    }
+
+    #[test]
+    fn work_from_before_steps_were_kept_shows_only_what_was_kept() {
+        let waited = Item {
+            first_claimed_at: Some(at(40)),
+            ..work("one")
+        };
+        assert_eq!(
+            steps(&[&waited], &[], &[], &[], &[], &[], &reading(at(90))),
+            []
+        );
+        assert_eq!(
+            steps(&[&work("two")], &[], &[], &[], &[], &[], &reading(at(90))),
+            []
+        );
     }
 }

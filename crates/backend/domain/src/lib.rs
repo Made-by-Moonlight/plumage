@@ -66,5 +66,5 @@ pub use links::{
 pub use plumage_kernel::{Opening, Question, Settled, Stage, Statement, Step, Turn};
 pub use question::{Asking, Noted, WantMoreError, WithdrawError};
 pub use sign_off_words::{SignOffWords, sign_off_words};
-pub use step::{MarkedStep, WorkStep, steps_of, waited_to_be_taken, waiting_of};
+pub use step::{MarkedStep, Reading, WorkStep, lapsed_wait, steps_of, waiting_of};
 pub use taking::{Split, Taking, taking};
