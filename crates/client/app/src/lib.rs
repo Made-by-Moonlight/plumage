@@ -73,13 +73,14 @@ pub use plumage_client_domain::{
     BrainView, Brief, BrokenPage, Card, CardLinks, CardState, CheckRun, Checked, ClusterBy, Column,
     ColumnKind, DEFAULT_HOPS, DecisionGroup, DecisionNode, EntryKind, FOCUS_REACH, Feature,
     Filter as BrainFilter, Focus, Footprint, Found as BrainFound, Freshness as BrainFreshness,
-    GaveUp, Graph as BrainGraph, HeldBack, How as BrainHow, IssueReading, IssueText, ItemDetail,
-    Layout as BrainLayout, LineageGraph, LinkedIssue, Links, MOST_HOPS, MoneyError, Neighbour,
-    Overlap, PLUME_PRESENT, Pausing, ProgressEntry, ProjectFeatures, QuestionNode, QuestionsView,
-    ROOST_SILENT, RepoWanted, ReworkLink, Row as BrainRow, RunCost, Scope as BrainScope,
-    SharedDesign, ShownStatus, Split, StatusRow, Taking, UnderWay, UnreadIssue, VerificationNode,
-    Weight, WorkNode, WorkResult, age_label, build_graph, date_label, dollars, overlap,
-    parse_dollars, price_dollars, span_label, tokens_label, total_text,
+    GateStop, GaveUp, Graph as BrainGraph, HeldBack, How as BrainHow, IssueReading, IssueText,
+    ItemDetail, Layout as BrainLayout, LineageGraph, LinkedIssue, Links, MOST_HOPS, MoneyError,
+    Neighbour, Overlap, PLUME_PRESENT, Pausing, ProgressEntry, ProjectFeatures, QuestionNode,
+    QuestionsView, ROOST_SILENT, RepoWanted, ReworkLink, Row as BrainRow, RunCost,
+    Scope as BrainScope, SharedDesign, ShownStatus, Split, StatusRow, Taking, UnderWay,
+    UnreadIssue, VerificationNode, Weight, WorkNode, WorkResult, age_label, build_graph,
+    date_label, dollars, overlap, parse_dollars, price_dollars, span_label, tokens_label,
+    total_text,
 };
 pub use plumes::{PlumeActivity, PlumeRow, PlumesActions, PlumesView};
 pub use port::{

@@ -668,6 +668,14 @@ class FakeProjectDesk implements ProjectDesk {
   ) => did('sign off $project $name $version');
 
   @override
+  Future<ProjectFailure?> changeMergeGates(
+    String project,
+    GateOperation operation,
+    String gate,
+    int place,
+  ) => did('gates $project ${operation.name} $gate $place');
+
+  @override
   Future<ProjectFailure?> acceptProposal(String project, String proposal) =>
       did('accept $project $proposal');
 

@@ -1,7 +1,8 @@
 use std::collections::BTreeMap;
 
 use plumage_kernel::{
-    DesignWait, ItemKind, ItemName, ProjectId, StepKind, Title, UnixMillis, WorkId,
+    DesignWait, GateKind, ItemKind, ItemName, MergeGates, ProjectId, StepKind, Title, UnixMillis,
+    WorkId,
 };
 
 use crate::{Card, CardState, ItemDetail, ItemStep};
@@ -32,6 +33,12 @@ pub struct SignOff {
     pub version: u32,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct GateStop {
+    pub kind: GateKind,
+    pub waits_for_person: bool,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Feature {
     pub name: ItemName,
@@ -41,6 +48,7 @@ pub struct Feature {
     pub since: UnixMillis,
     pub stretches: Vec<Stretch>,
     pub sign_off: Option<SignOff>,
+    pub gate: Option<GateStop>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
@@ -52,6 +60,7 @@ pub struct Home {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ProjectFeatures {
     pub home: Option<Home>,
+    pub gates: Option<MergeGates>,
     pub features: Vec<Feature>,
     pub activity: Vec<[u32; 7]>,
 }
@@ -85,6 +94,7 @@ impl UnderWay {
         details: &[ItemDetail],
         homes: &BTreeMap<WorkId, Home>,
         unsigned: &BTreeMap<DesignWait, u32>,
+        gates: &BTreeMap<ProjectId, MergeGates>,
         now: UnixMillis,
     ) -> Self {
         let by_name: BTreeMap<&ItemName, &Card> =
@@ -126,6 +136,7 @@ impl UnderWay {
                 features.sort_by(|a, b| order(a).cmp(&order(b)));
                 let seen = all_steps.remove(&home).unwrap_or_default();
                 ProjectFeatures {
+                    gates: home.and_then(|home| gates.get(&home.id)).cloned(),
                     home: home.cloned(),
                     features,
                     activity: activity(&seen, now),
@@ -234,6 +245,34 @@ fn feature(
             version,
         })
     });
+    let gate = live
+        .iter()
+        .find_map(|card| card.merge_wait.as_ref().and_then(|wait| wait.gate))
+        .map(|kind| GateStop {
+            kind,
+            waits_for_person: true,
+        })
+        .or_else(|| {
+            live.iter()
+                .any(|card| {
+                    matches!(card.state, CardState::Open)
+                        && card
+                            .design
+                            .as_deref()
+                            .is_some_and(|design| !design.signed_off)
+                })
+                .then_some(GateStop {
+                    kind: GateKind::DesignSignOff,
+                    waits_for_person: true,
+                })
+        })
+        .or_else(|| {
+            let checks: Vec<&&&Card> = live.iter().filter(|card| card.verifies.is_some()).collect();
+            (!checks.is_empty()).then(|| GateStop {
+                kind: GateKind::MatchesItsSpec,
+                waits_for_person: checks.iter().any(|card| asks_you(card).is_some()),
+            })
+        });
     let since = steps.last().map_or(root.added_at, |step| step.started_at);
     Feature {
         name: root.name.clone(),
@@ -243,6 +282,7 @@ fn feature(
         since,
         stretches: stretches(steps, now),
         sign_off,
+        gate,
     }
 }
 
@@ -291,11 +331,11 @@ mod tests {
     use std::collections::BTreeMap;
 
     use plumage_kernel::{
-        DesignWait, ItemKind, ItemLevel, ItemName, Line, PlumeName, ProjectId, StepKind, Title,
-        UnixMillis,
+        DesignWait, GateKind, ItemKind, ItemLevel, ItemName, Line, MergeGates, PlumeName,
+        ProjectId, StepKind, Title, UnixMillis,
     };
 
-    use super::{Attention, BUCKETS, Home, SignOff, UnderWay, WHOLE_POINTS};
+    use super::{Attention, BUCKETS, GateStop, Home, SignOff, UnderWay, WHOLE_POINTS};
     use crate::{AwaitedDesign, Card, CardState, ItemDetail, ItemStep};
 
     const HOUR: i64 = 3_600_000;
@@ -379,6 +419,7 @@ mod tests {
         UnderWay::of(
             cards,
             details,
+            &BTreeMap::new(),
             &BTreeMap::new(),
             &BTreeMap::new(),
             UnixMillis::new(NOW),
@@ -553,6 +594,7 @@ mod tests {
             &[],
             &homes,
             &BTreeMap::new(),
+            &BTreeMap::new(),
             UnixMillis::new(NOW),
         );
         assert_eq!(shown.projects.len(), 2);
@@ -579,6 +621,7 @@ mod tests {
             &[],
             &BTreeMap::new(),
             &unsigned,
+            &BTreeMap::new(),
             UnixMillis::new(NOW),
         );
         assert_eq!(
@@ -590,8 +633,112 @@ mod tests {
             &[],
             &BTreeMap::new(),
             &BTreeMap::new(),
+            &BTreeMap::new(),
             UnixMillis::new(NOW),
         );
         assert_eq!(none.projects[0].features[0].sign_off, None);
+    }
+
+    #[test]
+    fn a_feature_held_at_a_gate_names_it_and_waits_there_for_a_person() {
+        let mut held = card("held", CardState::Open);
+        held.merge_wait = Some(plumage_kernel::MergeWait {
+            why: Line::parse("it changes guarded files").unwrap(),
+            pull_request: Line::parse("https://example.test/1").unwrap(),
+            gate: Some(GateKind::YourApproval),
+        });
+        let shown = under_way(&[held], &[]);
+        assert_eq!(
+            shown.projects[0].features[0].gate,
+            Some(GateStop {
+                kind: GateKind::YourApproval,
+                waits_for_person: true
+            })
+        );
+    }
+
+    #[test]
+    fn a_feature_whose_spec_is_being_checked_is_at_the_spec_gate_and_waits_for_no_person() {
+        let work = claimed("work");
+        let mut check = claimed("check");
+        check.verifies = Some(work.name.clone());
+        let shown = under_way(&[work, check], &[]);
+        assert_eq!(
+            shown.projects[0].features[0].gate,
+            Some(GateStop {
+                kind: GateKind::MatchesItsSpec,
+                waits_for_person: false
+            })
+        );
+    }
+
+    #[test]
+    fn a_spec_check_that_asks_a_question_waits_at_the_spec_gate_for_a_person() {
+        let work = claimed("work");
+        let mut check = card("check", CardState::Open);
+        check.verifies = Some(work.name.clone());
+        check.needs_person = true;
+        let shown = under_way(&[work, check], &[]);
+        assert_eq!(
+            shown.projects[0].features[0].gate,
+            Some(GateStop {
+                kind: GateKind::MatchesItsSpec,
+                waits_for_person: true
+            })
+        );
+    }
+
+    #[test]
+    fn an_unsigned_design_is_the_design_gate_even_without_a_version_to_sign() {
+        let mut waiting = card("waiting", CardState::Open);
+        waiting.design = Some(Box::new(AwaitedDesign {
+            wait: DesignWait {
+                project: ProjectId::parse("plumage").unwrap(),
+                name: Line::parse("login").unwrap(),
+            },
+            signed_off: false,
+        }));
+        let shown = under_way(&[waiting], &[]);
+        let feature = &shown.projects[0].features[0];
+        assert_eq!(feature.sign_off, None);
+        assert_eq!(
+            feature.gate,
+            Some(GateStop {
+                kind: GateKind::DesignSignOff,
+                waits_for_person: true
+            })
+        );
+    }
+
+    #[test]
+    fn a_feature_not_at_the_gates_has_no_gate() {
+        let shown = under_way(&[claimed("work")], &[]);
+        assert_eq!(shown.projects[0].features[0].gate, None);
+    }
+
+    #[test]
+    fn a_project_shows_its_own_gates() {
+        let mut one = claimed("one");
+        one.decided_in = Some(plumage_kernel::DecisionId::parse("plan-d1").unwrap());
+        let home = Home {
+            id: ProjectId::parse("plumage").unwrap(),
+            title: "Plumage".to_owned(),
+        };
+        let mut homes = BTreeMap::new();
+        homes.insert(plumage_kernel::WorkId::parse("plan").unwrap(), home.clone());
+        let fewer = MergeGates::standard()
+            .changed(plumage_kernel::GateChange::Remove(GateKind::YourApproval))
+            .unwrap();
+        let mut kept = BTreeMap::new();
+        kept.insert(home.id, fewer.clone());
+        let shown = UnderWay::of(
+            &[one],
+            &[],
+            &homes,
+            &BTreeMap::new(),
+            &kept,
+            UnixMillis::new(NOW),
+        );
+        assert_eq!(shown.projects[0].gates, Some(fewer));
     }
 }

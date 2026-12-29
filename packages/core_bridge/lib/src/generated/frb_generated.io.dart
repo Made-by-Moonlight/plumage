@@ -100,6 +100,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   EditInput dco_decode_box_autoadd_edit_input(dynamic raw);
 
   @protected
+  GateStopDto dco_decode_box_autoadd_gate_stop_dto(dynamic raw);
+
+  @protected
   ImageDto dco_decode_box_autoadd_image_dto(dynamic raw);
 
   @protected
@@ -226,6 +229,21 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   FoldsFailure dco_decode_folds_failure(dynamic raw);
 
   @protected
+  GateAddDto dco_decode_gate_add_dto(dynamic raw);
+
+  @protected
+  GateDto dco_decode_gate_dto(dynamic raw);
+
+  @protected
+  GateOperation dco_decode_gate_operation(dynamic raw);
+
+  @protected
+  GateStopDto dco_decode_gate_stop_dto(dynamic raw);
+
+  @protected
+  GateWho dco_decode_gate_who(dynamic raw);
+
+  @protected
   GraphClusterBy dco_decode_graph_cluster_by(dynamic raw);
 
   @protected
@@ -340,6 +358,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<FeatureDto> dco_decode_list_feature_dto(dynamic raw);
 
   @protected
+  List<GateAddDto> dco_decode_list_gate_add_dto(dynamic raw);
+
+  @protected
+  List<GateDto> dco_decode_list_gate_dto(dynamic raw);
+
+  @protected
   List<GraphEdgeDto> dco_decode_list_graph_edge_dto(dynamic raw);
 
   @protected
@@ -425,6 +449,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   CardLevel? dco_decode_opt_box_autoadd_card_level(dynamic raw);
+
+  @protected
+  GateStopDto? dco_decode_opt_box_autoadd_gate_stop_dto(dynamic raw);
 
   @protected
   ImageDto? dco_decode_opt_box_autoadd_image_dto(dynamic raw);
@@ -674,6 +701,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   EditInput sse_decode_box_autoadd_edit_input(SseDeserializer deserializer);
 
   @protected
+  GateStopDto sse_decode_box_autoadd_gate_stop_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   ImageDto sse_decode_box_autoadd_image_dto(SseDeserializer deserializer);
 
   @protected
@@ -810,6 +842,21 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   FoldsFailure sse_decode_folds_failure(SseDeserializer deserializer);
+
+  @protected
+  GateAddDto sse_decode_gate_add_dto(SseDeserializer deserializer);
+
+  @protected
+  GateDto sse_decode_gate_dto(SseDeserializer deserializer);
+
+  @protected
+  GateOperation sse_decode_gate_operation(SseDeserializer deserializer);
+
+  @protected
+  GateStopDto sse_decode_gate_stop_dto(SseDeserializer deserializer);
+
+  @protected
+  GateWho sse_decode_gate_who(SseDeserializer deserializer);
 
   @protected
   GraphClusterBy sse_decode_graph_cluster_by(SseDeserializer deserializer);
@@ -952,6 +999,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<FeatureDto> sse_decode_list_feature_dto(SseDeserializer deserializer);
 
   @protected
+  List<GateAddDto> sse_decode_list_gate_add_dto(SseDeserializer deserializer);
+
+  @protected
+  List<GateDto> sse_decode_list_gate_dto(SseDeserializer deserializer);
+
+  @protected
   List<GraphEdgeDto> sse_decode_list_graph_edge_dto(
     SseDeserializer deserializer,
   );
@@ -1059,6 +1112,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   CardLevel? sse_decode_opt_box_autoadd_card_level(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  GateStopDto? sse_decode_opt_box_autoadd_gate_stop_dto(
     SseDeserializer deserializer,
   );
 
@@ -1342,6 +1400,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_box_autoadd_gate_stop_dto(
+    GateStopDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_box_autoadd_image_dto(
     ImageDto self,
     SseSerializer serializer,
@@ -1505,6 +1569,21 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_folds_failure(FoldsFailure self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_gate_add_dto(GateAddDto self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_gate_dto(GateDto self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_gate_operation(GateOperation self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_gate_stop_dto(GateStopDto self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_gate_who(GateWho self, SseSerializer serializer);
 
   @protected
   void sse_encode_graph_cluster_by(
@@ -1690,6 +1769,15 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_list_gate_add_dto(
+    List<GateAddDto> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_gate_dto(List<GateDto> self, SseSerializer serializer);
+
+  @protected
   void sse_encode_list_graph_edge_dto(
     List<GraphEdgeDto> self,
     SseSerializer serializer,
@@ -1839,6 +1927,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_opt_box_autoadd_card_level(
     CardLevel? self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_opt_box_autoadd_gate_stop_dto(
+    GateStopDto? self,
     SseSerializer serializer,
   );
 

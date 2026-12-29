@@ -1,7 +1,7 @@
 use plumage_client_app::{
     Attention, Feature, LoadUnderWayError, ProjectFeatures, UnderWay, UnderWayActions, age_label,
 };
-use plumage_kernel::StepKind;
+use plumage_kernel::{GateKind, MergeGates, StepKind};
 
 use super::{BoardClient, runtime};
 
@@ -46,6 +46,34 @@ pub struct SignOffDto {
     pub version: u32,
 }
 
+pub struct GateDto {
+    pub slug: String,
+    pub title: String,
+    pub detail: String,
+    pub who: GateWho,
+    pub can_move_earlier: bool,
+    pub can_move_later: bool,
+    pub can_remove: bool,
+}
+
+#[derive(Clone, Copy)]
+pub enum GateWho {
+    Plumage,
+    APlume,
+    You,
+}
+
+pub struct GateAddDto {
+    pub slug: String,
+    pub title: String,
+}
+
+pub struct GateStopDto {
+    pub place: u32,
+    pub title: String,
+    pub waits_for_you: bool,
+}
+
 pub struct FeatureDto {
     pub name: String,
     pub title: String,
@@ -55,12 +83,15 @@ pub struct FeatureDto {
     pub waited: String,
     pub stretches: Vec<StretchDto>,
     pub sign_off: Option<SignOffDto>,
+    pub gate: Option<GateStopDto>,
 }
 
 pub struct ProjectFeaturesDto {
     pub id: Option<String>,
     pub title: Option<String>,
     pub features: Vec<FeatureDto>,
+    pub gates: Vec<GateDto>,
+    pub addable_gates: Vec<GateAddDto>,
     pub needing_you: u32,
     pub waiting: u32,
     pub activity: Vec<u32>,
@@ -93,7 +124,78 @@ fn kind_dto(kind: StepKind) -> StepKindDto {
     }
 }
 
-fn feature_dto(feature: &Feature, now: plumage_kernel::UnixMillis) -> FeatureDto {
+fn gate_detail(kind: GateKind) -> &'static str {
+    match kind {
+        GateKind::FitsOnMain => "No conflicts with what is there now",
+        GateKind::ChecksAreGreen => "CI has passed on that exact commit",
+        GateKind::MatchesItsSpec => {
+            "Checked in a fresh session, and anything built differently was agreed"
+        }
+        GateKind::DesignSignOff => "Only if it adds or changes a screen",
+        GateKind::YourApproval => {
+            "Only if it deletes or converts stored data, or changes the rules plumes are held to"
+        }
+    }
+}
+
+fn gate_who(kind: GateKind) -> GateWho {
+    match kind {
+        GateKind::FitsOnMain | GateKind::ChecksAreGreen => GateWho::Plumage,
+        GateKind::MatchesItsSpec => GateWho::APlume,
+        GateKind::DesignSignOff | GateKind::YourApproval => GateWho::You,
+    }
+}
+
+fn gates_dto(gates: &MergeGates) -> Vec<GateDto> {
+    let in_order = gates.in_order();
+    in_order
+        .iter()
+        .enumerate()
+        .map(|(index, kind)| GateDto {
+            slug: kind.slug().to_owned(),
+            title: kind.title().to_owned(),
+            detail: gate_detail(*kind).to_owned(),
+            who: gate_who(*kind),
+            can_move_earlier: !kind.fixed()
+                && index > 0
+                && in_order
+                    .get(index - 1)
+                    .is_some_and(|before| !before.fixed()),
+            can_move_later: !kind.fixed() && index + 1 < in_order.len(),
+            can_remove: !kind.fixed(),
+        })
+        .collect()
+}
+
+fn addable_dto(gates: &MergeGates) -> Vec<GateAddDto> {
+    GateKind::ALL
+        .into_iter()
+        .filter(|kind| !gates.has(*kind))
+        .map(|kind| GateAddDto {
+            slug: kind.slug().to_owned(),
+            title: kind.title().to_owned(),
+        })
+        .collect()
+}
+
+fn stop_dto(feature: &Feature, gates: Option<&MergeGates>) -> Option<GateStopDto> {
+    let stop = feature.gate?;
+    let place = gates?
+        .in_order()
+        .iter()
+        .position(|kind| *kind == stop.kind)?;
+    Some(GateStopDto {
+        place: count(place + 1),
+        title: stop.kind.title().to_owned(),
+        waits_for_you: stop.waits_for_person,
+    })
+}
+
+fn feature_dto(
+    feature: &Feature,
+    gates: Option<&MergeGates>,
+    now: plumage_kernel::UnixMillis,
+) -> FeatureDto {
     let (attention, reason) = match &feature.attention {
         Attention::NeedsYou(reason) => (AttentionDto::NeedsYou, Some(reason.clone())),
         Attention::Waiting => (AttentionDto::Waiting, None),
@@ -120,6 +222,7 @@ fn feature_dto(feature: &Feature, now: plumage_kernel::UnixMillis) -> FeatureDto
             name: sign_off.wait.name.as_str().to_owned(),
             version: sign_off.version,
         }),
+        gate: stop_dto(feature, gates),
     }
 }
 
@@ -130,8 +233,10 @@ fn project_dto(project: &ProjectFeatures, now: plumage_kernel::UnixMillis) -> Pr
         features: project
             .features
             .iter()
-            .map(|feature| feature_dto(feature, now))
+            .map(|feature| feature_dto(feature, project.gates.as_ref(), now))
             .collect(),
+        gates: project.gates.as_ref().map_or_else(Vec::new, gates_dto),
+        addable_gates: project.gates.as_ref().map_or_else(Vec::new, addable_dto),
         needing_you: count(project.needing_you()),
         waiting: count(project.waiting()),
         activity: project.activity.iter().flatten().copied().collect(),
@@ -173,7 +278,30 @@ impl BoardClient {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use plumage_kernel::UnixMillis;
+    use plumage_kernel::{GateChange, UnixMillis};
+
+    #[test]
+    fn the_first_three_gates_cannot_be_moved_or_removed_and_the_others_can() {
+        let shown = gates_dto(&MergeGates::standard());
+        assert!(
+            shown[..3]
+                .iter()
+                .all(|gate| !gate.can_remove && !gate.can_move_earlier && !gate.can_move_later)
+        );
+        assert!(!shown[3].can_move_earlier && shown[3].can_move_later && shown[3].can_remove);
+        assert!(shown[4].can_move_earlier && !shown[4].can_move_later);
+    }
+
+    #[test]
+    fn a_removed_gate_can_be_added_back() {
+        let fewer = MergeGates::standard()
+            .changed(GateChange::Remove(GateKind::YourApproval))
+            .unwrap();
+        let added = addable_dto(&fewer);
+        assert_eq!(added.len(), 1);
+        assert_eq!(added[0].slug, "your-approval");
+        assert!(addable_dto(&MergeGates::standard()).is_empty());
+    }
 
     #[test]
     fn an_empty_screen_has_nothing_under_way() {
