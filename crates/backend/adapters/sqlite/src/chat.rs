@@ -5,12 +5,13 @@ use plumage_kernel::{
     Awaited, ChatImage, ChatMessage, Design, DesignPreview, DesignVersion, Fault, GateKind,
     GateRecord, ItemName, KeptDesign, Line, MergeGates, PlumeName, Preview, PreviewFailure,
     Previewed, Project, ProjectId, Prose, QuestionId, ReplyHold, SignOff, TextError, Title,
-    UnixMillis, Work, WorkId, WorkIdeas, WorkState,
+    UnixMillis, Work, WorkId, WorkIdeas, WorkState, WorkWait,
 };
 use sqlx::SqliteConnection;
 
 use crate::ideas;
 use crate::row::{CorruptRow, bad_image, bad_name, bad_text};
+use crate::work_waits;
 use crate::{SqliteItemStore, corrupt, fault, unreadable};
 
 #[derive(Debug, sqlx::FromRow)]
@@ -436,20 +437,39 @@ async fn move_waits(
     from: &str,
     into: &str,
 ) -> Result<(), ChatWriteError> {
-    for sql in [
-        "DELETE FROM work_waits WHERE project = ?1 AND needs_project = ?1 \
-             AND ((work = ?2 AND needs_work = ?3) OR (work = ?3 AND needs_work = ?2))",
-        "UPDATE OR IGNORE work_waits SET work = ?3 WHERE project = ?1 AND work = ?2",
-        "UPDATE OR IGNORE work_waits SET needs_work = ?3 WHERE needs_project = ?1 AND needs_work = ?2",
-        "DELETE FROM work_waits WHERE (project = ?1 AND work = ?2) OR (needs_project = ?1 AND needs_work = ?2)",
-    ] {
-        sqlx::query(sql)
-            .bind(project_id)
-            .bind(from)
-            .bind(into)
-            .execute(&mut **transaction)
-            .await
-            .map_err(unwritable_chat)?;
+    let kept = work_waits::all(&mut **transaction)
+        .await
+        .map_err(|ItemStoreError::Unavailable(fault)| ChatWriteError::Unavailable(fault))?;
+    let row = format!("{project_id}: {from} -> {into}");
+    let project = ProjectId::parse(project_id)
+        .map_err(bad_name(&row, "project"))
+        .map_err(corrupt_chat)?;
+    let from = WorkId::parse(from)
+        .map_err(bad_name(&row, "work"))
+        .map_err(corrupt_chat)?;
+    let into = WorkId::parse(into)
+        .map_err(bad_name(&row, "work"))
+        .map_err(corrupt_chat)?;
+    let joined = WorkWait::joined(&kept, &project, &from, &into)
+        .map_err(|_looped| ChatWriteError::Changed)?;
+    sqlx::query("DELETE FROM work_waits WHERE (project = ?1 AND work = ?2) OR (needs_project = ?1 AND needs_work = ?2)")
+        .bind(project_id)
+        .bind(from.as_str())
+        .execute(&mut **transaction)
+        .await
+        .map_err(unwritable_chat)?;
+    for link in joined {
+        sqlx::query(
+            "INSERT INTO work_waits (project, work, needs_project, needs_work) \
+             VALUES (?1, ?2, ?3, ?4) ON CONFLICT DO NOTHING",
+        )
+        .bind(link.work.project.as_str())
+        .bind(link.work.work.as_str())
+        .bind(link.needs.project.as_str())
+        .bind(link.needs.work.as_str())
+        .execute(&mut **transaction)
+        .await
+        .map_err(unwritable_chat)?;
     }
     Ok(())
 }

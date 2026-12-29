@@ -27,7 +27,9 @@ service ProjectService {
   rpc RestoreWork(RestoreWorkRequest) returns (RestoreWorkResponse);
   // Joins two threads that are really one: every message, decision, proposal and sent item of
   // `from` moves into `into` in time order, the items on the board keep their link to their
-  // decision, and `from` is gone. Refused if a plume waits on a person in both.
+  // decision, and `from` is gone. Refused if a plume waits on a person in both, and with
+  // ERROR_REASON_WORK_WAIT_LOOP if the features they wait on would then make a feature wait on
+  // itself.
   rpc JoinWork(JoinWorkRequest) returns (JoinWorkResponse);
   // Removes a piece of work with its messages, after a summary of it is written to the brain. The
   // server chooses where and as whom: the first repo on the board, the commit of its latest merged
@@ -721,8 +723,8 @@ message ReadWorkWaitsRequest {
 }
 
 message ReadWorkWaitsResponse {
-  // What the feature waits for, oldest link first.
+  // What the feature waits for, ordered by project and then work id.
   repeated NamedWorkRef needs = 1;
-  // What waits for the feature.
+  // What waits for the feature, in the same order.
   repeated NamedWorkRef needed_by = 2;
 }

@@ -1,4 +1,4 @@
-use plumage_backend_app::{ChatStore, UpdateError, WorkWaitStore};
+use plumage_backend_app::{ChatStore, ChatWriteError, UpdateError, WorkWaitStore};
 use plumage_kernel::{
     Project, ProjectId, Title, UnixMillis, Work, WorkId, WorkRef, WorkState, WorkWait,
 };
@@ -204,8 +204,42 @@ async fn follows_its_work_through_join_refile_and_removal<S: WorkWaitStore + Cha
     )
 }
 
+async fn refuses_a_join_that_would_make_a_loop_and_changes_nothing<S: WorkWaitStore + ChatStore>(
+    store: &S,
+) -> Result<(), Breach> {
+    let check =
+        "refuses to join features that wait on each other through another, changing nothing";
+    let cart = feature(store, "loop-shop", "cart", check).await?;
+    let pay = feature(store, "loop-shop", "pay", check).await?;
+    let login = feature(store, "loop-accounts", "login", check).await?;
+    let held = must(store.work_waits().await, check)?;
+    must(store.add_work_wait(&wait(&pay, &login), &held).await, check)?;
+    let held = must(store.work_waits().await, check)?;
+    must(
+        store.add_work_wait(&wait(&login, &cart), &held).await,
+        check,
+    )?;
+    let before = must(store.work_waits().await, check)?;
+
+    let refused = store.join_work(&cart.project, &cart.work, &pay.work).await;
+    ensure(
+        matches!(refused, Err(ChatWriteError::Changed)),
+        check,
+        &refused,
+    )?;
+    let after = must(store.work_waits().await, check)?;
+    ensure(after == before, check, &after)?;
+    let work = must(store.project_work(&cart.project).await, check)?;
+    ensure(
+        work.iter().any(|stored| stored.id == cart.work),
+        check,
+        &work,
+    )
+}
+
 pub async fn run<S: WorkWaitStore + ChatStore>(store: &S) -> Result<(), Breach> {
     keeps_links_across_projects_and_takes_them_away(store).await?;
     refuses_a_link_when_the_links_changed_since_they_were_read(store).await?;
+    refuses_a_join_that_would_make_a_loop_and_changes_nothing(store).await?;
     follows_its_work_through_join_refile_and_removal(store).await
 }

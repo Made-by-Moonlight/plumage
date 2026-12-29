@@ -1444,4 +1444,41 @@ mod project {
             .unwrap_err();
         assert_eq!(unknown.code(), tonic::Code::NotFound);
     }
+
+    #[tokio::test]
+    async fn joining_features_that_wait_through_another_project_is_refused_naming_them() {
+        let mut chat = two_projects_of_features().await;
+        let link = |work: pb::WorkRef, needs: pb::WorkRef| pb::AddWorkWaitRequest {
+            work: Some(work),
+            needs: Some(needs),
+        };
+        chat.add_work_wait(link(feature("shop", "pay"), feature("accounts", "login")))
+            .await
+            .unwrap();
+        chat.add_work_wait(link(feature("accounts", "login"), feature("shop", "cart")))
+            .await
+            .unwrap();
+
+        let refused = chat
+            .join_work(pb::JoinWorkRequest {
+                project: "shop".to_owned(),
+                from: "cart".to_owned(),
+                into: "pay".to_owned(),
+            })
+            .await
+            .unwrap_err();
+
+        assert_eq!(refused.code(), tonic::Code::FailedPrecondition);
+        for named in ["Paying (shop)", "Logging in (accounts)"] {
+            assert!(refused.message().contains(named), "{}", refused.message());
+        }
+        let read = chat
+            .read_work_waits(pb::ReadWorkWaitsRequest {
+                work: Some(feature("shop", "cart")),
+            })
+            .await
+            .unwrap()
+            .into_inner();
+        assert_eq!(read.needed_by.len(), 1);
+    }
 }

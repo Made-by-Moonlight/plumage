@@ -78,6 +78,44 @@ impl WorkWait {
         Ok(())
     }
 
+    /// The links that remain when the feature `from` is joined into `into`, both of `project`:
+    /// links of `from` become links of `into`, repeats and links of a feature to itself are
+    /// dropped. Refused when what remains makes a feature wait on itself, through others.
+    pub fn joined(
+        kept: &[WorkWait],
+        project: &ProjectId,
+        from: &WorkId,
+        into: &WorkId,
+    ) -> Result<Vec<WorkWait>, WorkWaitError> {
+        let moved = |feature: &WorkRef| {
+            if &feature.project == project && &feature.work == from {
+                WorkRef::new(project, into)
+            } else {
+                feature.clone()
+            }
+        };
+        let mut joined: Vec<WorkWait> = Vec::new();
+        for link in kept {
+            let link = WorkWait {
+                work: moved(&link.work),
+                needs: moved(&link.needs),
+            };
+            if link.work != link.needs && !joined.contains(&link) {
+                joined.push(link);
+            }
+        }
+        joined.sort();
+        for link in &joined {
+            let others: Vec<WorkWait> = joined
+                .iter()
+                .filter(|other| *other != link)
+                .cloned()
+                .collect();
+            link.allowed_beside(&others)?;
+        }
+        Ok(joined)
+    }
+
     fn reaches<'a>(
         from: &'a WorkRef,
         target: &WorkRef,
@@ -171,5 +209,39 @@ mod tests {
             Ok(())
         );
         assert_eq!(wait(pay, cart).allowed_beside(&kept), Ok(()));
+    }
+
+    #[test]
+    fn joining_features_through_another_makes_a_loop_naming_them() {
+        let cart = feature("shop", "cart");
+        let login = feature("accounts", "login");
+        let pay = feature("shop", "pay");
+        let kept = [
+            wait(pay.clone(), login.clone()),
+            wait(login.clone(), cart.clone()),
+        ];
+        let refused = WorkWait::joined(&kept, &cart.project, &cart.work, &pay.work);
+        assert_eq!(
+            refused,
+            Err(WorkWaitError::Loop {
+                chain: vec![login.clone(), pay.clone(), login]
+            })
+        );
+    }
+
+    #[test]
+    fn joining_features_keeps_each_link_once_and_drops_the_one_between_them() {
+        let cart = feature("shop", "cart");
+        let login = feature("accounts", "login");
+        let pay = feature("shop", "pay");
+        let kept = [
+            wait(cart.clone(), pay.clone()),
+            wait(cart.clone(), login.clone()),
+            wait(pay.clone(), login.clone()),
+        ];
+        assert_eq!(
+            WorkWait::joined(&kept, &cart.project, &cart.work, &pay.work),
+            Ok(vec![wait(pay, login)])
+        );
     }
 }

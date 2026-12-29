@@ -136,26 +136,16 @@ impl InMemoryItemStore {
         }
     }
 
-    fn move_waits(&self, project: &ProjectId, from: &WorkId, into: &WorkId) {
+    fn move_waits(
+        &self,
+        project: &ProjectId,
+        from: &WorkId,
+        into: &WorkId,
+    ) -> Result<(), ChatWriteError> {
         let mut waits = self.waits.lock().unwrap_or_else(PoisonError::into_inner);
-        let moved = |feature: &WorkRef| {
-            if &feature.project == project && &feature.work == from {
-                WorkRef::new(project, into)
-            } else {
-                feature.clone()
-            }
-        };
-        let mut kept: Vec<WorkWait> = Vec::new();
-        for link in waits.iter() {
-            let link = WorkWait {
-                work: moved(&link.work),
-                needs: moved(&link.needs),
-            };
-            if link.work != link.needs && !kept.contains(&link) {
-                kept.push(link);
-            }
-        }
-        *waits = kept;
+        *waits = WorkWait::joined(&waits, project, from, into)
+            .map_err(|_looped| ChatWriteError::Changed)?;
+        Ok(())
     }
 
     fn drop_waits(&self, of: impl Fn(&WorkRef) -> bool) {
@@ -900,7 +890,7 @@ impl ChatStore for InMemoryItemStore {
                 .work
                 .retain(|stored| !(&stored.project == project && &stored.id == from));
             self.move_spec(project, from, &into.id, 0);
-            self.move_waits(project, from, &into.id);
+            self.move_waits(project, from, &into.id)?;
             Ok(())
         }))
     }
@@ -915,6 +905,10 @@ impl ChatStore for InMemoryItemStore {
             if !chats.has_work(project, from) || !chats.has_work(project, into) {
                 return Err(ChatWriteError::UnknownWork);
             }
+            if self.take_stale() {
+                return Err(ChatWriteError::Changed);
+            }
+            self.move_waits(project, from, into)?;
             let gone = chats
                 .work
                 .iter()
@@ -951,7 +945,6 @@ impl ChatStore for InMemoryItemStore {
                 chats.ideas.insert((project.clone(), into.clone()), joined);
             }
             self.move_spec(project, from, into, decisions);
-            self.move_waits(project, from, into);
             for entry in self.items().values_mut() {
                 let moved = entry
                     .item

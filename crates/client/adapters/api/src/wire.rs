@@ -94,6 +94,8 @@ pub enum WireError {
     MissingPreview,
     #[error("the response has no spec line")]
     MissingSpecLine,
+    #[error("`{0}` names no feature")]
+    MissingWorkRef(&'static str),
     #[error("a spec line has no wording or no cause")]
     MissingSpecPart,
     #[error("the response has no note of what was built differently")]

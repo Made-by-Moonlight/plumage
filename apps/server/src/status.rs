@@ -1102,6 +1102,10 @@ pub fn join_work(error: &JoinWorkError) -> Status {
             field: "from",
             problem: message,
         }]),
+        JoinWorkError::WaitLoop { .. } => {
+            status(Code::FailedPrecondition, ErrorReason::WorkWaitLoop, message)
+        }
+        JoinWorkError::Contended => contended(message),
         JoinWorkError::Unavailable(fault) => unavailable(fault),
     }
 }

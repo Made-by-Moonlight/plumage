@@ -32,7 +32,7 @@ impl WaitRow {
     }
 }
 
-async fn all(
+pub(crate) async fn all(
     executor: impl sqlx::Executor<'_, Database = sqlx::Sqlite>,
 ) -> Result<Vec<WorkWait>, ItemStoreError> {
     let rows = sqlx::query_as::<_, WaitRow>(

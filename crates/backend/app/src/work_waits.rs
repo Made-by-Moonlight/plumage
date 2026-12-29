@@ -6,20 +6,23 @@ use plumage_kernel::{
 
 use crate::{ChatStore, ItemStoreError, MAX_ATTEMPTS, UpdateError, WorkWaitStore};
 
-struct Labels<'a, S> {
+pub(crate) struct Labels<'a, S> {
     store: &'a S,
     projects: BTreeMap<ProjectId, BTreeMap<plumage_kernel::WorkId, Title>>,
 }
 
 impl<'a, S: ChatStore> Labels<'a, S> {
-    fn new(store: &'a S) -> Self {
+    pub(crate) fn new(store: &'a S) -> Self {
         Self {
             store,
             projects: BTreeMap::new(),
         }
     }
 
-    async fn label(&mut self, feature: &WorkRef) -> Result<Option<Title>, ItemStoreError> {
+    pub(crate) async fn label(
+        &mut self,
+        feature: &WorkRef,
+    ) -> Result<Option<Title>, ItemStoreError> {
         if !self.projects.contains_key(&feature.project) {
             let work = self.store.project_work(&feature.project).await?;
             self.projects.insert(
@@ -34,7 +37,7 @@ impl<'a, S: ChatStore> Labels<'a, S> {
             .cloned())
     }
 
-    async fn named(&mut self, feature: &WorkRef) -> Result<NamedWork, ItemStoreError> {
+    pub(crate) async fn named(&mut self, feature: &WorkRef) -> Result<NamedWork, ItemStoreError> {
         let label = self.label(feature).await?.map_or_else(
             || feature.work.to_string(),
             |title| title.as_str().to_owned(),

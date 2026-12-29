@@ -2,8 +2,8 @@
 mod work_waits {
     use futures_executor::block_on;
     use plumage_backend_app::{
-        AddWorkWait, AddWorkWaitError, ChatStore, ReadWorkWaits, ReadWorkWaitsError,
-        RemoveWorkWait, RemoveWorkWaitError, WorkWaitStore,
+        AddWorkWait, AddWorkWaitError, ChatStore, JoinWork, JoinWorkError, ReadWorkWaits,
+        ReadWorkWaitsError, RemoveWorkWait, RemoveWorkWaitError, WorkWaitStore,
     };
     use plumage_backend_testing::{InMemoryItemStore, work_wait_store_contract};
     use plumage_kernel::{
@@ -206,5 +206,86 @@ mod work_waits {
             block_on(ReadWorkWaits { store: &store }.run(&link.work)),
             Err(ReadWorkWaitsError::Unavailable(_))
         ));
+    }
+
+    fn join(
+        store: &InMemoryItemStore,
+        from: &WorkRef,
+        into: &WorkRef,
+    ) -> Result<(), JoinWorkError> {
+        block_on(JoinWork { store }.run(&from.project, &from.work, &into.work))
+    }
+
+    fn links(store: &InMemoryItemStore) -> Vec<WorkWait> {
+        let mut held = block_on(store.work_waits()).unwrap();
+        held.sort();
+        held
+    }
+
+    #[test]
+    fn joining_features_that_wait_through_another_project_is_refused_naming_the_loop() {
+        let store = shops();
+        let cart = feature("shop", "cart");
+        let pay = feature("shop", "pay");
+        let login = feature("accounts", "login");
+        for link in [
+            wait(pay.clone(), login.clone()),
+            wait(login.clone(), cart.clone()),
+        ] {
+            block_on(AddWorkWait { store: &store }.run(&link)).unwrap();
+        }
+        let before = links(&store);
+
+        let refused = join(&store, &cart, &pay).unwrap_err();
+        let JoinWorkError::WaitLoop { chain } = &refused else {
+            panic!("{refused:?}");
+        };
+        let named: Vec<_> = chain.iter().map(|feature| feature.label.as_str()).collect();
+        assert!(
+            named.contains(&"Logging in") && named.contains(&"Paying"),
+            "{named:?}"
+        );
+        assert!(refused.to_string().contains("Logging in (accounts)"));
+        assert_eq!(links(&store), before);
+        assert_eq!(
+            block_on(store.project_work(&cart.project)).unwrap().len(),
+            2
+        );
+
+        let backwards = join(&store, &pay, &cart).unwrap_err();
+        assert!(
+            matches!(backwards, JoinWorkError::WaitLoop { .. }),
+            "{backwards:?}"
+        );
+        assert_eq!(links(&store), before);
+    }
+
+    #[test]
+    fn joining_features_keeps_what_each_waited_on_when_no_loop_forms() {
+        let store = shops();
+        let cart = feature("shop", "cart");
+        let pay = feature("shop", "pay");
+        let login = feature("accounts", "login");
+        for link in [
+            wait(cart.clone(), pay.clone()),
+            wait(cart.clone(), login.clone()),
+        ] {
+            block_on(AddWorkWait { store: &store }.run(&link)).unwrap();
+        }
+
+        join(&store, &cart, &pay).unwrap();
+
+        assert_eq!(links(&store), [wait(pay, login)]);
+    }
+
+    #[test]
+    fn joining_gives_up_with_contended_when_the_links_keep_changing() {
+        let store = shops();
+        store.lose_next_updates(10);
+        let refused = join(&store, &feature("shop", "cart"), &feature("shop", "pay"));
+        assert!(
+            matches!(refused, Err(JoinWorkError::Contended)),
+            "{refused:?}"
+        );
     }
 }

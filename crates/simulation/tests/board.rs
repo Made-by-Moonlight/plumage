@@ -2003,6 +2003,7 @@ mod board {
         DraftedTwice,
         NoRepo,
         NotAPerson,
+        WorkWaitLoop,
     }
 
     fn chat_project() -> ProjectId {
@@ -2115,6 +2116,32 @@ mod board {
                     .sign_off_design(&project, &name, None, &designer)
                     .await
                     .map(|_| ())
+            }
+            InChat::WorkWaitLoop => {
+                let refresh = WorkId::parse("refresh-tokens").unwrap();
+                world
+                    .store
+                    .add_work(&Work {
+                        id: refresh.clone(),
+                        project: project.clone(),
+                        label: Title::parse("Refresh tokens").unwrap(),
+                        state: plumage_kernel::WorkState::Open,
+                        waiting: None,
+                        archived: false,
+                        awaited: None,
+                    })
+                    .await
+                    .unwrap();
+                let wait = |work: &WorkId, needs: &WorkId| plumage_kernel::WorkWait {
+                    work: plumage_kernel::WorkRef::new(&project, work),
+                    needs: plumage_kernel::WorkRef::new(&project, needs),
+                };
+                world
+                    .api
+                    .add_work_wait(&wait(&chat_work(), &refresh))
+                    .await
+                    .unwrap();
+                world.api.add_work_wait(&wait(&refresh, &chat_work())).await
             }
             InChat::DraftedTwice => world.owl_answers(&proposing(&["rotate", "rotate"])).await,
             InChat::NoRepo => {
@@ -2337,6 +2364,7 @@ mod board {
             ErrorReason::DraftedTwice => return in_chat(InChat::DraftedTwice).await,
             ErrorReason::NoRepo => return in_chat(InChat::NoRepo).await,
             ErrorReason::NotAPerson => return in_chat(InChat::NotAPerson).await,
+            ErrorReason::WorkWaitLoop => return in_chat(InChat::WorkWaitLoop).await,
             ErrorReason::NotVerified => return Tried::Raw(rework_unverified_work(world).await),
             ErrorReason::VerifiedTooOften => verify_too_often(world).await,
             ErrorReason::SplitRefused => split_into_nothing(world).await,
@@ -2348,7 +2376,6 @@ mod board {
             | ErrorReason::BrainBrokenPage
             | ErrorReason::ProjectNotFound
             | ErrorReason::WorkNotFound
-            | ErrorReason::WorkWaitLoop
             | ErrorReason::Unspecified => Err(BoardApiError::NotFound),
             ErrorReason::InvalidField => claim_unnamed(world).await,
             ErrorReason::ItemNotFound => world.claim("missing", "tawny").await,
@@ -2541,7 +2568,7 @@ mod board {
                 "ERROR_REASON_WORK_NOT_FOUND -> NotFound",
                 "ERROR_REASON_VERIFIED_TOO_OFTEN -> VerifiedTooOften",
                 "ERROR_REASON_NOT_A_PERSON -> Err(NotAPerson { by: PlumeName(\"owl-for-sam\") })",
-                "ERROR_REASON_WORK_WAIT_LOOP -> NotFound",
+                "ERROR_REASON_WORK_WAIT_LOOP -> Err(WorkWaitLoop(\"these links make Refresh tokens (plumage) wait on itself: Refresh tokens (plumage) -> Token lives (plumage) -> Refresh tokens (plumage)\"))",
             ]
         );
     }

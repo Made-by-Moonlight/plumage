@@ -492,6 +492,37 @@ enum SpecCommand {
 }
 
 #[derive(Debug, Subcommand)]
+enum WaitsCommand {
+    #[command(
+        about = "Print what a feature waits on and what waits on it, in any project, by the name a \
+                 person knows each by."
+    )]
+    Show { project: ProjectId, work: WorkId },
+    #[command(
+        about = "Say that a feature waits for another to merge first, in the same project or \
+                 another. A link that would make a feature wait on itself, through others, is \
+                 refused with the features of the loop named."
+    )]
+    Add {
+        project: ProjectId,
+        work: WorkId,
+        #[arg(help = "The project of the feature it waits for")]
+        needs_project: ProjectId,
+        #[arg(help = "The feature it waits for")]
+        needs: WorkId,
+    },
+    #[command(about = "Say that a feature no longer waits for another.")]
+    Remove {
+        project: ProjectId,
+        work: WorkId,
+        #[arg(help = "The project of the feature it waited for")]
+        needs_project: ProjectId,
+        #[arg(help = "The feature it waited for")]
+        needs: WorkId,
+    },
+}
+
+#[derive(Debug, Subcommand)]
 enum GatesCommand {
     #[command(
         about = "Show the gates in order, and every change made to them with who made it and when."
@@ -578,6 +609,12 @@ enum ProjectCommand {
                  each."
     )]
     Spec(SpecCommand),
+    #[command(
+        subcommand,
+        about = "Read and change which features wait for which to merge first, within a project \
+                 or across projects."
+    )]
+    Waits(WaitsCommand),
     #[command(
         subcommand,
         about = "Show or change a project's merge gates: what work must pass before it merges by \
