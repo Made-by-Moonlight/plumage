@@ -15,6 +15,7 @@ mod chat_ideas;
 mod claim_item;
 mod curate_item;
 mod design_previews;
+mod following;
 mod get_item;
 mod join_work;
 mod keep_chat_reply;

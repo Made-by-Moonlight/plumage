@@ -9,7 +9,7 @@ use plumage_kernel::{
 use crate::waiting_questions::Placed;
 use crate::{
     AnswerQuestion, AnswerQuestionError, ChatStore, ChatWriteError, Clock, ItemStore,
-    ItemStoreError, MAX_ATTEMPTS,
+    ItemStoreError, MAX_ATTEMPTS, UsageStore,
 };
 
 const UNFILED_LABEL: &str = "Not filed yet";
@@ -40,7 +40,7 @@ pub struct SayInProject<'a, S, C> {
     pub clock: &'a C,
 }
 
-impl<S: ChatStore + ItemStore, C: Clock> SayInProject<'_, S, C> {
+impl<S: ChatStore + ItemStore + UsageStore, C: Clock> SayInProject<'_, S, C> {
     pub async fn run(
         &self,
         project: &ProjectId,

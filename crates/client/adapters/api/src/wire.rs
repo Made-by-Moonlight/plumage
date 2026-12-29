@@ -872,6 +872,7 @@ pub fn usage_request(
         plume: plume.to_string(),
         session: run.session.clone(),
         started_at_ms: run.started_at.get(),
+        ended_at_ms: Some(run.ended_at.get()),
         harness: run.harness.clone(),
         model: run.model.clone(),
         tokens: run.tokens.map(token_request),
@@ -888,6 +889,7 @@ pub fn design_usage_request(
         plume: plume.to_string(),
         session: run.session.clone(),
         started_at_ms: run.started_at.get(),
+        ended_at_ms: Some(run.ended_at.get()),
         harness: run.harness.clone(),
         model: run.model.clone(),
         tokens: run.tokens.map(token_request),
@@ -1384,6 +1386,7 @@ mod tests {
             sessions: Vec::new(),
             cost: None,
             taking: None,
+            steps: Vec::new(),
             shared_design: Vec::new(),
         })
         .unwrap();
@@ -1535,6 +1538,7 @@ mod tests {
             sessions: Vec::new(),
             cost: None,
             taking: None,
+            steps: Vec::new(),
             shared_design: Vec::new(),
         };
         let mut bad = full();

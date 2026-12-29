@@ -60,6 +60,7 @@ impl<P: RoostPorts> Keeper<P> {
         }
         let source = self.source(&repo)?;
         if self.is_on_default(&source, &commit).await? {
+            self.merge_settled(&work).await?;
             self.finished()?;
             return Ok(Rest::No);
         }
@@ -80,6 +81,7 @@ impl<P: RoostPorts> Keeper<P> {
         };
         match self.land(&source, &commit, &pull).await? {
             Landing::Merged(_) => {
+                self.merge_settled(&work).await?;
                 self.close_pulls_after_a_merge().await?;
                 self.finished()?;
                 Ok(Rest::No)

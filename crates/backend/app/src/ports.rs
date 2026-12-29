@@ -1,15 +1,15 @@
 use std::future::Future;
 
 use plumage_backend_domain::{
-    DesignUsage, Item, ModelPrice, Noted, ProgressEntry, Question, SessionUsage, StatusReport,
-    WorkResult,
+    DesignUsage, Item, MarkedStep, ModelPrice, Noted, ProgressEntry, Question, SessionUsage,
+    StatusReport, WorkResult,
 };
 use plumage_kernel::ItemEdit;
 use plumage_kernel::{
     Awaited, ChatMessage, ChatProposal, Decision, Design, DesignPreview, DesignVersion, Fault,
     Handled, IssueRef, ItemName, KeptDesign, Line, PlumeName, PlumePresence, Previewed, Project,
-    ProjectId, ProposalId, QuestionId, RepoName, SentItem, SignOff, UnixMillis, Work, WorkId,
-    WorkIdeas,
+    ProjectId, ProposalId, QuestionId, RepoName, SentItem, SignOff, StepKind, UnixMillis, Work,
+    WorkId, WorkIdeas,
 };
 
 /// The time now. Comes in through a port so tests and simulations control it.
@@ -505,6 +505,28 @@ pub trait UsageStore: Send + Sync {
         &self,
         since: UnixMillis,
     ) -> impl Future<Output = Result<Vec<DesignUsage>, ItemStoreError>> + Send;
+
+    /// Starts a step of the item at `at`, unless a step of this kind is already open.
+    fn begin_step(
+        &self,
+        item: &ItemName,
+        kind: StepKind,
+        at: UnixMillis,
+    ) -> impl Future<Output = Result<(), ItemStoreError>> + Send;
+
+    /// Ends at `at` every open step of this kind that the item has. Nothing happens if none is.
+    fn end_steps(
+        &self,
+        item: &ItemName,
+        kind: StepKind,
+        at: UnixMillis,
+    ) -> impl Future<Output = Result<(), ItemStoreError>> + Send;
+
+    /// Every step begun for the item, oldest first.
+    fn marked_steps(
+        &self,
+        item: &ItemName,
+    ) -> impl Future<Output = Result<Vec<MarkedStep>, ItemStoreError>> + Send;
 
     /// The price of every model, ordered by model.
     fn prices(&self) -> impl Future<Output = Result<Vec<ModelPrice>, ItemStoreError>> + Send;

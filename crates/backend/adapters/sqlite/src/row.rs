@@ -126,6 +126,8 @@ pub enum CorruptRow {
     State { row: String, state: String },
     #[error("stored item {row:?} has a status in unknown phase {phase:?}")]
     Phase { row: String, phase: String },
+    #[error("stored step {row:?} is of unknown kind {kind:?}")]
+    StepKind { row: String, kind: String },
     #[error("stored item {row:?} has unknown verdict {verdict:?}")]
     Verdict { row: String, verdict: String },
     #[error("stored item {row:?} has unknown level {level:?}")]

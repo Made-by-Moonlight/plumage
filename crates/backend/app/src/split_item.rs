@@ -6,7 +6,11 @@ use plumage_backend_domain::{
 };
 use plumage_kernel::{Fault, ItemName, PlumeName, ReleaseReason};
 
-use crate::{Change, Clock, ItemStore, ItemStoreError, MAX_ATTEMPTS, NewItem, UpdateError};
+use crate::following::{follow_changes, held};
+use crate::{
+    Change, ChatStore, Clock, ItemStore, ItemStoreError, MAX_ATTEMPTS, NewItem, UpdateError,
+    UsageStore,
+};
 
 #[derive(Debug, thiserror::Error)]
 pub enum SplitItemError {
@@ -63,7 +67,7 @@ pub struct SplitItem<'a, S, C> {
     pub default_checks: &'a DefaultChecks,
 }
 
-impl<S: ItemStore, C: Clock> SplitItem<'_, S, C> {
+impl<S: ItemStore + UsageStore + ChatStore, C: Clock> SplitItem<'_, S, C> {
     pub async fn run(
         &self,
         name: &ItemName,
@@ -114,8 +118,12 @@ impl<S: ItemStore, C: Clock> SplitItem<'_, S, C> {
                 ..Change::to(parent.clone(), Some(stored.revision))
             }];
             changes.extend(made.iter().cloned().map(|item| Change::to(item, None)));
+            let before = held(self.store, &changes).await.map_err(unavailable)?;
             match self.store.apply(&changes).await {
                 Ok(()) => {
+                    follow_changes(self.store, now, &before, &changes)
+                        .await
+                        .map_err(unavailable)?;
                     return Ok(Split {
                         parent,
                         parts: made,
