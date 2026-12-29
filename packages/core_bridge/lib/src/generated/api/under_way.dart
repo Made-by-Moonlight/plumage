@@ -20,6 +20,7 @@ class FeatureDto {
   final String? reason;
   final String waited;
   final List<StretchDto> stretches;
+  final Uint32List specChanges;
   final SignOffDto? signOff;
   final GateStopDto? gate;
 
@@ -31,6 +32,7 @@ class FeatureDto {
     this.reason,
     required this.waited,
     required this.stretches,
+    required this.specChanges,
     this.signOff,
     this.gate,
   });
@@ -44,6 +46,7 @@ class FeatureDto {
       reason.hashCode ^
       waited.hashCode ^
       stretches.hashCode ^
+      specChanges.hashCode ^
       signOff.hashCode ^
       gate.hashCode;
 
@@ -59,6 +62,7 @@ class FeatureDto {
           reason == other.reason &&
           waited == other.waited &&
           stretches == other.stretches &&
+          specChanges == other.specChanges &&
           signOff == other.signOff &&
           gate == other.gate;
 }

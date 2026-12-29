@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:typed_data';
 
 import 'package:core_bridge/core_bridge.dart';
 import 'package:design_system/design_system.dart';
@@ -461,11 +462,16 @@ class KindLegend extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final colors = PlumageTheme.of(context);
-    Widget key(String words, Color color, {double height = 10}) => Row(
+    Widget key(
+      String words,
+      Color color, {
+      double height = 10,
+      double width = 18,
+    }) => Row(
       mainAxisSize: MainAxisSize.min,
       children: [
         Container(
-          width: 18,
+          width: width,
           height: height,
           decoration: BoxDecoration(
             color: color,
@@ -486,6 +492,7 @@ class KindLegend extends StatelessWidget {
             stepColor(colors, kind),
             height: kind == StepKindDto.waiting ? 3 : 10,
           ),
+        key('Spec changed', colors.text, height: 6, width: 6),
       ],
     );
   }
@@ -844,6 +851,8 @@ class FeatureRow extends StatelessWidget {
                     child: CustomPaint(
                       painter: _TimelinePainter(
                         stretches: feature.stretches,
+                        specChanges: feature.specChanges,
+                        markColor: colors.text,
                         colors: [
                           for (final kind in StepKindDto.values)
                             stepColor(colors, kind),
@@ -923,9 +932,16 @@ class FeatureRow extends StatelessWidget {
 }
 
 class _TimelinePainter extends CustomPainter {
-  const _TimelinePainter({required this.stretches, required this.colors});
+  const _TimelinePainter({
+    required this.stretches,
+    required this.specChanges,
+    required this.markColor,
+    required this.colors,
+  });
 
   final List<StretchDto> stretches;
+  final Uint32List specChanges;
+  final Color markColor;
   final List<Color> colors;
 
   @override
@@ -945,9 +961,22 @@ class _TimelinePainter extends CustomPainter {
         Paint()..color = colors[stretch.kind.index],
       );
     }
+    for (final change in specChanges) {
+      final centre = change / wholeWeek * size.width;
+      canvas.drawRRect(
+        RRect.fromRectAndRadius(
+          Rect.fromLTWH(centre - 3, 0, 6, 6),
+          const Radius.circular(2),
+        ),
+        Paint()..color = markColor,
+      );
+    }
   }
 
   @override
   bool shouldRepaint(_TimelinePainter old) =>
-      old.stretches != stretches || old.colors != colors;
+      old.stretches != stretches ||
+      old.specChanges != specChanges ||
+      old.markColor != markColor ||
+      old.colors != colors;
 }

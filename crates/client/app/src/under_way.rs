@@ -1,7 +1,9 @@
 use std::collections::BTreeMap;
 
 use plumage_client_domain::{Home, ItemDetail, UnderWay};
-use plumage_kernel::{DesignWait, Fault, ItemKind, MergeGates, ProjectId, WorkId};
+use plumage_kernel::{
+    DesignWait, Fault, ItemKind, MergeGates, ProjectId, Spec, SpecCause, UnixMillis, WorkId,
+};
 
 use crate::atlas::{Trouble, board_trouble};
 use crate::{BoardApi, BoardApiError, ProjectApi};
@@ -40,14 +42,26 @@ impl<B: BoardApi, P: ProjectApi> UnderWayActions<'_, B, P> {
         }
         let (homes, unsigned) = self.homes().await;
         let gates = self.gates(&homes).await;
+        let rewrites = self.rewrites(&homes).await;
         Ok(UnderWay::of(
             &snapshot.cards,
             &details,
             &homes,
             &unsigned,
             &gates,
+            &rewrites,
             snapshot.now,
         ))
+    }
+
+    async fn rewrites(&self, homes: &BTreeMap<WorkId, Home>) -> BTreeMap<WorkId, Vec<UnixMillis>> {
+        let mut rewrites = BTreeMap::new();
+        for (work, home) in homes {
+            if let Ok(spec) = self.projects.read_spec(&home.id, work).await {
+                rewrites.insert(work.clone(), spec_changed_at(&spec));
+            }
+        }
+        rewrites
     }
 
     async fn gates(&self, homes: &BTreeMap<WorkId, Home>) -> BTreeMap<ProjectId, MergeGates> {
@@ -97,5 +111,108 @@ fn failed(error: BoardApiError) -> LoadUnderWayError {
         Trouble::Unreachable(fault) => LoadUnderWayError::ServerUnreachable(fault),
         Trouble::Unavailable => LoadUnderWayError::BoardUnavailable,
         Trouble::Misbehaved(fault) => LoadUnderWayError::ServerMisbehaved(fault),
+    }
+}
+
+fn spec_changed_at(spec: &Spec) -> Vec<UnixMillis> {
+    spec.lines
+        .iter()
+        .flat_map(|line| {
+            let added = match line.first.cause {
+                SpecCause::Agreed(_) => None,
+                SpecCause::Answered(_) | SpecCause::FailedCheck(_) => Some(line.first.at),
+            };
+            added
+                .into_iter()
+                .chain(line.rewrites.iter().map(|wording| wording.at))
+        })
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use plumage_kernel::{
+        DecisionId, ItemName, Line, PlumeName, QuestionId, Spec, SpecCause, SpecLine, SpecLineId,
+        SpecWording, UnixMillis, WorkId,
+    };
+
+    use super::spec_changed_at;
+
+    fn wording(at: i64, text: &str, cause: SpecCause) -> SpecWording {
+        SpecWording {
+            by: PlumeName::parse("kite").unwrap(),
+            at: UnixMillis::new(at),
+            text: Line::parse(text).unwrap(),
+            cause,
+        }
+    }
+
+    fn spec(lines: Vec<SpecLine>) -> Spec {
+        Spec {
+            lines,
+            answers: Vec::new(),
+            built_differently: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn the_first_agreed_wording_is_no_change() {
+        let work = WorkId::parse("tokens").unwrap();
+        let line = SpecLine {
+            id: SpecLineId::of(&work, 1),
+            first: wording(
+                10,
+                "Tokens live a day.",
+                SpecCause::Agreed(DecisionId::of(&work, 1)),
+            ),
+            rewrites: Vec::new(),
+        };
+        assert_eq!(spec_changed_at(&spec(vec![line])), Vec::<UnixMillis>::new());
+    }
+
+    #[test]
+    fn a_line_added_by_an_answer_or_a_failed_check_is_a_change() {
+        let work = WorkId::parse("tokens").unwrap();
+        let item = ItemName::parse("tokens").unwrap();
+        let answered = SpecLine {
+            id: SpecLineId::of(&work, 1),
+            first: wording(
+                20,
+                "Rotate at midnight.",
+                SpecCause::Answered(QuestionId::of(&item, 1)),
+            ),
+            rewrites: Vec::new(),
+        };
+        let failed = SpecLine {
+            id: SpecLineId::of(&work, 2),
+            first: wording(30, "Refuse stale tokens.", SpecCause::FailedCheck(item)),
+            rewrites: Vec::new(),
+        };
+        assert_eq!(
+            spec_changed_at(&spec(vec![answered, failed])),
+            vec![UnixMillis::new(20), UnixMillis::new(30)]
+        );
+    }
+
+    #[test]
+    fn a_rewrite_is_a_change_beside_the_agreed_first_wording() {
+        let work = WorkId::parse("tokens").unwrap();
+        let line = SpecLine {
+            id: SpecLineId::of(&work, 1),
+            first: wording(
+                10,
+                "Tokens live a day.",
+                SpecCause::Agreed(DecisionId::of(&work, 1)),
+            ),
+            rewrites: vec![wording(
+                40,
+                "Tokens live an hour.",
+                SpecCause::Agreed(DecisionId::of(&work, 2)),
+            )],
+        };
+        assert_eq!(
+            spec_changed_at(&spec(vec![line])),
+            vec![UnixMillis::new(40)]
+        );
     }
 }

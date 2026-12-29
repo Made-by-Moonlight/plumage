@@ -2852,8 +2852,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   FeatureDto dco_decode_feature_dto(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 9)
-      throw Exception('unexpected arr length: expect 9 but see ${arr.length}');
+    if (arr.length != 10)
+      throw Exception('unexpected arr length: expect 10 but see ${arr.length}');
     return FeatureDto(
       name: dco_decode_String(arr[0]),
       title: dco_decode_String(arr[1]),
@@ -2862,8 +2862,9 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       reason: dco_decode_opt_String(arr[4]),
       waited: dco_decode_String(arr[5]),
       stretches: dco_decode_list_stretch_dto(arr[6]),
-      signOff: dco_decode_opt_box_autoadd_sign_off_dto(arr[7]),
-      gate: dco_decode_opt_box_autoadd_gate_stop_dto(arr[8]),
+      specChanges: dco_decode_list_prim_u_32_strict(arr[7]),
+      signOff: dco_decode_opt_box_autoadd_sign_off_dto(arr[8]),
+      gate: dco_decode_opt_box_autoadd_gate_stop_dto(arr[9]),
     );
   }
 
@@ -4735,6 +4736,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_reason = sse_decode_opt_String(deserializer);
     var var_waited = sse_decode_String(deserializer);
     var var_stretches = sse_decode_list_stretch_dto(deserializer);
+    var var_specChanges = sse_decode_list_prim_u_32_strict(deserializer);
     var var_signOff = sse_decode_opt_box_autoadd_sign_off_dto(deserializer);
     var var_gate = sse_decode_opt_box_autoadd_gate_stop_dto(deserializer);
     return FeatureDto(
@@ -4745,6 +4747,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       reason: var_reason,
       waited: var_waited,
       stretches: var_stretches,
+      specChanges: var_specChanges,
       signOff: var_signOff,
       gate: var_gate,
     );
@@ -6966,6 +6969,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_opt_String(self.reason, serializer);
     sse_encode_String(self.waited, serializer);
     sse_encode_list_stretch_dto(self.stretches, serializer);
+    sse_encode_list_prim_u_32_strict(self.specChanges, serializer);
     sse_encode_opt_box_autoadd_sign_off_dto(self.signOff, serializer);
     sse_encode_opt_box_autoadd_gate_stop_dto(self.gate, serializer);
   }

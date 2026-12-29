@@ -22,6 +22,7 @@ FeatureDto feature(
   bool priority = false,
   String waited = '3 h',
   List<StretchDto>? stretches,
+  List<int> specChanges = const [],
   SignOffDto? signOff,
   GateStopDto? gate,
 }) => FeatureDto(
@@ -33,6 +34,7 @@ FeatureDto feature(
   waited: waited,
   signOff: signOff,
   gate: gate,
+  specChanges: Uint32List.fromList(specChanges),
   stretches:
       stretches ??
       const [
@@ -255,6 +257,7 @@ void main() {
       'Fixed again',
       'Waiting for you',
       'Merged',
+      'Spec changed',
     ]) {
       expect(find.text(words), findsOneWidget);
     }
@@ -265,6 +268,22 @@ void main() {
       find.bySemanticsLabel(RegExp('Title of asking, needs you, 2 d')),
       findsOneWidget,
     );
+  });
+
+  testWidgets('a feature whose spec changed draws without trouble', (
+    tester,
+  ) async {
+    await shown(
+      tester,
+      underWayOf([
+        project('Plumage', [
+          feature('marked', specChanges: const [0, 4000, 10000]),
+        ]),
+      ]),
+    );
+
+    expect(find.text('Title of marked'), findsOneWidget);
+    expect(tester.takeException(), isNull);
   });
 
   testWidgets('the filters keep what needs you, or what waits', (tester) async {
