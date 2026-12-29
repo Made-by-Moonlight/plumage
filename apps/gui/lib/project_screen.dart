@@ -165,6 +165,7 @@ WorkDto? threadOf(ProjectDto chat, String id) {
   return WorkDto(
     id: id,
     label: id,
+    awaitingSignOff: const [],
     archived: false,
     waiting: const [],
     replies: said.length - 1,
@@ -1168,6 +1169,19 @@ class ProjectsList extends StatelessWidget {
                           ),
                         ),
                       ),
+                      if (work.awaitingSignOff.isNotEmpty)
+                        Semantics(
+                          label: 'A design awaits sign-off',
+                          child: Padding(
+                            padding: const EdgeInsets.only(left: 4),
+                            child: Icon(
+                              Icons.draw_outlined,
+                              key: Key('awaits-sign-off-${work.id}'),
+                              size: 14,
+                              color: colors.attention,
+                            ),
+                          ),
+                        ),
                       if (work.waiting.isNotEmpty)
                         Semantics(
                           label: 'A question waits',
@@ -1581,6 +1595,16 @@ class ThreadPane extends StatelessWidget {
             labels: {work.id: work.label},
             onArchiveAnyway: onArchiveAnyway,
             onKeep: onKeep,
+          ),
+        for (final awaiting in work.awaitingSignOff)
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 4),
+            child: Text(
+              'Design ${awaiting.name}, version ${awaiting.version}, waits '
+              'for your sign-off.',
+              key: Key('awaiting-sign-off-${awaiting.name}'),
+              style: TextStyle(color: colors.attention, fontSize: 13),
+            ),
           ),
         if (work.designer case final designer?)
           Padding(
