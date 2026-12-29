@@ -5,6 +5,7 @@ mod history;
 mod ideas;
 mod question;
 mod row;
+mod spec;
 mod usage;
 
 use plumage_backend_app::WorkAsked;

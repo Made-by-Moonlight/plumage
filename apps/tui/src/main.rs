@@ -22,9 +22,9 @@ use plumage_client_api::GrpcBoardApi;
 use plumage_client_app::{ASKED_BY_VARIABLE, DESIGNER_VARIABLE, parse_dollars};
 use plumage_client_control::{RoostSocket, default_home};
 use plumage_kernel::{
-    AnswerText, CheckCommand, CommitId, ItemLevel, ItemName, Line, Micros, Outcome, PlumeName,
-    ProjectId, ProposalId, Prose, QuestionId, ReleaseReason, Remark, RepoName, Tag, Verdict,
-    WorkId,
+    AnswerText, CheckCommand, CommitId, DecisionId, ItemLevel, ItemName, Line, Micros, Outcome,
+    PlumeName, ProjectId, ProposalId, Prose, QuestionId, ReleaseReason, Remark, RepoName,
+    SpecCause, SpecLineId, Tag, Verdict, WorkId,
 };
 
 #[derive(Debug, Parser)]
@@ -408,6 +408,89 @@ enum RepoCommand {
 
 const AS_PERSON: &str = "The name to write under; made from your login name if left out";
 
+#[derive(Debug, clap::Args)]
+#[group(required = true, multiple = false)]
+struct SpecCauseArgs {
+    #[arg(long, help = "A decision of the work agreed to it")]
+    agreed: Option<DecisionId>,
+    #[arg(long, help = "The answer to this question changed it")]
+    answered: Option<QuestionId>,
+    #[arg(long, help = "This item failed a check, so what is built differs")]
+    failed_check: Option<ItemName>,
+}
+
+impl SpecCauseArgs {
+    fn cause(self) -> Option<SpecCause> {
+        let Self {
+            agreed,
+            answered,
+            failed_check,
+        } = self;
+        agreed
+            .map(SpecCause::Agreed)
+            .or_else(|| answered.map(SpecCause::Answered))
+            .or_else(|| failed_check.map(SpecCause::FailedCheck))
+    }
+}
+
+#[derive(Debug, Subcommand)]
+enum SpecCommand {
+    #[command(
+        about = "Print a piece of work's spec: each line as it is now, every wording it had and \
+                 what caused each, who gave the answers behind the rewrites, and what was built \
+                 differently."
+    )]
+    Show { project: ProjectId, work: WorkId },
+    #[command(
+        about = "Add a line to a piece of work's spec, saying what caused it: a decision of the \
+                 work, an answered question or an item that failed a check."
+    )]
+    Write {
+        project: ProjectId,
+        work: WorkId,
+        text: Line,
+        #[command(flatten)]
+        cause: SpecCauseArgs,
+        #[arg(long = "as", help = AS_PERSON)]
+        person: Option<PlumeName>,
+    },
+    #[command(
+        about = "Rewrite a spec line because an answer or a failed check changed what is built. \
+                 The old wording is kept and the new one links its cause."
+    )]
+    Rewrite {
+        project: ProjectId,
+        line: SpecLineId,
+        text: Line,
+        #[command(flatten)]
+        cause: SpecCauseArgs,
+        #[arg(long = "as", help = AS_PERSON)]
+        person: Option<PlumeName>,
+    },
+    #[command(
+        about = "Say that you built a spec line differently from what it says. It needs the \
+                 decision that agreed to it, or the question you asked a person about it."
+    )]
+    BuiltDifferently {
+        project: ProjectId,
+        item: ItemName,
+        line: SpecLineId,
+        #[arg(help = "What you built instead")]
+        how: Line,
+        #[arg(
+            long,
+            help = "The decision of the work that agreed to it",
+            conflicts_with = "asked",
+            required_unless_present = "asked"
+        )]
+        agreed: Option<DecisionId>,
+        #[arg(long, help = "The question you asked a person about it")]
+        asked: Option<QuestionId>,
+        #[arg(long = "as", help = "The plume that built it")]
+        plume: PlumeName,
+    },
+}
+
 #[derive(Debug, Subcommand)]
 enum GatesCommand {
     #[command(
@@ -489,6 +572,12 @@ enum ProjectCommand {
         #[arg(long = "as", help = AS_PERSON)]
         person: Option<PlumeName>,
     },
+    #[command(
+        subcommand,
+        about = "Read and write a piece of work's spec, kept as separate lines with what changed \
+                 each."
+    )]
+    Spec(SpecCommand),
     #[command(
         subcommand,
         about = "Show or change a project's merge gates: what work must pass before it merges by \

@@ -80,6 +80,20 @@ service ProjectService {
   rpc AcceptChatProposal(AcceptChatProposalRequest) returns (AcceptChatProposalResponse);
   // A person puts aside what a designer proposed. Doing it again changes nothing.
   rpc DiscardChatProposal(DiscardChatProposalRequest) returns (DiscardChatProposalResponse);
+  // A designer adds a line to a piece of work's spec, linked to what caused it: a decision of the
+  // work, an answered question, or an item that failed a check. A cause that does not exist is
+  // refused with ERROR_REASON_INVALID_FIELD.
+  rpc WriteSpecLine(WriteSpecLineRequest) returns (WriteSpecLineResponse);
+  // A designer rewrites a line because an answer or a failed check changed what is built. The old
+  // wording stays and the new one links its cause. Rewriting to the words it has is refused.
+  rpc RewriteSpecLine(RewriteSpecLineRequest) returns (RewriteSpecLineResponse);
+  // A piece of work's spec as it is now: each line with every wording and its cause, who gave each
+  // answer behind a rewrite, and what was built differently. Work from before specs were kept has
+  // no lines.
+  rpc ReadSpec(ReadSpecRequest) returns (ReadSpecResponse);
+  // A plume says it built something other than a spec line says. It is kept with the decision that
+  // agreed to it or the question the plume asked about it, and with nothing else.
+  rpc ReportBuiltDifferently(ReportBuiltDifferentlyRequest) returns (ReportBuiltDifferentlyResponse);
 }
 
 enum WorkState {
@@ -572,3 +586,95 @@ message DiscardChatProposalRequest {
 }
 
 message DiscardChatProposalResponse {}
+
+// What a spec line or a built-differently note points at. `kind` and `name` are:
+//   cause:      "agreed" (a decision id), "answered" (a question id), "failed-check" (an item name)
+//   settlement: "agreed" (a decision id), "asked" (a question id)
+message SpecLink {
+  string kind = 1;
+  string name = 2;
+}
+
+message SpecWording {
+  string by = 1;
+  int64 at_ms = 2;
+  string text = 3;
+  SpecLink cause = 4;
+}
+
+message SpecLine {
+  string id = 1;
+  SpecWording first = 2;
+  // Oldest first. The last wording of the line is what holds now.
+  repeated SpecWording rewrites = 3;
+}
+
+// An answer behind a rewrite, with who gave it.
+message SpecAnswer {
+  string question = 1;
+  // The name the answer was given under.
+  string by = 2;
+  // True when a plume or the designer gave it, not a person.
+  bool by_agent = 3;
+  // Whom an agent answered for, when its name says; empty otherwise.
+  string for_person = 4;
+  int64 at_ms = 5;
+  string text = 6;
+}
+
+message SpecBuiltDifferently {
+  string line = 1;
+  string item = 2;
+  string by = 3;
+  int64 at_ms = 4;
+  string how = 5;
+  SpecLink settled = 6;
+}
+
+message WriteSpecLineRequest {
+  string project = 1;
+  string work = 2;
+  string by = 3;
+  string text = 4;
+  SpecLink cause = 5;
+}
+
+message WriteSpecLineResponse {
+  SpecLine line = 1;
+}
+
+message RewriteSpecLineRequest {
+  string project = 1;
+  string line = 2;
+  string by = 3;
+  string text = 4;
+  SpecLink cause = 5;
+}
+
+message RewriteSpecLineResponse {
+  SpecLine line = 1;
+}
+
+message ReadSpecRequest {
+  string project = 1;
+  string work = 2;
+}
+
+message ReadSpecResponse {
+  repeated SpecLine lines = 1;
+  repeated SpecAnswer answers = 2;
+  repeated SpecBuiltDifferently built_differently = 3;
+}
+
+message ReportBuiltDifferentlyRequest {
+  string project = 1;
+  string item = 2;
+  string by = 3;
+  string line = 4;
+  string how = 5;
+  SpecLink settled = 6;
+}
+
+message ReportBuiltDifferentlyResponse {
+  SpecBuiltDifferently built_differently = 1;
+}

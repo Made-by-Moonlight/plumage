@@ -436,6 +436,45 @@ pub(crate) fn unwritable_chat(error: sqlx::Error) -> ChatWriteError {
     ChatWriteError::Unavailable(fault(error))
 }
 
+async fn move_spec(
+    transaction: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    project_id: &str,
+    from: &str,
+    into: &str,
+    decisions: i64,
+) -> Result<(), ChatWriteError> {
+    let lines = after(
+        transaction,
+        "SELECT COALESCE(MAX(line), 0) FROM spec_wordings WHERE project = $1 AND work = $2",
+        project_id,
+        into,
+    )
+    .await?;
+    for sql in [
+        "UPDATE spec_wordings SET work = $3, line = line + $5, \
+                 cause_name = CASE WHEN cause_kind = 'agreed' THEN \
+                     $3 || '-d' || (CAST(substr(cause_name, length($2) + 3) AS BIGINT) + $4) \
+                 ELSE cause_name END \
+             WHERE project = $1 AND work = $2",
+        "UPDATE spec_built_differently SET work = $3, line = line + $5, \
+                 settled_name = CASE WHEN settled_kind = 'agreed' THEN \
+                     $3 || '-d' || (CAST(substr(settled_name, length($2) + 3) AS BIGINT) + $4) \
+                 ELSE settled_name END \
+             WHERE project = $1 AND work = $2",
+    ] {
+        sqlx::query(sql)
+            .bind(project_id)
+            .bind(from)
+            .bind(into)
+            .bind(decisions)
+            .bind(lines)
+            .execute(&mut **transaction)
+            .await
+            .map_err(unwritable_chat)?;
+    }
+    Ok(())
+}
+
 impl ChatStore for PgItemStore {
     async fn projects(&self) -> Result<Vec<Project>, ItemStoreError> {
         let rows: Vec<ProjectRow> =
@@ -914,6 +953,14 @@ impl ChatStore for PgItemStore {
             .execute(&mut *transaction)
             .await
             .map_err(unwritable_chat)?;
+        move_spec(
+            &mut transaction,
+            project.as_str(),
+            from.as_str(),
+            into.id.as_str(),
+            0,
+        )
+        .await?;
         sqlx::query("DELETE FROM chat_work WHERE project = $1 AND id = $2")
             .bind(project.as_str())
             .bind(from.as_str())
@@ -958,6 +1005,7 @@ impl ChatStore for PgItemStore {
             into,
         )
         .await?;
+        move_spec(&mut transaction, project_id, from, into, decisions).await?;
         for sql in [
             "UPDATE chat_work SET \
                  waiting = COALESCE(waiting, (SELECT waiting FROM chat_work WHERE project = $1 AND id = $2)), \
@@ -1049,6 +1097,18 @@ impl ChatStore for PgItemStore {
             return Err(ChatWriteError::UnknownWork);
         }
         ideas::remove(&mut transaction, project, Some(work)).await?;
+        sqlx::query("DELETE FROM spec_built_differently WHERE project = $1 AND work = $2")
+            .bind(project.as_str())
+            .bind(work.as_str())
+            .execute(&mut *transaction)
+            .await
+            .map_err(unwritable_chat)?;
+        sqlx::query("DELETE FROM spec_wordings WHERE project = $1 AND work = $2")
+            .bind(project.as_str())
+            .bind(work.as_str())
+            .execute(&mut *transaction)
+            .await
+            .map_err(unwritable_chat)?;
         sqlx::query("DELETE FROM chat_messages WHERE project = $1 AND work = $2")
             .bind(project.as_str())
             .bind(work.as_str())
@@ -1070,6 +1130,16 @@ impl ChatStore for PgItemStore {
             return Err(ChatWriteError::UnknownProject);
         }
         ideas::remove(&mut transaction, project, None).await?;
+        sqlx::query("DELETE FROM spec_built_differently WHERE project = $1")
+            .bind(project.as_str())
+            .execute(&mut *transaction)
+            .await
+            .map_err(unwritable_chat)?;
+        sqlx::query("DELETE FROM spec_wordings WHERE project = $1")
+            .bind(project.as_str())
+            .execute(&mut *transaction)
+            .await
+            .map_err(unwritable_chat)?;
         sqlx::query("DELETE FROM chat_messages WHERE project = $1")
             .bind(project.as_str())
             .execute(&mut *transaction)

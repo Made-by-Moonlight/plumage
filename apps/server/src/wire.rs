@@ -13,10 +13,10 @@ use plumage_backend_domain::{
 };
 use plumage_kernel::{
     CheckCommand, CheckOutput, Choice, Choices, CommitId, Craft, Decision, DesignWait, EffortLevel,
-    HarnessName, IssueRef, ItemCost, ItemLevel, ItemName, Line, Micros, ModelName, Outcome, Phase,
-    PlumeName, PlumePresence, PlumeRole, ProjectId, Prose, QuestionText, ReleaseReason, RepoName,
-    ReworkReason, Ruling, SessionCost, StatusSource, StepKind, Tag, TokenUsage, UnixMillis,
-    Verdict, VerifyAgainReason, VerifyWhen, WorkId,
+    Given, Giver, HarnessName, IssueRef, ItemCost, ItemLevel, ItemName, Line, Micros, ModelName,
+    Outcome, Phase, PlumeName, PlumePresence, PlumeRole, ProjectId, Prose, QuestionText,
+    ReleaseReason, RepoName, ReworkReason, Ruling, SessionCost, StatusSource, StepKind, Tag,
+    TokenUsage, UnixMillis, Verdict, VerifyAgainReason, VerifyWhen, WorkId,
 };
 use plumage_kernel::{GateKind, ItemEdit, ItemField, MergeWait, Withdrawal};
 use plumage_protocol::board::v1 as pb;
@@ -373,6 +373,20 @@ pub fn asked(asked: &AskedQuestion) -> pb::AskedQuestion {
         title: asked.title.as_str().to_owned(),
         outcome: text(asked.outcome.as_ref()),
         explainer: text(asked.explainer.as_ref()),
+        answered_by: asked.given.as_ref().map(answerer),
+    }
+}
+
+pub fn answerer(given: &Given) -> pb::Answerer {
+    let (by, by_agent, for_person) = match &given.giver {
+        Giver::Person(person) => (person.to_string(), false, String::new()),
+        Giver::Agent { plume, for_person } => (plume.to_string(), true, text(for_person.as_ref())),
+    };
+    pb::Answerer {
+        question: given.question.to_string(),
+        by,
+        by_agent,
+        for_person,
     }
 }
 
@@ -429,6 +443,7 @@ pub fn item_view(view: &ItemView) -> pb::GetItemResponse {
         observed: detail.observed.as_ref().map(status),
         result: detail.result.as_ref().map(result),
         questions: detail.questions.iter().map(question).collect(),
+        answers: view.answers.iter().map(answerer).collect(),
         decision: view.decision.as_ref().map(decision),
         edits: view.detail.edits.iter().map(edit).collect(),
         repos: view

@@ -365,4 +365,36 @@ mod project_api {
         let refused = held_and_answered(&api, &twice);
         assert!(matches!(refused, Err(ProjectApiError::ProposalRefused(_))));
     }
+
+    #[test]
+    fn saying_it_was_built_differently_again_gives_back_the_note_already_kept() {
+        use plumage_kernel::{Line, QuestionId, Settlement, SpecCause};
+        let (_, api) = served();
+        let item = ItemName::parse("alpha-build").unwrap();
+        let line = block_on(api.write_spec_line(
+            &project(),
+            &work("alpha"),
+            &plume("aerie"),
+            &Line::parse("Tokens live a day").unwrap(),
+            &SpecCause::FailedCheck(item.clone()),
+        ))
+        .unwrap();
+        let settled = Settlement::Asked(QuestionId::of(&item, 1));
+        let say = |how: &str| {
+            block_on(api.report_built_differently(
+                &project(),
+                &item,
+                &plume("tawny"),
+                &line.id,
+                &Line::parse(how).unwrap(),
+                &settled,
+            ))
+            .unwrap()
+        };
+        let first = say("Tokens live an hour");
+        let again = say("Tokens live a week");
+        assert_eq!(again, first);
+        let kept = block_on(api.read_spec(&project(), &work("alpha"))).unwrap();
+        assert_eq!(kept.built_differently, vec![first]);
+    }
 }
