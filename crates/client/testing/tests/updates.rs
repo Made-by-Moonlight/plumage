@@ -326,8 +326,15 @@ mod updates {
             .unwrap();
         let updater = scene.updater();
         let installed = scene.clock.run(updater.install_in_turn(&found)).unwrap();
-        assert_eq!(installed.unwrap().unwrap().version, "0.9.0");
-        assert_eq!(scene.packages.version(), "0.9.0");
+        assert!(installed.is_none());
+        assert_eq!(scene.packages.version(), "0.8.2");
+        assert_eq!(scene.orders().len(), 0);
+        assert!(matches!(
+            scene.notes.last_outcome(),
+            Some(UpdateOutcome::RolledBack { ref version, .. }) if version == "0.10.0"
+        ));
+        assert!(!scene.roost.is_intake_closed());
+        assert!(!scene.roost.is_design_closed());
     }
 
     #[test]

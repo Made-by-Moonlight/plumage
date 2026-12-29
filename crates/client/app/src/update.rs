@@ -286,10 +286,11 @@ where
     /// Has builders finish what they hold and take nothing new, and waits until none of them
     /// runs. Designers go on answering meanwhile. Then has designers finish the answer they are
     /// writing and start none, waits until nothing runs, looks once more and installs the newest
-    /// release, or `release` if that look fails or finds nothing, and lets plumes take work and
-    /// answer again whatever came of it. The release installed is what comes back. A message that came in while it was being
-    /// installed is answered then. `None` if updates were turned off while it waited, in which
-    /// case nothing was installed. A person's pause is left as it was.
+    /// release, or `release` if that look fails, and lets plumes take work and answer again
+    /// whatever came of it. The release installed is what comes back. A message that came in
+    /// while it was being installed is answered then. `None` if updates were turned off while it
+    /// waited, or if the look finds nothing to install any more, such as a newest release that was
+    /// rolled back before; in both cases nothing was installed. A person's pause is left as it was.
     pub async fn install_in_turn(
         &self,
         release: &Release,
@@ -308,9 +309,11 @@ where
         }
         let is_on = self.notes.is_on().await.unwrap_or(false);
         let installed = if is_on {
-            let newest = self.look().await.unwrap_or_default();
-            let chosen = newest.as_ref().unwrap_or(release);
-            Some(self.install(chosen).await.map(|()| chosen.clone()))
+            match self.look().await {
+                Ok(Some(newest)) => Some(self.install(&newest).await.map(|()| newest)),
+                Ok(None) => None,
+                Err(_) => Some(self.install(release).await.map(|()| release.clone())),
+            }
         } else {
             None
         };
