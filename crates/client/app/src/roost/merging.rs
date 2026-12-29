@@ -350,8 +350,7 @@ impl<P: RoostPorts> Keeper<P> {
             match state {
                 PullState::Open => {
                     if let Some(gate) = held_at {
-                        self.merge_if_gate_is_gone(&work, &source, gate, &cards)
-                            .await?;
+                        Box::pin(self.merge_if_gate_is_gone(&work, &source, gate, &cards)).await?;
                     }
                 }
                 PullState::Merged | PullState::Missing => self.merge_settled(&work).await?,
