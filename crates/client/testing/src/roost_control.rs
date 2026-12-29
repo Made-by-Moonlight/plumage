@@ -133,6 +133,7 @@ impl FakeRoostControl {
             None => {}
         }
         Ok(RoostStatus {
+            designer: None,
             paused: state.paused,
             plumes: state.plumes.clone(),
             advice: state.advice.clone(),
@@ -259,10 +260,6 @@ impl RoostControl for FakeRoostControl {
             }
             Ok(())
         })
-    }
-
-    fn pause_design(&self) -> impl Future<Output = Result<(), RoostControlError>> {
-        self.order("pause_design", |_| Ok(()))
     }
 
     fn resume(&self) -> impl Future<Output = Result<(), RoostControlError>> {

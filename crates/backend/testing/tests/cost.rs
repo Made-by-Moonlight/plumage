@@ -502,7 +502,7 @@ mod cost {
     }
 
     #[test]
-    fn design_replies_count_toward_the_plume_that_gave_them() {
+    fn design_replies_are_not_a_plumes_cost() {
         let (store, _clock) = world();
         store.set_price(price(2_000_000));
         let design = DesignUsage {
@@ -512,10 +512,7 @@ mod cost {
         };
         block_on(store.record_design_usage(&design)).unwrap();
 
-        assert_eq!(
-            costs_today(&store),
-            [(design.plume.to_string(), Micros(2_000_000), 0, 0)]
-        );
+        assert_eq!(costs_today(&store), Vec::new());
     }
 
     #[test]
