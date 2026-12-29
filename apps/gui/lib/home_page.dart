@@ -35,6 +35,7 @@ class _HomePageState extends State<HomePage> {
   BoardDto? board;
   BoardFailure? boardFailure;
   QuestionsDto? questions;
+  int designSignOffs = 0;
   BoardFailure? designFailure;
   ClustersDto? clusters;
   BoardFailure? atlasFailure;
@@ -95,6 +96,7 @@ class _HomePageState extends State<HomePage> {
         await Future.wait([
           loadBoard(current),
           loadQuestions(current),
+          loadSignOffs(current),
           loadAtlas(current),
           loadPlumes(current),
         ]);
@@ -169,6 +171,23 @@ class _HomePageState extends State<HomePage> {
     }
   }
 
+  Future<void> loadSignOffs(BoardClient current) async {
+    try {
+      final loaded = await current.listProjects(archived: false);
+      if (mounted) {
+        setState(() {
+          designSignOffs = [
+            for (final project in loaded)
+              for (final work in project.open)
+                if (!work.archived) work.awaitingSignOff.length,
+          ].fold(0, (sum, count) => sum + count);
+        });
+      }
+    } on ProjectFailure {
+      return;
+    }
+  }
+
   Future<void> loadAtlas(BoardClient current) async {
     try {
       final loaded = await current.atlasClusters();
@@ -208,6 +227,7 @@ class _HomePageState extends State<HomePage> {
       board: board,
       boardFailure: boardFailure,
       questions: questions,
+      designSignOffs: designSignOffs,
       designFailure: designFailure,
       clusters: clusters,
       atlasFailure: atlasFailure,
