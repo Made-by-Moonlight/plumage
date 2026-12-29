@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:plumage_gui/failures.dart';
+import 'package:plumage_gui/project_screen.dart';
 import 'package:plumage_gui/rail.dart';
 import 'package:plumage_gui/work_screen.dart';
 
@@ -20,6 +21,7 @@ FeatureDto feature(
   bool priority = false,
   String waited = '3 h',
   List<StretchDto>? stretches,
+  SignOffDto? signOff,
 }) => FeatureDto(
   name: name,
   title: 'Title of $name',
@@ -27,6 +29,7 @@ FeatureDto feature(
   attention: attention,
   reason: reason,
   waited: waited,
+  signOff: signOff,
   stretches:
       stretches ??
       const [
@@ -86,6 +89,7 @@ Future<void> shown(
   UnderWayDto? underWay, {
   PlumageColors colors = PlumageColors.night,
   BoardFailure? failure,
+  ProjectDesk? projectDesk,
 }) async {
   tester.view.physicalSize = const Size(1440, 1200);
   tester.view.devicePixelRatio = 1;
@@ -96,12 +100,54 @@ Future<void> shown(
       underWayFailure: failure,
       workView: WorkView.underWay,
       colors: colors,
+      projectDesk: projectDesk,
     ),
   );
   await tester.pump();
 }
 
 void main() {
+  testWidgets('a design awaiting sign-off is signed off on its row', (
+    tester,
+  ) async {
+    final desk = FakeProjectDesk();
+    final awaiting = feature(
+      'awaiting',
+      attention: AttentionDto.needsYou,
+      reason: 'Waits for a person to sign off the design login',
+      signOff: const SignOffDto(project: 'plumage', name: 'login', version: 3),
+    );
+    await shown(
+      tester,
+      underWayOf([
+        project('Plumage', [awaiting, moving]),
+      ]),
+      projectDesk: desk,
+    );
+
+    expect(find.text('Sign it off'), findsOneWidget);
+    await tester.tap(find.text('Sign it off'));
+    await tester.pump();
+
+    expect(desk.calls, ['sign off plumage login 3']);
+  });
+
+  testWidgets('every project strip shares one scale', (tester) async {
+    await shown(
+      tester,
+      underWayOf([
+        project('Plumage', [moving, idle, asking]),
+        project('Tap', [feature('lone')]),
+      ]),
+    );
+
+    final scales = tester
+        .widgetList<ActivityBars>(find.byType(ActivityBars))
+        .map((bars) => bars.scale)
+        .toList();
+    expect(scales, [3, 3]);
+  });
+
   testWidgets('Work is first in the side menu and opens on what is under way', (
     tester,
   ) async {

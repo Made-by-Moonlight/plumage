@@ -7,6 +7,7 @@ import 'package:material_ui/material_ui.dart';
 import 'board_screen.dart';
 import 'failures.dart';
 import 'item_sheet.dart';
+import 'project_screen.dart';
 
 enum WorkView { planned, underWay }
 
@@ -99,6 +100,12 @@ String projectNote(ProjectFeaturesDto project) {
   return '${project.waiting} waiting';
 }
 
+typedef SignOffDesign = Future<ProjectFailure?> Function(
+  String project,
+  String name,
+  int version,
+);
+
 class WorkScreen extends StatefulWidget {
   const WorkScreen({
     super.key,
@@ -109,6 +116,7 @@ class WorkScreen extends StatefulWidget {
     required this.offer,
     required this.onOpenQuestion,
     required this.desk,
+    required this.onSignOff,
     required this.onWorking,
     this.isPaused = false,
     this.initialView = WorkView.underWay,
@@ -121,6 +129,7 @@ class WorkScreen extends StatefulWidget {
   final StartOffer offer;
   final ValueChanged<String> onOpenQuestion;
   final BoardDesk desk;
+  final SignOffDesign onSignOff;
   final VoidCallback onWorking;
   final bool isPaused;
   final WorkView initialView;
@@ -178,6 +187,7 @@ class _WorkScreenState extends State<WorkScreen> {
               failure: widget.underWayFailure,
               offer: widget.offer,
               desk: widget.desk,
+              onSignOff: widget.onSignOff,
               isPaused: widget.isPaused,
             ),
           },
@@ -239,6 +249,7 @@ class UnderWayView extends StatefulWidget {
     required this.failure,
     required this.offer,
     required this.desk,
+    required this.onSignOff,
     this.isPaused = false,
   });
 
@@ -246,6 +257,7 @@ class UnderWayView extends StatefulWidget {
   final BoardFailure? failure;
   final StartOffer offer;
   final BoardDesk desk;
+  final SignOffDesign onSignOff;
   final bool isPaused;
 
   @override
@@ -356,7 +368,24 @@ class _UnderWayViewState extends State<UnderWayView> {
     );
   }
 
+  Future<void> signOff(SignOffDto sign) async {
+    final failure = await widget.onSignOff(
+      sign.project,
+      sign.name,
+      sign.version,
+    );
+    if (failure != null && mounted) {
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text(projectFailureMessage(failure))));
+    }
+  }
+
   Widget _projects(UnderWayDto shown, bool compact) {
+    final busiest = shown.projects.fold<int>(
+      0,
+      (most, one) => one.features.length > most ? one.features.length : most,
+    );
     final sections = <Widget>[];
     for (var index = 0; index < shown.projects.length; index++) {
       final project = shown.projects[index];
@@ -372,11 +401,13 @@ class _UnderWayViewState extends State<UnderWayView> {
       sections.add(
         ProjectSection(
           project: project,
+          busiest: busiest,
           rows: matching,
           isOpen: open,
           showsAll: filter != WorkFilter.all || everything.contains(key),
           onToggle: () => toggle(key, open),
           onShowAll: () => setState(() => everything.add(key)),
+          onSignOff: (sign) => unawaited(signOff(sign)),
           onOpen: (name) => unawaited(
             showItem(context, widget.desk, name, isPaused: widget.isPaused),
           ),
@@ -493,20 +524,24 @@ class ProjectSection extends StatelessWidget {
   const ProjectSection({
     super.key,
     required this.project,
+    required this.busiest,
     required this.rows,
     required this.isOpen,
     required this.showsAll,
     required this.onToggle,
     required this.onShowAll,
+    required this.onSignOff,
     required this.onOpen,
   });
 
   final ProjectFeaturesDto project;
+  final int busiest;
   final List<FeatureDto> rows;
   final bool isOpen;
   final bool showsAll;
   final VoidCallback onToggle;
   final VoidCallback onShowAll;
+  final ValueChanged<SignOffDto> onSignOff;
   final ValueChanged<String> onOpen;
 
   @override
@@ -577,7 +612,7 @@ class ProjectSection extends StatelessWidget {
                     Expanded(
                       child: ActivityBars(
                         activity: project.activity,
-                        features: project.features.length,
+                        scale: busiest,
                       ),
                     ),
                     const SizedBox(width: 16),
@@ -598,7 +633,11 @@ class ProjectSection extends StatelessWidget {
           ),
           if (isOpen) ...[
             for (final feature in listed)
-              FeatureRow(feature: feature, onOpen: () => onOpen(feature.name)),
+              FeatureRow(
+                feature: feature,
+                onOpen: () => onOpen(feature.name),
+                onSignOff: onSignOff,
+              ),
             if (hidden > 0)
               Align(
                 alignment: Alignment.centerLeft,
@@ -616,14 +655,10 @@ class ProjectSection extends StatelessWidget {
 }
 
 class ActivityBars extends StatelessWidget {
-  const ActivityBars({
-    super.key,
-    required this.activity,
-    required this.features,
-  });
+  const ActivityBars({super.key, required this.activity, required this.scale});
 
   final List<int> activity;
-  final int features;
+  final int scale;
 
   @override
   Widget build(BuildContext context) {
@@ -634,7 +669,7 @@ class ActivityBars extends StatelessWidget {
         child: CustomPaint(
           painter: _ActivityPainter(
             activity: activity,
-            features: features,
+            scale: scale,
             colors: [
               for (final kind in StepKindDto.values) stepColor(colors, kind),
             ],
@@ -649,17 +684,17 @@ class ActivityBars extends StatelessWidget {
 class _ActivityPainter extends CustomPainter {
   const _ActivityPainter({
     required this.activity,
-    required this.features,
+    required this.scale,
     required this.colors,
   });
 
   final List<int> activity;
-  final int features;
+  final int scale;
   final List<Color> colors;
 
   @override
   void paint(Canvas canvas, Size size) {
-    if (features == 0 || activity.length < activityBuckets * 7) {
+    if (scale == 0 || activity.length < activityBuckets * 7) {
       return;
     }
     final slot = size.width / activityBuckets;
@@ -670,7 +705,7 @@ class _ActivityPainter extends CustomPainter {
         if (count == 0) {
           continue;
         }
-        final height = (count / features).clamp(0.0, 1.0) * size.height;
+        final height = (count / scale).clamp(0.0, 1.0) * size.height;
         canvas.drawRect(
           Rect.fromLTWH(bucket * slot, floor - height, slot - 1, height),
           Paint()..color = colors[kind],
@@ -682,16 +717,20 @@ class _ActivityPainter extends CustomPainter {
 
   @override
   bool shouldRepaint(_ActivityPainter old) =>
-      old.activity != activity ||
-      old.features != features ||
-      old.colors != colors;
+      old.activity != activity || old.scale != scale || old.colors != colors;
 }
 
 class FeatureRow extends StatelessWidget {
-  const FeatureRow({super.key, required this.feature, required this.onOpen});
+  const FeatureRow({
+    super.key,
+    required this.feature,
+    required this.onOpen,
+    required this.onSignOff,
+  });
 
   final FeatureDto feature;
   final VoidCallback onOpen;
+  final ValueChanged<SignOffDto> onSignOff;
 
   @override
   Widget build(BuildContext context) {
@@ -699,7 +738,8 @@ class FeatureRow extends StatelessWidget {
     final needs = feature.attention == AttentionDto.needsYou;
     final reason = feature.reason;
     final state = stateWords(feature);
-    return Semantics(
+    final sign = feature.signOff;
+    final row = Semantics(
       button: true,
       label:
           '${feature.title}, $state'
@@ -710,85 +750,106 @@ class FeatureRow extends StatelessWidget {
       child: InkWell(
         onTap: onOpen,
         focusColor: colors.accent.withValues(alpha: 0.3),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            ConstrainedBox(
-              constraints: const BoxConstraints(minHeight: 26),
-              child: Row(
-                children: [
-                  SizedBox(
-                    width: 270,
-                    child: Padding(
-                      padding: const EdgeInsets.only(left: 20),
-                      child: Text.rich(
-                        TextSpan(
-                          children: [
-                            TextSpan(text: feature.title),
-                            if (feature.priority)
-                              TextSpan(
-                                text: ' priority',
-                                style: TextStyle(
-                                  color: colors.accent,
-                                  fontSize: 12,
-                                ),
-                              ),
-                          ],
-                        ),
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                          color: needs ? colors.attention : colors.text,
-                          fontSize: 13.5,
-                        ),
-                      ),
-                    ),
-                  ),
-                  const SizedBox(width: 16),
-                  Expanded(
-                    child: ExcludeSemantics(
-                      child: SizedBox(
-                        height: 26,
-                        child: CustomPaint(
-                          painter: _TimelinePainter(
-                            stretches: feature.stretches,
-                            colors: [
-                              for (final kind in StepKindDto.values)
-                                stepColor(colors, kind),
-                            ],
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(minHeight: 26),
+          child: Row(
+            children: [
+              SizedBox(
+                width: 270,
+                child: Padding(
+                  padding: const EdgeInsets.only(left: 20),
+                  child: Text.rich(
+                    TextSpan(
+                      children: [
+                        TextSpan(text: feature.title),
+                        if (feature.priority)
+                          TextSpan(
+                            text: ' priority',
+                            style: TextStyle(
+                              color: colors.accent,
+                              fontSize: 12,
+                            ),
                           ),
-                          size: Size.infinite,
-                        ),
-                      ),
+                      ],
+                    ),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      color: needs ? colors.attention : colors.text,
+                      fontSize: 13.5,
                     ),
                   ),
-                  const SizedBox(width: 16),
-                  SizedBox(
-                    width: 236,
-                    child: Text(
-                      state,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        color: needs ? colors.attention : colors.textMuted,
-                        fontSize: 12.5,
-                      ),
-                    ),
-                  ),
-                ],
+                ),
               ),
-            ),
-            if (reason != null)
-              Padding(
-                padding: const EdgeInsets.fromLTRB(20, 0, 0, 8),
+              const SizedBox(width: 16),
+              Expanded(
+                child: ExcludeSemantics(
+                  child: SizedBox(
+                    height: 26,
+                    child: CustomPaint(
+                      painter: _TimelinePainter(
+                        stretches: feature.stretches,
+                        colors: [
+                          for (final kind in StepKindDto.values)
+                            stepColor(colors, kind),
+                        ],
+                      ),
+                      size: Size.infinite,
+                    ),
+                  ),
+                ),
+              ),
+              const SizedBox(width: 16),
+              SizedBox(
+                width: 236,
+                child: Text(
+                  state,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    color: needs ? colors.attention : colors.textMuted,
+                    fontSize: 12.5,
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+    if (reason == null) {
+      return row;
+    }
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        row,
+        Padding(
+          padding: const EdgeInsets.fromLTRB(20, 0, 0, 8),
+          child: Wrap(
+            crossAxisAlignment: WrapCrossAlignment.center,
+            spacing: 16,
+            children: [
+              ExcludeSemantics(
                 child: Text(
                   reason,
                   style: TextStyle(color: colors.text, fontSize: 14),
                 ),
               ),
-          ],
+              if (sign != null)
+                TextButton(
+                  onPressed: () => onSignOff(sign),
+                  style: TextButton.styleFrom(
+                    foregroundColor: colors.accent,
+                    minimumSize: const Size(0, 44),
+                    textStyle: const TextStyle(fontWeight: FontWeight.w600),
+                  ),
+                  child: const Text('Sign it off'),
+                ),
+            ],
+          ),
         ),
-      ),
+      ],
     );
   }
 }

@@ -1,6 +1,8 @@
 use std::collections::BTreeMap;
 
-use plumage_kernel::{ItemKind, ItemName, ProjectId, StepKind, Title, UnixMillis, WorkId};
+use plumage_kernel::{
+    DesignWait, ItemKind, ItemName, ProjectId, StepKind, Title, UnixMillis, WorkId,
+};
 
 use crate::{Card, CardState, ItemDetail, ItemStep};
 
@@ -25,6 +27,12 @@ pub struct Stretch {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SignOff {
+    pub wait: DesignWait,
+    pub version: u32,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Feature {
     pub name: ItemName,
     pub title: Title,
@@ -32,6 +40,7 @@ pub struct Feature {
     pub attention: Attention,
     pub since: UnixMillis,
     pub stretches: Vec<Stretch>,
+    pub sign_off: Option<SignOff>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
@@ -75,6 +84,7 @@ impl UnderWay {
         cards: &[Card],
         details: &[ItemDetail],
         homes: &BTreeMap<WorkId, Home>,
+        unsigned: &BTreeMap<DesignWait, u32>,
         now: UnixMillis,
     ) -> Self {
         let by_name: BTreeMap<&ItemName, &Card> =
@@ -108,7 +118,7 @@ impl UnderWay {
             grouped
                 .entry(home)
                 .or_default()
-                .push(feature(card, members, own, now));
+                .push(feature(card, members, own, unsigned, now));
         }
         let mut projects: Vec<ProjectFeatures> = grouped
             .into_iter()
@@ -195,7 +205,13 @@ fn asks_you(card: &Card) -> Option<String> {
     card.reason_for_person()
 }
 
-fn feature(root: &Card, members: &[&Card], steps: &[ItemStep], now: UnixMillis) -> Feature {
+fn feature(
+    root: &Card,
+    members: &[&Card],
+    steps: &[ItemStep],
+    unsigned: &BTreeMap<DesignWait, u32>,
+    now: UnixMillis,
+) -> Feature {
     let live: Vec<&&Card> = members
         .iter()
         .filter(|card| card.withdrawn.is_none() && !finished(card))
@@ -210,6 +226,14 @@ fn feature(root: &Card, members: &[&Card], steps: &[ItemStep], now: UnixMillis) 
         }
         None => Attention::Moving,
     };
+    let sign_off = live.iter().find_map(|card| {
+        let awaited = card.design.as_deref().filter(|design| !design.signed_off)?;
+        let version = *unsigned.get(&awaited.wait)?;
+        Some(SignOff {
+            wait: awaited.wait.clone(),
+            version,
+        })
+    });
     let since = steps.last().map_or(root.added_at, |step| step.started_at);
     Feature {
         name: root.name.clone(),
@@ -218,6 +242,7 @@ fn feature(root: &Card, members: &[&Card], steps: &[ItemStep], now: UnixMillis) 
         attention,
         since,
         stretches: stretches(steps, now),
+        sign_off,
     }
 }
 
@@ -265,10 +290,13 @@ fn activity(seen: &[&[ItemStep]], now: UnixMillis) -> Vec<[u32; 7]> {
 mod tests {
     use std::collections::BTreeMap;
 
-    use plumage_kernel::{ItemKind, ItemLevel, ItemName, PlumeName, StepKind, Title, UnixMillis};
+    use plumage_kernel::{
+        DesignWait, ItemKind, ItemLevel, ItemName, Line, PlumeName, ProjectId, StepKind, Title,
+        UnixMillis,
+    };
 
-    use super::{Attention, BUCKETS, Home, UnderWay, WHOLE_POINTS};
-    use crate::{Card, CardState, ItemDetail, ItemStep};
+    use super::{Attention, BUCKETS, Home, SignOff, UnderWay, WHOLE_POINTS};
+    use crate::{AwaitedDesign, Card, CardState, ItemDetail, ItemStep};
 
     const HOUR: i64 = 3_600_000;
     const NOW: i64 = 400 * HOUR;
@@ -347,7 +375,13 @@ mod tests {
     }
 
     fn under_way(cards: &[Card], details: &[ItemDetail]) -> UnderWay {
-        UnderWay::of(cards, details, &BTreeMap::new(), UnixMillis::new(NOW))
+        UnderWay::of(
+            cards,
+            details,
+            &BTreeMap::new(),
+            &BTreeMap::new(),
+            UnixMillis::new(NOW),
+        )
     }
 
     #[test]
@@ -513,10 +547,50 @@ mod tests {
                 title: "Plumage".to_owned(),
             },
         );
-        let shown = UnderWay::of(&[one, two], &[], &homes, UnixMillis::new(NOW));
+        let shown = UnderWay::of(
+            &[one, two],
+            &[],
+            &homes,
+            &BTreeMap::new(),
+            UnixMillis::new(NOW),
+        );
         assert_eq!(shown.projects.len(), 2);
         assert_eq!(shown.projects[0].home.as_ref().unwrap().title, "Plumage");
         assert!(shown.projects[1].home.is_none());
         assert_eq!(shown.working_now, 2);
+    }
+
+    #[test]
+    fn a_feature_awaiting_a_design_offers_its_latest_version_to_sign_off() {
+        let wait = DesignWait {
+            project: ProjectId::parse("plumage").unwrap(),
+            name: Line::parse("login").unwrap(),
+        };
+        let mut waiting = card("waiting", CardState::Open);
+        waiting.design = Some(Box::new(AwaitedDesign {
+            wait: wait.clone(),
+            signed_off: false,
+        }));
+        let mut unsigned = BTreeMap::new();
+        unsigned.insert(wait.clone(), 3);
+        let shown = UnderWay::of(
+            &[waiting.clone()],
+            &[],
+            &BTreeMap::new(),
+            &unsigned,
+            UnixMillis::new(NOW),
+        );
+        assert_eq!(
+            shown.projects[0].features[0].sign_off,
+            Some(SignOff { wait, version: 3 })
+        );
+        let none = UnderWay::of(
+            &[waiting],
+            &[],
+            &BTreeMap::new(),
+            &BTreeMap::new(),
+            UnixMillis::new(NOW),
+        );
+        assert_eq!(none.projects[0].features[0].sign_off, None);
     }
 }

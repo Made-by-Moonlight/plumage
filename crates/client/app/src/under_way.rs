@@ -1,7 +1,7 @@
 use std::collections::BTreeMap;
 
 use plumage_client_domain::{Home, ItemDetail, UnderWay};
-use plumage_kernel::{Fault, ItemKind, WorkId};
+use plumage_kernel::{DesignWait, Fault, ItemKind, WorkId};
 
 use crate::atlas::{Trouble, board_trouble};
 use crate::{BoardApi, BoardApiError, ProjectApi};
@@ -38,19 +38,31 @@ impl<B: BoardApi, P: ProjectApi> UnderWayActions<'_, B, P> {
                 Err(error) => return Err(failed(error)),
             }
         }
+        let (homes, unsigned) = self.homes().await;
         Ok(UnderWay::of(
             &snapshot.cards,
             &details,
-            &self.homes().await,
+            &homes,
+            &unsigned,
             snapshot.now,
         ))
     }
 
-    async fn homes(&self) -> BTreeMap<WorkId, Home> {
+    async fn homes(&self) -> (BTreeMap<WorkId, Home>, BTreeMap<DesignWait, u32>) {
         let mut homes = BTreeMap::new();
+        let mut unsigned = BTreeMap::new();
         if let Ok(listed) = self.projects.list_projects(true).await {
             for open in listed.projects {
                 for work in open.open {
+                    for version in &work.awaiting_sign_off {
+                        unsigned.insert(
+                            DesignWait {
+                                project: open.project.id.clone(),
+                                name: version.name.clone(),
+                            },
+                            version.version,
+                        );
+                    }
                     homes.insert(
                         work.work.id,
                         Home {
@@ -61,7 +73,7 @@ impl<B: BoardApi, P: ProjectApi> UnderWayActions<'_, B, P> {
                 }
             }
         }
-        homes
+        (homes, unsigned)
     }
 }
 

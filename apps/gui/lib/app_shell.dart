@@ -376,6 +376,7 @@ class _AppShellState extends State<AppShell> {
                       offer: widget.offer,
                       onOpenQuestion: openQuestion,
                       desk: widget.boardDesk,
+                      onSignOff: widget.projectDesk.signOffDesign,
                       isPaused: widget.plumes?.paused != null,
                     ),
                   },

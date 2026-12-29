@@ -40,6 +40,12 @@ pub struct StretchDto {
     pub to: u32,
 }
 
+pub struct SignOffDto {
+    pub project: String,
+    pub name: String,
+    pub version: u32,
+}
+
 pub struct FeatureDto {
     pub name: String,
     pub title: String,
@@ -48,6 +54,7 @@ pub struct FeatureDto {
     pub reason: Option<String>,
     pub waited: String,
     pub stretches: Vec<StretchDto>,
+    pub sign_off: Option<SignOffDto>,
 }
 
 pub struct ProjectFeaturesDto {
@@ -108,6 +115,11 @@ fn feature_dto(feature: &Feature, now: plumage_kernel::UnixMillis) -> FeatureDto
                 to: stretch.to,
             })
             .collect(),
+        sign_off: feature.sign_off.as_ref().map(|sign_off| SignOffDto {
+            project: sign_off.wait.project.to_string(),
+            name: sign_off.wait.name.as_str().to_owned(),
+            version: sign_off.version,
+        }),
     }
 }
 

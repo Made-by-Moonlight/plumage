@@ -115,6 +115,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   RowHow dco_decode_box_autoadd_row_how(dynamic raw);
 
   @protected
+  SignOffDto dco_decode_box_autoadd_sign_off_dto(dynamic raw);
+
+  @protected
   StatementDto dco_decode_box_autoadd_statement_dto(dynamic raw);
 
   @protected
@@ -436,6 +439,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   RowHow? dco_decode_opt_box_autoadd_row_how(dynamic raw);
 
   @protected
+  SignOffDto? dco_decode_opt_box_autoadd_sign_off_dto(dynamic raw);
+
+  @protected
   StatementDto? dco_decode_opt_box_autoadd_statement_dto(dynamic raw);
 
   @protected
@@ -515,6 +521,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   ServerHere dco_decode_server_here(dynamic raw);
+
+  @protected
+  SignOffDto dco_decode_sign_off_dto(dynamic raw);
 
   @protected
   StartFailure dco_decode_start_failure(dynamic raw);
@@ -682,6 +691,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   RowHow sse_decode_box_autoadd_row_how(SseDeserializer deserializer);
+
+  @protected
+  SignOffDto sse_decode_box_autoadd_sign_off_dto(SseDeserializer deserializer);
 
   @protected
   StatementDto sse_decode_box_autoadd_statement_dto(
@@ -1067,6 +1079,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   RowHow? sse_decode_opt_box_autoadd_row_how(SseDeserializer deserializer);
 
   @protected
+  SignOffDto? sse_decode_opt_box_autoadd_sign_off_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   StatementDto? sse_decode_opt_box_autoadd_statement_dto(
     SseDeserializer deserializer,
   );
@@ -1158,6 +1175,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   ServerHere sse_decode_server_here(SseDeserializer deserializer);
+
+  @protected
+  SignOffDto sse_decode_sign_off_dto(SseDeserializer deserializer);
 
   @protected
   StartFailure sse_decode_start_failure(SseDeserializer deserializer);
@@ -1347,6 +1367,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_box_autoadd_row_how(RowHow self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_box_autoadd_sign_off_dto(
+    SignOffDto self,
+    SseSerializer serializer,
+  );
 
   @protected
   void sse_encode_box_autoadd_statement_dto(
@@ -1841,6 +1867,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_opt_box_autoadd_sign_off_dto(
+    SignOffDto? self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_opt_box_autoadd_statement_dto(
     StatementDto? self,
     SseSerializer serializer,
@@ -1947,6 +1979,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_server_here(ServerHere self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_sign_off_dto(SignOffDto self, SseSerializer serializer);
 
   @protected
   void sse_encode_start_failure(StartFailure self, SseSerializer serializer);

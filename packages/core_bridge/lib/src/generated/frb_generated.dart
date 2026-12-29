@@ -2396,6 +2396,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  SignOffDto dco_decode_box_autoadd_sign_off_dto(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return dco_decode_sign_off_dto(raw);
+  }
+
+  @protected
   StatementDto dco_decode_box_autoadd_statement_dto(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return dco_decode_statement_dto(raw);
@@ -2787,8 +2793,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   FeatureDto dco_decode_feature_dto(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 7)
-      throw Exception('unexpected arr length: expect 7 but see ${arr.length}');
+    if (arr.length != 8)
+      throw Exception('unexpected arr length: expect 8 but see ${arr.length}');
     return FeatureDto(
       name: dco_decode_String(arr[0]),
       title: dco_decode_String(arr[1]),
@@ -2797,6 +2803,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       reason: dco_decode_opt_String(arr[4]),
       waited: dco_decode_String(arr[5]),
       stretches: dco_decode_list_stretch_dto(arr[6]),
+      signOff: dco_decode_opt_box_autoadd_sign_off_dto(arr[7]),
     );
   }
 
@@ -3371,6 +3378,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  SignOffDto? dco_decode_opt_box_autoadd_sign_off_dto(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return raw == null ? null : dco_decode_box_autoadd_sign_off_dto(raw);
+  }
+
+  @protected
   StatementDto? dco_decode_opt_box_autoadd_statement_dto(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return raw == null ? null : dco_decode_box_autoadd_statement_dto(raw);
@@ -3645,6 +3658,19 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   ServerHere dco_decode_server_here(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return ServerHere.values[raw as int];
+  }
+
+  @protected
+  SignOffDto dco_decode_sign_off_dto(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 3)
+      throw Exception('unexpected arr length: expect 3 but see ${arr.length}');
+    return SignOffDto(
+      project: dco_decode_String(arr[0]),
+      name: dco_decode_String(arr[1]),
+      version: dco_decode_u_32(arr[2]),
+    );
   }
 
   @protected
@@ -4136,6 +4162,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  SignOffDto sse_decode_box_autoadd_sign_off_dto(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    return (sse_decode_sign_off_dto(deserializer));
+  }
+
+  @protected
   StatementDto sse_decode_box_autoadd_statement_dto(
     SseDeserializer deserializer,
   ) {
@@ -4559,6 +4591,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_reason = sse_decode_opt_String(deserializer);
     var var_waited = sse_decode_String(deserializer);
     var var_stretches = sse_decode_list_stretch_dto(deserializer);
+    var var_signOff = sse_decode_opt_box_autoadd_sign_off_dto(deserializer);
     return FeatureDto(
       name: var_name,
       title: var_title,
@@ -4567,6 +4600,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       reason: var_reason,
       waited: var_waited,
       stretches: var_stretches,
+      signOff: var_signOff,
     );
   }
 
@@ -5504,6 +5538,19 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  SignOffDto? sse_decode_opt_box_autoadd_sign_off_dto(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    if (sse_decode_bool(deserializer)) {
+      return (sse_decode_box_autoadd_sign_off_dto(deserializer));
+    } else {
+      return null;
+    }
+  }
+
+  @protected
   StatementDto? sse_decode_opt_box_autoadd_statement_dto(
     SseDeserializer deserializer,
   ) {
@@ -5818,6 +5865,19 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     // Codec=Sse (Serialization based), see doc to use other codecs
     var inner = sse_decode_i_32(deserializer);
     return ServerHere.values[inner];
+  }
+
+  @protected
+  SignOffDto sse_decode_sign_off_dto(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_project = sse_decode_String(deserializer);
+    var var_name = sse_decode_String(deserializer);
+    var var_version = sse_decode_u_32(deserializer);
+    return SignOffDto(
+      project: var_project,
+      name: var_name,
+      version: var_version,
+    );
   }
 
   @protected
@@ -6314,6 +6374,15 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  void sse_encode_box_autoadd_sign_off_dto(
+    SignOffDto self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_sign_off_dto(self, serializer);
+  }
+
+  @protected
   void sse_encode_box_autoadd_statement_dto(
     StatementDto self,
     SseSerializer serializer,
@@ -6644,6 +6713,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_opt_String(self.reason, serializer);
     sse_encode_String(self.waited, serializer);
     sse_encode_list_stretch_dto(self.stretches, serializer);
+    sse_encode_opt_box_autoadd_sign_off_dto(self.signOff, serializer);
   }
 
   @protected
@@ -7450,6 +7520,19 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  void sse_encode_opt_box_autoadd_sign_off_dto(
+    SignOffDto? self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    sse_encode_bool(self != null, serializer);
+    if (self != null) {
+      sse_encode_box_autoadd_sign_off_dto(self, serializer);
+    }
+  }
+
+  @protected
   void sse_encode_opt_box_autoadd_statement_dto(
     StatementDto? self,
     SseSerializer serializer,
@@ -7707,6 +7790,14 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   void sse_encode_server_here(ServerHere self, SseSerializer serializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_i_32(self.index, serializer);
+  }
+
+  @protected
+  void sse_encode_sign_off_dto(SignOffDto self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_String(self.project, serializer);
+    sse_encode_String(self.name, serializer);
+    sse_encode_u_32(self.version, serializer);
   }
 
   @protected

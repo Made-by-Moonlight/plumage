@@ -20,6 +20,7 @@ class FeatureDto {
   final String? reason;
   final String waited;
   final List<StretchDto> stretches;
+  final SignOffDto? signOff;
 
   const FeatureDto({
     required this.name,
@@ -29,6 +30,7 @@ class FeatureDto {
     this.reason,
     required this.waited,
     required this.stretches,
+    this.signOff,
   });
 
   @override
@@ -39,7 +41,8 @@ class FeatureDto {
       attention.hashCode ^
       reason.hashCode ^
       waited.hashCode ^
-      stretches.hashCode;
+      stretches.hashCode ^
+      signOff.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -52,7 +55,8 @@ class FeatureDto {
           attention == other.attention &&
           reason == other.reason &&
           waited == other.waited &&
-          stretches == other.stretches;
+          stretches == other.stretches &&
+          signOff == other.signOff;
 }
 
 class ProjectFeaturesDto {
@@ -92,6 +96,30 @@ class ProjectFeaturesDto {
           needingYou == other.needingYou &&
           waiting == other.waiting &&
           activity == other.activity;
+}
+
+class SignOffDto {
+  final String project;
+  final String name;
+  final int version;
+
+  const SignOffDto({
+    required this.project,
+    required this.name,
+    required this.version,
+  });
+
+  @override
+  int get hashCode => project.hashCode ^ name.hashCode ^ version.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is SignOffDto &&
+          runtimeType == other.runtimeType &&
+          project == other.project &&
+          name == other.name &&
+          version == other.version;
 }
 
 enum StepKindDto {
