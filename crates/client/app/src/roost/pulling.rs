@@ -1,13 +1,13 @@
 use plumage_kernel::{BranchName, CommitId, ItemName};
 
 use super::keeper::{Keeper, Rest};
-use super::merging::Landing;
+use super::merging::{Landing, Piece};
 use super::trouble::Trouble;
 use crate::agent::pull_request_blocked;
 use crate::{
     CiState, Clock as _, Duty, FailedCheck, Forge as _, ItemDetail, Mergeability,
-    MergeabilityError, Offered, OpenPullRequestError, PublishError, ReadCiError, RepoSource,
-    RoostPorts, Workspaces as _, full_reason,
+    MergeabilityError, Offered, OpenPullRequestError, PublishError, PullRequest, ReadCiError,
+    RepoSource, RoostPorts, Workspaces as _, full_reason,
 };
 
 /// Whether the pull request of submitted work can be verified.
@@ -106,9 +106,8 @@ impl<P: RoostPorts> Keeper<P> {
         }
         match self.checks_at(&repo, commit).await? {
             CiState::Passed | CiState::Absent if item.brief.verify.after_merge() => {
-                let gates = self.gates_of(name).await?;
-                let landing = self.land(&repo, commit, &pull, &gates).await?;
-                self.ready_after_landing(name, landing)
+                self.landed_before_verifying(name, &repo, commit, &pull)
+                    .await
             }
             CiState::Passed | CiState::Absent => Ok(Ready::Yes(None)),
             CiState::Pending | CiState::Unreported => Ok(Ready::Waiting),
@@ -209,6 +208,22 @@ impl<P: RoostPorts> Keeper<P> {
         })
     }
 
+    async fn landed_before_verifying(
+        &mut self,
+        name: &ItemName,
+        repo: &RepoSource,
+        commit: &CommitId,
+        pull: &PullRequest,
+    ) -> Result<Ready, Trouble> {
+        let gates = self.gates_of(name).await?;
+        let piece = Piece {
+            work: name,
+            verification: None,
+        };
+        let landing = self.land(repo, commit, pull, &gates, &piece).await?;
+        self.ready_after_landing(name, landing)
+    }
+
     fn ready_after_landing(&self, name: &ItemName, landing: Landing) -> Result<Ready, Trouble> {
         match landing {
             Landing::Merged(Some(landed)) => Ok(Ready::Yes(Some(landed))),
@@ -221,7 +236,24 @@ impl<P: RoostPorts> Keeper<P> {
                 ))?;
                 Ok(Ready::Waiting)
             }
-            Landing::ChecksFailed(facts) => Ok(Ready::Blocked(facts)),
+            Landing::StoredData(files) => {
+                self.notice(format!(
+                    "{name} is ready to merge before its verification, but deletes or converts \
+                     stored data, so a person has to merge it: {}",
+                    files.join(", ")
+                ))?;
+                Ok(Ready::Waiting)
+            }
+            Landing::OverCost(why) => {
+                self.notice(format!(
+                    "{name} is ready to merge before its verification, but a person has to \
+                     merge it: {why}"
+                ))?;
+                Ok(Ready::Waiting)
+            }
+            Landing::ChecksFailed(facts) | Landing::CommandFailed(facts) => {
+                Ok(Ready::Blocked(facts))
+            }
             Landing::Changed(_, why) | Landing::Conflicts(why) | Landing::Blocked(why) => {
                 Ok(Ready::Blocked(vec![why]))
             }

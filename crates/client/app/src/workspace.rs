@@ -339,6 +339,9 @@ pub struct Changes {
     pub subjects: Vec<String>,
     /// Whether the commit is already part of the default branch, so there is nothing to merge.
     pub on_default: bool,
+    /// Each changed `.sql` file with its text at the commit, so that work that deletes or
+    /// converts stored data can be found.
+    pub scripts: Vec<(PathBuf, String)>,
 }
 
 /// Whether a commit merges, or what it changes, could not be found out.

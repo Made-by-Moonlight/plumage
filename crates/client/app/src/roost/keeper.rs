@@ -5,8 +5,8 @@ use std::time::Duration;
 
 use plumage_client_domain::{chain_for, first_usable};
 use plumage_kernel::{
-    CommitId, Craft, ItemLevel, ItemName, Line, ProjectId, Prose, ReleaseReason, RepoName,
-    UnixMillis, WorkId,
+    CheckCommand, CommitId, Craft, ItemLevel, ItemName, Line, ProjectId, Prose, ReleaseReason,
+    RepoName, UnixMillis, WorkId,
 };
 
 use super::ledger::{Ledger, Scribe};
@@ -101,6 +101,8 @@ pub struct Keeper<P: RoostPorts> {
     pub(super) awaiting: Option<(CommitId, Vec<CheckRun>)>,
     /// The commit whose failed pull request checks were run again, which is done once.
     pub(super) rerun: Option<CommitId>,
+    /// The commit and the command of a project's gate that passed on it.
+    pub(super) ran: Option<(CommitId, CheckCommand)>,
     /// The commit without any reported check, and since when it was seen so.
     pub(super) without_checks: Option<(CommitId, UnixMillis)>,
     /// The commit whose pull request was last given a title, and that title.
@@ -148,6 +150,7 @@ impl<P: RoostPorts> Keeper<P> {
             unswept: true,
             awaiting: None,
             rerun: None,
+            ran: None,
             without_checks: None,
             titled: None,
             updated: None,

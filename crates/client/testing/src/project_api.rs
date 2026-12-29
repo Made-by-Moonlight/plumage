@@ -1269,11 +1269,11 @@ impl ProjectApi for FakeProjectApi {
         let mut state = self.state();
         let changed = state.project(project).and_then(|_| {
             Self::gates_of(&state, project)
-                .changed(change)
+                .changed(change.clone())
                 .map_err(|_refused| ProjectApiError::InvalidFields(vec!["gate".to_owned()]))
         });
         let done = changed.map(|gates| {
-            let record = GateRecord::of(change, by.clone(), state.clock.now());
+            let record = GateRecord::of(&change, by.clone(), state.clock.now());
             state.gates.retain(|(of, _)| of != project);
             state.gates.push((project.clone(), gates));
             state.gate_changes.push((project.clone(), record));

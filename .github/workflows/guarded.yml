@@ -1,8 +1,6 @@
 name: guarded
 
 on:
-  push:
-    branches: [main]
   pull_request:
 
 jobs:
@@ -10,7 +8,6 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: read
-      issues: write
       pull-requests: write
     env:
       GH_TOKEN: ${{ github.token }}
@@ -22,7 +19,7 @@ jobs:
       - name: Diff guarded files
         id: diff
         env:
-          BASE: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.event.before }}
+          BASE: ${{ github.event.pull_request.base.sha }}
         run: |
           if [ -z "$BASE" ] || [ "$BASE" = "0000000000000000000000000000000000000000" ]; then
             echo "No base commit to compare against."
@@ -38,8 +35,5 @@ jobs:
             echo "changed=false" >> "$GITHUB_OUTPUT"
           fi
       - name: Comment on pull request
-        if: steps.diff.outputs.changed == 'true' && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
+        if: steps.diff.outputs.changed == 'true' && github.event.pull_request.head.repo.full_name == github.repository
         run: gh pr comment "${{ github.event.pull_request.number }}" --body-file guarded.md --edit-last --create-if-none
-      - name: Open issue for direct push
-        if: steps.diff.outputs.changed == 'true' && github.event_name == 'push'
-        run: gh issue create --title "Guarded files changed on main in ${GITHUB_SHA::7}" --body-file guarded.md

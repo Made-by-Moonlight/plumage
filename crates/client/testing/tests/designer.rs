@@ -392,7 +392,9 @@ mod designer {
             "Never claim, submit or judge work",
             "`plumage gates list PROJECT` shows them and every change made to them, with who \
              made it and when",
-            "`plumage gates add`, `plumage gates remove` or `plumage gates move`",
+            "`plumage gates add`, `plumage gates set`, `plumage gates remove` or `plumage gates move`",
+            "A project can add Run a command, as `run-command:just test`, and Cost limit, as `cost-limit:5.00` in dollars",
+            "Your approval also holds work that deletes or converts stored data",
             "Never loosen a gate, by removing it or moving it later, unless the person says so",
             "Ask only when several fit or none does",
             "Name no command in your answer unless the person asks how",

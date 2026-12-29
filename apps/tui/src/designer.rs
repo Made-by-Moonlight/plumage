@@ -95,6 +95,7 @@ impl Designer {
                 },
                 ProjectCommand::Gates(gates) => match gates {
                     GatesCommand::Add { person, .. }
+                    | GatesCommand::Set { person, .. }
                     | GatesCommand::Remove { person, .. }
                     | GatesCommand::Move { person, .. } => fill(person),
                     GatesCommand::List { .. } => Ok(()),

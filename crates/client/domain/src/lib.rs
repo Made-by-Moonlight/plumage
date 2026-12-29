@@ -14,6 +14,7 @@ mod lineage;
 mod overlap;
 mod question;
 mod semantic;
+mod stored_data;
 mod under_way;
 
 pub use age::{age_label, span_label};
@@ -44,6 +45,7 @@ pub use lineage::{
 pub use overlap::{Footprint, Overlap, Weight, overlap};
 pub use question::{AskedQuestion, QuestionsView};
 pub use semantic::{is_semantic, pull_title};
+pub use stored_data::StoredData;
 pub use under_way::{
     Attention, BUCKETS, Feature, Home, ProjectFeatures, SignOff, Stretch, UnderWay,
 };

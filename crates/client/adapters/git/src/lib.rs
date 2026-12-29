@@ -743,11 +743,22 @@ impl GitWorkspaces {
         if mirror.resolve(commit.as_str()).await?.as_ref() != Some(commit) {
             return Err(Trouble::UnknownCommit(commit.clone()));
         }
+        let files = mirror.changed_files(&tip, commit).await?;
+        let mut scripts = Vec::new();
+        for file in files.iter().filter(|file| {
+            file.extension()
+                .is_some_and(|ext| ext.eq_ignore_ascii_case("sql"))
+        }) {
+            if let Some(text) = mirror.text_at(commit, &file.display().to_string()).await? {
+                scripts.push((file.clone(), text));
+            }
+        }
         Ok(Changes {
-            files: mirror.changed_files(&tip, commit).await?,
+            files,
             rules: mirror.text_at(&tip, "tools/rules.toml").await?,
             subjects: mirror.subjects(&tip, commit).await?,
             on_default: mirror.is_ancestor(commit, &tip).await?,
+            scripts,
         })
     }
 

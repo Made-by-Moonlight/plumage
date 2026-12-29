@@ -5,9 +5,9 @@ use plumage_client_app::{
     ProjectList, ProjectView, RoostControl, ShownDesign, age_label, chat_notice, show_designs,
 };
 use plumage_kernel::{
-    BuiltDifferently, ChatMessage, ChatProposal, GateChange, GateKind, Given, Line, PlumeName,
-    Preview, ProjectId, ProposalId, SentItem, Settlement, Spec, SpecCause, SpecLine, SpecLineId,
-    Title, UnixMillis, WorkId, WorkIdeas, WorkState,
+    BuiltDifferently, ChatMessage, ChatProposal, Gate, GateChange, GateKind, Given, Line,
+    PlumeName, Preview, ProjectId, ProposalId, SentItem, Settlement, Spec, SpecCause, SpecLine,
+    SpecLineId, Title, UnixMillis, WorkId, WorkIdeas, WorkState,
 };
 
 use crate::commands::{named, print, say};
@@ -117,16 +117,18 @@ async fn sign_off<A: ProjectApi>(
 fn gates_text(project: &ProjectId, shown: &ProjectGates) -> String {
     let gates: Vec<String> = shown
         .gates
-        .in_order()
+        .gates()
         .iter()
         .enumerate()
         .map(|(index, gate)| {
-            let who = if gate.waits_for_a_person() {
+            let who = if gate.kind() == GateKind::CostLimit {
+                "decided by Plumage, then by a person if it costs more"
+            } else if gate.kind().waits_for_a_person() {
                 "a person decides"
             } else {
                 "decided by Plumage"
             };
-            format!("  {}. {} ({}): {who}", index + 1, gate.title(), gate.slug())
+            format!("  {}. {} ({}): {who}", index + 1, gate.label(), gate.text())
         })
         .collect();
     let changes: Vec<String> = shown
@@ -192,18 +194,23 @@ async fn gates_command<A: ProjectApi>(api: &A, command: GatesCommand) -> ExitCod
             })
             .await
         }
+        GatesCommand::Set {
+            project,
+            gate,
+            person,
+        } => change_gates(api, &project, &gate, person, GateChange::Set).await,
         GatesCommand::Remove {
             project,
             gate,
             person,
-        } => change_gates(api, &project, &gate, person, GateChange::Remove).await,
+        } => change_kind(api, &project, &gate, person, GateChange::Remove).await,
         GatesCommand::Move {
             project,
             gate,
             place,
             person,
         } => {
-            change_gates(api, &project, &gate, person, |gate| GateChange::Move {
+            change_kind(api, &project, &gate, person, |gate| GateChange::Move {
                 gate,
                 place,
             })
@@ -224,17 +231,39 @@ async fn change_gates<A: ProjectApi>(
     project: &ProjectId,
     gate: &str,
     person: Option<PlumeName>,
-    change: impl FnOnce(GateKind) -> GateChange,
+    change: impl FnOnce(Gate) -> GateChange,
 ) -> ExitCode {
-    let Some(gate) = GateKind::from_slug(gate) else {
-        eprintln!(
-            "plumage: gate: {gate:?} is not a merge gate; the gates are {}",
-            GateKind::ALL.map(GateKind::slug).join(", ")
-        );
-        return ExitCode::FAILURE;
+    let gate = match Gate::parse(gate) {
+        Ok(gate) => gate,
+        Err(error) => {
+            eprintln!("plumage: gate: {gate:?}: {error}; {GATES_ARE}");
+            return ExitCode::FAILURE;
+        }
     };
     let changed = api
         .change_merge_gates(project, change(gate), &named(person))
+        .await;
+    say(changed.map(|shown| gates_text(project, &shown)))
+}
+
+const GATES_ARE: &str = "the gates are fits-on-main, checks-are-green, matches-its-spec, \
+                         design-sign-off, your-approval, run-command:COMMAND and \
+                         cost-limit:DOLLARS";
+
+async fn change_kind<A: ProjectApi>(
+    api: &A,
+    project: &ProjectId,
+    gate: &str,
+    person: Option<PlumeName>,
+    change: impl FnOnce(GateKind) -> GateChange,
+) -> ExitCode {
+    let slug = gate.split_once(':').map_or(gate, |(slug, _)| slug);
+    let Some(kind) = GateKind::from_slug(slug.trim()) else {
+        eprintln!("plumage: gate: {gate:?} is not a merge gate; {GATES_ARE}");
+        return ExitCode::FAILURE;
+    };
+    let changed = api
+        .change_merge_gates(project, change(kind), &named(person))
         .await;
     say(changed.map(|shown| gates_text(project, &shown)))
 }
@@ -1108,7 +1137,7 @@ mod tests {
         let shown = plumage_client_app::ProjectGates {
             gates,
             changes: vec![plumage_kernel::GateRecord::of(
-                plumage_kernel::GateChange::Remove(plumage_kernel::GateKind::DesignSignOff),
+                &plumage_kernel::GateChange::Remove(plumage_kernel::GateKind::DesignSignOff),
                 plumage_kernel::PlumeName::parse("sam").unwrap(),
                 UnixMillis::new(1_798_549_380_000),
             )],

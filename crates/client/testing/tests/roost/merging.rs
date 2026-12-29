@@ -1,10 +1,11 @@
 use plumage_client_app::{
-    CiState, FailedCheck, Judgement, MergeError, MergeMethod, ProjectApi as _, Tally,
+    CheckEnd, CiState, FailedCheck, Judgement, MergeError, MergeMethod, ProjectApi as _, Tally,
 };
 use plumage_client_domain::{AfterMerge, BoardView, CardState};
 use plumage_kernel::{
-    BranchName, CommitId, GateChange, GateKind, Line, MergeWait, Project, ProjectId, Prose, Remark,
-    ReworkReason, Title, UnixMillis, Verdict, VerifyAgainReason, VerifyWhen,
+    BranchName, CheckCommand, CommitId, Gate, GateChange, GateKind, ItemCost, Line, MergeWait,
+    Micros, Project, ProjectId, Prose, Remark, ReworkReason, Title, UnixMillis, Verdict,
+    VerifyAgainReason, VerifyWhen,
 };
 
 use super::*;
@@ -1197,7 +1198,7 @@ fn in_project(world: &World, raw: &str, gates: &[GateChange]) -> ProjectId {
             world
                 .0
                 .projects
-                .change_merge_gates(&project, *change, &plume("tawny")),
+                .change_merge_gates(&project, change.clone(), &plume("tawny")),
         )
         .unwrap();
     }
@@ -1585,4 +1586,207 @@ fn work_held_at_a_removed_gate_does_not_touch_a_plume_that_has_just_submitted_ot
 
     assert!(matches!(&before.duty, Duty::Submitted { item, .. } if *item == name("b")));
     assert_left_alone(&world, &before);
+}
+
+fn adds(gate: Gate) -> GateChange {
+    GateChange::Add { gate, place: None }
+}
+
+fn command_gate(text: &str) -> Gate {
+    Gate::RunCommand(CheckCommand::parse(text).unwrap())
+}
+
+fn cost_of_a(world: &World, dollars: u64) {
+    world.0.board.note_item_cost(
+        &name("a"),
+        ItemCost {
+            priced: Micros(dollars * 1_000_000),
+            ..ItemCost::default()
+        },
+    );
+}
+
+#[test]
+fn run_a_command_runs_the_command_on_the_exact_commit_and_merges_once_it_succeeds() {
+    let world = World::with_item("a");
+    in_project(&world, "gated", &[adds(command_gate("just gate"))]);
+    let commit = world.built_by_someone_else();
+    world.0.checks.on(
+        "just gate",
+        FakeCheck::Ends(CheckEnd::Exited(0), b"fine".to_vec()),
+    );
+
+    world.verify_with(Verdict::Pass);
+
+    let ran: Vec<String> = world
+        .0
+        .checks
+        .ran()
+        .iter()
+        .map(|order| order.command.to_string())
+        .collect();
+    assert_eq!(ran, ["just gate"]);
+    assert_eq!(world.0.forge.merges().len(), 1);
+    assert_eq!(world.0.forge.merges()[0].head, commit);
+    assert_eq!(world.item("a").card.merge_wait, None);
+}
+
+#[test]
+fn run_a_command_holds_work_whose_command_fails_and_sends_it_back_with_what_it_printed() {
+    let world = World::with_item("a");
+    in_project(&world, "gated", &[adds(command_gate("just gate"))]);
+    let commit = world.built_by_someone_else();
+    world.0.checks.on(
+        "just gate",
+        FakeCheck::Ends(CheckEnd::Exited(1), b"the schema is out of date".to_vec()),
+    );
+
+    world.verify_with(Verdict::Pass);
+
+    assert_eq!(world.0.forge.merges(), []);
+    assert_eq!(reworks_of_a(&world), ["a-rework-1"]);
+    let opened = &world.item("a-rework-1").progress[0];
+    assert_eq!(opened.commit, Some(commit));
+    let why = opened.learned.as_ref().expect("it says why").as_str();
+    assert!(why.contains("`just gate` failed"), "{why}");
+    assert!(why.contains("the schema is out of date"), "{why}");
+}
+
+#[test]
+fn run_a_command_does_not_run_for_a_project_that_did_not_add_it() {
+    let world = World::with_item("a");
+    in_project(&world, "plain", &[]);
+    world.built_by_someone_else();
+
+    world.verify_with(Verdict::Pass);
+
+    assert_eq!(world.0.checks.ran(), []);
+    assert_eq!(world.0.forge.merges().len(), 1);
+}
+
+#[test]
+fn run_a_command_is_not_run_again_for_a_commit_it_passed_on() {
+    let world = World::with_item("a");
+    in_project(&world, "gated", &[adds(command_gate("just gate"))]);
+    world.built_by_someone_else();
+    world.0.forge.fail_next_merge(MergeError::Computing);
+
+    world.verify_with(Verdict::Pass);
+    world.doing_after(HOUR);
+
+    assert_eq!(world.0.checks.ran().len(), 1);
+}
+
+#[test]
+fn cost_limit_holds_work_that_cost_more_for_a_person_at_that_gate() {
+    let world = World::with_item("a");
+    in_project(
+        &world,
+        "frugal",
+        &[adds(Gate::CostLimit(Micros(5_000_000)))],
+    );
+    world.built_by_someone_else();
+    cost_of_a(&world, 7);
+
+    world.verify_with(Verdict::Pass);
+
+    assert_eq!(world.0.forge.merges(), []);
+    let wait = world.item("a").card.merge_wait.expect("it waits");
+    assert_eq!(wait.gate, Some(GateKind::CostLimit));
+    assert!(wait.why.as_str().contains("$5.00"), "{}", wait.why);
+    assert!(wait.why.as_str().contains("$7.00"), "{}", wait.why);
+}
+
+#[test]
+fn cost_limit_lets_work_that_cost_no_more_merge_by_itself() {
+    let world = World::with_item("a");
+    in_project(
+        &world,
+        "frugal",
+        &[adds(Gate::CostLimit(Micros(5_000_000)))],
+    );
+    world.built_by_someone_else();
+    cost_of_a(&world, 5);
+
+    world.verify_with(Verdict::Pass);
+
+    assert_eq!(world.0.forge.merges().len(), 1);
+    assert_eq!(world.item("a").card.merge_wait, None);
+}
+
+#[test]
+fn cost_limit_is_set_per_project() {
+    let world = World::with_item("a");
+    in_project(
+        &world,
+        "generous",
+        &[
+            adds(Gate::CostLimit(Micros(5_000_000))),
+            GateChange::Set(Gate::CostLimit(Micros(50_000_000))),
+        ],
+    );
+    world.built_by_someone_else();
+    cost_of_a(&world, 7);
+
+    world.verify_with(Verdict::Pass);
+
+    assert_eq!(world.0.forge.merges().len(), 1);
+}
+
+const DROPS_DATA: &str = "ALTER TABLE items DROP COLUMN note;";
+const ADDS_DATA: &str =
+    "CREATE TABLE notes (id TEXT PRIMARY KEY);\nALTER TABLE items ADD COLUMN note TEXT;";
+const MIGRATION: &str = "crates/backend/adapters/sqlite/migrations/0045_notes.sql";
+
+#[test]
+fn work_that_deletes_or_converts_stored_data_waits_at_your_approval() {
+    let world = World::with_item("a");
+    in_project(&world, "careful", &[]);
+    world.built_by_someone_else();
+    world
+        .0
+        .workspaces
+        .script_in_every_commit(MIGRATION, DROPS_DATA);
+
+    world.verify_with(Verdict::Pass);
+
+    assert_eq!(world.0.forge.merges(), []);
+    let wait = world.item("a").card.merge_wait.expect("it waits");
+    assert_eq!(wait.gate, Some(GateKind::YourApproval));
+    assert!(wait.why.as_str().contains(MIGRATION), "{}", wait.why);
+}
+
+#[test]
+fn work_that_only_adds_to_stored_data_does_not_wait() {
+    let world = World::with_item("a");
+    in_project(&world, "careful", &[]);
+    world.built_by_someone_else();
+    world
+        .0
+        .workspaces
+        .script_in_every_commit(MIGRATION, ADDS_DATA);
+
+    world.verify_with(Verdict::Pass);
+
+    assert_eq!(world.0.forge.merges().len(), 1);
+    assert_eq!(world.item("a").card.merge_wait, None);
+}
+
+#[test]
+fn work_that_deletes_stored_data_merges_in_a_project_without_your_approval() {
+    let world = World::with_item("a");
+    in_project(
+        &world,
+        "easygoing",
+        &[GateChange::Remove(GateKind::YourApproval)],
+    );
+    world.built_by_someone_else();
+    world
+        .0
+        .workspaces
+        .script_in_every_commit(MIGRATION, DROPS_DATA);
+
+    world.verify_with(Verdict::Pass);
+
+    assert_eq!(world.0.forge.merges().len(), 1);
 }

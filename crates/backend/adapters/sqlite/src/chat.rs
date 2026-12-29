@@ -2,10 +2,10 @@ use std::collections::HashMap;
 
 use plumage_backend_app::{Change, ChatStore, ChatWriteError, IdeasWrite, ItemStoreError};
 use plumage_kernel::{
-    Awaited, ChatImage, ChatMessage, Design, DesignPreview, DesignVersion, Fault, GateKind,
-    GateRecord, ItemName, KeptDesign, Line, MergeGates, PlumeName, Preview, PreviewFailure,
-    Previewed, Project, ProjectId, Prose, QuestionId, ReplyHold, SignOff, TextError, Title,
-    UnixMillis, Work, WorkId, WorkIdeas, WorkState,
+    Awaited, ChatImage, ChatMessage, Design, DesignPreview, DesignVersion, Fault, Gate, GateRecord,
+    ItemName, KeptDesign, Line, MergeGates, PlumeName, Preview, PreviewFailure, Previewed, Project,
+    ProjectId, Prose, QuestionId, ReplyHold, SignOff, TextError, Title, UnixMillis, Work, WorkId,
+    WorkIdeas, WorkState,
 };
 use sqlx::SqliteConnection;
 
@@ -50,16 +50,16 @@ struct GateRecordRow {
 
 fn gates_of(project: &ProjectId, kept: &[String]) -> Result<MergeGates, CorruptRow> {
     let row = format!("{project}/gates");
-    let kinds = kept
+    let gates = kept
         .iter()
-        .map(|slug| {
-            GateKind::from_slug(slug).ok_or_else(|| CorruptRow::Gate {
+        .map(|text| {
+            Gate::parse(text).map_err(|_unreadable| CorruptRow::Gate {
                 row: row.clone(),
-                value: slug.clone(),
+                value: text.clone(),
             })
         })
         .collect::<Result<Vec<_>, _>>()?;
-    MergeGates::parse(kinds).map_err(|source| CorruptRow::Gates { row, source })
+    MergeGates::parse(gates).map_err(|source| CorruptRow::Gates { row, source })
 }
 
 #[derive(Debug, sqlx::FromRow)]
@@ -881,11 +881,11 @@ impl ChatStore for SqliteItemStore {
             .execute(&mut *transaction)
             .await
             .map_err(unwritable_chat)?;
-        for (index, gate) in gates.in_order().iter().enumerate() {
+        for (index, gate) in gates.gates().iter().enumerate() {
             sqlx::query("INSERT INTO project_gates (project, place, gate) VALUES (?1, ?2, ?3)")
                 .bind(project.as_str())
                 .bind(i64::try_from(index).unwrap_or(i64::MAX))
-                .bind(gate.slug())
+                .bind(gate.text())
                 .execute(&mut *transaction)
                 .await
                 .map_err(unwritable_chat)?;

@@ -66,7 +66,7 @@ service ProjectService {
   rpc ListDesignSignOffs(ListDesignSignOffsRequest) returns (ListDesignSignOffsResponse);
   // The project's merge gates in order, with every change made to them.
   rpc ListMergeGates(ListMergeGatesRequest) returns (ListMergeGatesResponse);
-  // Adds, removes or moves one gate of the project, and keeps who did it and when. A plume is
+  // Adds, sets, removes or moves one gate of the project, and keeps who did it and when. A plume is
   // refused with ERROR_REASON_NOT_A_PERSON; a change the rules of the gates refuse is
   // ERROR_REASON_INVALID_FIELD on "gate" or "place".
   rpc ChangeMergeGates(ChangeMergeGatesRequest) returns (ChangeMergeGatesResponse);
@@ -520,7 +520,8 @@ message ListMergeGatesRequest {
 
 message ListMergeGatesResponse {
   // In order, by slug: fits-on-main, checks-are-green, matches-its-spec, design-sign-off,
-  // your-approval.
+  // your-approval. Gates a project added carry a setting after a colon: run-command:just test,
+  // cost-limit:5.00 (dollars).
   repeated string gates = 1;
   // Oldest first.
   repeated GateChangeRecord changes = 2;
@@ -535,9 +536,11 @@ message ChangeMergeGatesRequest {
     OPERATION_ADD = 1;
     OPERATION_REMOVE = 2;
     OPERATION_MOVE = 3;
+    OPERATION_SET = 4;
   }
   Operation operation = 3;
-  // The slug of the gate.
+  // The slug of the gate to remove or move. For adding or setting, the gate with its setting,
+  // such as run-command:just test or cost-limit:5.00.
   string gate = 4;
   // Counted from 1. For adding, 0 puts the gate last. Moving needs one.
   uint32 place = 5;

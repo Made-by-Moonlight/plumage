@@ -252,7 +252,7 @@ impl<P: RoostPorts> Keeper<P> {
     }
 
     /// Frees the disk space the checks took. If that fails, the next checks try again.
-    async fn clean_up(&self) -> Result<(), Trouble> {
+    pub(super) async fn clean_up(&self) -> Result<(), Trouble> {
         let record = self.ledger.record();
         let Some((_, repo)) = record.duty.holding() else {
             return Ok(());

@@ -722,8 +722,10 @@ const CHAT_COMMAND: &str = "The `plumage` command is on your PATH, set to this r
      work: plumes do that, and the command refuses.\n\nA project keeps an ordered list of merge \
      gates that work must pass before it merges: `plumage gates list PROJECT` shows them and \
      every change made to them, with who made it and when. When the person asks you to change \
-     them, use `plumage gates add`, `plumage gates remove` or `plumage gates move`. Never loosen \
-     a gate, by removing it or moving it later, unless the person says so in this chat; when they \
+     them, use `plumage gates add`, `plumage gates set`, `plumage gates remove` or `plumage gates \
+     move`. A project can add Run a command, as `run-command:just test`, and Cost limit, as \
+     `cost-limit:5.00` in dollars; Your approval also holds work that deletes or converts stored \
+     data. Never loosen a gate, by removing it or moving it later, unless the person says so in this chat; when they \
      ask for more work to merge by itself, say which gate holds it and ask before you remove \
      it.\n\nWhen the person names a repo, a folder or \
      a project's title that this roost does not hold, find it yourself. Look for a git folder of \
