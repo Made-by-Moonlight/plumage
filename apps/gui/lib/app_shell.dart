@@ -13,6 +13,7 @@ import 'brain_desk.dart';
 import 'brain_screen.dart';
 import 'failures.dart';
 import 'item_sheet.dart';
+import 'plume_watch_screen.dart';
 import 'plumes_screen.dart';
 import 'project_screen.dart';
 import 'rail.dart';
@@ -37,6 +38,7 @@ class AppShell extends StatefulWidget {
     required this.atlasDesk,
     required this.pricesDesk,
     required this.limitDesk,
+    required this.watchDesk,
     required this.brainDesk,
     required this.offer,
     this.opensOnQuestions = false,
@@ -62,6 +64,7 @@ class AppShell extends StatefulWidget {
   final AtlasDesk atlasDesk;
   final PricesDesk pricesDesk;
   final PlumeLimitDesk limitDesk;
+  final PlumeWatchDesk watchDesk;
   final BrainDesk brainDesk;
   final StartOffer offer;
   final bool opensOnQuestions;
@@ -78,11 +81,13 @@ class AppShell extends StatefulWidget {
 class _AppShellState extends State<AppShell> {
   Section section = Section.board;
   bool showsPlumes = false;
+  String? watching;
   AtlasView atlasView = AtlasView.clusters;
   String? focusedArea;
   Set<String>? seenQuestions;
   List<QuestionDto> arrived = [];
   String? openedQuestion;
+  String? openedWork;
   int openings = 0;
   bool awaitsQuestions = false;
   String? restartWords;
@@ -136,6 +141,7 @@ class _AppShellState extends State<AppShell> {
 
   void showQuestion(String? id) {
     openedQuestion = id;
+    openedWork = null;
     if (id != null) {
       openings++;
     }
@@ -171,6 +177,7 @@ class _AppShellState extends State<AppShell> {
   void discuss(String tag) => setState(() {
     section = Section.design;
     openedQuestion = null;
+    openedWork = null;
     arrived = [];
   });
 
@@ -183,6 +190,22 @@ class _AppShellState extends State<AppShell> {
   void openDesign(String id) => setState(() {
     section = Section.design;
     openedQuestion = null;
+    openedWork = null;
+    arrived = [];
+  });
+
+  void watchPlume(String plume) => setState(() {
+    section = Section.settings;
+    showsPlumes = true;
+    watching = plume;
+    arrived = [];
+  });
+
+  void openThread(String work) => setState(() {
+    section = Section.design;
+    openedQuestion = null;
+    openedWork = work;
+    openings++;
     arrived = [];
   });
 
@@ -203,6 +226,8 @@ class _AppShellState extends State<AppShell> {
             onSelect: (chosen) => setState(() {
               section = chosen;
               showsPlumes = false;
+              watching = null;
+              openedWork = null;
               if (chosen == Section.design) {
                 showOldestQuestion();
                 arrived = [];
@@ -261,14 +286,36 @@ class _AppShellState extends State<AppShell> {
                       failure: widget.designFailure,
                       refresh: widget.projectRefresh,
                       question: openedQuestion,
+                      work: openedWork,
+                      watchDesk: widget.watchDesk,
+                      onWatch: watchPlume,
                     ),
                     Section.settings =>
-                      showsPlumes
+                      watching != null
+                          ? PlumeWatchScreen(
+                              desk: widget.watchDesk,
+                              plume: watching!,
+                              onClose: () => setState(() => watching = null),
+                              onOpenThread: (work) {
+                                setState(() {
+                                  watching = null;
+                                  showsPlumes = false;
+                                });
+                                if (work == null) {
+                                  openDesign('');
+                                } else {
+                                  openThread(work);
+                                }
+                              },
+                            )
+                          : showsPlumes
                           ? PlumesScreen(
                               plumes: widget.plumes,
                               failure: widget.plumesFailure,
                               offer: widget.offer,
                               limitDesk: widget.limitDesk,
+                              onWatch: (plume) =>
+                                  setState(() => watching = plume),
                             )
                           : SettingsScreen(
                               desk: widget.pricesDesk,

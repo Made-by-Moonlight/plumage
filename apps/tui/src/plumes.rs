@@ -216,11 +216,7 @@ fn setup(args: SpawnArgs) -> (PlumeSetup, Option<RepoSource>) {
         model: args.model,
         effort: args.effort,
         tags: args.tags,
-        role: if args.designer {
-            Role::Designer
-        } else {
-            Role::Builder
-        },
+        role: Role::Builder,
     };
     (setup, bringing)
 }
@@ -474,6 +470,28 @@ fn limit_changed_words(count: Option<NonZeroU32>) -> String {
     }
 }
 
+async fn pausing(roost: &impl RoostControl, name: Option<&PlumeName>) -> Result<String, Refused> {
+    let refused = Refused::Roost;
+    if let Some(name) = name {
+        roost.pause_plume(name).await.map_err(refused)?;
+        Ok(format!("{name} is paused; its work is kept\n"))
+    } else {
+        roost.pause().await.map_err(refused)?;
+        Ok("paused; builds stop, the designer goes on answering\n".to_owned())
+    }
+}
+
+async fn resuming(roost: &impl RoostControl, name: Option<&PlumeName>) -> Result<String, Refused> {
+    let refused = Refused::Roost;
+    if let Some(name) = name {
+        roost.resume_plume(name).await.map_err(refused)?;
+        Ok(format!("{name} carries on\n"))
+    } else {
+        roost.resume().await.map_err(refused)?;
+        Ok("every plume carries on\n".to_owned())
+    }
+}
+
 async fn act(
     roost: &impl RoostControl,
     board: &impl BoardApi,
@@ -509,19 +527,8 @@ async fn act(
             let transcript = roost.watch(&name).await.map_err(refused)?;
             Ok(Following::default().show(&transcript))
         }
-        PlumeCommand::Pause { design: false } => {
-            roost.pause().await.map_err(refused)?;
-            Ok("paused; builds stop, designers go on answering\n".to_owned())
-        }
-        PlumeCommand::Pause { design: true } => {
-            roost.pause().await.map_err(refused)?;
-            roost.pause_design().await.map_err(refused)?;
-            Ok("paused; nothing is running\n".to_owned())
-        }
-        PlumeCommand::Resume => {
-            roost.resume().await.map_err(refused)?;
-            Ok("every plume carries on\n".to_owned())
-        }
+        PlumeCommand::Pause { name } => pausing(roost, name.as_ref()).await,
+        PlumeCommand::Resume { name } => resuming(roost, name.as_ref()).await,
         PlumeCommand::Retry { name } => {
             roost.retry(&name).await.map_err(refused)?;
             let offered = BoardActions { api: board }.offer_again(&name).await;
@@ -734,6 +741,7 @@ mod tests {
             ),
         ];
         let running = RoostStatus {
+            designer: None,
             paused: None,
             plumes,
             advice: Vec::new(),
@@ -752,6 +760,7 @@ mod tests {
             UnixMillis::new(1_000)
         ));
         let empty = RoostStatus {
+            designer: None,
             paused: None,
             plumes: Vec::new(),
             advice: vec!["no harness is here".to_owned()],
@@ -810,6 +819,7 @@ mod tests {
             after_merge: None,
             merge_wait: None,
             priority: false,
+            design: None,
         };
         let board = BoardView::arrange(now, vec![card("a"), card("b")]);
         let idle = |name: &str| PlumeStatus {
@@ -821,6 +831,7 @@ mod tests {
             notices: Vec::new(),
         };
         let roost = RoostStatus {
+            designer: None,
             paused: None,
             plumes: vec![idle("kite"), idle("wren")],
             advice: Vec::new(),
@@ -861,6 +872,7 @@ mod tests {
     #[test]
     fn shows_the_limit_with_the_plumes_only_when_there_is_one() {
         let roost = |work_limit| RoostStatus {
+            designer: None,
             paused: None,
             plumes: Vec::new(),
             advice: Vec::new(),
@@ -898,6 +910,7 @@ mod tests {
             notices: Vec::new(),
         };
         let roost = |plumes, identity| RoostStatus {
+            designer: None,
             paused: None,
             plumes,
             advice: Vec::new(),
@@ -937,6 +950,7 @@ mod tests {
             notices: Vec::new(),
         };
         let paused = |plumes| RoostStatus {
+            designer: None,
             paused: since,
             plumes,
             advice: Vec::new(),
@@ -980,6 +994,7 @@ mod tests {
             notices: Vec::new(),
         };
         let roost = RoostStatus {
+            designer: None,
             paused: None,
             plumes: vec![plume("finch"), plume("snowy"), plume("wren")],
             advice: Vec::new(),
@@ -1029,6 +1044,7 @@ mod tests {
             notices: Vec::new(),
         };
         let roost = RoostStatus {
+            designer: None,
             paused: None,
             plumes: vec![idle("kite"), idle("wren")],
             advice: Vec::new(),

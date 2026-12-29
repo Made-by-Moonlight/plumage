@@ -5,8 +5,8 @@ mod forge {
     use std::time::Duration;
 
     use plumage_client_app::{
-        CiState, Forge, MergeError, MergeMethod, OpenPullRequestError, PullRequest, ReadCiError,
-        RemoteAddress, RepoSource,
+        CiState, Forge, MergeError, MergeMethod, OpenPullRequestError, PullRequest, PullState,
+        ReadCiError, RemoteAddress, RepoSource,
     };
     use plumage_client_github::GithubForge;
     use plumage_kernel::{BranchName, CommitId, RepoName};
@@ -284,7 +284,7 @@ mod forge {
     }
 
     #[tokio::test]
-    async fn a_pull_request_is_open_only_while_it_is_neither_merged_nor_closed() {
+    async fn a_pull_request_is_open_merged_closed_or_missing() {
         let open = format!("[{}]", pr_json(17, "open", None, &sha("a")));
         let merged = format!(
             "[{}]",
@@ -293,17 +293,64 @@ mod forge {
         let closed = format!("[{}]", pr_json(13, "closed", None, &sha("a")));
 
         for (reply, expected) in [
-            (open, true),
-            (merged, false),
-            (closed, false),
-            ("[]".to_owned(), false),
+            (open, PullState::Open),
+            (merged, PullState::Merged),
+            (closed, PullState::Closed),
+            ("[]".to_owned(), PullState::Missing),
         ] {
             let fake = FakeGh::replaying(&[RecordedReply::ok(&reply)]);
 
-            let found = fake.forge.has_open_pull(&repo(), &branch()).await.unwrap();
+            let found = fake.forge.pull_state(&repo(), &branch()).await.unwrap();
 
             assert_eq!(found, expected, "{reply}");
         }
+    }
+
+    #[tokio::test]
+    async fn close_comments_on_and_closes_only_the_open_pull_request_and_leaves_the_branch() {
+        let list = format!(
+            "[{},{}]",
+            pr_json(17, "open", None, &sha("a")),
+            pr_json(12, "closed", Some("2026-12-19T22:00:00Z"), &sha("b"))
+        );
+        let fake = FakeGh::replaying(&[
+            RecordedReply::ok(&list),
+            RecordedReply::ok("{}"),
+            RecordedReply::ok("{}"),
+        ]);
+
+        fake.forge
+            .close(&repo(), &branch(), "Replaced by x.")
+            .await
+            .unwrap();
+
+        let calls = fake.calls();
+        assert_eq!(calls.len(), 3);
+        assert!(calls[1].contains(&"repos/plumage-dev/plumage/issues/17/comments".to_owned()));
+        assert!(calls[1].contains(&"body=Replaced by x.".to_owned()));
+        assert!(calls[2].contains(&"repos/plumage-dev/plumage/pulls/17".to_owned()));
+        assert!(calls[2].contains(&"state=closed".to_owned()));
+        assert!(
+            calls
+                .iter()
+                .all(|call| !call.contains(&"DELETE".to_owned()))
+        );
+    }
+
+    #[tokio::test]
+    async fn close_does_nothing_where_no_pull_request_is_open() {
+        let merged = format!(
+            "[{}]",
+            pr_json(12, "closed", Some("2026-12-19T22:00:00Z"), &sha("b"))
+        );
+        let fake = FakeGh::replaying(&[RecordedReply::ok(&merged)]);
+
+        fake.forge
+            .close(&repo(), &branch(), "Replaced by x.")
+            .await
+            .unwrap();
+
+        assert_eq!(fake.calls().len(), 1);
     }
 
     #[tokio::test]

@@ -34,14 +34,18 @@ pub enum WireError {
 #[serde(tag = "ask", rename_all = "snake_case")]
 pub enum Request {
     Spawn(Spawning),
-    SpawnDesigner(Spawning),
     Plumes,
     Watch {
         plume: String,
     },
     Pause,
-    PauseDesign,
     Resume,
+    PausePlume {
+        plume: String,
+    },
+    ResumePlume {
+        plume: String,
+    },
     CloseIntake,
     OpenIntake,
     CloseDesign,
@@ -183,9 +187,11 @@ pub enum Reply {
         paused: Option<i64>,
         plumes: Vec<Plume>,
         #[serde(default)]
+        designer: Option<Box<Plume>>,
+        #[serde(default)]
         advice: Vec<String>,
         #[serde(default)]
-        toolchain: StoredToolchain,
+        toolchain: Box<StoredToolchain>,
         #[serde(default)]
         identity: Option<WireIdentity>,
         #[serde(default)]
@@ -339,6 +345,7 @@ pub enum Refusal {
     NotEnded(String),
     NotSaved(String),
     StillRunning(String),
+    RoostPaused,
     ResumedMeanwhile,
     Stopping,
     Failed(String),
@@ -381,10 +388,7 @@ impl Request {
             remote: bringing.map(|repo| repo.remote.as_str().to_owned()),
             tags: setup.tags.iter().map(ToString::to_string).collect(),
         };
-        match setup.role {
-            Role::Builder => Self::Spawn(spawning),
-            Role::Designer => Self::SpawnDesigner(spawning),
-        }
+        Self::Spawn(spawning)
     }
 
     pub fn remove(plume: &PlumeName, unsaved: UnsavedWork) -> Self {
@@ -451,6 +455,8 @@ pub fn unsaved_work(delete: bool) -> UnsavedWork {
 pub struct WireMoment {
     serial: u64,
     heard: WireHeard,
+    at: i64,
+    until: i64,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -523,6 +529,8 @@ impl WireMoment {
         Self {
             serial: moment.serial,
             heard,
+            at: moment.at.get(),
+            until: moment.until.get(),
         }
     }
 
@@ -563,6 +571,8 @@ impl WireMoment {
         Moment {
             serial: self.serial,
             heard,
+            at: UnixMillis::new(self.at),
+            until: UnixMillis::new(self.until),
         }
     }
 }
@@ -759,6 +769,7 @@ impl Refusal {
             RoostControlError::NotEnded(why) => Self::NotEnded(why),
             RoostControlError::NotSaved(why) => Self::NotSaved(why),
             RoostControlError::StillRunning(why) => Self::StillRunning(why),
+            RoostControlError::RoostPaused => Self::RoostPaused,
             RoostControlError::ResumedMeanwhile => Self::ResumedMeanwhile,
             RoostControlError::Stopping => Self::Stopping,
             error @ (RoostControlError::NotRunning | RoostControlError::Unavailable(_)) => {
@@ -792,6 +803,7 @@ impl Refusal {
             Self::NotEnded(why) => RoostControlError::NotEnded(why),
             Self::NotSaved(why) => RoostControlError::NotSaved(why),
             Self::StillRunning(why) => RoostControlError::StillRunning(why),
+            Self::RoostPaused => RoostControlError::RoostPaused,
             Self::ResumedMeanwhile => RoostControlError::ResumedMeanwhile,
             Self::Stopping => RoostControlError::Stopping,
             Self::Failed(why) => {

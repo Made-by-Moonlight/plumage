@@ -133,6 +133,7 @@ impl FakeRoostControl {
             None => {}
         }
         Ok(RoostStatus {
+            designer: None,
             paused: state.paused,
             plumes: state.plumes.clone(),
             advice: state.advice.clone(),
@@ -261,10 +262,6 @@ impl RoostControl for FakeRoostControl {
         })
     }
 
-    fn pause_design(&self) -> impl Future<Output = Result<(), RoostControlError>> {
-        self.order("pause_design", |_| Ok(()))
-    }
-
     fn resume(&self) -> impl Future<Output = Result<(), RoostControlError>> {
         self.order("resume", |state| {
             state.paused = None;
@@ -370,6 +367,31 @@ impl RoostControl for FakeRoostControl {
                 shown.map_or_else(Default::default, |(_, transcript)| transcript.clone())
             }),
         )
+    }
+
+    fn pause_plume(
+        &self,
+        plume: &PlumeName,
+    ) -> impl Future<Output = Result<(), RoostControlError>> {
+        self.order("pause_plume", |state| {
+            let plume = known(state, plume)?;
+            plume.doing = Doing::Paused {
+                item: None,
+                untold: None,
+            };
+            Ok(())
+        })
+    }
+
+    fn resume_plume(
+        &self,
+        plume: &PlumeName,
+    ) -> impl Future<Output = Result<(), RoostControlError>> {
+        self.order("resume_plume", |state| {
+            let plume = known(state, plume)?;
+            plume.doing = Doing::LookingForWork;
+            Ok(())
+        })
     }
 
     fn retry(&self, plume: &PlumeName) -> impl Future<Output = Result<(), RoostControlError>> {

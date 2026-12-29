@@ -211,8 +211,22 @@ fn links_text(item: &ItemDetail) -> String {
             row("decision", links.decision.as_ref()),
             row("decided in", links.decided_in.as_ref()),
             rows("issues", &links.issues.iter().collect::<Vec<_>>()),
+            design_row(card),
         ],
     )
+}
+
+fn design_row(card: &Card) -> Option<String> {
+    let design = card.design.as_ref()?;
+    let state = if design.signed_off {
+        "signed off"
+    } else {
+        "not signed off yet"
+    };
+    Some(format!(
+        "  waits for design: {} in {}, {state}\n",
+        design.wait.name, design.wait.project
+    ))
 }
 
 fn taking_text(taking: Option<&Taking>, now: UnixMillis) -> String {
@@ -364,6 +378,7 @@ mod tests {
                 held_back: Vec::new(),
                 after_merge: None,
                 merge_wait: None,
+                design: None,
                 name: ItemName::parse("token-rotation").unwrap(),
                 title: Title::parse("Rotate plume tokens daily").unwrap(),
                 kind: ItemKind::Work,
@@ -644,6 +659,7 @@ mod tests {
             decision: Some("docs/repo-design.md".parse().unwrap()),
             decided_in: Some("token-lives-d1".parse().unwrap()),
             issues: std::collections::BTreeSet::default(),
+            design: None,
         };
         item.decision = Some(Decision {
             id: "token-lives-d1".parse().unwrap(),

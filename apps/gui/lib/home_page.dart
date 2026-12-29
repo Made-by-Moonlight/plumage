@@ -11,6 +11,7 @@ import 'brain_screen.dart';
 import 'failures.dart';
 import 'item_sheet.dart';
 import 'project_screen.dart';
+import 'plume_watch_screen.dart';
 import 'plumes_screen.dart';
 import 'settings_screen.dart';
 import 'updates.dart';
@@ -218,6 +219,7 @@ class _HomePageState extends State<HomePage> {
       atlasDesk: ClientAtlasDesk(client: () => client),
       pricesDesk: ClientPricesDesk(client: () => client),
       limitDesk: ClientPlumeLimitDesk(client: () => client, reload: loadPlumes),
+      watchDesk: ClientPlumeWatchDesk(client: () => client),
       brainDesk: ClientBrainDesk(client: () => client),
       brainRefresh: brainRefresh,
       projectRefresh: brainRefresh,
@@ -399,6 +401,16 @@ class ClientProjectDesk implements ProjectDesk {
       call((client) => client.removeWork(project: project, work: work));
 
   @override
+  Future<ProjectFailure?> signOffDesign(
+    String project,
+    String name,
+    int version,
+  ) => call(
+    (client) =>
+        client.signOffDesign(project: project, name: name, version: version),
+  );
+
+  @override
   Future<ProjectFailure?> acceptProposal(String project, String proposal) =>
       call(
         (client) =>
@@ -572,6 +584,67 @@ class ClientPlumeLimitDesk implements PlumeLimitDesk {
     }
     await reload(current);
     return null;
+  }
+}
+
+class ClientPlumeWatchDesk implements PlumeWatchDesk {
+  const ClientPlumeWatchDesk({required this.client});
+
+  final BoardClient? Function() client;
+
+  @override
+  Future<List<WatchEntryDto>?> list() async {
+    final current = client();
+    if (current == null) {
+      return null;
+    }
+    try {
+      return await current.watchList();
+    } on BoardFailure {
+      return null;
+    }
+  }
+
+  @override
+  Future<WatchDto?> open(String plume) async {
+    final current = client();
+    if (current == null) {
+      return null;
+    }
+    try {
+      return await current.watchPlume(plume: plume);
+    } on BoardFailure {
+      return null;
+    }
+  }
+
+  @override
+  Future<String?> pause(String plume) async {
+    final current = client();
+    if (current == null) {
+      return 'Plumage is not connected.';
+    }
+    return _ClientPausing.run(() => current.pausePlume(plume: plume));
+  }
+
+  @override
+  Future<String?> resume(String plume) async {
+    final current = client();
+    if (current == null) {
+      return 'Plumage is not connected.';
+    }
+    return _ClientPausing.run(() => current.resumePlume(plume: plume));
+  }
+}
+
+class _ClientPausing {
+  static Future<String?> run(Future<void> Function() ask) async {
+    try {
+      await ask();
+      return null;
+    } on PauseFailure catch (failure) {
+      return failure.reason;
+    }
   }
 }
 

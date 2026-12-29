@@ -5,8 +5,8 @@ use plumage_backend_domain::Task;
 use plumage_kernel::{
     Awaited, ChatImage, ChatMessage, ChatProposal, Decision, DecisionId, Design, DesignPreview,
     DraftItem, Handled, ItemName, Line, Outcome, PlumeName, Preview, PreviewFailure, Previewed,
-    Project, ProjectId, Prose, QuestionId, Recorded, ReplyHold, RepoName, Ruling, SentItem, Title,
-    UnixMillis, Work, WorkId, WorkIdeas, WorkState,
+    Project, ProjectId, Prose, QuestionId, Recorded, ReplyHold, RepoName, Ruling, SentItem,
+    SignOff, Title, UnixMillis, Work, WorkId, WorkIdeas, WorkState,
 };
 
 pub use crate::item_store_contract::Breach;
@@ -311,6 +311,61 @@ async fn keeps_every_version_of_a_design<S: ChatStore>(store: &S) -> Result<(), 
     let gone = must(store.designs(&sketchy).await, check)?;
     ensure(gone.is_empty(), check, &gone)?;
     must(store.remove_project(&project_id("clean")?).await, check)
+}
+
+async fn keeps_one_sign_off_for_each_design<S: ChatStore>(store: &S) -> Result<(), Breach> {
+    let check = "keeps the sign-off of a design version, replaces it, refuses a missing version, and drops it with the project";
+    let signed = project_id("signed")?;
+    must(store.add_project(&project("signed", 1)?).await, check)?;
+    must(store.add_work(&work("signed", "draw")?).await, check)?;
+    let login = valid(Line::parse("login"))?;
+    let page = valid(Design::parse(&login, "<p>one</p>"))?;
+    must(
+        store
+            .file_designed_message(&signed, &said("draw", 2, "a")?, &[page.clone(), page])
+            .await,
+        check,
+    )?;
+    let none = must(store.sign_offs(&signed).await, check)?;
+    ensure(none.is_empty(), check, &none)?;
+
+    let first = SignOff {
+        name: login.clone(),
+        version: 1,
+        by: valid(PlumeName::parse("sam"))?,
+        at: UnixMillis::new(5),
+    };
+    must(store.sign_off(&signed, &first).await, check)?;
+    let listed = must(store.sign_offs(&signed).await, check)?;
+    ensure(listed == [first.clone()], check, &listed)?;
+
+    let second = SignOff {
+        version: 2,
+        at: UnixMillis::new(6),
+        ..first.clone()
+    };
+    must(store.sign_off(&signed, &second).await, check)?;
+    let replaced = must(store.sign_offs(&signed).await, check)?;
+    ensure(replaced == [second.clone()], check, &replaced)?;
+
+    let lost = store
+        .sign_off(
+            &signed,
+            &SignOff {
+                version: 3,
+                ..first
+            },
+        )
+        .await;
+    ensure(
+        matches!(lost, Err(ChatWriteError::UnknownWork)),
+        check,
+        &lost,
+    )?;
+
+    must(store.remove_project(&signed).await, check)?;
+    let gone = must(store.sign_offs(&signed).await, check)?;
+    ensure(gone.is_empty(), check, &gone)
 }
 
 async fn keeps_a_preview_for_each_version_of_a_design<S: ChatStore>(
@@ -1055,6 +1110,7 @@ pub async fn run<S: ChatStore + ItemStore>(store: &S) -> Result<(), Breach> {
     keeps_pictures_with_their_message(store).await?;
     keeps_every_version_of_a_design(store).await?;
     keeps_a_preview_for_each_version_of_a_design(store).await?;
+    keeps_one_sign_off_for_each_design(store).await?;
     archives_work_and_brings_it_back(store).await?;
     removes_work_with_its_messages(store).await?;
     removes_a_project_with_all_of_it(store).await?;

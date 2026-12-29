@@ -4,7 +4,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use plumage_client_app::{
     CiState, FailedCheck, Forge, MergeError, MergeMethod, OpenPullRequestError, PullRequest,
-    ReadCiError, RepoSource,
+    PullState, ReadCiError, RepoSource,
 };
 use plumage_kernel::{BranchName, CommitId, Fault};
 
@@ -42,6 +42,7 @@ struct World {
     rerun_ends_as: Option<CiState>,
     opens_anything: bool,
     closed: HashSet<BranchName>,
+    comments: Vec<(BranchName, String)>,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -105,6 +106,23 @@ impl FakeForge {
 
     pub fn close_pull(&self, branch: &BranchName) {
         self.world().closed.insert(branch.clone());
+    }
+
+    pub fn closed_with_comment(&self) -> Vec<(BranchName, String)> {
+        self.world().comments.clone()
+    }
+
+    pub fn is_open(&self, branch: &BranchName) -> bool {
+        let world = self.world();
+        world
+            .pulls
+            .iter()
+            .any(|pull| pull.branch == *branch && !pull.merged)
+            && !world.closed.contains(branch)
+    }
+
+    pub fn reopen_pull(&self, branch: &BranchName) {
+        self.world().closed.remove(branch);
     }
 
     pub fn report_ci(&self, commit: &CommitId, state: CiState) {
@@ -321,18 +339,39 @@ impl Forge for FakeForge {
         ready(self.opened(branch, title))
     }
 
-    fn has_open_pull(
+    fn pull_state(
         &self,
         _repo: &RepoSource,
         branch: &BranchName,
-    ) -> impl Future<Output = Result<bool, OpenPullRequestError>> + Send {
+    ) -> impl Future<Output = Result<PullState, OpenPullRequestError>> + Send {
         let world = self.world();
-        let open = !world.closed.contains(branch)
-            && world
-                .pulls
-                .iter()
-                .any(|pull| pull.branch == *branch && !pull.merged);
-        ready(Ok(open))
+        let mut own = world.pulls.iter().filter(|pull| pull.branch == *branch);
+        let state = match own.next() {
+            None => PullState::Missing,
+            Some(pull) if pull.merged => PullState::Merged,
+            Some(_) if world.closed.contains(branch) => PullState::Closed,
+            Some(_) => PullState::Open,
+        };
+        ready(Ok(state))
+    }
+
+    fn close(
+        &self,
+        _repo: &RepoSource,
+        branch: &BranchName,
+        comment: &str,
+    ) -> impl Future<Output = Result<(), OpenPullRequestError>> + Send {
+        let mut world = self.world();
+        let open = world
+            .pulls
+            .iter()
+            .any(|pull| pull.branch == *branch && !pull.merged)
+            && !world.closed.contains(branch);
+        if open {
+            world.closed.insert(branch.clone());
+            world.comments.push((branch.clone(), comment.to_owned()));
+        }
+        ready(Ok(()))
     }
 
     fn ci_at(

@@ -59,6 +59,11 @@ service ProjectService {
   rpc ListPreviewedDesigns(ListPreviewedDesignsRequest) returns (ListPreviewedDesignsResponse);
   // The preview of one version of a design.
   rpc ReadDesignPreview(ReadDesignPreviewRequest) returns (ReadDesignPreviewResponse);
+  // A person signs off one version of a design, or picks it from several: it takes the place of the
+  // version signed off before. A designer or a plume is refused with ERROR_REASON_NOT_A_PERSON.
+  rpc SignOffDesign(SignOffDesignRequest) returns (SignOffDesignResponse);
+  // The sign-off of each design of the project that has one.
+  rpc ListDesignSignOffs(ListDesignSignOffsRequest) returns (ListDesignSignOffsResponse);
   // What a designer needs to answer in one piece of work, without taking it.
   rpc ReadWorkBrief(ReadWorkBriefRequest) returns (ReadWorkBriefResponse);
   // A person takes what a designer proposed in a piece of work, in one step: its decision is
@@ -447,6 +452,35 @@ message ReadDesignPreviewRequest {
 
 message ReadDesignPreviewResponse {
   DesignPreview preview = 1;
+}
+
+message DesignSignOff {
+  string name = 1;
+  uint32 version = 2;
+  string by = 3;
+  int64 at_ms = 4;
+}
+
+message SignOffDesignRequest {
+  string project = 1;
+  string name = 2;
+  // 0: the latest version.
+  uint32 version = 3;
+  // The person who signs off.
+  string by = 4;
+}
+
+message SignOffDesignResponse {
+  DesignSignOff sign_off = 1;
+}
+
+message ListDesignSignOffsRequest {
+  string project = 1;
+}
+
+message ListDesignSignOffsResponse {
+  // By name.
+  repeated DesignSignOff sign_offs = 1;
 }
 
 message ReadWorkBriefRequest {

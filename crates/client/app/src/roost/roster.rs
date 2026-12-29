@@ -33,7 +33,6 @@ pub struct SetAside {
 pub struct Known<P> {
     pub plumes: Plumes<P>,
     paused: Option<UnixMillis>,
-    design_paused: bool,
     intake_closed: bool,
     design_closed: bool,
     pub toolchain: Toolchain,
@@ -131,6 +130,13 @@ impl<P: RoostPorts> Known<P> {
         self.cut_off.retain(|one| one != remote);
     }
 
+    fn status_of(&self, ledger: &Ledger<P>) -> PlumeStatus {
+        PlumeStatus {
+            identity: self.identity_for(ledger.record().identity.as_ref()),
+            ..ledger.status()
+        }
+    }
+
     /// What a plume with this identity of its own commits with, if anything gives it one.
     pub fn identity_for(&self, own: Option<&GitIdentity>) -> Option<ChosenIdentity> {
         ChosenIdentity::choose(own, self.identity.as_ref(), self.machine.as_ref())
@@ -152,12 +158,22 @@ impl<P: RoostPorts> Roost<P> {
         let work_limit = ports.records().work_limit()?;
         let resource_limit = ports.records().resource_limit()?;
         let mut plumes = BTreeMap::new();
-        for record in records {
+        let mut has_designer = false;
+        for mut record in records {
+            if record.setup.role == Role::Designer {
+                if has_designer {
+                    continue;
+                }
+                has_designer = true;
+                record.paused = false;
+            }
             let name = record.setup.plume.clone();
             let ledger = Ledger::new(Arc::clone(&ports), record);
             if ledger.record().removal.is_some() {
                 ledger.asks.leave();
-            } else if paused.is_some() && ledger.record().setup.role == Role::Builder {
+            } else if ledger.record().paused
+                || (paused.is_some() && ledger.record().setup.role == Role::Builder)
+            {
                 ledger.asks.pause();
             }
             plumes.insert(name, Arc::new(ledger));
@@ -171,7 +187,6 @@ impl<P: RoostPorts> Roost<P> {
         let known = Arc::new(Mutex::new(Known {
             plumes,
             paused,
-            design_paused: false,
             intake_closed: false,
             design_closed: false,
             toolchain,
@@ -225,6 +240,14 @@ impl<P: RoostPorts> Roost<P> {
         found.ok_or(RoostControlError::UnknownPlume)
     }
 
+    fn find_builder(&self, plume: &PlumeName) -> Result<Arc<Ledger<P>>, RoostControlError> {
+        let found = self.find(plume)?;
+        match found.record().setup.role {
+            Role::Builder => Ok(found),
+            Role::Designer => Err(RoostControlError::UnknownPlume),
+        }
+    }
+
     /// Adds a plume, paused if the roost is, or for a designer if design is. It does nothing until the keeper returned is run. The
     /// repo it brings is added first, unless the roost has it.
     pub fn add(
@@ -242,10 +265,7 @@ impl<P: RoostPorts> Roost<P> {
             .harnesses()
             .look_for(harness, &known.toolchain)
             .map_err(RoostControlError::HarnessMissing)?;
-        let paused = match setup.role {
-            Role::Builder => known.paused.is_some(),
-            Role::Designer => known.design_paused,
-        };
+        let paused = setup.role == Role::Builder && known.paused.is_some();
         if let Some(here) = known.plumes.get(&setup.plume) {
             return Err(match here.record().removal {
                 Some(_) => RoostControlError::BeingRemoved,
@@ -347,11 +367,14 @@ impl<P: RoostPorts> Roost<P> {
             plumes: known
                 .plumes
                 .values()
-                .map(|one| PlumeStatus {
-                    identity: known.identity_for(one.record().identity.as_ref()),
-                    ..one.status()
-                })
+                .filter(|one| one.record().setup.role == Role::Builder)
+                .map(|one| known.status_of(one))
                 .collect(),
+            designer: known
+                .plumes
+                .values()
+                .find(|one| one.record().setup.role == Role::Designer)
+                .map(|one| known.status_of(one)),
             advice: if known.cut_off.is_empty() {
                 Vec::new()
             } else {
@@ -567,7 +590,7 @@ impl<P: RoostPorts> Roost<P> {
         plume: Option<&PlumeName>,
         identity: Option<&GitIdentity>,
     ) -> Result<(), RoostControlError> {
-        let own = plume.map(|plume| self.find(plume)).transpose()?;
+        let own = plume.map(|plume| self.find_builder(plume)).transpose()?;
         let mut known = self.known();
         let not_written = |error| RoostControlError::NotRecorded(full_reason(&error));
         if let Some(ledger) = own {
@@ -613,25 +636,6 @@ impl<P: RoostPorts> Roost<P> {
         Self::settle(&ledgers).await
     }
 
-    /// Stops the designers too, until the roost resumes. Builders are not touched, so this is
-    /// asked after [`pause`](Self::pause) to stop everything.
-    pub async fn pause_design(&self) -> Result<(), RoostControlError> {
-        let ledgers: Vec<(PlumeName, Arc<Ledger<P>>)> = {
-            let mut known = self.known();
-            known.design_paused = true;
-            known
-                .plumes
-                .iter()
-                .filter(|(_, ledger)| ledger.record().setup.role == Role::Designer)
-                .map(|(plume, ledger)| {
-                    ledger.asks.pause();
-                    (plume.clone(), Arc::clone(ledger))
-                })
-                .collect()
-        };
-        Self::settle(&ledgers).await
-    }
-
     async fn settle(ledgers: &[(PlumeName, Arc<Ledger<P>>)]) -> Result<(), RoostControlError> {
         let mut left = Vec::new();
         for (plume, ledger) in ledgers {
@@ -654,10 +658,44 @@ impl<P: RoostPorts> Roost<P> {
             self.set_paused(None)?;
             known.paused = None;
         }
-        known.design_paused = false;
         for ledger in known.plumes.values().filter(|one| one.asks.paused()) {
+            ledger
+                .change(|record| record.paused = false)
+                .map_err(|error| RoostControlError::NotRecorded(full_reason(&error)))?;
             ledger.asks.resume();
         }
+        Ok(())
+    }
+
+    /// Writes down that a person paused the plume before anything is ended, so that a roost
+    /// killed meanwhile comes back with it paused. Returns once nothing of it is running.
+    pub async fn pause_plume(&self, plume: &PlumeName) -> Result<(), RoostControlError> {
+        let ledger = self.find_builder(plume)?;
+        ledger
+            .change(|record| record.paused = true)
+            .map_err(|error| RoostControlError::NotRecorded(full_reason(&error)))?;
+        ledger.asks.pause();
+        Self::settle(&[(plume.clone(), ledger)]).await
+    }
+
+    /// The plume carries on from where it was, unless the whole roost is paused, which only
+    /// resuming the roost ends.
+    pub fn resume_plume(&self, plume: &PlumeName) -> Result<(), RoostControlError> {
+        let known = self.known();
+        let ledger = known
+            .plumes
+            .get(plume)
+            .ok_or(RoostControlError::UnknownPlume)?;
+        if ledger.record().setup.role == Role::Designer {
+            return Err(RoostControlError::UnknownPlume);
+        }
+        if known.paused.is_some() {
+            return Err(RoostControlError::RoostPaused);
+        }
+        ledger
+            .change(|record| record.paused = false)
+            .map_err(|error| RoostControlError::NotRecorded(full_reason(&error)))?;
+        ledger.asks.resume();
         Ok(())
     }
 
@@ -692,7 +730,7 @@ impl<P: RoostPorts> Roost<P> {
 
     /// A plume that is being removed stays so, and its notices with it. That is tried again now.
     pub fn retry(&self, plume: &PlumeName) -> Result<(), RoostControlError> {
-        let ledger = self.find(plume)?;
+        let ledger = self.find_builder(plume)?;
         ledger
             .change(|record| {
                 if record.removal.is_some() {
@@ -719,7 +757,7 @@ impl<P: RoostPorts> Roost<P> {
         plume: &PlumeName,
         unsaved: UnsavedWork,
     ) -> Result<Removed, RoostControlError> {
-        let ledger = self.find(plume)?;
+        let ledger = self.find_builder(plume)?;
         ledger
             .change(|record| {
                 let asked_before = record.removal.map(|removal| removal.unsaved);

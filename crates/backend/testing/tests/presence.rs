@@ -77,13 +77,6 @@ mod presence {
             seen,
             [
                 (
-                    "barn",
-                    PlumeRole::Designer,
-                    tags(&["ui"]),
-                    Some("codex".to_owned()),
-                    3_000
-                ),
-                (
                     "old-roost",
                     PlumeRole::Builder,
                     BTreeSet::new(),

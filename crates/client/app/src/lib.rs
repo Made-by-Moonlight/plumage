@@ -7,6 +7,7 @@ mod board;
 mod brain;
 mod check;
 mod crossing;
+mod designs_shown;
 mod folds;
 mod forge;
 mod harness;
@@ -20,13 +21,14 @@ mod roost;
 mod sandbox;
 mod top_bar;
 mod update;
+mod watched;
 mod workspace;
 
 pub use agent::{
     AgentAnswer, AgentCall, AgentSession, AskPersonError, Assignment, Beginning, BrainCallError,
     BrainLearn, ChatJob, Division, FilesKept, Finished, GiveBackError, Handoff, Inquiry, Job,
     OpenSessionError, Parent, ReadCheckout, ReadRepoError, SaveHandoffError, SayStatusError, Seat,
-    SplitWorkError, Standing, SubmitWorkError, SuggestWorkError, Whoami, WhoamiError,
+    SignedDesign, SplitWorkError, Standing, SubmitWorkError, SuggestWorkError, Whoami, WhoamiError,
     WithdrawError, WorkspaceProblem, WriteReplyError,
 };
 pub use atlas::{
@@ -47,10 +49,11 @@ pub use brain::{
 };
 pub use check::{CheckEnd, CheckOrder, CheckOutcome, CheckRunner, ProgramFinder, RunCheckError};
 pub use crossing::{Crossing, crossings};
+pub use designs_shown::{ShownDesign, show_designs};
 pub use folds::{ThreadFolds, ThreadFoldsError};
 pub use forge::{
     CiState, FailedCheck, Forge, MergeError, MergeMethod, OpenPullRequestError, PullRequest,
-    ReadCiError,
+    PullState, ReadCiError,
 };
 pub use harness::{
     ASKED_BY_VARIABLE, CommandAccess, DESIGNER_VARIABLE, EnvVar, HOME_VARIABLE, HarnessDefinition,
@@ -104,11 +107,16 @@ pub use update::{
     InstallUpdateError, LookForUpdateError, Packages, PackagesError, Release, UpdateNotes,
     UpdateNotesError, UpdateOutcome, UpdateWatch, Updater, UpdatesView,
 };
+pub use watched::{
+    Outcome, Presence, Pulse, WatchActions, WatchEntry, Watched, WatchedCommand, WatchedLine,
+    WatchedPlume, WatchedWhat, WatchedWork, took_words,
+};
 pub use workspace::{
-    Changes, CheckoutError, CheckoutOrder, CleanError, DeleteBranchError, DiscardError, Freshness,
-    Leftovers, Mergeability, MergeabilityError, Needed, Opening, PICTURES_FOLDER, Picture, Place,
-    PrepareError, Prepared, PublishError, Published, Reach, ReachError, ReadOrder, Reading,
-    ReadingOrder, RemoteAddress, ReplayError, ReplayOrder, Replayed, RepoSource, ResumeError,
-    Resumed, Review, ReviewError, ReviewOrder, SaveError, Saved, SavedKind, SavedWork, SharedCopy,
-    StartFrom, Submitted, Trimmed, UnsavedWork, WorkOrder, Workspaces,
+    Changes, CheckoutError, CheckoutOrder, CleanError, DeleteBranchError, DesignOrder,
+    DiscardError, Freshness, Leftovers, Mergeability, MergeabilityError, Needed, Opening,
+    PICTURES_FOLDER, Picture, Place, PrepareError, Prepared, PublishError, Published, Reach,
+    ReachError, ReadOrder, Reading, ReadingOrder, RemoteAddress, ReplayError, ReplayOrder,
+    Replayed, RepoSource, ResumeError, Resumed, Review, ReviewError, ReviewOrder, SaveError, Saved,
+    SavedKind, SavedWork, SharedCopy, StartFrom, Submitted, Trimmed, UnsavedWork, WorkOrder,
+    Workspaces,
 };

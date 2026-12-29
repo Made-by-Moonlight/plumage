@@ -118,6 +118,20 @@ struct AddArgs {
     parent: Option<ItemName>,
     #[arg(long = "needs", help = "An item to finish before this one")]
     needs: Vec<ItemName>,
+    #[arg(
+        long = "waits-for-design",
+        value_name = "NAME",
+        requires = "design_project",
+        help = "A design to wait for: no plume is offered this until a person signs off a version"
+    )]
+    design: Option<Line>,
+    #[arg(
+        long = "design-project",
+        value_name = "PROJECT",
+        requires = "design",
+        help = "The project the design is in"
+    )]
+    design_project: Option<ProjectId>,
     #[arg(long, help = "The item whose failed verification this puts right")]
     reworks: Option<ItemName>,
     #[arg(long, help = "Where the decision behind this is written down")]
@@ -216,8 +230,6 @@ struct SpawnArgs {
         help = "It is given items with this tag first; repeat for more"
     )]
     tags: Vec<Tag>,
-    #[arg(long, help = "It answers in projects' chat, and takes no items")]
-    designer: bool,
 }
 
 #[derive(Debug, Subcommand)]
@@ -233,13 +245,16 @@ enum PlumeCommand {
     )]
     Pause {
         #[arg(
-            long,
-            help = "Stop the designers too, so that nothing answers in projects' chat"
+            help = "Pause only this plume: its session ends, its work is kept, and the others \
+                    carry on"
         )]
-        design: bool,
+        name: Option<PlumeName>,
     },
-    #[command(about = "Have every plume on this machine carry on after `plumage pause`.")]
-    Resume,
+    #[command(
+        about = "Have every plume on this machine carry on after `plumage pause`, or only the \
+                 plume named."
+    )]
+    Resume { name: Option<PlumeName> },
     #[command(
         about = "Watch a plume's session as it happens: what it says, its tool calls and what \
                  they print. Read only: nothing typed here reaches the plume, and closing it \
@@ -416,6 +431,28 @@ enum ProjectCommand {
         more: bool,
         #[arg(long, help = "Include archived work and its messages")]
         archived: bool,
+    },
+    #[command(
+        about = "Print the page of a design a designer drew in a project's chat, exactly as it \
+                 was kept. Every version stays; leave out --version for the latest."
+    )]
+    Design {
+        project: ProjectId,
+        name: String,
+        #[arg(long, help = "The version to print; the latest if left out")]
+        version: Option<u32>,
+    },
+    #[command(
+        about = "Sign off one version of a design, or pick it from several. Only a person can; \
+                 designers and plumes are refused. Leave out --version for the latest."
+    )]
+    SignOff {
+        project: ProjectId,
+        name: String,
+        #[arg(long, help = "The version to sign off; the latest if left out")]
+        version: Option<u32>,
+        #[arg(long = "as", help = AS_PERSON)]
+        person: Option<PlumeName>,
     },
     #[command(
         about = "Say something in a project's chat without naming a thread. It starts a new \

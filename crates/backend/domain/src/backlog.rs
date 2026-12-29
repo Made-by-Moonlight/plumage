@@ -2,8 +2,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::time::Duration;
 
 use plumage_kernel::{
-    CommitId, Craft, ItemName, PlumeName, Prose, ROOST_SILENT, RepoName, ReworkReason, Tag, Title,
-    UnixMillis, Verdict, VerifyAgainReason,
+    CommitId, Craft, DesignWait, ItemName, PlumeName, Prose, ROOST_SILENT, RepoName, ReworkReason,
+    Tag, Title, UnixMillis, Verdict, VerifyAgainReason,
 };
 
 use crate::{
@@ -109,6 +109,7 @@ pub struct Offer {
 pub struct Backlog<'a> {
     items: BTreeMap<&'a ItemName, &'a Item>,
     now: UnixMillis,
+    signed_off: BTreeSet<DesignWait>,
 }
 
 impl<'a> Backlog<'a> {
@@ -116,7 +117,20 @@ impl<'a> Backlog<'a> {
         Self {
             items: items.into_iter().map(|item| (&item.name, item)).collect(),
             now,
+            signed_off: BTreeSet::new(),
         }
+    }
+
+    #[must_use]
+    pub fn with_signed_off(self, signed_off: BTreeSet<DesignWait>) -> Self {
+        Self { signed_off, ..self }
+    }
+
+    pub fn awaits_design(&self, item: &Item) -> bool {
+        item.links
+            .design
+            .as_ref()
+            .is_some_and(|design| !self.signed_off.contains(design))
     }
 
     pub fn held_by(&self, plume: &PlumeName) -> Option<&'a Item> {
@@ -146,6 +160,7 @@ impl<'a> Backlog<'a> {
         if item.state_at(self.now) != ItemState::Open
             || !in_reach
             || waiting
+            || self.awaits_design(item)
             || (item.to_explain.is_some() && !assignee.explains_questions)
             || self.skips_until(item, &assignee.plume).is_some()
         {
@@ -291,6 +306,9 @@ impl<'a> Backlog<'a> {
         let ItemState::Done(done) = &item.state else {
             return false;
         };
+        if item.withdrawn.is_some() {
+            return false;
+        }
         match &item.task {
             Task::Work => {
                 let mut reworks = self.reworks_of(name).peekable();
@@ -873,6 +891,29 @@ mod tests {
         let (rework, _) =
             backlog.rework_for(&urgent, &verification.name, None, &judged, &plume("snowy"));
         assert!(rework.priority);
+    }
+
+    #[test]
+    fn an_item_awaiting_a_design_is_offered_only_once_it_is_signed_off() {
+        let wait = plumage_kernel::DesignWait {
+            project: plumage_kernel::ProjectId::parse("shop").unwrap(),
+            name: plumage_kernel::Line::parse("checkout").unwrap(),
+        };
+        let waiting = Item {
+            links: Links {
+                design: Some(wait.clone()),
+                ..Links::default()
+            },
+            ..work("waiting", 0)
+        };
+        let before = Backlog::new([&waiting], NOW);
+        let after =
+            Backlog::new([&waiting], NOW).with_signed_off(std::collections::BTreeSet::from([wait]));
+
+        assert!(before.awaits_design(&waiting));
+        assert_eq!(before.offer(&waiting, &assignee(&[]), LEASE), None);
+        assert!(!after.awaits_design(&waiting));
+        assert!(after.offer(&waiting, &assignee(&[]), LEASE).is_some());
     }
 
     #[test]

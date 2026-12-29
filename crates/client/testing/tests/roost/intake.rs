@@ -149,11 +149,15 @@ impl RoostControl for InThisRoost<'_> {
         ready(Err(unreachable_here()))
     }
 
-    fn pause_design(&self) -> impl Future<Output = Result<(), RoostControlError>> {
+    fn resume(&self) -> impl Future<Output = Result<(), RoostControlError>> {
         ready(Err(unreachable_here()))
     }
 
-    fn resume(&self) -> impl Future<Output = Result<(), RoostControlError>> {
+    fn pause_plume(&self, _: &PlumeName) -> impl Future<Output = Result<(), RoostControlError>> {
+        ready(Err(unreachable_here()))
+    }
+
+    fn resume_plume(&self, _: &PlumeName) -> impl Future<Output = Result<(), RoostControlError>> {
         ready(Err(unreachable_here()))
     }
 

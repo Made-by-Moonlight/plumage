@@ -161,6 +161,9 @@ pub struct PlumeRecord {
     pub removal: Option<Removal>,
     /// What this plume's commits carry in place of the roost's.
     pub identity: Option<GitIdentity>,
+    /// A person paused this plume alone. It stays so until a person resumes it, also after the
+    /// roost restarts.
+    pub paused: bool,
 }
 
 impl PlumeRecord {
@@ -175,6 +178,7 @@ impl PlumeRecord {
             notices: Vec::new(),
             removal: None,
             identity: None,
+            paused: false,
         }
     }
 }

@@ -134,4 +134,7 @@ enum ErrorReason {
   ERROR_REASON_WORK_NOT_FOUND = 60;
   // The work was verified as often as it may be, so a person looks at it instead.
   ERROR_REASON_VERIFIED_TOO_OFTEN = 61;
+  // A designer or a plume tried to sign off a design; only a person does. ErrorInfo.metadata["by"]
+  // names who.
+  ERROR_REASON_NOT_A_PERSON = 62;
 }

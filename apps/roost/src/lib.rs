@@ -9,14 +9,14 @@ use std::sync::Arc;
 use plumage_client_acp::{AcpHarnesses, Programs, ShellChecks};
 use plumage_client_api::{BadServerUrl, GrpcBoardApi};
 use plumage_client_app::{
-    Forge, HarnessDefinition, LoadRecordError, Pace, PlumageCommand, Roost, full_reason,
+    Forge, HarnessDefinition, LoadRecordError, Pace, PlumageCommand, ResourceGovernor, Roost,
+    full_reason,
 };
 use plumage_client_browser::Browsers;
 use plumage_client_control::{SOCKET, run_folder, serve};
 use plumage_client_git::{GitWorkspaces, Identity, Limits};
 use plumage_client_mcp::{Door, OpenDoorError, PrivateFolder};
 use plumage_client_records::RecordFiles;
-use plumage_client_systemd::SystemdGovernor;
 
 use ports::{Outside, SystemClock};
 use running::Running;
@@ -66,9 +66,10 @@ fn shared_cache(mut pace: Pace, home: &Path) -> Pace {
     pace
 }
 
-pub async fn run<F: Forge + 'static>(
+pub async fn run<F: Forge + 'static, G: ResourceGovernor + 'static>(
     options: Options,
     forge: F,
+    governor: G,
     stop: impl Future<Output = ()>,
 ) -> Result<(), RunError> {
     let Options {
@@ -136,7 +137,7 @@ pub async fn run<F: Forge + 'static>(
         ),
         records: RecordFiles::new(home.join("records")),
         door,
-        governor: SystemdGovernor::default(),
+        governor,
         clock: SystemClock,
         definitions,
         pace,
@@ -144,7 +145,10 @@ pub async fn run<F: Forge + 'static>(
     };
     let (roost, keepers) = Roost::open(outside).await.map_err(RunError::Records)?;
     let (_socket, listener) = folder.listen(SOCKET).map_err(no_folder)?;
-    eprintln!("plumage-roost: running {} plumes", keepers.len());
+    eprintln!(
+        "plumage-roost: running {} plumes",
+        roost.status().plumes.len()
+    );
     let running = Arc::new(Running::start(roost, keepers, surroundings));
     running.hold_to_its_limit().await;
     if let Err(error) = running.ensure_designer() {

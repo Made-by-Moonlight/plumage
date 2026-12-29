@@ -114,6 +114,7 @@ impl RoostControl for RoostSocket {
             Reply::Plumes {
                 paused,
                 plumes,
+                designer,
                 advice,
                 toolchain,
                 identity,
@@ -127,6 +128,9 @@ impl RoostControl for RoostSocket {
                     .into_iter()
                     .map(|plume| plume.parse().map_err(failed))
                     .collect::<Result<_, _>>()?,
+                designer: designer
+                    .map(|plume| plume.parse().map_err(failed))
+                    .transpose()?,
                 advice,
                 toolchain: toolchain.parse().map_err(failed)?,
                 identity: identity
@@ -155,10 +159,6 @@ impl RoostControl for RoostSocket {
 
     async fn pause(&self) -> Result<(), RoostControlError> {
         self.order(&Request::Pause).await
-    }
-
-    async fn pause_design(&self) -> Result<(), RoostControlError> {
-        self.order(&Request::PauseDesign).await
     }
 
     async fn resume(&self) -> Result<(), RoostControlError> {
@@ -230,6 +230,16 @@ impl RoostControl for RoostSocket {
             | Reply::StillRemoving { .. }
             | Reply::Refused { .. } => Err(failed(WrongAnswer)),
         }
+    }
+
+    async fn pause_plume(&self, plume: &PlumeName) -> Result<(), RoostControlError> {
+        let plume = plume.to_string();
+        self.order(&Request::PausePlume { plume }).await
+    }
+
+    async fn resume_plume(&self, plume: &PlumeName) -> Result<(), RoostControlError> {
+        let plume = plume.to_string();
+        self.order(&Request::ResumePlume { plume }).await
     }
 
     async fn retry(&self, plume: &PlumeName) -> Result<(), RoostControlError> {

@@ -16,7 +16,7 @@ use plumage_kernel::ItemEdit;
 use plumage_kernel::{
     Awaited, ChatMessage, DecisionId, Design, DesignPreview, DesignVersion, Fault, ItemName,
     KeptDesign, Line, PlumeName, PlumePresence, Previewed, Project, ProjectId, QuestionId,
-    RepoName, UnixMillis, Work, WorkId, WorkIdeas,
+    RepoName, SignOff, UnixMillis, Work, WorkId, WorkIdeas,
 };
 
 use crate::InjectedFault;
@@ -61,6 +61,7 @@ struct Chats {
     messages: Vec<(ProjectId, ChatMessage)>,
     designs: Vec<(ProjectId, KeptDesign)>,
     previews: Vec<(ProjectId, DesignPreview)>,
+    sign_offs: Vec<(ProjectId, SignOff)>,
     ideas: BTreeMap<(ProjectId, WorkId), WorkIdeas>,
 }
 
@@ -687,6 +688,44 @@ impl ChatStore for InMemoryItemStore {
         }))
     }
 
+    fn sign_off(
+        &self,
+        project: &ProjectId,
+        sign_off: &SignOff,
+    ) -> impl Future<Output = Result<(), ChatWriteError>> {
+        ready(self.chat_write(|chats| {
+            let exists = chats.designs.iter().any(|(of, kept)| {
+                of == project
+                    && kept.version.name == sign_off.name
+                    && kept.version.version == sign_off.version
+            });
+            if !exists {
+                return Err(ChatWriteError::UnknownWork);
+            }
+            chats
+                .sign_offs
+                .retain(|(of, kept)| !(of == project && kept.name == sign_off.name));
+            chats.sign_offs.push((project.clone(), sign_off.clone()));
+            Ok(())
+        }))
+    }
+
+    fn sign_offs(
+        &self,
+        project: &ProjectId,
+    ) -> impl Future<Output = Result<Vec<SignOff>, ItemStoreError>> {
+        ready(self.chat_read(|chats| {
+            let mut found: Vec<SignOff> = chats
+                .sign_offs
+                .iter()
+                .filter(|(of, _)| of == project)
+                .map(|(_, kept)| kept.clone())
+                .collect();
+            found.sort_by(|a, b| a.name.as_str().cmp(b.name.as_str()));
+            found
+        }))
+    }
+
     fn refile_work(
         &self,
         project: &ProjectId,
@@ -827,6 +866,7 @@ impl ChatStore for InMemoryItemStore {
             chats.messages.retain(|(of, _)| of != project);
             chats.designs.retain(|(of, _)| of != project);
             chats.previews.retain(|(of, _)| of != project);
+            chats.sign_offs.retain(|(of, _)| of != project);
             chats.ideas.retain(|(of, _), _| of != project);
             Ok(())
         }))

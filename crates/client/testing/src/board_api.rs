@@ -16,10 +16,10 @@ use plumage_client_domain::{
 };
 use plumage_kernel::{
     AnswerText, BrainEntry, BrainField, BrainFreshness, BrainOverlap, CheckCommand, CommitId,
-    Decision, EntryDraft, EntryName, Fault, FieldChange, ItemEdit, ItemField, ItemKind, ItemName,
-    MergeWait, Opening, PlumeName, PlumePresence, PlumeRole, Prose, Question, QuestionId, Remark,
-    RepoName, ReworkReason, Settled, Stage, Step, UnixMillis, Verdict, VerifyAgainReason,
-    Withdrawal, WorkId,
+    Decision, DesignWait, EntryDraft, EntryName, Fault, FieldChange, ItemEdit, ItemField, ItemKind,
+    ItemName, KeptDesign, MergeWait, Opening, PlumeName, PlumePresence, PlumeRole, Prose, Question,
+    QuestionId, Remark, RepoName, ReworkReason, Settled, Stage, Step, UnixMillis, Verdict,
+    VerifyAgainReason, Withdrawal, WorkId,
 };
 
 use crate::{FakeClock, InjectedFault};
@@ -126,6 +126,8 @@ struct State {
     brain_freshness: Option<BrainFreshness>,
     brain_failures: VecDeque<BrainApiError>,
     brain_broken: Vec<BrokenPage>,
+    signed_designs: BTreeMap<DesignWait, KeptDesign>,
+    design_failure: Option<BoardApiError>,
 }
 
 impl State {
@@ -155,7 +157,7 @@ impl State {
             waits_on_withdrawn: Vec::new(),
             repo_gap: None,
             needs: Vec::new(),
-            reworks: None,
+            reworks: draft.links.reworks.clone(),
             decided_in: None,
             decision: None,
             claimed_before: false,
@@ -172,6 +174,7 @@ impl State {
                     verified: false,
                 }),
             merge_wait: None,
+            design: None,
         };
         let now = self.clock.now();
         self.items.push(ItemDetail {
@@ -578,7 +581,14 @@ impl FakeBoardApi {
     ) -> Result<Card, BoardApiError> {
         let mut state = self.state();
         state.called("withdraw")?;
-        Self::unheld(&state, name)?;
+        let merging = state.items.iter().any(|item| {
+            &item.card.name == name
+                && matches!(item.card.state, CardState::Done { .. })
+                && (item.card.merge_wait.is_some() || item.card.withdrawn.is_some())
+        });
+        if !merging {
+            Self::unheld(&state, name)?;
+        }
         let now = state.clock.now();
         let card = state
             .items
@@ -586,7 +596,10 @@ impl FakeBoardApi {
             .map(|item| &mut item.card)
             .find(|card| &card.name == name)
             .ok_or(BoardApiError::NotFound)?;
-        card.state = CardState::Open;
+        if !merging {
+            card.state = CardState::Open;
+        }
+        card.merge_wait = None;
         card.withdrawn.get_or_insert_with(|| Withdrawal {
             by: by.clone(),
             at: now,
@@ -1338,6 +1351,16 @@ impl BoardApi for FakeBoardApi {
         self.detail_now(name)
     }
 
+    async fn signed_design(&self, wait: &DesignWait) -> Result<Option<KeptDesign>, BoardApiError> {
+        self.answering().await;
+        let mut state = self.state();
+        state.calls.push("signed_design");
+        if let Some(error) = state.design_failure.take() {
+            return Err(error);
+        }
+        Ok(state.signed_designs.get(wait).cloned())
+    }
+
     async fn add(&self, draft: &Draft) -> Result<Card, BoardApiError> {
         self.answering().await;
         self.add_now(draft)
@@ -1500,6 +1523,9 @@ impl BoardApi for FakeBoardApi {
             .ok_or(BoardApiError::NotFound)?;
         if wait.is_some() && !matches!(item.card.state, CardState::Done { .. }) {
             return Err(BoardApiError::NotVerified);
+        }
+        if wait.is_some() {
+            item.card.withdrawn = None;
         }
         item.card.merge_wait = wait.cloned();
         Ok(())
@@ -1685,6 +1711,14 @@ impl BoardApi for FakeBoardApi {
 }
 
 impl FakeBoardApi {
+    pub fn fail_next_signed_design(&self, error: BoardApiError) {
+        self.state().design_failure = Some(error);
+    }
+
+    pub fn sign_off_design(&self, wait: DesignWait, kept: KeptDesign) {
+        self.state().signed_designs.insert(wait, kept);
+    }
+
     pub fn put_brain_entry(&self, entry: BrainEntry) {
         self.state().brain.insert(entry.name.clone(), entry);
     }

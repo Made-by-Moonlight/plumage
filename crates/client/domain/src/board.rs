@@ -2,8 +2,8 @@ use std::collections::BTreeSet;
 use std::time::Duration;
 
 use plumage_kernel::{
-    Craft, DecisionId, ItemKind, ItemLevel, ItemName, Line, MergeWait, PlumeName, Question,
-    RepoName, Stage, Tag, Title, UnixMillis, Verdict, Withdrawal,
+    Craft, DecisionId, DesignWait, ItemKind, ItemLevel, ItemName, Line, MergeWait, PlumeName,
+    Question, RepoName, Stage, Tag, Title, UnixMillis, Verdict, Withdrawal,
 };
 
 use std::collections::BTreeMap;
@@ -77,6 +77,23 @@ impl RepoGap {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AwaitedDesign {
+    pub wait: DesignWait,
+    pub signed_off: bool,
+}
+
+impl AwaitedDesign {
+    pub fn reason(&self) -> Option<String> {
+        (!self.signed_off).then(|| {
+            format!(
+                "Waits for a person to sign off the design {}",
+                self.wait.name
+            )
+        })
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Card {
     pub name: ItemName,
     pub title: Title,
@@ -102,6 +119,7 @@ pub struct Card {
     pub held_back: Vec<HeldBack>,
     pub after_merge: Option<AfterMerge>,
     pub merge_wait: Option<MergeWait>,
+    pub design: Option<Box<AwaitedDesign>>,
 }
 
 impl Card {
@@ -162,6 +180,9 @@ impl Card {
         if let Some(gap) = &self.repo_gap {
             return gap.reason();
         }
+        if let Some(reason) = self.design_reason() {
+            return reason;
+        }
         if let Some(question) = self.question() {
             return format!("Paused on: {}", in_one_line(question));
         }
@@ -181,6 +202,13 @@ impl Card {
         match &self.verifies {
             Some(work) => format!("Checks {work}"),
             None => self.title.as_str().to_owned(),
+        }
+    }
+
+    fn design_reason(&self) -> Option<String> {
+        match self.state {
+            CardState::Open => self.design.as_deref().and_then(AwaitedDesign::reason),
+            CardState::Waiting(_) | CardState::Claimed { .. } | CardState::Done { .. } => None,
         }
     }
 
@@ -216,6 +244,14 @@ impl Card {
         match &self.state {
             CardState::Open if !self.waits_on_withdrawn.is_empty() => {
                 "waits for a person to decide".to_owned()
+            }
+            CardState::Open
+                if self
+                    .design
+                    .as_ref()
+                    .is_some_and(|design| !design.signed_off) =>
+            {
+                "waits for a design to be signed off".to_owned()
             }
             CardState::Open if self.needs_person => "waits for a person to allow it".to_owned(),
             CardState::Open if !self.held_back.is_empty() => self.waiting_for_work_to_end(),
@@ -334,7 +370,9 @@ impl BoardView {
         let mut withdrawn = Vec::new();
         for card in cards {
             match &card.state {
-                CardState::Open if card.withdrawn.is_some() => withdrawn.push(card),
+                CardState::Open | CardState::Done { .. } if card.withdrawn.is_some() => {
+                    withdrawn.push(card);
+                }
                 CardState::Claimed { .. } => in_progress.push(card),
                 CardState::Open => open.push(card),
                 CardState::Waiting(_) => waiting.push(card),
@@ -453,6 +491,7 @@ mod tests {
             held_back: Vec::new(),
             after_merge: None,
             merge_wait: None,
+            design: None,
             name: ItemName::parse(name).unwrap(),
             title: Title::parse("Rotate plume tokens daily").unwrap(),
             kind: ItemKind::Work,
