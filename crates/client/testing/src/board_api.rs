@@ -298,6 +298,7 @@ impl FakeBoardApi {
     pub fn carry_out(&self, name: &ItemName, decision: &Decision) {
         for item in &mut self.state().items {
             if &item.card.name == name {
+                item.card.decided_in = Some(decision.id.clone());
                 item.links.decided_in = Some(decision.id.clone());
                 item.decision = Some(decision.clone());
             }

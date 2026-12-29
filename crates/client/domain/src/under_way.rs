@@ -253,18 +253,25 @@ fn feature(
             waits_for_person: true,
         })
         .or_else(|| {
-            sign_off.as_ref().map(|_awaited| GateStop {
-                kind: GateKind::DesignSignOff,
-                waits_for_person: true,
-            })
+            live.iter()
+                .any(|card| {
+                    matches!(card.state, CardState::Open)
+                        && card
+                            .design
+                            .as_deref()
+                            .is_some_and(|design| !design.signed_off)
+                })
+                .then_some(GateStop {
+                    kind: GateKind::DesignSignOff,
+                    waits_for_person: true,
+                })
         })
         .or_else(|| {
-            live.iter()
-                .any(|card| card.verifies.is_some())
-                .then_some(GateStop {
-                    kind: GateKind::MatchesItsSpec,
-                    waits_for_person: false,
-                })
+            let checks: Vec<&&&Card> = live.iter().filter(|card| card.verifies.is_some()).collect();
+            (!checks.is_empty()).then(|| GateStop {
+                kind: GateKind::MatchesItsSpec,
+                waits_for_person: checks.iter().any(|card| asks_you(card).is_some()),
+            })
         });
     let since = steps.last().map_or(root.added_at, |step| step.started_at);
     Feature {
@@ -660,6 +667,44 @@ mod tests {
             Some(GateStop {
                 kind: GateKind::MatchesItsSpec,
                 waits_for_person: false
+            })
+        );
+    }
+
+    #[test]
+    fn a_spec_check_that_asks_a_question_waits_at_the_spec_gate_for_a_person() {
+        let work = claimed("work");
+        let mut check = card("check", CardState::Open);
+        check.verifies = Some(work.name.clone());
+        check.needs_person = true;
+        let shown = under_way(&[work, check], &[]);
+        assert_eq!(
+            shown.projects[0].features[0].gate,
+            Some(GateStop {
+                kind: GateKind::MatchesItsSpec,
+                waits_for_person: true
+            })
+        );
+    }
+
+    #[test]
+    fn an_unsigned_design_is_the_design_gate_even_without_a_version_to_sign() {
+        let mut waiting = card("waiting", CardState::Open);
+        waiting.design = Some(Box::new(AwaitedDesign {
+            wait: DesignWait {
+                project: ProjectId::parse("plumage").unwrap(),
+                name: Line::parse("login").unwrap(),
+            },
+            signed_off: false,
+        }));
+        let shown = under_way(&[waiting], &[]);
+        let feature = &shown.projects[0].features[0];
+        assert_eq!(feature.sign_off, None);
+        assert_eq!(
+            feature.gate,
+            Some(GateStop {
+                kind: GateKind::DesignSignOff,
+                waits_for_person: true
             })
         );
     }

@@ -167,6 +167,7 @@ class GatesEditor extends StatelessWidget {
                             ),
                           ),
                         ),
+                        const SizedBox(width: 14),
                         SizedBox(
                           width: 90,
                           child: Text(
@@ -288,8 +289,8 @@ class GateDots extends StatelessWidget {
         children: [
           for (var place = 1; place <= of; place++)
             Container(
-              width: 10,
-              height: 10,
+              width: 8,
+              height: 8,
               margin: const EdgeInsets.only(right: 4),
               decoration: BoxDecoration(
                 shape: BoxShape.circle,

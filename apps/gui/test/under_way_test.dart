@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:plumage_gui/failures.dart';
+import 'package:plumage_gui/gates_panel.dart';
 import 'package:plumage_gui/project_screen.dart';
 import 'package:plumage_gui/rail.dart';
 import 'package:plumage_gui/work_screen.dart';
@@ -462,15 +463,44 @@ void main() {
     testWidgets('it is drawn in $name', (tester) async {
       final activity = emptyActivity();
       activity[3] = 1;
+      final held = feature(
+        'held',
+        attention: AttentionDto.needsYou,
+        reason: 'Waits for a person to approve it',
+        gate: const GateStopDto(
+          place: 5,
+          title: 'Your approval',
+          waitsForYou: true,
+        ),
+      );
+      final checked = feature(
+        'checked',
+        gate: const GateStopDto(
+          place: 3,
+          title: 'Matches its spec',
+          waitsForYou: false,
+        ),
+      );
       await shown(
         tester,
         underWayOf([
-          project('Plumage', [asking, moving, idle], activity: activity),
+          project(
+            'Plumage',
+            [asking, moving, idle, held, checked],
+            activity: activity,
+            gates: standardGates,
+            addable: const [GateAddDto(slug: 'x-gate', title: 'Extra gate')],
+          ),
         ]),
         colors: colors,
       );
+      await tester.tap(find.text('Change'));
+      await tester.pump();
 
-      expect(find.text('3 features under way, 1 needs you'), findsOneWidget);
+      expect(find.text('5 features under way, 2 need you'), findsOneWidget);
+      expect(find.text('Done'), findsOneWidget);
+      expect(find.text('Add a gate'), findsOneWidget);
+      expect(find.byType(GateDots), findsNWidgets(2));
       expect(tester.takeException(), isNull);
     });
   }
@@ -556,6 +586,75 @@ void main() {
       find.bySemanticsLabel(RegExp('At gate 5 of 5, Your approval')),
       findsOneWidget,
     );
+  });
+
+  testWidgets('a piece waiting at a gate names it in words', (tester) async {
+    final unclaimed = feature(
+      'unclaimed',
+      attention: AttentionDto.waiting,
+      gate: const GateStopDto(
+        place: 3,
+        title: 'Matches its spec',
+        waitsForYou: false,
+      ),
+      stretches: const [
+        StretchDto(kind: StepKindDto.waiting, from: 2000, to: 10000),
+      ],
+    );
+    final quiet = feature(
+      'quiet',
+      gate: const GateStopDto(
+        place: 3,
+        title: 'Matches its spec',
+        waitsForYou: false,
+      ),
+      stretches: const [],
+    );
+    await shown(
+      tester,
+      underWayOf([
+        project('Plumage', [unclaimed, quiet], gates: standardGates),
+      ]),
+    );
+
+    expect(
+      find.textContaining('waiting 3 h, at Matches its spec'),
+      findsOneWidget,
+    );
+    expect(find.textContaining('moving, at Matches its spec'), findsOneWidget);
+  });
+
+  testWidgets('the gate dot says in colour what the words say', (tester) async {
+    await shown(
+      tester,
+      underWayOf([
+        project('Plumage', [
+          feature(
+            'asking-check',
+            attention: AttentionDto.needsYou,
+            reason: 'Paused on: Which spec?',
+            gate: const GateStopDto(
+              place: 3,
+              title: 'Matches its spec',
+              waitsForYou: true,
+            ),
+          ),
+        ], gates: standardGates),
+      ]),
+    );
+
+    expect(
+      find.textContaining('needs you at Matches its spec'),
+      findsOneWidget,
+    );
+    final dots = tester.widgetList<Container>(
+      find.descendant(
+        of: find.byType(GateDots),
+        matching: find.byType(Container),
+      ),
+    );
+    final here = (dots.elementAt(2).decoration as BoxDecoration).color;
+    expect(here, PlumageColors.night.attention);
   });
 
   testWidgets('changing opens the gates and each action is sent', (

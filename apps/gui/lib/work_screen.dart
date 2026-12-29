@@ -77,16 +77,16 @@ String stateWords(FeatureDto feature) {
         : 'needs you at ${gate.title}, ${feature.waited}';
   }
   final last = feature.stretches.lastOrNull;
-  if (gate != null && last != null && last.kind != StepKindDto.waiting) {
-    return '${doingWords(last.kind)}, at ${gate.title}';
-  }
+  final at = gate == null ? '' : ', at ${gate.title}';
   if (last == null) {
     return feature.attention == AttentionDto.waiting
-        ? 'waiting ${feature.waited}'
-        : 'moving';
+        ? 'waiting ${feature.waited}$at'
+        : 'moving$at';
   }
   final words = doingWords(last.kind);
-  return last.kind == StepKindDto.waiting ? '$words ${feature.waited}' : words;
+  return last.kind == StepKindDto.waiting
+      ? '$words ${feature.waited}$at'
+      : '$words$at';
 }
 
 bool keeps(WorkFilter filter, FeatureDto feature) => switch (filter) {
@@ -859,10 +859,13 @@ class FeatureRow extends StatelessWidget {
                 width: 236,
                 child: Row(
                   children: [
-                    if (stop != null) ...[
-                      GateDots(stop: stop, of: gates),
-                      const SizedBox(width: 6),
-                    ],
+                    SizedBox(
+                      width: 62,
+                      child: stop == null
+                          ? null
+                          : GateDots(stop: stop, of: gates),
+                    ),
+                    const SizedBox(width: 6),
                     Expanded(
                       child: Text(
                         state,
