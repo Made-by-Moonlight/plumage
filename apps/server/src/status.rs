@@ -1025,9 +1025,6 @@ pub fn remove_project(error: &RemoveProjectError) -> Status {
         RemoveProjectError::Unnameable(_) | RemoveProjectError::Unwordable(_) => {
             status(Code::FailedPrecondition, ErrorReason::InvalidField, message)
         }
-        RemoveProjectError::NothingMerged => {
-            status(Code::FailedPrecondition, ErrorReason::BrainNoRepo, message)
-        }
         RemoveProjectError::Brain(error) => write_brain(error),
         RemoveProjectError::Unavailable(fault) => unavailable(fault),
     }
