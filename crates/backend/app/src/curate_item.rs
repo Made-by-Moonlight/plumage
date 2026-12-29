@@ -4,7 +4,11 @@ use plumage_backend_domain::{CurateError, DeleteError, Item, ItemChanges, TakenE
 use plumage_kernel::ItemEdit;
 use plumage_kernel::{Fault, ItemName, PlumeName, QuestionId, Remark};
 
-use crate::{Change, Clock, ItemStore, ItemStoreError, MAX_ATTEMPTS, Revision, UpdateError};
+use crate::following::follow;
+use crate::{
+    Change, ChatStore, Clock, ItemStore, ItemStoreError, MAX_ATTEMPTS, Revision, UpdateError,
+    UsageStore,
+};
 
 /// An item was not withdrawn.
 #[derive(Debug, thiserror::Error)]
@@ -73,7 +77,7 @@ pub struct WithdrawItem<'a, S, C> {
     pub clock: &'a C,
 }
 
-impl<S: ItemStore, C: Clock> WithdrawItem<'_, S, C> {
+impl<S: ItemStore + UsageStore + ChatStore, C: Clock> WithdrawItem<'_, S, C> {
     pub async fn run(
         &self,
         name: &ItemName,
@@ -90,9 +94,10 @@ impl<S: ItemStore, C: Clock> WithdrawItem<'_, S, C> {
                 .await
                 .map_err(unavailable)?
                 .ok_or(WithdrawItemError::NotFound)?;
+            let now = self.clock.now();
             let withdrawn = stored
                 .item
-                .withdraw_item(by, self.clock.now(), reason)
+                .withdraw_item(by, now, reason)
                 .map_err(|refusal| match refusal {
                     TakenError::HeldBy { by } => WithdrawItemError::HeldBy { by },
                     TakenError::AwaitsAnswer { question } => {
@@ -104,7 +109,12 @@ impl<S: ItemStore, C: Clock> WithdrawItem<'_, S, C> {
                 return Ok(withdrawn);
             }
             match self.store.update(&withdrawn, stored.revision).await {
-                Ok(()) => return Ok(withdrawn),
+                Ok(()) => {
+                    follow(self.store, now, Some(&stored.item), &withdrawn)
+                        .await
+                        .map_err(unavailable)?;
+                    return Ok(withdrawn);
+                }
                 Err(UpdateError::Stale) => {}
                 Err(UpdateError::Unavailable(fault)) => {
                     return Err(WithdrawItemError::Unavailable(fault));
@@ -124,7 +134,7 @@ pub struct EditItem<'a, S, C> {
     pub clock: &'a C,
 }
 
-impl<S: ItemStore, C: Clock> EditItem<'_, S, C> {
+impl<S: ItemStore + UsageStore + ChatStore, C: Clock> EditItem<'_, S, C> {
     pub async fn run(
         &self,
         name: &ItemName,
@@ -172,7 +182,12 @@ impl<S: ItemStore, C: Clock> EditItem<'_, S, C> {
                 ..Change::to(edited.clone(), Some(stored.revision))
             };
             match self.store.apply(&[change]).await {
-                Ok(()) => return Ok((edited, Some(edit))),
+                Ok(()) => {
+                    follow(self.store, now, Some(&stored.item), &edited)
+                        .await
+                        .map_err(unavailable)?;
+                    return Ok((edited, Some(edit)));
+                }
                 Err(UpdateError::Stale) => {}
                 Err(UpdateError::Unavailable(fault)) => {
                     return Err(EditItemError::Unavailable(fault));

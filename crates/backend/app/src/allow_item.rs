@@ -1,7 +1,8 @@
 use plumage_backend_domain::{Item, ItemState};
-use plumage_kernel::{Fault, ItemName, QuestionId, StepKind};
+use plumage_kernel::{Fault, ItemName, QuestionId};
 
-use crate::{Clock, ItemStore, ItemStoreError, MAX_ATTEMPTS, UpdateError, UsageStore};
+use crate::following::follow;
+use crate::{ChatStore, Clock, ItemStore, ItemStoreError, MAX_ATTEMPTS, UpdateError, UsageStore};
 
 #[derive(Debug, thiserror::Error)]
 pub enum AllowItemError {
@@ -30,7 +31,7 @@ pub struct AllowItem<'a, S, C> {
     pub clock: &'a C,
 }
 
-impl<S: ItemStore + UsageStore, C: Clock> AllowItem<'_, S, C> {
+impl<S: ItemStore + UsageStore + ChatStore, C: Clock> AllowItem<'_, S, C> {
     pub async fn run(&self, name: &ItemName) -> Result<Item, AllowItemError> {
         for _ in 0..MAX_ATTEMPTS {
             let stored = self
@@ -56,11 +57,13 @@ impl<S: ItemStore + UsageStore, C: Clock> AllowItem<'_, S, C> {
             match self.store.update(&allowed, stored.revision).await {
                 Ok(()) => {
                     let at = self.clock.now();
-                    let person = StepKind::WaitingForPerson;
-                    let ended = self.store.end_steps(name, person, at).await;
-                    ended.map_err(|error| match error {
-                        ItemStoreError::Unavailable(fault) => AllowItemError::Unavailable(fault),
-                    })?;
+                    follow(self.store, at, Some(&stored.item), &allowed)
+                        .await
+                        .map_err(|error| match error {
+                            ItemStoreError::Unavailable(fault) => {
+                                AllowItemError::Unavailable(fault)
+                            }
+                        })?;
                     return Ok(allowed);
                 }
                 Err(UpdateError::Stale) => {}

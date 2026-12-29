@@ -1,9 +1,10 @@
 use plumage_backend_domain::{Question, Settled, Step};
-use plumage_kernel::{AnswerText, Fault, PlumeName, QuestionId, StepKind};
+use plumage_kernel::{AnswerText, Fault, PlumeName, QuestionId};
 
+use crate::following::follow;
 use crate::on_question::{OnQuestion, on_question};
 use crate::ports::Recorded;
-use crate::{Clock, ItemStore, ItemStoreError, MAX_ATTEMPTS, UpdateError, UsageStore};
+use crate::{ChatStore, Clock, ItemStore, ItemStoreError, MAX_ATTEMPTS, UpdateError, UsageStore};
 
 /// An answer was not recorded.
 #[derive(Debug, thiserror::Error)]
@@ -32,7 +33,7 @@ pub struct AnswerQuestion<'a, S, C> {
     pub clock: &'a C,
 }
 
-impl<S: ItemStore + UsageStore, C: Clock> AnswerQuestion<'_, S, C> {
+impl<S: ItemStore + UsageStore + ChatStore, C: Clock> AnswerQuestion<'_, S, C> {
     pub async fn run(
         &self,
         id: &QuestionId,
@@ -62,12 +63,12 @@ impl<S: ItemStore + UsageStore, C: Clock> AnswerQuestion<'_, S, C> {
                 entry.note.learned = Some(accepted);
                 change.progress = Some(entry);
             }
+            let after = change.item.clone();
             match self.store.apply(&[change]).await {
                 Ok(()) => {
-                    let name = &stored.item.name;
-                    let person = StepKind::WaitingForPerson;
-                    let ended = self.store.end_steps(name, person, now).await;
-                    ended.map_err(unavailable)?;
+                    follow(self.store, now, Some(&stored.item), &after)
+                        .await
+                        .map_err(unavailable)?;
                     return Ok(noted.question);
                 }
                 Err(UpdateError::Stale) => {}

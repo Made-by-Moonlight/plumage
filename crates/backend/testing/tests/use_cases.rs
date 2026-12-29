@@ -13,8 +13,8 @@ mod board {
         OpenReworkError, RepoWanted, ReportChecks, ReportChecksError, ReportMerge,
         ReportMergeError, ReportStatus, ReportStatusError, RequestContext, RequestContextError,
         Revision, SaveProgress, SaveProgressError, SplitItem, Submission, SubmitItem,
-        SubmitItemError, TakeError, UpdateError, UsageStore, VerifyAgain, VerifyAgainError,
-        WithdrawItem, WithdrawQuestion, WithdrawQuestionError,
+        SubmitItemError, SuggestItem, TakeError, UpdateError, UsageStore, VerifyAgain,
+        VerifyAgainError, WithdrawItem, WithdrawQuestion, WithdrawQuestionError,
     };
     use plumage_backend_domain::{
         Asking, Assignee, Brief, CheckRun, CheckRuns, DefaultChecks, Item, ItemChanges, ItemState,
@@ -123,6 +123,15 @@ mod board {
                 lease: LEASE,
             };
             block_on(claim.run(&name(raw), &plume(who))).map(|_| ())
+        }
+
+        fn suggest(&self, raw: &str, task: Task) -> Result<Item, AddItemError> {
+            let suggest = SuggestItem {
+                store: &self.store,
+                clock: &self.clock,
+                default_checks: &self.default_checks,
+            };
+            block_on(suggest.run(new_item(raw, task)))
         }
 
         fn add_here(&self, raw: &str, task: Task) {
@@ -2557,7 +2566,10 @@ mod board {
         let asked = world.ask("x", "tawny", "Which name?").unwrap();
         assert_eq!(
             marks(&world, "x"),
-            [mark(StepKind::WaitingForPerson, 100, None)]
+            [
+                mark(StepKind::Waiting, 0, Some(0)),
+                mark(StepKind::WaitingForPerson, 100, None),
+            ]
         );
 
         world.clock.advance(Duration::from_millis(50));
@@ -2566,19 +2578,34 @@ mod board {
             .unwrap();
         assert_eq!(
             marks(&world, "x"),
-            [mark(StepKind::WaitingForPerson, 100, Some(150))]
+            [
+                mark(StepKind::Waiting, 0, Some(0)),
+                mark(StepKind::WaitingForPerson, 100, Some(150)),
+                mark(StepKind::Waiting, 150, None),
+            ]
         );
     }
 
     #[test]
     fn a_withdrawn_question_ends_the_wait_for_the_person() {
-        let world = unclear(None);
+        let world = World::new();
+        world.add_here("x", Task::Work);
         world.assign("tawny").unwrap();
-        world.clock.advance(Duration::from_millis(30));
+        world.clock.advance(Duration::from_millis(10));
+        world.ask("x", "tawny", "Which name?").unwrap();
+        world.clock.advance(Duration::from_millis(5));
+        world.want_more("x-q1", "barn", None).unwrap();
+        world.clock.advance(Duration::from_millis(5));
+        world.assign("tawny").unwrap();
+        world.clock.advance(Duration::from_millis(10));
         world.withdraw("x-q1", "tawny").unwrap();
         assert_eq!(
             marks(&world, "x"),
-            [mark(StepKind::WaitingForPerson, 0, Some(30))]
+            [
+                mark(StepKind::Waiting, 0, Some(0)),
+                mark(StepKind::WaitingForPerson, 10, Some(15)),
+                mark(StepKind::Waiting, 15, Some(20)),
+            ]
         );
     }
 
@@ -2595,8 +2622,62 @@ mod board {
         assert_eq!(
             marks(&world, "x"),
             [
+                mark(StepKind::Waiting, 0, Some(0)),
                 mark(StepKind::WaitingForPerson, 0, Some(70)),
                 mark(StepKind::Merged, 70, Some(70)),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_merge_nobody_waited_for_is_recorded_once() {
+        let world = World::new();
+        world.add("x", Task::Work).unwrap();
+        world.build("x", "tawny");
+        world.clock.advance(Duration::from_millis(40));
+        world.report_merge("x", None).unwrap();
+        world.clock.advance(Duration::from_millis(40));
+        world.report_merge("x", None).unwrap();
+        assert_eq!(
+            marks(&world, "x"),
+            [
+                mark(StepKind::Waiting, 0, Some(0)),
+                mark(StepKind::Merged, 40, Some(40)),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_suggested_item_waits_for_a_person_from_the_start_until_it_is_allowed() {
+        let world = World::new();
+        world.suggest("s", Task::Work).unwrap();
+        world.clock.advance(Duration::from_millis(9));
+        world.allow("s").unwrap();
+        assert_eq!(
+            marks(&world, "s"),
+            [
+                mark(StepKind::WaitingForPerson, 0, Some(9)),
+                mark(StepKind::Waiting, 9, None),
+            ]
+        );
+    }
+
+    #[test]
+    fn an_item_given_back_waits_to_be_taken_again() {
+        let world = World::new();
+        world.add_here("y", Task::Work);
+        world.claim("y", "tawny").unwrap();
+        world.clock.advance(Duration::from_millis(6));
+        world
+            .act("y", "tawny", ClaimAction::Release(ReleaseReason::GaveUp))
+            .unwrap();
+        world.clock.advance(Duration::from_millis(4));
+        world.claim("y", "snowy").unwrap();
+        assert_eq!(
+            marks(&world, "y"),
+            [
+                mark(StepKind::Waiting, 0, Some(0)),
+                mark(StepKind::Waiting, 6, Some(10)),
             ]
         );
     }
@@ -2612,17 +2693,16 @@ mod board {
         world
             .act("y", "snowy", ClaimAction::Release(ReleaseReason::GaveUp))
             .unwrap();
-        block_on(world.store.begin_step(
-            &name("y"),
-            StepKind::WaitingForPerson,
-            UnixMillis::new(0),
-        ))
-        .unwrap();
         world.clock.advance(Duration::from_millis(5));
         world.allow("y").unwrap();
         assert_eq!(
             marks(&world, "y"),
-            [mark(StepKind::WaitingForPerson, 0, Some(5))]
+            [
+                mark(StepKind::Waiting, 0, Some(0)),
+                mark(StepKind::Waiting, 0, Some(0)),
+                mark(StepKind::WaitingForPerson, 0, Some(5)),
+                mark(StepKind::Waiting, 5, None),
+            ]
         );
     }
 }

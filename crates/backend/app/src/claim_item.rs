@@ -1,7 +1,8 @@
 use plumage_backend_domain::{ClaimError, Item, Lease};
 use plumage_kernel::{Fault, ItemName, PlumeName, QuestionId};
 
-use crate::{Clock, ItemStore, ItemStoreError, MAX_ATTEMPTS, UpdateError};
+use crate::following::follow;
+use crate::{ChatStore, Clock, ItemStore, ItemStoreError, MAX_ATTEMPTS, UpdateError, UsageStore};
 
 #[derive(Debug, thiserror::Error)]
 pub enum ClaimItemError {
@@ -30,7 +31,7 @@ pub struct ClaimItem<'a, S, C> {
     pub lease: Lease,
 }
 
-impl<S: ItemStore, C: Clock> ClaimItem<'_, S, C> {
+impl<S: ItemStore + UsageStore + ChatStore, C: Clock> ClaimItem<'_, S, C> {
     pub async fn run(&self, name: &ItemName, plume: &PlumeName) -> Result<Item, ClaimItemError> {
         for _ in 0..MAX_ATTEMPTS {
             let stored = self
@@ -54,7 +55,12 @@ impl<S: ItemStore, C: Clock> ClaimItem<'_, S, C> {
                         ClaimError::Withdrawn { by } => ClaimItemError::Withdrawn { by },
                     })?;
             match self.store.update(&claimed, stored.revision).await {
-                Ok(()) => return Ok(claimed),
+                Ok(()) => {
+                    follow(self.store, now, Some(&stored.item), &claimed)
+                        .await
+                        .map_err(unavailable)?;
+                    return Ok(claimed);
+                }
                 Err(UpdateError::Stale) => {}
                 Err(UpdateError::Unavailable(fault)) => {
                     return Err(ClaimItemError::Unavailable(fault));

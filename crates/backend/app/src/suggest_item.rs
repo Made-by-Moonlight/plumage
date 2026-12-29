@@ -1,7 +1,9 @@
 use plumage_backend_domain::{DefaultChecks, Item};
 
 use crate::add_item::insert_failed;
-use crate::{AddItem, AddItemError, Clock, ItemStore, NewItem};
+use crate::add_item::unavailable;
+use crate::following::follow;
+use crate::{AddItem, AddItemError, ChatStore, Clock, ItemStore, NewItem, UsageStore};
 
 /// A plume puts an item on the board that plumes may not take until a person allows it. It has to
 /// meet everything `AddItem` asks of a new item.
@@ -11,7 +13,7 @@ pub struct SuggestItem<'a, S, C> {
     pub default_checks: &'a DefaultChecks,
 }
 
-impl<S: ItemStore, C: Clock> SuggestItem<'_, S, C> {
+impl<S: ItemStore + UsageStore + ChatStore, C: Clock> SuggestItem<'_, S, C> {
     pub async fn run(&self, new: NewItem) -> Result<Item, AddItemError> {
         let add = AddItem {
             store: self.store,
@@ -23,6 +25,9 @@ impl<S: ItemStore, C: Clock> SuggestItem<'_, S, C> {
             ..add.prepare(new).await?
         };
         self.store.insert(&item).await.map_err(insert_failed)?;
+        follow(self.store, item.added_at, None, &item)
+            .await
+            .map_err(unavailable)?;
         Ok(item)
     }
 }
