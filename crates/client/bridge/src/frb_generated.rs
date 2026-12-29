@@ -3450,6 +3450,7 @@ impl SseDecode for crate::api::under_way::FeatureDto {
         let mut var_reason = <Option<String>>::sse_decode(deserializer);
         let mut var_waited = <String>::sse_decode(deserializer);
         let mut var_stretches = <Vec<crate::api::under_way::StretchDto>>::sse_decode(deserializer);
+        let mut var_specChanges = <Vec<u32>>::sse_decode(deserializer);
         let mut var_signOff = <Option<crate::api::under_way::SignOffDto>>::sse_decode(deserializer);
         let mut var_gate = <Option<crate::api::under_way::GateStopDto>>::sse_decode(deserializer);
         return crate::api::under_way::FeatureDto {
@@ -3460,6 +3461,7 @@ impl SseDecode for crate::api::under_way::FeatureDto {
             reason: var_reason,
             waited: var_waited,
             stretches: var_stretches,
+            spec_changes: var_specChanges,
             sign_off: var_signOff,
             gate: var_gate,
         };
@@ -6477,6 +6479,7 @@ impl flutter_rust_bridge::IntoDart for crate::api::under_way::FeatureDto {
             self.reason.into_into_dart().into_dart(),
             self.waited.into_into_dart().into_dart(),
             self.stretches.into_into_dart().into_dart(),
+            self.spec_changes.into_into_dart().into_dart(),
             self.sign_off.into_into_dart().into_dart(),
             self.gate.into_into_dart().into_dart(),
         ]
@@ -8571,6 +8574,7 @@ impl SseEncode for crate::api::under_way::FeatureDto {
         <Option<String>>::sse_encode(self.reason, serializer);
         <String>::sse_encode(self.waited, serializer);
         <Vec<crate::api::under_way::StretchDto>>::sse_encode(self.stretches, serializer);
+        <Vec<u32>>::sse_encode(self.spec_changes, serializer);
         <Option<crate::api::under_way::SignOffDto>>::sse_encode(self.sign_off, serializer);
         <Option<crate::api::under_way::GateStopDto>>::sse_encode(self.gate, serializer);
     }

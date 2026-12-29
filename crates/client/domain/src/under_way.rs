@@ -47,6 +47,7 @@ pub struct Feature {
     pub attention: Attention,
     pub since: UnixMillis,
     pub stretches: Vec<Stretch>,
+    pub spec_changes: Vec<u32>,
     pub sign_off: Option<SignOff>,
     pub gate: Option<GateStop>,
 }
@@ -95,6 +96,7 @@ impl UnderWay {
         homes: &BTreeMap<WorkId, Home>,
         unsigned: &BTreeMap<DesignWait, u32>,
         gates: &BTreeMap<ProjectId, MergeGates>,
+        rewrites: &BTreeMap<WorkId, Vec<UnixMillis>>,
         now: UnixMillis,
     ) -> Self {
         let by_name: BTreeMap<&ItemName, &Card> =
@@ -125,10 +127,15 @@ impl UnderWay {
                 .as_ref()
                 .and_then(|decision| homes.get(decision.work()));
             all_steps.entry(home).or_default().push(own);
+            let changed = card
+                .decided_in
+                .as_ref()
+                .and_then(|decision| rewrites.get(decision.work()))
+                .map_or(&[][..], Vec::as_slice);
             grouped
                 .entry(home)
                 .or_default()
-                .push(feature(card, members, own, unsigned, now));
+                .push(feature(card, members, own, changed, unsigned, now));
         }
         let mut projects: Vec<ProjectFeatures> = grouped
             .into_iter()
@@ -220,6 +227,7 @@ fn feature(
     root: &Card,
     members: &[&Card],
     steps: &[ItemStep],
+    rewrites: &[UnixMillis],
     unsigned: &BTreeMap<DesignWait, u32>,
     now: UnixMillis,
 ) -> Feature {
@@ -281,6 +289,7 @@ fn feature(
         attention,
         since,
         stretches: stretches(steps, now),
+        spec_changes: spec_changes(rewrites, now),
         sign_off,
         gate,
     }
@@ -324,12 +333,26 @@ pub(crate) fn stretches_between(
         .collect()
 }
 
+fn place(at: i64, now: UnixMillis) -> u32 {
+    let basis = (at - (now.get() - WEEK_MS)).saturating_mul(WHOLE) / WEEK_MS;
+    u32::try_from(basis.clamp(0, WHOLE)).unwrap_or(WHOLE_POINTS)
+}
+
+fn spec_changes(rewrites: &[UnixMillis], now: UnixMillis) -> Vec<u32> {
+    let start = now.get() - WEEK_MS;
+    let mut marks: Vec<u32> = rewrites
+        .iter()
+        .filter(|at| at.get() > start && at.get() <= now.get())
+        .map(|at| place(at.get(), now))
+        .collect();
+    marks.sort_unstable();
+    marks.dedup();
+    marks
+}
+
 fn stretches(steps: &[ItemStep], now: UnixMillis) -> Vec<Stretch> {
     let start = now.get() - WEEK_MS;
-    let place = |at: i64| {
-        let basis = (at - start).saturating_mul(WHOLE) / WEEK_MS;
-        u32::try_from(basis.clamp(0, WHOLE)).unwrap_or(WHOLE_POINTS)
-    };
+    let place = |at: i64| place(at, now);
     steps
         .iter()
         .filter_map(|step| {
@@ -367,6 +390,8 @@ fn activity(seen: &[&[ItemStep]], now: UnixMillis) -> Vec<[u32; 7]> {
 #[cfg(test)]
 mod tests {
     use std::collections::BTreeMap;
+
+    use super::WEEK_MS;
 
     use plumage_kernel::{
         DesignWait, GateKind, ItemKind, ItemLevel, ItemName, Line, MergeGates, PlumeName,
@@ -457,6 +482,7 @@ mod tests {
         UnderWay::of(
             cards,
             details,
+            &BTreeMap::new(),
             &BTreeMap::new(),
             &BTreeMap::new(),
             &BTreeMap::new(),
@@ -633,12 +659,61 @@ mod tests {
             &homes,
             &BTreeMap::new(),
             &BTreeMap::new(),
+            &BTreeMap::new(),
             UnixMillis::new(NOW),
         );
         assert_eq!(shown.projects.len(), 2);
         assert_eq!(shown.projects[0].home.as_ref().unwrap().title, "Plumage");
         assert!(shown.projects[1].home.is_none());
         assert_eq!(shown.working_now, 2);
+    }
+
+    #[test]
+    fn a_feature_marks_where_its_spec_was_rewritten_within_the_week() {
+        let mut one = claimed("one");
+        one.decided_in = Some(plumage_kernel::DecisionId::parse("plan-d1").unwrap());
+        let work = plumage_kernel::WorkId::parse("plan").unwrap();
+        let mut homes = BTreeMap::new();
+        homes.insert(
+            work.clone(),
+            Home {
+                id: plumage_kernel::ProjectId::parse("plumage").unwrap(),
+                title: "Plumage".to_owned(),
+            },
+        );
+        let mut rewrites = BTreeMap::new();
+        rewrites.insert(
+            work,
+            vec![
+                UnixMillis::new(NOW - 2 * WEEK_MS),
+                UnixMillis::new(NOW - WEEK_MS / 2),
+                UnixMillis::new(NOW - WEEK_MS / 2),
+                UnixMillis::new(NOW),
+                UnixMillis::new(NOW + 1),
+            ],
+        );
+        let shown = UnderWay::of(
+            &[one],
+            &[],
+            &homes,
+            &BTreeMap::new(),
+            &BTreeMap::new(),
+            &rewrites,
+            UnixMillis::new(NOW),
+        );
+        assert_eq!(
+            shown.projects[0].features[0].spec_changes,
+            vec![5_000, WHOLE_POINTS]
+        );
+    }
+
+    #[test]
+    fn a_feature_without_rewrites_has_no_spec_marks() {
+        let shown = under_way(&[claimed("one")], &[]);
+        assert_eq!(
+            shown.projects[0].features[0].spec_changes,
+            Vec::<u32>::new()
+        );
     }
 
     #[test]
@@ -660,6 +735,7 @@ mod tests {
             &BTreeMap::new(),
             &unsigned,
             &BTreeMap::new(),
+            &BTreeMap::new(),
             UnixMillis::new(NOW),
         );
         assert_eq!(
@@ -669,6 +745,7 @@ mod tests {
         let none = UnderWay::of(
             &[waiting],
             &[],
+            &BTreeMap::new(),
             &BTreeMap::new(),
             &BTreeMap::new(),
             &BTreeMap::new(),
@@ -775,6 +852,7 @@ mod tests {
             &homes,
             &BTreeMap::new(),
             &kept,
+            &BTreeMap::new(),
             UnixMillis::new(NOW),
         );
         assert_eq!(shown.projects[0].gates, Some(fewer));
