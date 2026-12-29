@@ -365,6 +365,18 @@ async fn refiled_under_a_new_id<S: SpecStore + ChatStore>(
             .await,
         check,
     )?;
+    let answered = SpecCause::Answered(QuestionId::of(&valid(ItemName::parse("tokens-build"))?, 1));
+    must(
+        store
+            .add_spec_rewrite(
+                project,
+                &SpecLineId::of(&unfiled, 1),
+                0,
+                &wording("Moved, as answered", 20, answered.clone())?,
+            )
+            .await,
+        check,
+    )?;
     built_note(store, project, &SpecLineId::of(&unfiled, 1), check).await?;
     must(
         store
@@ -387,8 +399,23 @@ async fn refiled_under_a_new_id<S: SpecStore + ChatStore>(
     let refiled = must(store.spec(project, &renamed).await, check)?;
     let refiled_notes = must(store.built_differently(project, &renamed).await, check)?;
     let stale = must(store.spec(project, &unfiled).await, check)?;
+    let rebased = Settlement::Agreed(DecisionId::of(&renamed, 1));
+    let causes: Vec<&SpecCause> = refiled
+        .iter()
+        .flat_map(SpecLine::wordings)
+        .map(|wording| &wording.cause)
+        .collect();
     ensure(
-        refiled.len() == 1 && refiled_notes.len() == 1 && stale.is_empty(),
+        refiled.len() == 1
+            && refiled
+                .iter()
+                .all(|line| line.id == SpecLineId::of(&renamed, 1))
+            && causes == [&SpecCause::Agreed(DecisionId::of(&renamed, 1)), &answered]
+            && refiled_notes.len() == 1
+            && refiled_notes
+                .iter()
+                .all(|note| note.line == SpecLineId::of(&renamed, 1) && note.settled == rebased)
+            && stale.is_empty(),
         check,
         &refiled,
     )?;

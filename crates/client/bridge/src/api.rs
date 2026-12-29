@@ -2049,6 +2049,7 @@ mod tests {
             progress: Vec::new(),
             result: None,
             questions: Vec::new(),
+            answered_by: Vec::new(),
             decision: None,
             edits: Vec::new(),
             repos: Vec::new(),

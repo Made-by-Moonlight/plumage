@@ -2640,6 +2640,43 @@ mod board {
     }
 
     #[tokio::test]
+    async fn who_answered_crosses_the_wire_in_the_list_and_on_the_item() {
+        use plumage_kernel::Giver;
+        let world = World::start();
+        let name = ItemName::parse("work").unwrap();
+        world.add("work", None).await.unwrap();
+        world.claim("work", "tawny").await.unwrap();
+        let asked = world.ask("work", "tawny").await.unwrap();
+        let before = world.api.detail(&name).await.unwrap();
+        assert_eq!(before.answerer(&asked.id), None);
+
+        let by: PlumeName = "kite-for-ethan".parse().unwrap();
+        let said = "That.".parse().unwrap();
+        world.api.answer(&asked.id, &by, &said).await.unwrap();
+        let giver = Giver::Agent {
+            plume: "kite".parse().unwrap(),
+            for_person: Some("ethan".parse().unwrap()),
+        };
+        let item = world.api.detail(&name).await.unwrap();
+        assert_eq!(item.answerer(&asked.id), Some(&giver));
+        let listed = world.api.questions().await.unwrap();
+        assert_eq!(listed.asked[0].answered_by.as_ref(), Some(&giver));
+
+        world.add("other", None).await.unwrap();
+        world.claim("other", "tawny").await.unwrap();
+        let other = world.ask("other", "tawny").await.unwrap();
+        let person: PlumeName = "ethan".parse().unwrap();
+        world.api.answer(&other.id, &person, &said).await.unwrap();
+        let listed = world.api.questions().await.unwrap();
+        let found = listed
+            .asked
+            .iter()
+            .find(|asked| asked.question.id == other.id);
+        let found = found.and_then(|asked| asked.answered_by.as_ref());
+        assert_eq!(found, Some(&Giver::Person(person)));
+    }
+
+    #[tokio::test]
     async fn a_question_is_explained_in_rounds_and_both_sides_agree_on_every_turn() {
         let world = World::start();
         world.add_here("work").await;

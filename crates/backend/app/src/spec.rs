@@ -1,4 +1,4 @@
-use plumage_backend_domain::ItemState;
+use plumage_backend_domain::{ItemState, Settled, Stage};
 use plumage_kernel::{
     BuiltDifferently, DecisionId, Fault, Given, ItemName, Line, PlumeName, ProjectId, QuestionId,
     Settlement, Spec, SpecCause, SpecLine, SpecLineId, SpecWording, Unchanged, Verdict, WorkId,
@@ -261,24 +261,32 @@ impl<S: SpecStore + ChatStore + ItemStore + PresenceStore> ReadSpec<'_, S> {
             .into_iter()
             .map(|presence| presence.plume)
             .collect();
-        let mut answers: Vec<Given> = Vec::new();
-        for line in &lines {
-            for wording in line.wordings() {
-                let SpecCause::Answered(id) = &wording.cause else {
-                    continue;
-                };
-                if answers.iter().any(|known| &known.question == id) {
-                    continue;
-                }
-                let question = self.store.question(id).await.map_err(unavailable)?;
-                answers.extend(question.and_then(|question| question.given(&agents)));
-            }
-        }
         let built_differently = self
             .store
             .built_differently(project, work)
             .await
             .map_err(unavailable)?;
+        let rewritten_by = lines
+            .iter()
+            .flat_map(SpecLine::wordings)
+            .filter_map(|wording| match &wording.cause {
+                SpecCause::Answered(id) => Some(id),
+                SpecCause::Agreed(_) | SpecCause::FailedCheck(_) => None,
+            });
+        let asked_about = built_differently
+            .iter()
+            .filter_map(|note| match &note.settled {
+                Settlement::Asked(id) => Some(id),
+                Settlement::Agreed(_) => None,
+            });
+        let mut answers: Vec<Given> = Vec::new();
+        for id in rewritten_by.chain(asked_about) {
+            if answers.iter().any(|known| &known.question == id) {
+                continue;
+            }
+            let question = self.store.question(id).await.map_err(unavailable)?;
+            answers.extend(question.and_then(|question| question.given(&agents)));
+        }
         Ok(Spec {
             lines,
             answers,
@@ -300,6 +308,11 @@ pub enum ReportBuiltDifferentlyError {
     NoSuchDecision(DecisionId),
     #[error("item {item} has no question {question}")]
     NoSuchQuestion {
+        item: ItemName,
+        question: QuestionId,
+    },
+    #[error("question {question} of item {item} was withdrawn, so no person was asked")]
+    QuestionWithdrawn {
         item: ItemName,
         question: QuestionId,
     },
@@ -367,8 +380,15 @@ impl<S: SpecStore + ChatStore + ItemStore, C: Clock> ReportBuiltDifferently<'_, 
                 }
             }
             Settlement::Asked(question) => {
-                if !detail.questions.iter().any(|known| &known.id == question) {
+                let Some(asked) = detail.questions.iter().find(|known| &known.id == question)
+                else {
                     return Err(ReportBuiltDifferentlyError::NoSuchQuestion {
+                        item: item.clone(),
+                        question: question.clone(),
+                    });
+                };
+                if let Stage::Settled(Settled::Withdrawn { .. }) = asked.stage() {
+                    return Err(ReportBuiltDifferentlyError::QuestionWithdrawn {
                         item: item.clone(),
                         question: question.clone(),
                     });

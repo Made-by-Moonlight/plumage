@@ -5,7 +5,7 @@ use plumage_client_app::{
     ProjectView, RoostControl, ShownDesign, age_label, chat_notice, show_designs,
 };
 use plumage_kernel::{
-    BuiltDifferently, ChatMessage, ChatProposal, Given, Giver, Line, PlumeName, Preview, ProjectId,
+    BuiltDifferently, ChatMessage, ChatProposal, Given, Line, PlumeName, Preview, ProjectId,
     ProposalId, SentItem, Settlement, Spec, SpecCause, SpecLine, SpecLineId, Title, UnixMillis,
     WorkId, WorkIdeas, WorkState,
 };
@@ -26,7 +26,10 @@ fn asked_text(asked: &AskedQuestion, now: UnixMillis, more: bool) -> String {
     let question = &asked.question;
     let ago = age_label(now, question.opening.at);
     if more {
-        let rows: String = question_rows(question, now).into_iter().flatten().collect();
+        let rows: String = question_rows(question, asked.answered_by.as_ref(), now)
+            .into_iter()
+            .flatten()
+            .collect();
         return format!(
             "      {}: {}, asked {ago} ago\n{rows}",
             asked.title.as_str(),
@@ -363,17 +366,7 @@ async fn page<A: ProjectApi>(
 }
 
 fn given_text(given: &Given) -> String {
-    match &given.giver {
-        Giver::Person(person) => format!("answered by {person}"),
-        Giver::Agent {
-            plume,
-            for_person: Some(person),
-        } => format!("answered by {plume}, an agent, for {person}"),
-        Giver::Agent {
-            plume,
-            for_person: None,
-        } => format!("answered by {plume}, an agent"),
-    }
+    format!("answered by {}", given.giver.described())
 }
 
 fn cause_text(cause: &SpecCause, spec: &Spec) -> String {
@@ -649,6 +642,7 @@ mod tests {
                 title: Title::parse("Rotate tokens").unwrap(),
                 outcome: None,
                 explainer: None,
+                answered_by: None,
             })
             .into_iter()
             .collect();

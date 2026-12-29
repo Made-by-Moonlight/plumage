@@ -3344,6 +3344,88 @@ mod board {
     }
 
     #[test]
+    fn every_answered_question_says_who_gave_the_answer_in_the_list_and_on_the_item() {
+        use plumage_kernel::{Giver, PlumePresence, PlumeRole};
+        let world = World::new();
+        block_on(plumage_backend_app::PresenceStore::note_plume(
+            &world.store,
+            &PlumePresence {
+                plume: plume("aerie"),
+                role: PlumeRole::Designer,
+                repos: std::collections::BTreeSet::new(),
+                tags: std::collections::BTreeSet::new(),
+                asked_at: UnixMillis::new(1),
+                craft: None,
+            },
+        ))
+        .unwrap();
+        let answers = [
+            ("a", "ethan", Giver::Person(plume("ethan"))),
+            (
+                "b",
+                "kite-for-ethan",
+                Giver::Agent {
+                    plume: plume("kite"),
+                    for_person: Some(plume("ethan")),
+                },
+            ),
+            (
+                "c",
+                "aerie",
+                Giver::Agent {
+                    plume: plume("aerie"),
+                    for_person: None,
+                },
+            ),
+        ];
+        for (item, by, _) in &answers {
+            world.add_here(item, Task::Work);
+            world.claim(item, "tawny").unwrap();
+            let asked = world.ask(item, "tawny", "How long?").unwrap();
+            world.answer(asked.id.as_str(), by, "An hour.").unwrap();
+        }
+        world.add_here("open", Task::Work);
+        world.claim("open", "tawny").unwrap();
+        world.ask("open", "tawny", "Which?").unwrap();
+
+        let listed = block_on(
+            ListQuestions {
+                store: &world.store,
+                clock: &world.clock,
+            }
+            .run(),
+        )
+        .unwrap();
+        for (item, _, giver) in &answers {
+            let found = listed
+                .asked
+                .iter()
+                .find(|asked| asked.question.item == name(item))
+                .unwrap();
+            assert_eq!(found.given.as_ref().map(|given| &given.giver), Some(giver));
+            let view = block_on(
+                GetItem {
+                    store: &world.store,
+                    clock: &world.clock,
+                }
+                .run(&name(item)),
+            )
+            .unwrap();
+            let [given] = view.answers.as_slice() else {
+                panic!("one answer on the item");
+            };
+            assert_eq!(&given.giver, giver);
+            assert_eq!(given.question, found.question.id);
+        }
+        let open = listed
+            .asked
+            .iter()
+            .find(|asked| asked.question.item == name("open"))
+            .unwrap();
+        assert!(open.given.is_none());
+    }
+
+    #[test]
     fn the_designer_answering_as_itself_is_shown_as_an_agent() {
         use plumage_kernel::{Giver, PlumePresence, PlumeRole, SpecCause};
         let world = spec_world();
@@ -3457,6 +3539,58 @@ mod board {
                 .unwrap()
                 .settled,
             agreed_to
+        );
+    }
+
+    #[test]
+    fn a_withdrawn_question_cannot_settle_what_was_built_differently() {
+        use plumage_backend_app::ReportBuiltDifferentlyError;
+        use plumage_kernel::Settlement;
+        let world = spec_world();
+        decide_tokens(&world);
+        write_line(&world, "Tokens live a day", &agreed()).unwrap();
+        world.add_here("x", Task::Work);
+        world.claim("x", "tawny").unwrap();
+        let asked = world.ask("x", "tawny", "How long?").unwrap();
+        world.want_more(asked.id.as_str(), "barn", None).unwrap();
+        world.assign("tawny").unwrap();
+        world.withdraw(asked.id.as_str(), "tawny").unwrap();
+        let withdrawn = Settlement::Asked(asked.id.clone());
+        assert!(matches!(
+            say_built_differently(&world, "x", 1, &withdrawn),
+            Err(ReportBuiltDifferentlyError::QuestionWithdrawn { .. })
+        ));
+        assert_eq!(read_spec(&world).unwrap().built_differently.len(), 0);
+    }
+
+    #[test]
+    fn the_answer_to_a_question_a_note_links_says_who_gave_it_though_the_line_was_not_rewritten() {
+        use plumage_kernel::{Giver, Settlement};
+        let world = spec_world();
+        decide_tokens(&world);
+        write_line(&world, "Tokens live a day", &agreed()).unwrap();
+        world.add_here("x", Task::Work);
+        world.claim("x", "tawny").unwrap();
+        let asked = world.ask("x", "tawny", "How long?").unwrap();
+        let settled = Settlement::Asked(asked.id.clone());
+        say_built_differently(&world, "x", 1, &settled).unwrap();
+        assert_eq!(read_spec(&world).unwrap().answers.len(), 0);
+        world
+            .answer(asked.id.as_str(), "kite-for-ethan", "An hour.")
+            .unwrap();
+        let view = read_spec(&world).unwrap();
+        assert_eq!(view.lines.len(), 1);
+        assert_eq!(view.lines[0].rewrites.len(), 0);
+        let [given] = view.answers.as_slice() else {
+            panic!("one answer behind the note");
+        };
+        assert_eq!(given.question, asked.id);
+        assert_eq!(
+            given.giver,
+            Giver::Agent {
+                plume: plume("kite"),
+                for_person: Some(plume("ethan")),
+            }
         );
     }
 

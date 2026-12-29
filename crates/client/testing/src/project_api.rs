@@ -1179,14 +1179,19 @@ impl ProjectApi for FakeProjectApi {
                     settled: settled.clone(),
                 })
             });
-        if let Ok(note) = &kept {
-            let taken = state.built.iter().any(|(of, held)| {
-                of == project && held.line == note.line && held.item == note.item
-            });
-            if !taken {
+        let kept = kept.map(|note| {
+            let taken = state
+                .built
+                .iter()
+                .find(|(of, held)| {
+                    of == project && held.line == note.line && held.item == note.item
+                })
+                .map(|(_, held)| held.clone());
+            taken.unwrap_or_else(|| {
                 state.built.push((project.clone(), note.clone()));
-            }
-        }
+                note
+            })
+        });
         std::future::ready(kept)
     }
 

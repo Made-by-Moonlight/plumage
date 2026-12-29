@@ -408,6 +408,7 @@ mod tests {
             observed: None,
             result: None,
             questions,
+            answered_by: Vec::new(),
             decision: linked_decision,
             edits: Vec::new(),
             repos: Vec::new(),

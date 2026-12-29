@@ -3,9 +3,9 @@ use std::time::Duration;
 
 use plumage_kernel::ItemCost;
 use plumage_kernel::{
-    BranchName, CheckCommand, CheckOutput, CommitId, Decision, DecisionId, DesignWait, IssueRef,
-    ItemEdit, ItemName, Line, Outcome, Phase, PlumeName, Prose, Question, RepoName, SessionCost,
-    TokenUsage, UnixMillis, VerifyWhen, WorkId,
+    BranchName, CheckCommand, CheckOutput, CommitId, Decision, DecisionId, DesignWait, Giver,
+    IssueRef, ItemEdit, ItemName, Line, Outcome, Phase, PlumeName, Prose, Question, QuestionId,
+    RepoName, SessionCost, TokenUsage, UnixMillis, VerifyWhen, WorkId,
 };
 
 use crate::{Card, CardState, RepoGap, age_label, span_label};
@@ -77,6 +77,7 @@ pub struct ItemDetail {
     pub observed: Option<ShownStatus>,
     pub result: Option<WorkResult>,
     pub questions: Vec<Question>,
+    pub answered_by: Vec<(QuestionId, Giver)>,
     pub decision: Option<Decision>,
     pub edits: Vec<ItemEdit>,
     pub repos: Vec<RepoWanted>,
@@ -171,6 +172,12 @@ pub struct RepoWanted {
 pub use plumage_kernel::ROOST_SILENT;
 
 impl ItemDetail {
+    pub fn answerer(&self, question: &QuestionId) -> Option<&Giver> {
+        self.answered_by
+            .iter()
+            .find_map(|(id, giver)| (id == question).then_some(giver))
+    }
+
     pub fn status_rows(&self) -> Vec<StatusRow> {
         [(&self.reported, "reported"), (&self.observed, "observed")]
             .into_iter()
@@ -374,6 +381,7 @@ mod tests {
             observed: None,
             result: None,
             questions: Vec::new(),
+            answered_by: Vec::new(),
             decision: None,
             edits: Vec::new(),
             repos: repos

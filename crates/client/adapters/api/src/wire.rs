@@ -14,13 +14,13 @@ use plumage_client_domain::{
 };
 use plumage_kernel::{
     AnswerText, BranchName, CheckCommand, CheckOutput, Choice, Choices, ChoicesError, CommitId,
-    CommitIdError, Craft, Decision, DecisionId, DesignWait, EntryName, FieldChange, ImageError,
-    IssueRef, IssueRefError, ItemCost, ItemEdit, ItemField, ItemKind, ItemLevel, ItemName, Line,
-    MergeWait, Micros, NameError, Opening, Outcome, Phase, PlumeName, PlumePresence, PlumeRole,
-    ProjectId, Prose, Question, QuestionId, QuestionText, Recorded, ReleaseReason, Remark,
-    RepoName, ReworkReason, Ruling, SessionCost, Stage, Statement, StatusSource, Step, Tag,
-    TextError, Title, TitleError, TokenUsage, Turn, UnixMillis, Verdict, VerifyAgainReason,
-    VerifyWhen, Withdrawal, WorkId,
+    CommitIdError, Craft, Decision, DecisionId, DesignWait, EntryName, FieldChange, Giver,
+    ImageError, IssueRef, IssueRefError, ItemCost, ItemEdit, ItemField, ItemKind, ItemLevel,
+    ItemName, Line, MergeWait, Micros, NameError, Opening, Outcome, Phase, PlumeName,
+    PlumePresence, PlumeRole, ProjectId, Prose, Question, QuestionId, QuestionText, Recorded,
+    ReleaseReason, Remark, RepoName, ReworkReason, Ruling, SessionCost, Stage, Statement,
+    StatusSource, Step, Tag, TextError, Title, TitleError, TokenUsage, Turn, UnixMillis, Verdict,
+    VerifyAgainReason, VerifyWhen, Withdrawal, WorkId,
 };
 use plumage_protocol::board::v1 as pb;
 
@@ -752,6 +752,16 @@ pub fn detail(response: pb::GetItemResponse) -> Result<ItemDetail, WireError> {
             .iter()
             .map(question)
             .collect::<Result<_, _>>()?,
+        answered_by: response
+            .answers
+            .iter()
+            .map(|sent| {
+                Ok((
+                    question_id("answers.question", &sent.question)?,
+                    giver(sent)?,
+                ))
+            })
+            .collect::<Result<_, WireError>>()?,
         decision: response.decision.as_ref().map(decision).transpose()?,
         edits: response.edits.iter().map(edit).collect::<Result<_, _>>()?,
         repos: response
@@ -964,6 +974,20 @@ pub fn decision(sent: &pb::Decision) -> Result<Decision, WireError> {
     })
 }
 
+fn giver(sent: &pb::Answerer) -> Result<Giver, WireError> {
+    let by = plume("answered_by.by", &sent.by)?;
+    if !sent.by_agent {
+        return Ok(Giver::Person(by));
+    }
+    let for_person = (!sent.for_person.is_empty())
+        .then(|| plume("answered_by.for_person", &sent.for_person))
+        .transpose()?;
+    Ok(Giver::Agent {
+        plume: by,
+        for_person,
+    })
+}
+
 pub fn asked(asked: &pb::AskedQuestion) -> Result<AskedQuestion, WireError> {
     Ok(AskedQuestion {
         question: required_question(asked.question.as_ref())?,
@@ -972,6 +996,7 @@ pub fn asked(asked: &pb::AskedQuestion) -> Result<AskedQuestion, WireError> {
         explainer: (!asked.explainer.is_empty())
             .then(|| plume("explainer", &asked.explainer))
             .transpose()?,
+        answered_by: asked.answered_by.as_ref().map(giver).transpose()?,
     })
 }
 
@@ -1388,6 +1413,7 @@ mod tests {
             brief: None,
             links: None,
             progress: Vec::new(),
+            answers: Vec::new(),
             status: None,
             observed: None,
             result: None,
@@ -1542,6 +1568,7 @@ mod tests {
             brief: Some(pb::Brief::default()),
             links: Some(pb::Links::default()),
             progress: Vec::new(),
+            answers: Vec::new(),
             result: None,
             questions: Vec::new(),
             decision: None,

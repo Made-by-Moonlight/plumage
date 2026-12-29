@@ -818,20 +818,14 @@ impl ChatStore for PgItemStore {
             .execute(&mut *transaction)
             .await
             .map_err(unwritable_chat)?;
-        sqlx::query("UPDATE spec_built_differently SET work = $3 WHERE project = $1 AND work = $2")
-            .bind(project.as_str())
-            .bind(from.as_str())
-            .bind(into.id.as_str())
-            .execute(&mut *transaction)
-            .await
-            .map_err(unwritable_chat)?;
-        sqlx::query("UPDATE spec_wordings SET work = $3 WHERE project = $1 AND work = $2")
-            .bind(project.as_str())
-            .bind(from.as_str())
-            .bind(into.id.as_str())
-            .execute(&mut *transaction)
-            .await
-            .map_err(unwritable_chat)?;
+        move_spec(
+            &mut transaction,
+            project.as_str(),
+            from.as_str(),
+            into.id.as_str(),
+            0,
+        )
+        .await?;
         sqlx::query("DELETE FROM chat_work WHERE project = $1 AND id = $2")
             .bind(project.as_str())
             .bind(from.as_str())

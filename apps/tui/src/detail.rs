@@ -122,6 +122,7 @@ pub fn item_text(item: &ItemDetail) -> String {
         observed: _,
         result,
         questions,
+        answered_by: _,
         decision,
         edits,
         repos: _,
@@ -173,7 +174,11 @@ pub fn item_text(item: &ItemDetail) -> String {
                     age_label(*now, question.opening.at),
                     needs(question)
                 );
-                std::iter::once(Some(asked)).chain(question_rows(question, *now))
+                std::iter::once(Some(asked)).chain(question_rows(
+                    question,
+                    item.answerer(&question.id),
+                    *now,
+                ))
             }),
         ),
         section(
@@ -407,6 +412,7 @@ mod tests {
             observed: None,
             result: None,
             questions: Vec::new(),
+            answered_by: Vec::new(),
             decision: None,
             edits: Vec::new(),
             repos: Vec::new(),
@@ -696,5 +702,22 @@ mod tests {
         item.questions = vec![answered("token-rotation", 1)];
 
         insta::assert_snapshot!(item_text(&item));
+    }
+
+    #[test]
+    fn says_who_answered_each_question_and_that_an_agent_did_for_a_person() {
+        use plumage_kernel::{Giver, QuestionId};
+        let mut item = bare();
+        item.questions = vec![answered("token-rotation", 1)];
+        assert!(!item_text(&item).contains("answered by"));
+        let question = QuestionId::of(&ItemName::parse("token-rotation").unwrap(), 1);
+        item.answered_by = vec![(
+            question,
+            Giver::Agent {
+                plume: PlumeName::parse("kite").unwrap(),
+                for_person: Some(PlumeName::parse("tawny").unwrap()),
+            },
+        )];
+        assert!(item_text(&item).contains("answered by    kite, an agent, for tawny"));
     }
 }

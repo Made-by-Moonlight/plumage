@@ -669,7 +669,7 @@ mod agent_session {
         };
         world.add_linked("farewell", None, needs).await;
 
-        let (_, failed) = build(&world, "tawny", "hi").await;
+        let (_, failed) = Box::pin(build(&world, "tawny", "hi")).await;
         assert!(
             has_no_work(&world, "barn").await,
             "there is nothing to verify before the checks are in"
@@ -688,7 +688,7 @@ mod agent_session {
             rework.progress[0].learned,
             Some(prose("The greeting is too short."))
         );
-        let (started, reworked) = build(&world, "tawny", "hi there").await;
+        let (started, reworked) = Box::pin(build(&world, "tawny", "hi there")).await;
         let Job::Build { beginning, .. } = started else {
             panic!("expected a rework");
         };

@@ -41,6 +41,21 @@ impl Giver {
         Self::Person(by.clone())
     }
 
+    /// Who gave the answer, in words: `tawny`, `kite, an agent` or `kite, an agent, for tawny`.
+    pub fn described(&self) -> String {
+        match self {
+            Self::Person(person) => person.to_string(),
+            Self::Agent {
+                plume,
+                for_person: Some(person),
+            } => format!("{plume}, an agent, for {person}"),
+            Self::Agent {
+                plume,
+                for_person: None,
+            } => format!("{plume}, an agent"),
+        }
+    }
+
     pub fn is_agent(&self) -> bool {
         match self {
             Self::Agent { .. } => true,

@@ -961,7 +961,8 @@ pub fn report_built_differently(error: &ReportBuiltDifferentlyError) -> Status {
         ReportBuiltDifferentlyError::UnknownLine(_) => field("line"),
         ReportBuiltDifferentlyError::UnknownItem => field("item"),
         ReportBuiltDifferentlyError::NoSuchDecision(_)
-        | ReportBuiltDifferentlyError::NoSuchQuestion { .. } => field("settled"),
+        | ReportBuiltDifferentlyError::NoSuchQuestion { .. }
+        | ReportBuiltDifferentlyError::QuestionWithdrawn { .. } => field("settled"),
         ReportBuiltDifferentlyError::Contended => contended(message),
         ReportBuiltDifferentlyError::Unavailable(fault) => unavailable(fault),
     }
