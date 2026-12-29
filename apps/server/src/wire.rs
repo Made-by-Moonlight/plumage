@@ -18,7 +18,7 @@ use plumage_kernel::{
     ReleaseReason, RepoName, ReworkReason, Ruling, SessionCost, StatusSource, StepKind, Tag,
     TokenUsage, UnixMillis, Verdict, VerifyAgainReason, VerifyWhen, WorkId,
 };
-use plumage_kernel::{ItemEdit, ItemField, MergeWait, Withdrawal};
+use plumage_kernel::{GateKind, ItemEdit, ItemField, MergeWait, Withdrawal};
 use plumage_protocol::board::v1 as pb;
 
 pub fn linked_issue(linked: &LinkedIssue) -> pb::LinkedIssue {
@@ -138,6 +138,9 @@ fn merge_wait(wait: &MergeWait) -> pb::MergeWait {
     pb::MergeWait {
         why: wait.why.as_str().to_owned(),
         pull_request: wait.pull_request.as_str().to_owned(),
+        gate: wait
+            .gate
+            .map_or_else(String::new, |gate| gate.slug().to_owned()),
     }
 }
 
@@ -802,10 +805,23 @@ impl Reader {
         let wait = wait?;
         let why = self.one("wait.why", Line::parse(&wait.why));
         let pull_request = self.one("wait.pull_request", Line::parse(&wait.pull_request));
+        let gate = if wait.gate.is_empty() {
+            None
+        } else {
+            Some(self.gate("wait.gate", &wait.gate)?)
+        };
         Some(MergeWait {
             why: why?,
             pull_request: pull_request?,
+            gate,
         })
+    }
+
+    pub fn gate(&mut self, field: &'static str, slug: &str) -> Option<GateKind> {
+        self.one(
+            field,
+            GateKind::from_slug(slug).ok_or("is not the name of a merge gate"),
+        )
     }
 
     pub fn optional<T, E: Display>(

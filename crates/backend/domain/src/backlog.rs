@@ -157,7 +157,7 @@ impl<'a> Backlog<'a> {
         let in_reach = self
             .repos_needed(item)
             .is_some_and(|needed| needed.is_subset(&assignee.repos));
-        let waiting = item.links.needs.iter().any(|need| !self.is_finished(need));
+        let waiting = item.links.needs.iter().any(|need| !self.has_landed(need));
         if item.state_at(self.now) != ItemState::Open
             || !in_reach
             || waiting
@@ -298,6 +298,28 @@ impl<'a> Backlog<'a> {
     fn chain_from(&self, work: &'a Item) -> impl Iterator<Item = &'a Item> + '_ {
         std::iter::successors(Some(work), |item| self.work_put_right_by(item))
             .take(self.items.len())
+    }
+
+    pub fn has_landed(&self, name: &ItemName) -> bool {
+        self.is_finished(name) && !self.is_held_at_a_gate(name, &mut BTreeSet::new())
+    }
+
+    fn is_held_at_a_gate(&self, name: &'a ItemName, seen: &mut BTreeSet<&'a ItemName>) -> bool {
+        let Some((name, item)) = self.items.get_key_value(name) else {
+            return false;
+        };
+        if !seen.insert(name) {
+            return false;
+        }
+        match &item.task {
+            Task::Work => {
+                item.merge_wait.is_some()
+                    || self
+                        .reworks_of(name)
+                        .any(|rework| self.is_held_at_a_gate(&rework.name, seen))
+            }
+            Task::Verify(work) => self.is_held_at_a_gate(work, seen),
+        }
     }
 
     pub fn is_finished(&self, name: &ItemName) -> bool {
@@ -674,8 +696,9 @@ mod tests {
     use std::time::Duration;
 
     use plumage_kernel::{
-        CommitId, ItemName, Outcome, PlumeName, Prose, QuestionText, ReleaseReason, Remark,
-        RepoName, ReworkStuck, Settled, Stage, Title, UnixMillis, Verdict, Withdrawal,
+        CommitId, GateKind, ItemName, Line, MergeWait, Outcome, PlumeName, Prose, QuestionText,
+        ReleaseReason, Remark, RepoName, ReworkStuck, Settled, Stage, Title, UnixMillis, Verdict,
+        Withdrawal,
     };
 
     use super::{Assignee, Backlog, GIVING_UP_LASTS, HELD_BACK_LASTS, REWORKS_WITHOUT_ASKING};
@@ -908,7 +931,7 @@ mod tests {
     fn an_item_awaiting_a_design_is_offered_only_once_it_is_signed_off() {
         let wait = plumage_kernel::DesignWait {
             project: plumage_kernel::ProjectId::parse("shop").unwrap(),
-            name: plumage_kernel::Line::parse("checkout").unwrap(),
+            name: Line::parse("checkout").unwrap(),
         };
         let waiting = Item {
             links: Links {
@@ -1112,6 +1135,51 @@ mod tests {
             Backlog::new(&finished, NOW).withdrawn_behind(&name("x")),
             Vec::<&ItemName>::new()
         );
+    }
+
+    fn held_at(item: &Item, gate: GateKind) -> Item {
+        Item {
+            merge_wait: Some(Box::new(MergeWait {
+                why: Line::parse("a person must approve").unwrap(),
+                pull_request: Line::parse("pull request #7").unwrap(),
+                gate: Some(gate),
+            })),
+            ..item.clone()
+        }
+    }
+
+    #[test]
+    fn what_needs_work_held_at_a_gate_waits_for_its_merge_and_unrelated_work_goes_on() {
+        let mut items = vec![
+            held_at(&done(&work("x", 0), "snowy"), GateKind::YourApproval),
+            judged("verify-x", "x", Verdict::Pass),
+            needing("on-x", &["x"]),
+            needing("on-check", &["verify-x"]),
+            work("unrelated", 1),
+        ];
+        assert_eq!(offered(&items, &assignee(&[])), ["unrelated"]);
+        assert!(Backlog::new(&items, NOW).is_finished(&name("x")));
+
+        items[0] = done(&work("x", 0), "snowy");
+        assert_eq!(
+            offered(&items, &assignee(&[])),
+            ["on-check", "on-x", "unrelated"]
+        );
+    }
+
+    #[test]
+    fn what_needs_work_whose_rework_is_held_at_a_gate_waits_for_the_rework_to_merge() {
+        let items = vec![
+            done(&work("x", 0), "snowy"),
+            judged("verify-x", "x", Verdict::Fail),
+            held_at(
+                &done(&rework("x-rework-1", "x"), "snowy"),
+                GateKind::YourApproval,
+            ),
+            judged("verify-x-rework-1", "x-rework-1", Verdict::Pass),
+            needing("on-x", &["x"]),
+        ];
+        assert_eq!(offered(&items, &assignee(&[])), Vec::<String>::new());
     }
 
     #[test]

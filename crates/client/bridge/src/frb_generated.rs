@@ -2926,6 +2926,7 @@ impl SseDecode for crate::api::CardDto {
         let mut var_tags = <Vec<String>>::sse_decode(deserializer);
         let mut var_questionId = <Option<String>>::sse_decode(deserializer);
         let mut var_mergeWhy = <Option<String>>::sse_decode(deserializer);
+        let mut var_mergeGate = <Option<String>>::sse_decode(deserializer);
         let mut var_mergePullRequest = <Option<String>>::sse_decode(deserializer);
         let mut var_withdrawn = <bool>::sse_decode(deserializer);
         let mut var_linkLines = <Vec<String>>::sse_decode(deserializer);
@@ -2945,6 +2946,7 @@ impl SseDecode for crate::api::CardDto {
             tags: var_tags,
             question_id: var_questionId,
             merge_why: var_mergeWhy,
+            merge_gate: var_mergeGate,
             merge_pull_request: var_mergePullRequest,
             withdrawn: var_withdrawn,
             link_lines: var_linkLines,
@@ -5329,6 +5331,7 @@ impl flutter_rust_bridge::IntoDart for crate::api::CardDto {
             self.tags.into_into_dart().into_dart(),
             self.question_id.into_into_dart().into_dart(),
             self.merge_why.into_into_dart().into_dart(),
+            self.merge_gate.into_into_dart().into_dart(),
             self.merge_pull_request.into_into_dart().into_dart(),
             self.withdrawn.into_into_dart().into_dart(),
             self.link_lines.into_into_dart().into_dart(),
@@ -7070,6 +7073,7 @@ impl SseEncode for crate::api::CardDto {
         <Vec<String>>::sse_encode(self.tags, serializer);
         <Option<String>>::sse_encode(self.question_id, serializer);
         <Option<String>>::sse_encode(self.merge_why, serializer);
+        <Option<String>>::sse_encode(self.merge_gate, serializer);
         <Option<String>>::sse_encode(self.merge_pull_request, serializer);
         <bool>::sse_encode(self.withdrawn, serializer);
         <Vec<String>>::sse_encode(self.link_lines, serializer);

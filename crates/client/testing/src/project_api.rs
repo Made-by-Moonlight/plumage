@@ -5,14 +5,14 @@ use std::time::Duration;
 
 use plumage_client_app::{
     Accepted, Archival, Assignee, Clock as _, OpenWork, OtherWork, ProjectApi, ProjectApiError,
-    ProjectList, ProjectOpen, ProjectView, Proposing, WorkBrief,
+    ProjectGates, ProjectList, ProjectOpen, ProjectView, Proposing, WorkBrief,
 };
 use plumage_kernel::{
     Awaited, BuiltDifferently, ChatFiling, ChatImage, ChatMessage, ChatProposal, Decision,
-    DesignPreview, DesignVersion, DraftItem, Fault, Handled, ItemName, KeptDesign, Line, PlumeName,
-    Previewed, Project, ProjectId, ProposalId, Prose, Recorded, ReplyHold, SentItem, Settlement,
-    SignOff, Spec, SpecCause, SpecLine, SpecLineId, SpecWording, Title, Work, WorkId, WorkIdeas,
-    WorkState,
+    DesignPreview, DesignVersion, DraftItem, Fault, GateChange, GateRecord, Handled, ItemName,
+    KeptDesign, Line, MergeGates, PlumeName, Previewed, Project, ProjectId, ProposalId, Prose,
+    Recorded, ReplyHold, SentItem, Settlement, SignOff, Spec, SpecCause, SpecLine, SpecLineId,
+    SpecWording, Title, Work, WorkId, WorkIdeas, WorkState,
 };
 
 use crate::FakeClock;
@@ -30,6 +30,9 @@ struct State {
     sign_offs: Vec<(ProjectId, SignOff)>,
     specs: Vec<(ProjectId, SpecLine)>,
     built: Vec<(ProjectId, BuiltDifferently)>,
+    gates: Vec<(ProjectId, MergeGates)>,
+    gate_changes: Vec<(ProjectId, GateRecord)>,
+    item_projects: Vec<(ItemName, ProjectId)>,
 }
 
 impl State {
@@ -252,11 +255,44 @@ impl FakeProjectApi {
             sign_offs: Vec::new(),
             specs: Vec::new(),
             built: Vec::new(),
+            gates: Vec::new(),
+            gate_changes: Vec::new(),
+            item_projects: Vec::new(),
         })))
     }
 
     fn state(&self) -> MutexGuard<'_, State> {
         self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    pub fn item_sent_by(&self, item: &ItemName, project: &ProjectId) {
+        self.state()
+            .item_projects
+            .push((item.clone(), project.clone()));
+    }
+
+    pub fn start(&self, project: Project) {
+        self.state().projects.push(project);
+    }
+
+    fn gates_of(state: &State, project: &ProjectId) -> MergeGates {
+        state
+            .gates
+            .iter()
+            .find(|(of, _)| of == project)
+            .map_or_else(MergeGates::standard, |(_, gates)| gates.clone())
+    }
+
+    fn gates_view(state: &State, project: &ProjectId) -> ProjectGates {
+        ProjectGates {
+            gates: Self::gates_of(state, project),
+            changes: state
+                .gate_changes
+                .iter()
+                .filter(|(of, _)| of == project)
+                .map(|(_, record)| record.clone())
+                .collect(),
+        }
     }
 
     #[must_use]
@@ -1210,6 +1246,55 @@ impl ProjectApi for FakeProjectApi {
             found.sort_by(|a, b| a.name.as_str().cmp(b.name.as_str()));
             found
         }))
+    }
+
+    fn merge_gates(
+        &self,
+        project: &ProjectId,
+    ) -> impl Future<Output = Result<ProjectGates, ProjectApiError>> + Send {
+        let state = self.state();
+        std::future::ready(
+            state
+                .project(project)
+                .map(|_| Self::gates_view(&state, project)),
+        )
+    }
+
+    fn change_merge_gates(
+        &self,
+        project: &ProjectId,
+        change: GateChange,
+        by: &PlumeName,
+    ) -> impl Future<Output = Result<ProjectGates, ProjectApiError>> + Send {
+        let mut state = self.state();
+        let changed = state.project(project).and_then(|_| {
+            Self::gates_of(&state, project)
+                .changed(change)
+                .map_err(|_refused| ProjectApiError::InvalidFields(vec!["gate".to_owned()]))
+        });
+        let done = changed.map(|gates| {
+            let record = GateRecord::of(change, by.clone(), state.clock.now());
+            state.gates.retain(|(of, _)| of != project);
+            state.gates.push((project.clone(), gates));
+            state.gate_changes.push((project.clone(), record));
+            Self::gates_view(&state, project)
+        });
+        std::future::ready(done)
+    }
+
+    fn item_merge_gates(
+        &self,
+        item: &ItemName,
+    ) -> impl Future<Output = Result<MergeGates, ProjectApiError>> + Send {
+        let state = self.state();
+        let gates = state
+            .item_projects
+            .iter()
+            .find(|(sent, _)| sent == item)
+            .map_or_else(MergeGates::standard, |(_, project)| {
+                Self::gates_of(&state, project)
+            });
+        std::future::ready(Ok(gates))
     }
 }
 

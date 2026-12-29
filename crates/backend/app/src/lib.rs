@@ -25,6 +25,7 @@ mod list_designs;
 mod list_plumes;
 mod list_projects;
 mod list_questions;
+mod merge_gates;
 mod offer_again;
 mod on_question;
 mod open_rework;
@@ -92,6 +93,10 @@ pub use list_designs::{ListDesigns, ListDesignsError};
 pub use list_plumes::{ListPlumes, ListPlumesError};
 pub use list_projects::{ListProjects, ListProjectsError, ProjectList, ProjectOpen};
 pub use list_questions::{AskedQuestion, ListQuestions, ListQuestionsError, Questions};
+pub use merge_gates::{
+    ChangeMergeGates, ChangeMergeGatesError, ItemMergeGates, ProjectGates, ReadMergeGates,
+    ReadMergeGatesError,
+};
 pub use offer_again::{OfferAgain, OfferAgainError};
 pub use open_rework::{OpenRework, OpenReworkError};
 pub use plume_costs::{ListPlumeCosts, ListPlumeCostsError};

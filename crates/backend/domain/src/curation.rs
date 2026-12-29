@@ -425,6 +425,7 @@ mod tests {
             .waiting_to_merge(plumage_kernel::MergeWait {
                 why: "guarded".parse().unwrap(),
                 pull_request: "https://forge.test/pull/1".parse().unwrap(),
+                gate: None,
             })
             .unwrap();
         let withdrawn = waiting

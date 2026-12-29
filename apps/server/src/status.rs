@@ -15,12 +15,13 @@ use plumage_backend_app::{
     WithdrawQuestionError,
 };
 use plumage_backend_app::{BrainStoreError, BriefBrainError, SearchBrainError, WriteBrainError};
+use plumage_backend_app::{ChangeMergeGatesError, ReadMergeGatesError};
 use plumage_backend_app::{
     ReadSpecError, ReportBuiltDifferentlyError, RewriteSpecLineError, SpecCauseError,
     WriteSpecLineError,
 };
 use plumage_backend_domain::ProposeError;
-use plumage_kernel::{Fault, ItemName, MOST_ANSWER, PlumeName, QuestionId};
+use plumage_kernel::{Fault, GateError, ItemName, MOST_ANSWER, PlumeName, QuestionId};
 use plumage_protocol::errors::v1::ErrorReason;
 use tonic::{Code, Status};
 use tonic_types::{ErrorDetails, StatusExt};
@@ -965,6 +966,36 @@ pub fn report_built_differently(error: &ReportBuiltDifferentlyError) -> Status {
         | ReportBuiltDifferentlyError::QuestionWithdrawn { .. } => field("settled"),
         ReportBuiltDifferentlyError::Contended => contended(message),
         ReportBuiltDifferentlyError::Unavailable(fault) => unavailable(fault),
+    }
+}
+
+pub fn read_merge_gates(error: &ReadMergeGatesError) -> Status {
+    let message = error.to_string();
+    match error {
+        ReadMergeGatesError::UnknownProject => no_project(message),
+        ReadMergeGatesError::Unavailable(fault) => unavailable(fault),
+    }
+}
+
+pub fn change_merge_gates(error: &ChangeMergeGatesError) -> Status {
+    let message = error.to_string();
+    match error {
+        ChangeMergeGatesError::UnknownProject => no_project(message),
+        ChangeMergeGatesError::NotAPersonOrDesigner { by } => status_with(
+            Code::PermissionDenied,
+            ErrorReason::NotAPerson,
+            message,
+            vec![("by".to_owned(), by.to_string())],
+        ),
+        ChangeMergeGatesError::Refused(refusal) => invalid(&[FieldViolation {
+            field: match refusal {
+                GateError::NoSuchPlace { .. } => "place",
+                GateError::Fixed(_) | GateError::AlreadyThere(_) | GateError::NotThere(_) => "gate",
+            },
+            problem: message,
+        }]),
+        ChangeMergeGatesError::Contended => contended(message),
+        ChangeMergeGatesError::Unavailable(fault) => unavailable(fault),
     }
 }
 

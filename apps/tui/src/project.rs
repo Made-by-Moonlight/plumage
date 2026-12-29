@@ -1,19 +1,19 @@
 use std::process::ExitCode;
 
 use plumage_client_app::{
-    Accepted, Archival, AskedQuestion, OpenWork, ProjectApi, ProjectApiError, ProjectList,
-    ProjectView, RoostControl, ShownDesign, age_label, chat_notice, show_designs,
+    Accepted, Archival, AskedQuestion, OpenWork, ProjectApi, ProjectApiError, ProjectGates,
+    ProjectList, ProjectView, RoostControl, ShownDesign, age_label, chat_notice, show_designs,
 };
 use plumage_kernel::{
-    BuiltDifferently, ChatMessage, ChatProposal, Given, Line, PlumeName, Preview, ProjectId,
-    ProposalId, SentItem, Settlement, Spec, SpecCause, SpecLine, SpecLineId, Title, UnixMillis,
-    WorkId, WorkIdeas, WorkState,
+    BuiltDifferently, ChatMessage, ChatProposal, GateChange, GateKind, Given, Line, PlumeName,
+    Preview, ProjectId, ProposalId, SentItem, Settlement, Spec, SpecCause, SpecLine, SpecLineId,
+    Title, UnixMillis, WorkId, WorkIdeas, WorkState,
 };
 
 use crate::commands::{named, print, say};
 use crate::markdown::plain;
 use crate::questions::{needs, question_rows};
-use crate::{ProjectCommand, SpecCommand};
+use crate::{GatesCommand, ProjectCommand, SpecCommand};
 
 fn names(work: &[WorkId]) -> String {
     work.iter()
@@ -112,6 +112,131 @@ async fn sign_off<A: ProjectApi>(
             signed.version
         )
     }))
+}
+
+fn gates_text(project: &ProjectId, shown: &ProjectGates) -> String {
+    let gates: Vec<String> = shown
+        .gates
+        .in_order()
+        .iter()
+        .enumerate()
+        .map(|(index, gate)| {
+            let who = if gate.waits_for_a_person() {
+                "a person decides"
+            } else {
+                "decided by Plumage"
+            };
+            format!("  {}. {} ({}): {who}", index + 1, gate.title(), gate.slug())
+        })
+        .collect();
+    let changes: Vec<String> = shown
+        .changes
+        .iter()
+        .map(|change| {
+            format!(
+                "  {} {} {}",
+                age_stamp(change.at),
+                change.by,
+                change.what.as_str()
+            )
+        })
+        .collect();
+    let history = if changes.is_empty() {
+        "  no changes yet".to_owned()
+    } else {
+        changes.join("\n")
+    };
+    format!(
+        "merge gates of {project}, in order:\n{}\nchanges:\n{history}",
+        gates.join("\n")
+    )
+}
+
+fn age_stamp(at: UnixMillis) -> String {
+    let seconds = at.get().div_euclid(1000);
+    let days = seconds.div_euclid(86_400);
+    let minutes = seconds.rem_euclid(86_400) / 60;
+    let shifted = days + 719_468;
+    let era = shifted.div_euclid(146_097);
+    let day_of_era = shifted.rem_euclid(146_097);
+    let year_of_era =
+        (day_of_era - day_of_era / 1460 + day_of_era / 36_524 - day_of_era / 146_096) / 365;
+    let day_of_year = day_of_era - (365 * year_of_era + year_of_era / 4 - year_of_era / 100);
+    let month_part = (5 * day_of_year + 2) / 153;
+    let day = day_of_year - (153 * month_part + 2) / 5 + 1;
+    let month = if month_part < 10 {
+        month_part + 3
+    } else {
+        month_part - 9
+    };
+    let year = year_of_era + era * 400 + i64::from(month <= 2);
+    format!(
+        "{year:04}-{month:02}-{day:02} {:02}:{:02} UTC",
+        minutes / 60,
+        minutes % 60
+    )
+}
+
+async fn gates_command<A: ProjectApi>(api: &A, command: GatesCommand) -> ExitCode {
+    match command {
+        GatesCommand::List { project } => gates(api, &project).await,
+        GatesCommand::Add {
+            project,
+            gate,
+            place,
+            person,
+        } => {
+            change_gates(api, &project, &gate, person, |gate| GateChange::Add {
+                gate,
+                place,
+            })
+            .await
+        }
+        GatesCommand::Remove {
+            project,
+            gate,
+            person,
+        } => change_gates(api, &project, &gate, person, GateChange::Remove).await,
+        GatesCommand::Move {
+            project,
+            gate,
+            place,
+            person,
+        } => {
+            change_gates(api, &project, &gate, person, |gate| GateChange::Move {
+                gate,
+                place,
+            })
+            .await
+        }
+    }
+}
+
+async fn gates<A: ProjectApi>(api: &A, project: &ProjectId) -> ExitCode {
+    say(api
+        .merge_gates(project)
+        .await
+        .map(|shown| gates_text(project, &shown)))
+}
+
+async fn change_gates<A: ProjectApi>(
+    api: &A,
+    project: &ProjectId,
+    gate: &str,
+    person: Option<PlumeName>,
+    change: impl FnOnce(GateKind) -> GateChange,
+) -> ExitCode {
+    let Some(gate) = GateKind::from_slug(gate) else {
+        eprintln!(
+            "plumage: gate: {gate:?} is not a merge gate; the gates are {}",
+            GateKind::ALL.map(GateKind::slug).join(", ")
+        );
+        return ExitCode::FAILURE;
+    };
+    let changed = api
+        .change_merge_gates(project, change(gate), &named(person))
+        .await;
+    say(changed.map(|shown| gates_text(project, &shown)))
 }
 
 fn design_text(shown: &ShownDesign, project: &ProjectId) -> String {
@@ -546,6 +671,7 @@ pub async fn run<A: ProjectApi, R: RoostControl>(
             name,
             version,
         } => page(api, &project, &name, version).await,
+        ProjectCommand::Gates(command) => gates_command(api, command).await,
         ProjectCommand::SignOff {
             project,
             name,
@@ -630,7 +756,7 @@ mod tests {
         WorkIdeas, WorkState,
     };
 
-    use super::view_text;
+    use super::{age_stamp, gates_text, view_text};
 
     const PNG: [u8; 8] = [0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A];
     use crate::questions::tests::question;
@@ -970,5 +1096,28 @@ mod tests {
             built_differently: Vec::new(),
         };
         assert_eq!(super::spec_text(&none, &work), "tokens has no spec lines\n");
+    }
+
+    #[test]
+    fn gates_are_listed_in_order_with_who_changed_them_and_when() {
+        let gates = plumage_kernel::MergeGates::standard()
+            .changed(plumage_kernel::GateChange::Remove(
+                plumage_kernel::GateKind::DesignSignOff,
+            ))
+            .unwrap();
+        let shown = plumage_client_app::ProjectGates {
+            gates,
+            changes: vec![plumage_kernel::GateRecord::of(
+                plumage_kernel::GateChange::Remove(plumage_kernel::GateKind::DesignSignOff),
+                plumage_kernel::PlumeName::parse("sam").unwrap(),
+                UnixMillis::new(1_798_549_380_000),
+            )],
+        };
+        let text = gates_text(&plumage_kernel::ProjectId::parse("shop").unwrap(), &shown);
+        assert_eq!(
+            text,
+            "merge gates of shop, in order:\n  1. Fits onto main (fits-on-main): decided by Plumage\n  2. Checks are green (checks-are-green): decided by Plumage\n  3. Matches its spec (matches-its-spec): decided by Plumage\n  4. Your approval (your-approval): a person decides\nchanges:\n  2026-12-29 13:03 UTC sam removed Design sign-off"
+        );
+        assert_eq!(age_stamp(UnixMillis::new(0)), "1970-01-01 00:00 UTC");
     }
 }

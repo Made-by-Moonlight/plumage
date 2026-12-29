@@ -1,6 +1,6 @@
 use plumage_kernel::{Line, PlumeName, TextError};
 
-use crate::{BoardCommand, Command, CurateCommand, ProjectCommand, SpecCommand};
+use crate::{BoardCommand, Command, CurateCommand, GatesCommand, ProjectCommand, SpecCommand};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Designer {
@@ -93,6 +93,12 @@ impl Designer {
                     SpecCommand::BuiltDifferently { .. } => Err(Refusal::NotItsWork),
                     SpecCommand::Show { .. } => Ok(()),
                 },
+                ProjectCommand::Gates(gates) => match gates {
+                    GatesCommand::Add { person, .. }
+                    | GatesCommand::Remove { person, .. }
+                    | GatesCommand::Move { person, .. } => fill(person),
+                    GatesCommand::List { .. } => Ok(()),
+                },
                 ProjectCommand::Projects { .. }
                 | ProjectCommand::StartProject { .. }
                 | ProjectCommand::Project { .. }
@@ -113,7 +119,9 @@ mod tests {
     use clap::Parser;
 
     use super::{Designer, Refusal};
-    use crate::{Args, BoardCommand, Command, CurateCommand, ProjectCommand, SpecCommand};
+    use crate::{
+        Args, BoardCommand, Command, CurateCommand, GatesCommand, ProjectCommand, SpecCommand,
+    };
 
     fn kite() -> Designer {
         Designer {
@@ -270,6 +278,42 @@ mod tests {
             args.decision.unwrap().as_str(),
             "tawny asked for it in a project's chat; the designer kite added it"
         );
+    }
+
+    #[test]
+    fn a_designers_change_to_the_gates_is_recorded_under_its_name_for_the_person_who_asked() {
+        for args in [
+            vec!["gates", "add", "careful", "your-approval"],
+            vec!["gates", "remove", "careful", "your-approval"],
+            vec!["gates", "move", "careful", "your-approval", "4"],
+        ] {
+            let mut change = command(&args);
+            kite().prepare(&mut change).unwrap();
+            let Command::Project(ProjectCommand::Gates(
+                GatesCommand::Add { person, .. }
+                | GatesCommand::Remove { person, .. }
+                | GatesCommand::Move { person, .. },
+            )) = change
+            else {
+                panic!("{change:?}");
+            };
+            assert_eq!(person.unwrap().as_str(), "kite-for-tawny", "{args:?}");
+        }
+    }
+
+    #[test]
+    fn a_designer_cannot_change_the_gates_as_another_and_may_read_them() {
+        let mut as_another = command(&[
+            "gates",
+            "remove",
+            "careful",
+            "your-approval",
+            "--as",
+            "tawny",
+        ]);
+        assert_eq!(kite().prepare(&mut as_another), Err(Refusal::NotAsAnother));
+        let mut list = command(&["gates", "list", "careful"]);
+        assert_eq!(kite().prepare(&mut list), Ok(()));
     }
 
     #[test]

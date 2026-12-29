@@ -5,9 +5,10 @@ use plumage_client_domain::AskedQuestion;
 use crate::Assignee;
 use plumage_kernel::{
     BuiltDifferently, ChatFiling, ChatImage, ChatMessage, Decision, DesignPreview, DesignVersion,
-    DraftItem, Fault, FeatureItem, ItemName, KeptDesign, Line, PlumeName, Previewed, Project,
-    ProjectId, ProposalId, Prose, Question, QuestionId, Ruling, Settlement, SignOff, Spec,
-    SpecCause, SpecLine, SpecLineId, Title, UnixMillis, Work, WorkId, WorkIdeas,
+    DraftItem, Fault, FeatureItem, GateChange, GateRecord, ItemName, KeptDesign, Line, MergeGates,
+    PlumeName, Previewed, Project, ProjectId, ProposalId, Prose, Question, QuestionId, Ruling,
+    Settlement, SignOff, Spec, SpecCause, SpecLine, SpecLineId, Title, UnixMillis, Work, WorkId,
+    WorkIdeas,
 };
 
 /// A piece of work that is not done, with the question of a plume that waits on a person for it.
@@ -380,4 +381,33 @@ pub trait ProjectApi: Send + Sync {
         how: &Line,
         settled: &Settlement,
     ) -> impl Future<Output = Result<BuiltDifferently, ProjectApiError>> + Send;
+
+    /// The project's merge gates in order, with every change made to them.
+    fn merge_gates(
+        &self,
+        project: &ProjectId,
+    ) -> impl Future<Output = Result<ProjectGates, ProjectApiError>> + Send;
+
+    /// Makes one change to the project's gates for `by`, and keeps who made it and when. Refused
+    /// with `NotAPerson` for a plume, and with `InvalidFields` for a change the gates' rules
+    /// forbid, such as removing one of the first three.
+    fn change_merge_gates(
+        &self,
+        project: &ProjectId,
+        change: GateChange,
+        by: &PlumeName,
+    ) -> impl Future<Output = Result<ProjectGates, ProjectApiError>> + Send;
+
+    /// The gates an item must pass: those of the project whose chat sent it, or the standard five.
+    fn item_merge_gates(
+        &self,
+        item: &ItemName,
+    ) -> impl Future<Output = Result<MergeGates, ProjectApiError>> + Send;
+}
+
+/// A project's gates and every change made to them, oldest first.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProjectGates {
+    pub gates: MergeGates,
+    pub changes: Vec<GateRecord>,
 }

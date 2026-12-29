@@ -64,6 +64,14 @@ service ProjectService {
   rpc SignOffDesign(SignOffDesignRequest) returns (SignOffDesignResponse);
   // The sign-off of each design of the project that has one.
   rpc ListDesignSignOffs(ListDesignSignOffsRequest) returns (ListDesignSignOffsResponse);
+  // The project's merge gates in order, with every change made to them.
+  rpc ListMergeGates(ListMergeGatesRequest) returns (ListMergeGatesResponse);
+  // Adds, removes or moves one gate of the project, and keeps who did it and when. A plume is
+  // refused with ERROR_REASON_NOT_A_PERSON; a change the rules of the gates refuse is
+  // ERROR_REASON_INVALID_FIELD on "gate" or "place".
+  rpc ChangeMergeGates(ChangeMergeGatesRequest) returns (ChangeMergeGatesResponse);
+  // The gates an item must pass: those of the project whose chat sent it, or the standard five.
+  rpc ReadItemMergeGates(ReadItemMergeGatesRequest) returns (ReadItemMergeGatesResponse);
   // What a designer needs to answer in one piece of work, without taking it.
   rpc ReadWorkBrief(ReadWorkBriefRequest) returns (ReadWorkBriefResponse);
   // A person takes what a designer proposed in a piece of work, in one step: its decision is
@@ -497,6 +505,55 @@ message ListDesignSignOffsRequest {
 message ListDesignSignOffsResponse {
   // By name.
   repeated DesignSignOff sign_offs = 1;
+}
+
+message GateChangeRecord {
+  string by = 1;
+  int64 at_ms = 2;
+  // What was done, in words.
+  string what = 3;
+}
+
+message ListMergeGatesRequest {
+  string project = 1;
+}
+
+message ListMergeGatesResponse {
+  // In order, by slug: fits-on-main, checks-are-green, matches-its-spec, design-sign-off,
+  // your-approval.
+  repeated string gates = 1;
+  // Oldest first.
+  repeated GateChangeRecord changes = 2;
+}
+
+message ChangeMergeGatesRequest {
+  string project = 1;
+  // Who changes the gates.
+  string by = 2;
+  enum Operation {
+    OPERATION_UNSPECIFIED = 0;
+    OPERATION_ADD = 1;
+    OPERATION_REMOVE = 2;
+    OPERATION_MOVE = 3;
+  }
+  Operation operation = 3;
+  // The slug of the gate.
+  string gate = 4;
+  // Counted from 1. For adding, 0 puts the gate last. Moving needs one.
+  uint32 place = 5;
+}
+
+message ChangeMergeGatesResponse {
+  repeated string gates = 1;
+  repeated GateChangeRecord changes = 2;
+}
+
+message ReadItemMergeGatesRequest {
+  string item = 1;
+}
+
+message ReadItemMergeGatesResponse {
+  repeated string gates = 1;
 }
 
 message ReadWorkBriefRequest {
