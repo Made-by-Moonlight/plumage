@@ -1191,7 +1191,9 @@ const ABOUT_UNREAD_ISSUES: &str = "\n\nSome linked issues could not be read, and
 fn unread_reason(why: UnreadIssue) -> &'static str {
     match why {
         UnreadIssue::NotFound => "because the tracker has no such issue",
-        UnreadIssue::NoAccess => "because Plumage has no access to it",
+        UnreadIssue::NoAccess => {
+            "because no access is set up for it; a person can run `gh auth login` on the server machine, or set PLUMAGE_GITHUB_TOKEN for GitHub"
+        }
         UnreadIssue::Unavailable => "because the tracker did not answer",
     }
 }
