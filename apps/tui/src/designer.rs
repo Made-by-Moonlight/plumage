@@ -1,6 +1,6 @@
 use plumage_kernel::{Line, PlumeName, TextError};
 
-use crate::{BoardCommand, Command, CurateCommand, ProjectCommand};
+use crate::{BoardCommand, Command, CurateCommand, ProjectCommand, SpecCommand};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Designer {
@@ -86,6 +86,13 @@ impl Designer {
                 ProjectCommand::AcceptProposal { person, .. }
                 | ProjectCommand::DiscardProposal { person, .. }
                 | ProjectCommand::SignOff { person, .. } => fill(person),
+                ProjectCommand::Spec(spec) => match spec {
+                    SpecCommand::Write { person, .. } | SpecCommand::Rewrite { person, .. } => {
+                        fill(person)
+                    }
+                    SpecCommand::BuiltDifferently { .. } => Err(Refusal::NotItsWork),
+                    SpecCommand::Show { .. } => Ok(()),
+                },
                 ProjectCommand::Projects { .. }
                 | ProjectCommand::StartProject { .. }
                 | ProjectCommand::Project { .. }
@@ -106,7 +113,7 @@ mod tests {
     use clap::Parser;
 
     use super::{Designer, Refusal};
-    use crate::{Args, BoardCommand, Command, CurateCommand};
+    use crate::{Args, BoardCommand, Command, CurateCommand, ProjectCommand, SpecCommand};
 
     fn kite() -> Designer {
         Designer {
@@ -150,6 +157,106 @@ mod tests {
             panic!("{edit:?}");
         };
         assert_eq!(args.person.unwrap().as_str(), "kite-for-tawny");
+    }
+
+    #[test]
+    fn a_designers_spec_lines_are_written_under_its_name_for_the_person_who_asked() {
+        for args in [
+            vec![
+                "spec",
+                "write",
+                "plumage",
+                "tokens",
+                "Tokens live a day",
+                "--agreed",
+                "tokens-d1",
+            ],
+            vec![
+                "spec",
+                "rewrite",
+                "plumage",
+                "tokens-s1",
+                "Tokens live an hour",
+                "--answered",
+                "tokens-build-q1",
+            ],
+        ] {
+            let mut spec = command(&args);
+            kite().prepare(&mut spec).unwrap();
+            let Command::Project(ProjectCommand::Spec(
+                SpecCommand::Write { person, .. } | SpecCommand::Rewrite { person, .. },
+            )) = spec
+            else {
+                panic!("{spec:?}");
+            };
+            assert_eq!(person.unwrap().as_str(), "kite-for-tawny");
+        }
+        let mut own = command(&[
+            "spec",
+            "write",
+            "plumage",
+            "tokens",
+            "Tokens live a day",
+            "--agreed",
+            "tokens-d1",
+            "--as",
+            "tawny",
+        ]);
+        assert_eq!(kite().prepare(&mut own), Err(Refusal::NotAsAnother));
+    }
+
+    #[test]
+    fn a_designer_reads_a_spec_but_never_says_it_built_something_differently() {
+        let mut read = command(&["spec", "show", "plumage", "tokens"]);
+        assert_eq!(kite().prepare(&mut read), Ok(()));
+        let mut built = command(&[
+            "spec",
+            "built-differently",
+            "plumage",
+            "tokens-build",
+            "tokens-s1",
+            "Tokens live ten minutes",
+            "--agreed",
+            "tokens-d1",
+            "--as",
+            "owl",
+        ]);
+        assert_eq!(kite().prepare(&mut built), Err(Refusal::NotItsWork));
+    }
+
+    #[test]
+    fn a_spec_line_needs_exactly_one_cause_and_a_built_note_one_settlement() {
+        let parse = |args: &[&str]| {
+            Args::try_parse_from(std::iter::once("plumage").chain(args.iter().copied()))
+        };
+        assert!(parse(&["spec", "write", "plumage", "tokens", "Tokens live a day"]).is_err());
+        assert!(
+            parse(&[
+                "spec",
+                "write",
+                "plumage",
+                "tokens",
+                "Tokens live a day",
+                "--agreed",
+                "tokens-d1",
+                "--answered",
+                "tokens-build-q1",
+            ])
+            .is_err()
+        );
+        let built = [
+            "spec",
+            "built-differently",
+            "plumage",
+            "tokens-build",
+            "tokens-s1",
+            "Ten",
+            "--as",
+            "owl",
+        ];
+        assert!(parse(&built).is_err());
+        let asked = [&built[..], &["--asked", "tokens-build-q1"]].concat();
+        assert!(parse(&asked).is_ok());
     }
 
     #[test]

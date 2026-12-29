@@ -13,9 +13,10 @@ use plumage_backend_domain::{
     StatusReport, WorkResult,
 };
 use plumage_kernel::{
-    Awaited, ChatMessage, DecisionId, Design, DesignPreview, DesignVersion, Fault, ItemName,
-    KeptDesign, Line, PlumeName, PlumePresence, Previewed, Project, ProjectId, QuestionId,
-    RepoName, SignOff, SpecLine, SpecLineId, SpecWording, UnixMillis, Work, WorkId, WorkIdeas,
+    Awaited, BuiltDifferently, ChatMessage, DecisionId, Design, DesignPreview, DesignVersion,
+    Fault, ItemName, KeptDesign, Line, PlumeName, PlumePresence, Previewed, Project, ProjectId,
+    QuestionId, RepoName, Settlement, SignOff, SpecCause, SpecLine, SpecLineId, SpecWording,
+    UnixMillis, Work, WorkId, WorkIdeas,
 };
 use plumage_kernel::{ItemEdit, StepKind};
 
@@ -82,7 +83,8 @@ pub struct InMemoryItemStore {
     usages: Mutex<Vec<SessionUsage>>,
     design_usages: Mutex<Vec<DesignUsage>>,
     steps: Mutex<Vec<(ItemName, MarkedStep)>>,
-    specs: Mutex<Vec<SpecLine>>,
+    specs: Mutex<Vec<(ProjectId, SpecLine)>>,
+    built: Mutex<Vec<(ProjectId, BuiltDifferently)>>,
     prices: Mutex<BTreeMap<String, ModelPrice>>,
     unavailable: AtomicBool,
     stale_updates: AtomicUsize,
@@ -127,6 +129,49 @@ impl InMemoryItemStore {
         match self.fault() {
             Some(fault) => Err(ItemStoreError::Unavailable(fault)),
             None => Ok(read(&self.chats())),
+        }
+    }
+
+    fn move_spec(&self, project: &ProjectId, from: &WorkId, into: &WorkId, decisions: u32) {
+        let mut specs = self.specs.lock().unwrap_or_else(PoisonError::into_inner);
+        let held = specs
+            .iter()
+            .filter(|(of, line)| of == project && line.id.work() == into)
+            .map(|(_, line)| line.id.number())
+            .max()
+            .unwrap_or(0);
+        let carried = |wording: &SpecWording| {
+            let cause = match &wording.cause {
+                SpecCause::Agreed(id) if id.work() == from => {
+                    SpecCause::Agreed(DecisionId::of(into, id.number().saturating_add(decisions)))
+                }
+                cause @ (SpecCause::Agreed(_)
+                | SpecCause::Answered(_)
+                | SpecCause::FailedCheck(_)) => cause.clone(),
+            };
+            SpecWording {
+                cause,
+                ..wording.clone()
+            }
+        };
+        let mut built = self.built.lock().unwrap_or_else(PoisonError::into_inner);
+        for (of, note) in built.iter_mut() {
+            if of == project && note.line.work() == from {
+                note.line = SpecLineId::of(into, note.line.number().saturating_add(held));
+                if let Settlement::Agreed(id) = &note.settled {
+                    note.settled = Settlement::Agreed(DecisionId::of(
+                        into,
+                        id.number().saturating_add(decisions),
+                    ));
+                }
+            }
+        }
+        for (of, line) in specs.iter_mut() {
+            if of == project && line.id.work() == from {
+                line.id = SpecLineId::of(into, line.id.number().saturating_add(held));
+                line.first = carried(&line.first);
+                line.rewrites = line.rewrites.iter().map(carried).collect();
+            }
         }
     }
 
@@ -754,6 +799,7 @@ impl ChatStore for InMemoryItemStore {
             chats
                 .work
                 .retain(|stored| !(&stored.project == project && &stored.id == from));
+            self.move_spec(project, from, &into.id, 0);
             Ok(())
         }))
     }
@@ -803,6 +849,7 @@ impl ChatStore for InMemoryItemStore {
             if !joined.decisions.is_empty() || !joined.proposals.is_empty() {
                 chats.ideas.insert((project.clone(), into.clone()), joined);
             }
+            self.move_spec(project, from, into, decisions);
             for entry in self.items().values_mut() {
                 let moved = entry
                     .item
@@ -855,6 +902,14 @@ impl ChatStore for InMemoryItemStore {
                 .messages
                 .retain(|(of, message)| !(of == project && &message.work == work));
             chats.ideas.remove(&(project.clone(), work.clone()));
+            self.specs
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .retain(|(of, line)| !(of == project && line.id.work() == work));
+            self.built
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .retain(|(of, note)| !(of == project && note.line.work() == work));
             Ok(())
         }))
     }
@@ -874,6 +929,14 @@ impl ChatStore for InMemoryItemStore {
             chats.previews.retain(|(of, _)| of != project);
             chats.sign_offs.retain(|(of, _)| of != project);
             chats.ideas.retain(|(of, _), _| of != project);
+            self.specs
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .retain(|(of, _)| of != project);
+            self.built
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .retain(|(of, _)| of != project);
             Ok(())
         }))
     }
@@ -903,13 +966,17 @@ impl PresenceStore for InMemoryItemStore {
 }
 
 impl SpecStore for InMemoryItemStore {
-    fn spec(&self, work: &WorkId) -> impl Future<Output = Result<Vec<SpecLine>, ItemStoreError>> {
+    fn spec(
+        &self,
+        project: &ProjectId,
+        work: &WorkId,
+    ) -> impl Future<Output = Result<Vec<SpecLine>, ItemStoreError>> {
         let read = self.available().map(|()| {
             let specs = self.specs.lock().unwrap_or_else(PoisonError::into_inner);
             let mut own: Vec<SpecLine> = specs
                 .iter()
-                .filter(|line| line.id.work() == work)
-                .cloned()
+                .filter(|(of, line)| of == project && line.id.work() == work)
+                .map(|(_, line)| line.clone())
                 .collect();
             own.sort_by_key(|line| line.id.number());
             own
@@ -917,15 +984,23 @@ impl SpecStore for InMemoryItemStore {
         ready(read)
     }
 
-    fn add_spec_line(&self, line: &SpecLine) -> impl Future<Output = Result<(), UpdateError>> {
+    fn add_spec_line(
+        &self,
+        project: &ProjectId,
+        line: &SpecLine,
+    ) -> impl Future<Output = Result<(), UpdateError>> {
         let written = match self.available() {
             Err(ItemStoreError::Unavailable(fault)) => Err(UpdateError::Unavailable(fault)),
             Ok(()) => {
                 let mut specs = self.specs.lock().unwrap_or_else(PoisonError::into_inner);
-                if self.take_stale() || specs.iter().any(|held| held.id == line.id) {
+                if self.take_stale()
+                    || specs
+                        .iter()
+                        .any(|(of, held)| of == project && held.id == line.id)
+                {
                     Err(UpdateError::Stale)
                 } else {
-                    specs.push(line.clone());
+                    specs.push((project.clone(), line.clone()));
                     Ok(())
                 }
             }
@@ -935,6 +1010,7 @@ impl SpecStore for InMemoryItemStore {
 
     fn add_spec_rewrite(
         &self,
+        project: &ProjectId,
         line: &SpecLineId,
         held: usize,
         wording: &SpecWording,
@@ -944,15 +1020,56 @@ impl SpecStore for InMemoryItemStore {
             Ok(()) if self.take_stale() => Err(UpdateError::Stale),
             Ok(()) => {
                 let mut specs = self.specs.lock().unwrap_or_else(PoisonError::into_inner);
-                match specs
-                    .iter_mut()
-                    .find(|known| &known.id == line && known.rewrites.len() == held)
-                {
-                    Some(known) => {
+                match specs.iter_mut().find(|(of, known)| {
+                    of == project && &known.id == line && known.rewrites.len() == held
+                }) {
+                    Some((_, known)) => {
                         known.rewrites.push(wording.clone());
                         Ok(())
                     }
                     None => Err(UpdateError::Stale),
+                }
+            }
+        };
+        ready(written)
+    }
+
+    fn built_differently(
+        &self,
+        project: &ProjectId,
+        work: &WorkId,
+    ) -> impl Future<Output = Result<Vec<BuiltDifferently>, ItemStoreError>> {
+        let read = self.available().map(|()| {
+            let built = self.built.lock().unwrap_or_else(PoisonError::into_inner);
+            let mut own: Vec<BuiltDifferently> = built
+                .iter()
+                .filter(|(of, note)| of == project && note.line.work() == work)
+                .map(|(_, note)| note.clone())
+                .collect();
+            own.sort_by_key(|note| note.at);
+            own
+        });
+        ready(read)
+    }
+
+    fn add_built_differently(
+        &self,
+        project: &ProjectId,
+        built: &BuiltDifferently,
+    ) -> impl Future<Output = Result<(), UpdateError>> {
+        let written = match self.available() {
+            Err(ItemStoreError::Unavailable(fault)) => Err(UpdateError::Unavailable(fault)),
+            Ok(()) => {
+                let mut notes = self.built.lock().unwrap_or_else(PoisonError::into_inner);
+                if self.take_stale()
+                    || notes.iter().any(|(of, held)| {
+                        of == project && held.line == built.line && held.item == built.item
+                    })
+                {
+                    Err(UpdateError::Stale)
+                } else {
+                    notes.push((project.clone(), built.clone()));
+                    Ok(())
                 }
             }
         };

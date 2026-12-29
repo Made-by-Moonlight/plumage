@@ -15,6 +15,10 @@ use plumage_backend_app::{
     WithdrawQuestionError,
 };
 use plumage_backend_app::{BrainStoreError, BriefBrainError, SearchBrainError, WriteBrainError};
+use plumage_backend_app::{
+    ReadSpecError, ReportBuiltDifferentlyError, RewriteSpecLineError, SpecCauseError,
+    WriteSpecLineError,
+};
 use plumage_backend_domain::ProposeError;
 use plumage_kernel::{Fault, ItemName, MOST_ANSWER, PlumeName, QuestionId};
 use plumage_protocol::errors::v1::ErrorReason;
@@ -899,6 +903,67 @@ pub fn sign_off_design(error: &SignOffDesignError) -> Status {
             vec![("by".to_owned(), by.to_string())],
         ),
         SignOffDesignError::Unavailable(fault) => unavailable(fault),
+    }
+}
+
+fn bad_cause(error: &SpecCauseError) -> Status {
+    invalid(&[FieldViolation {
+        field: "cause",
+        problem: error.to_string(),
+    }])
+}
+
+pub fn write_spec_line(error: &WriteSpecLineError) -> Status {
+    let message = error.to_string();
+    match error {
+        WriteSpecLineError::UnknownWork(_) => no_work(message),
+        WriteSpecLineError::Cause(cause) => bad_cause(cause),
+        WriteSpecLineError::Contended => contended(message),
+        WriteSpecLineError::Unavailable(fault) => unavailable(fault),
+    }
+}
+
+pub fn rewrite_spec_line(error: &RewriteSpecLineError) -> Status {
+    let message = error.to_string();
+    match error {
+        RewriteSpecLineError::UnknownLine(_) => invalid(&[FieldViolation {
+            field: "line",
+            problem: message,
+        }]),
+        RewriteSpecLineError::Unchanged(_) => invalid(&[FieldViolation {
+            field: "text",
+            problem: message,
+        }]),
+        RewriteSpecLineError::Cause(cause) => bad_cause(cause),
+        RewriteSpecLineError::Contended => contended(message),
+        RewriteSpecLineError::Unavailable(fault) => unavailable(fault),
+    }
+}
+
+pub fn read_spec(error: &ReadSpecError) -> Status {
+    let message = error.to_string();
+    match error {
+        ReadSpecError::UnknownWork(_) => no_work(message),
+        ReadSpecError::Unavailable(fault) => unavailable(fault),
+    }
+}
+
+pub fn report_built_differently(error: &ReportBuiltDifferentlyError) -> Status {
+    let message = error.to_string();
+    let field = |field| {
+        invalid(&[FieldViolation {
+            field,
+            problem: message.clone(),
+        }])
+    };
+    match error {
+        ReportBuiltDifferentlyError::UnknownWork(_) => no_work(message),
+        ReportBuiltDifferentlyError::UnknownLine(_) => field("line"),
+        ReportBuiltDifferentlyError::UnknownItem => field("item"),
+        ReportBuiltDifferentlyError::NoSuchDecision(_)
+        | ReportBuiltDifferentlyError::NoSuchQuestion { .. } => field("settled"),
+        ReportBuiltDifferentlyError::Contended => contended(message),
+        ReportBuiltDifferentlyError::Unavailable(fault) => unavailable(fault),
     }
 }
 

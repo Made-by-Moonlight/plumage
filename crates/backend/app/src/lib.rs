@@ -117,8 +117,8 @@ pub use search_brain::{
 };
 pub use sign_off_design::{ListSignOffs, ListSignOffsError, SignOffDesign, SignOffDesignError};
 pub use spec::{
-    AnswerOnSpec, ReadSpec, ReadSpecError, RewriteSpecLine, RewriteSpecLineError, SpecCauseError,
-    SpecView, WriteSpecLine, WriteSpecLineError,
+    ReadSpec, ReadSpecError, ReportBuiltDifferently, ReportBuiltDifferentlyError, RewriteSpecLine,
+    RewriteSpecLineError, SpecCauseError, WriteSpecLine, WriteSpecLineError,
 };
 pub use split_item::{Split, SplitItem, SplitItemError};
 pub use start_project::{StartProject, StartProjectError};

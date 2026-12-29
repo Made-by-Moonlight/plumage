@@ -1,11 +1,12 @@
 use plumage_backend_domain::ItemState;
 use plumage_kernel::{
-    DecisionId, Fault, Given, ItemName, Line, PlumeName, ProjectId, QuestionId, SpecCause,
-    SpecLine, SpecLineId, SpecWording, Unchanged, Verdict, WorkId,
+    BuiltDifferently, DecisionId, Fault, Given, ItemName, Line, PlumeName, ProjectId, QuestionId,
+    Settlement, Spec, SpecCause, SpecLine, SpecLineId, SpecWording, Unchanged, Verdict, WorkId,
 };
 
 use crate::{
-    ChatStore, Clock, ItemStore, ItemStoreError, MAX_ATTEMPTS, SpecStore, UpdateError, work_ideas,
+    ChatStore, Clock, ItemStore, ItemStoreError, MAX_ATTEMPTS, PresenceStore, SpecStore,
+    UpdateError, work_ideas,
 };
 
 /// Why what a spec line points at cannot be the cause of its wording.
@@ -35,18 +36,26 @@ async fn confirm<S: ChatStore + ItemStore>(
         }
         SpecCause::Answered(id) => {
             let question = store.question(id).await?;
-            let answered = question.is_some_and(|question| question.given().is_some());
+            let answered = question.is_some_and(|question| question.given(&[]).is_some());
             if answered {
                 return Ok(Ok(()));
             }
             Ok(Err(SpecCauseError::NoSuchAnswer(id.clone())))
         }
         SpecCause::FailedCheck(name) => {
-            let stored = store.get(name).await?;
-            let failed = stored.is_some_and(|stored| match &stored.item.state {
-                ItemState::Done(done) => done.verdict == Some(Verdict::Fail),
-                ItemState::Claimed(claim) => claim.failed_tries > 0,
-                ItemState::Open | ItemState::Waiting(_) => false,
+            let detail = store.detail(name).await?;
+            let failed = detail.is_some_and(|detail| {
+                let ran_failing = detail.result.is_some_and(|result| {
+                    result
+                        .checked
+                        .is_some_and(|checked| !checked.runs.all_passed())
+                });
+                ran_failing
+                    || match &detail.item.state {
+                        ItemState::Done(done) => done.verdict == Some(Verdict::Fail),
+                        ItemState::Claimed(claim) => claim.failed_tries > 0,
+                        ItemState::Open | ItemState::Waiting(_) => false,
+                    }
             });
             if failed {
                 return Ok(Ok(()));
@@ -113,7 +122,7 @@ impl<S: SpecStore + ChatStore + ItemStore, C: Clock> WriteSpecLine<'_, S, C> {
         for _ in 0..MAX_ATTEMPTS {
             let held = self
                 .store
-                .spec(work)
+                .spec(project, work)
                 .await
                 .map_err(WriteSpecLineError::from_store)?;
             let number = held.iter().map(|line| line.id.number()).max().unwrap_or(0) + 1;
@@ -127,7 +136,7 @@ impl<S: SpecStore + ChatStore + ItemStore, C: Clock> WriteSpecLine<'_, S, C> {
                 },
                 rewrites: Vec::new(),
             };
-            match self.store.add_spec_line(&line).await {
+            match self.store.add_spec_line(project, &line).await {
                 Ok(()) => return Ok(line),
                 Err(UpdateError::Stale) => {}
                 Err(UpdateError::Unavailable(fault)) => {
@@ -184,7 +193,7 @@ impl<S: SpecStore + ChatStore + ItemStore, C: Clock> RewriteSpecLine<'_, S, C> {
         for _ in 0..MAX_ATTEMPTS {
             let held = self
                 .store
-                .spec(id.work())
+                .spec(project, id.work())
                 .await
                 .map_err(RewriteSpecLineError::from_store)?;
             let line = held
@@ -201,7 +210,7 @@ impl<S: SpecStore + ChatStore + ItemStore, C: Clock> RewriteSpecLine<'_, S, C> {
             let held_wordings = line.rewrites.len();
             match self
                 .store
-                .add_spec_rewrite(id, held_wordings, &wording)
+                .add_spec_rewrite(project, id, held_wordings, &wording)
                 .await
             {
                 Ok(()) => return Ok(rewritten),
@@ -213,17 +222,6 @@ impl<S: SpecStore + ChatStore + ItemStore, C: Clock> RewriteSpecLine<'_, S, C> {
         }
         Err(RewriteSpecLineError::Contended)
     }
-}
-
-/// An answer that caused a wording, with who gave it.
-pub type AnswerOnSpec = Given;
-
-/// A spec as it is now, with what is needed to read each line's causes.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct SpecView {
-    pub lines: Vec<SpecLine>,
-    /// The answers that caused any wording of any line, each with who gave it.
-    pub answers: Vec<AnswerOnSpec>,
 }
 
 /// The spec could not be read.
@@ -246,15 +244,23 @@ pub struct ReadSpec<'a, S> {
     pub store: &'a S,
 }
 
-impl<S: SpecStore + ChatStore + ItemStore> ReadSpec<'_, S> {
-    pub async fn run(&self, project: &ProjectId, work: &WorkId) -> Result<SpecView, ReadSpecError> {
+impl<S: SpecStore + ChatStore + ItemStore + PresenceStore> ReadSpec<'_, S> {
+    pub async fn run(&self, project: &ProjectId, work: &WorkId) -> Result<Spec, ReadSpecError> {
         if !in_project(self.store, project, work)
             .await
             .map_err(unavailable)?
         {
             return Err(ReadSpecError::UnknownWork(work.clone()));
         }
-        let lines = self.store.spec(work).await.map_err(unavailable)?;
+        let lines = self.store.spec(project, work).await.map_err(unavailable)?;
+        let agents: Vec<PlumeName> = self
+            .store
+            .plumes()
+            .await
+            .map_err(unavailable)?
+            .into_iter()
+            .map(|presence| presence.plume)
+            .collect();
         let mut answers: Vec<Given> = Vec::new();
         for line in &lines {
             for wording in line.wordings() {
@@ -265,9 +271,138 @@ impl<S: SpecStore + ChatStore + ItemStore> ReadSpec<'_, S> {
                     continue;
                 }
                 let question = self.store.question(id).await.map_err(unavailable)?;
-                answers.extend(question.and_then(|question| question.given()));
+                answers.extend(question.and_then(|question| question.given(&agents)));
             }
         }
-        Ok(SpecView { lines, answers })
+        let built_differently = self
+            .store
+            .built_differently(project, work)
+            .await
+            .map_err(unavailable)?;
+        Ok(Spec {
+            lines,
+            answers,
+            built_differently,
+        })
+    }
+}
+
+/// An item's built-differently note was not kept.
+#[derive(Debug, thiserror::Error)]
+pub enum ReportBuiltDifferentlyError {
+    #[error("the project has no work {0}")]
+    UnknownWork(WorkId),
+    #[error("the work has no spec line {0}")]
+    UnknownLine(SpecLineId),
+    #[error("there is no item with this name")]
+    UnknownItem,
+    #[error("the work has no decision {0}")]
+    NoSuchDecision(DecisionId),
+    #[error("item {item} has no question {question}")]
+    NoSuchQuestion {
+        item: ItemName,
+        question: QuestionId,
+    },
+    #[error("plumes kept writing this spec; try again")]
+    Contended,
+    #[error("the board is unavailable")]
+    Unavailable(#[source] Fault),
+}
+
+impl ReportBuiltDifferentlyError {
+    fn from_store(error: ItemStoreError) -> Self {
+        match error {
+            ItemStoreError::Unavailable(fault) => Self::Unavailable(fault),
+        }
+    }
+}
+
+/// A plume says that it built something other than a spec line says. That is a question for a
+/// person unless a decision of the work agreed to it, so the note is only kept with the decision
+/// that agreed or the question the plume asked about it. Saying it again of the same line for the
+/// same item changes nothing and gives back what was kept.
+pub struct ReportBuiltDifferently<'a, S, C> {
+    pub store: &'a S,
+    pub clock: &'a C,
+}
+
+impl<S: SpecStore + ChatStore + ItemStore, C: Clock> ReportBuiltDifferently<'_, S, C> {
+    pub async fn run(
+        &self,
+        project: &ProjectId,
+        item: &ItemName,
+        by: &PlumeName,
+        line: &SpecLineId,
+        how: &Line,
+        settled: &Settlement,
+    ) -> Result<BuiltDifferently, ReportBuiltDifferentlyError> {
+        let store = self.store;
+        let from_store = ReportBuiltDifferentlyError::from_store;
+        if !in_project(store, project, line.work())
+            .await
+            .map_err(from_store)?
+        {
+            return Err(ReportBuiltDifferentlyError::UnknownWork(
+                line.work().clone(),
+            ));
+        }
+        let held = store.spec(project, line.work()).await.map_err(from_store)?;
+        if !held.iter().any(|known| &known.id == line) {
+            return Err(ReportBuiltDifferentlyError::UnknownLine(line.clone()));
+        }
+        let detail = store
+            .detail(item)
+            .await
+            .map_err(from_store)?
+            .ok_or(ReportBuiltDifferentlyError::UnknownItem)?;
+        match settled {
+            Settlement::Agreed(decision) => {
+                let ideas = work_ideas(store, project, line.work())
+                    .await
+                    .map_err(from_store)?;
+                if !ideas.decisions.iter().any(|known| &known.id == decision) {
+                    return Err(ReportBuiltDifferentlyError::NoSuchDecision(
+                        decision.clone(),
+                    ));
+                }
+            }
+            Settlement::Asked(question) => {
+                if !detail.questions.iter().any(|known| &known.id == question) {
+                    return Err(ReportBuiltDifferentlyError::NoSuchQuestion {
+                        item: item.clone(),
+                        question: question.clone(),
+                    });
+                }
+            }
+        }
+        let note = BuiltDifferently {
+            line: line.clone(),
+            item: item.clone(),
+            by: by.clone(),
+            at: self.clock.now(),
+            how: how.clone(),
+            settled: settled.clone(),
+        };
+        for _ in 0..MAX_ATTEMPTS {
+            match store.add_built_differently(project, &note).await {
+                Ok(()) => return Ok(note),
+                Err(UpdateError::Stale) => {
+                    let kept = store
+                        .built_differently(project, line.work())
+                        .await
+                        .map_err(from_store)?;
+                    if let Some(known) = kept
+                        .into_iter()
+                        .find(|known| &known.line == line && &known.item == item)
+                    {
+                        return Ok(known);
+                    }
+                }
+                Err(UpdateError::Unavailable(fault)) => {
+                    return Err(ReportBuiltDifferentlyError::Unavailable(fault));
+                }
+            }
+        }
+        Err(ReportBuiltDifferentlyError::Contended)
     }
 }

@@ -90,6 +90,18 @@ pub enum WireError {
     MissingSignOff,
     #[error("the response has no preview")]
     MissingPreview,
+    #[error("the response has no spec line")]
+    MissingSpecLine,
+    #[error("a spec line has no wording or no cause")]
+    MissingSpecPart,
+    #[error("the response has no note of what was built differently")]
+    MissingBuiltDifferently,
+    #[error("a spec link of {field} cannot be read")]
+    BadSpecLink {
+        field: &'static str,
+        #[source]
+        source: plumage_kernel::CauseParts,
+    },
     #[error("a piece of work is missing")]
     MissingWork,
     #[error("the response has no message")]

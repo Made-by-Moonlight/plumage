@@ -3,10 +3,11 @@ use plumage_client_app::{
     ProjectOpen, ProjectView, Proposing, WorkBrief,
 };
 use plumage_kernel::{
-    ChatFiling, ChatImage, ChatMessage, ChatProposal, CheckCommand, DesignPreview, DesignVersion,
-    DraftItem, Fault, FeatureItem, Handled, KeptDesign, Line, Outcome, PlumeName, Preview,
-    PreviewFailure, Previewed, Project, ProjectId, ProposalId, Prose, QuestionId, RepoName,
-    SentItem, SignOff, Title, UnixMillis, Work, WorkId, WorkIdeas, WorkState,
+    AnswerText, BuiltDifferently, ChatFiling, ChatImage, ChatMessage, ChatProposal, CheckCommand,
+    DesignPreview, DesignVersion, DraftItem, Fault, FeatureItem, Given, Giver, Handled, ItemName,
+    KeptDesign, Line, Outcome, PlumeName, Preview, PreviewFailure, Previewed, Project, ProjectId,
+    ProposalId, Prose, QuestionId, RepoName, SentItem, Settlement, SignOff, Spec, SpecCause,
+    SpecLine, SpecLineId, SpecWording, Title, UnixMillis, Work, WorkId, WorkIdeas, WorkState,
 };
 use plumage_protocol::brain::v1::FeatureItem as BrainFeatureItem;
 use plumage_protocol::project::v1 as pb;
@@ -72,6 +73,88 @@ fn signed_off(sent: &pb::DesignSignOff) -> Result<SignOff, WireError> {
         by: wire::plume("sign_off.by", &sent.by)?,
         at: UnixMillis::new(sent.at_ms),
     })
+}
+
+fn spec_cause(field: &'static str, sent: Option<&pb::SpecLink>) -> Result<SpecCause, WireError> {
+    let link = sent.ok_or(WireError::MissingSpecPart)?;
+    SpecCause::from_parts(&link.kind, &link.name)
+        .map_err(|source| WireError::BadSpecLink { field, source })
+}
+
+fn settlement(sent: Option<&pb::SpecLink>) -> Result<Settlement, WireError> {
+    let link = sent.ok_or(WireError::MissingSpecPart)?;
+    Settlement::from_parts(&link.kind, &link.name).map_err(|source| WireError::BadSpecLink {
+        field: "settled",
+        source,
+    })
+}
+
+fn spec_wording(sent: Option<&pb::SpecWording>) -> Result<SpecWording, WireError> {
+    let sent = sent.ok_or(WireError::MissingSpecPart)?;
+    Ok(SpecWording {
+        by: plume("spec.by", &sent.by)?,
+        at: UnixMillis::new(sent.at_ms),
+        text: text("spec.text", Line::parse)(&sent.text)?,
+        cause: spec_cause("spec.cause", sent.cause.as_ref())?,
+    })
+}
+
+fn spec_line(sent: &pb::SpecLine) -> Result<SpecLine, WireError> {
+    Ok(SpecLine {
+        id: SpecLineId::parse(&sent.id).map_err(|source| WireError::BadName {
+            field: "spec.id",
+            source,
+        })?,
+        first: spec_wording(sent.first.as_ref())?,
+        rewrites: sent
+            .rewrites
+            .iter()
+            .map(|wording| spec_wording(Some(wording)))
+            .collect::<Result<_, _>>()?,
+    })
+}
+
+fn spec_answer(sent: &pb::SpecAnswer) -> Result<Given, WireError> {
+    let by = plume("answer.by", &sent.by)?;
+    let giver = if sent.by_agent {
+        Giver::Agent {
+            plume: by,
+            for_person: if sent.for_person.is_empty() {
+                None
+            } else {
+                Some(plume("answer.for_person", &sent.for_person)?)
+            },
+        }
+    } else {
+        Giver::Person(by)
+    };
+    Ok(Given {
+        question: question_id("answer.question", &sent.question)?,
+        giver,
+        at: UnixMillis::new(sent.at_ms),
+        text: text("answer.text", AnswerText::parse)(&sent.text)?,
+    })
+}
+
+fn built_differently(sent: &pb::SpecBuiltDifferently) -> Result<BuiltDifferently, WireError> {
+    Ok(BuiltDifferently {
+        line: SpecLineId::parse(&sent.line).map_err(|source| WireError::BadName {
+            field: "built.line",
+            source,
+        })?,
+        item: name("built.item", &sent.item)?,
+        by: plume("built.by", &sent.by)?,
+        at: UnixMillis::new(sent.at_ms),
+        how: text("built.how", Line::parse)(&sent.how)?,
+        settled: settlement(sent.settled.as_ref())?,
+    })
+}
+
+fn wire_link((kind, name): (&'static str, String)) -> pb::SpecLink {
+    pb::SpecLink {
+        kind: kind.to_owned(),
+        name,
+    }
 }
 
 fn project_id(field: &'static str, raw: &str) -> Result<ProjectId, WireError> {
@@ -768,6 +851,128 @@ impl ProjectApi for GrpcBoardApi {
             .as_ref()
             .ok_or(WireError::MissingSignOff)
             .and_then(signed_off)
+            .map_err(unreadable)
+    }
+
+    async fn write_spec_line(
+        &self,
+        project: &ProjectId,
+        work: &WorkId,
+        by: &PlumeName,
+        text: &Line,
+        cause: &SpecCause,
+    ) -> Result<SpecLine, ProjectApiError> {
+        let response = self
+            .project
+            .clone()
+            .write_spec_line(pb::WriteSpecLineRequest {
+                project: project.to_string(),
+                work: work.to_string(),
+                by: by.to_string(),
+                text: text.as_str().to_owned(),
+                cause: Some(wire_link(cause.parts())),
+            })
+            .await
+            .map_err(into_project_error)?
+            .into_inner();
+        response
+            .line
+            .as_ref()
+            .ok_or(WireError::MissingSpecLine)
+            .and_then(spec_line)
+            .map_err(unreadable)
+    }
+
+    async fn rewrite_spec_line(
+        &self,
+        project: &ProjectId,
+        line: &SpecLineId,
+        by: &PlumeName,
+        text: &Line,
+        cause: &SpecCause,
+    ) -> Result<SpecLine, ProjectApiError> {
+        let response = self
+            .project
+            .clone()
+            .rewrite_spec_line(pb::RewriteSpecLineRequest {
+                project: project.to_string(),
+                line: line.to_string(),
+                by: by.to_string(),
+                text: text.as_str().to_owned(),
+                cause: Some(wire_link(cause.parts())),
+            })
+            .await
+            .map_err(into_project_error)?
+            .into_inner();
+        response
+            .line
+            .as_ref()
+            .ok_or(WireError::MissingSpecLine)
+            .and_then(spec_line)
+            .map_err(unreadable)
+    }
+
+    async fn read_spec(&self, project: &ProjectId, work: &WorkId) -> Result<Spec, ProjectApiError> {
+        let response = self
+            .project
+            .clone()
+            .read_spec(pb::ReadSpecRequest {
+                project: project.to_string(),
+                work: work.to_string(),
+            })
+            .await
+            .map_err(into_project_error)?
+            .into_inner();
+        let read = || -> Result<Spec, WireError> {
+            Ok(Spec {
+                lines: response
+                    .lines
+                    .iter()
+                    .map(spec_line)
+                    .collect::<Result<_, _>>()?,
+                answers: response
+                    .answers
+                    .iter()
+                    .map(spec_answer)
+                    .collect::<Result<_, _>>()?,
+                built_differently: response
+                    .built_differently
+                    .iter()
+                    .map(built_differently)
+                    .collect::<Result<_, _>>()?,
+            })
+        };
+        read().map_err(unreadable)
+    }
+
+    async fn report_built_differently(
+        &self,
+        project: &ProjectId,
+        item: &ItemName,
+        by: &PlumeName,
+        line: &SpecLineId,
+        how: &Line,
+        settled: &Settlement,
+    ) -> Result<BuiltDifferently, ProjectApiError> {
+        let response = self
+            .project
+            .clone()
+            .report_built_differently(pb::ReportBuiltDifferentlyRequest {
+                project: project.to_string(),
+                item: item.to_string(),
+                by: by.to_string(),
+                line: line.to_string(),
+                how: how.as_str().to_owned(),
+                settled: Some(wire_link(settled.parts())),
+            })
+            .await
+            .map_err(into_project_error)?
+            .into_inner();
+        response
+            .built_differently
+            .as_ref()
+            .ok_or(WireError::MissingBuiltDifferently)
+            .and_then(built_differently)
             .map_err(unreadable)
     }
 

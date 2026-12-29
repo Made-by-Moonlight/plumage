@@ -4,8 +4,9 @@ use plumage_backend_app::{
     AcceptChatProposal, AnswerInChat, ArchiveWork, Archived, BrainStore, ChatStore, Clock,
     DiscardChatProposal, ItemStore, JoinWork, KeepChatReply, KeepPreview, ListDesigns,
     ListPreviewed, ListProjects, ListSignOffs, OpenWork, OtherWork, PresenceStore, ProjectOpen,
-    ProjectView, ReadDesign, ReadPreview, ReadProject, ReadWorkBrief, RemoveProject, RemoveWork,
-    Reply, RestoreWork, SayInProject, SignOffDesign, StartProject, TakeWork, UsageStore, WorkBrief,
+    ProjectView, ReadDesign, ReadPreview, ReadProject, ReadSpec, ReadWorkBrief, RemoveProject,
+    RemoveWork, Reply, ReportBuiltDifferently, RestoreWork, RewriteSpecLine, SayInProject,
+    SignOffDesign, SpecStore, StartProject, TakeWork, UsageStore, WorkBrief, WriteSpecLine,
 };
 use plumage_backend_domain::{Assignee, ChatProposed, DefaultChecks, Lease};
 use plumage_kernel::{
@@ -182,6 +183,92 @@ fn design_version(version: &DesignVersion) -> pb::DesignVersion {
     }
 }
 
+fn spec_link((kind, name): (&'static str, String)) -> pb::SpecLink {
+    pb::SpecLink {
+        kind: kind.to_owned(),
+        name,
+    }
+}
+
+fn spec_wording(wording: &plumage_kernel::SpecWording) -> pb::SpecWording {
+    pb::SpecWording {
+        by: wording.by.to_string(),
+        at_ms: wording.at.get(),
+        text: wording.text.as_str().to_owned(),
+        cause: Some(spec_link(wording.cause.parts())),
+    }
+}
+
+fn spec_line(line: &plumage_kernel::SpecLine) -> pb::SpecLine {
+    pb::SpecLine {
+        id: line.id.to_string(),
+        first: Some(spec_wording(&line.first)),
+        rewrites: line.rewrites.iter().map(spec_wording).collect(),
+    }
+}
+
+fn spec_answer(given: &plumage_kernel::Given) -> pb::SpecAnswer {
+    let (by, by_agent, for_person) = match &given.giver {
+        plumage_kernel::Giver::Person(person) => (person.to_string(), false, String::new()),
+        plumage_kernel::Giver::Agent { plume, for_person } => (
+            plume.to_string(),
+            true,
+            for_person
+                .as_ref()
+                .map(ToString::to_string)
+                .unwrap_or_default(),
+        ),
+    };
+    pb::SpecAnswer {
+        question: given.question.to_string(),
+        by,
+        by_agent,
+        for_person,
+        at_ms: given.at.get(),
+        text: given.text.as_str().to_owned(),
+    }
+}
+
+fn spec_built(built: &plumage_kernel::BuiltDifferently) -> pb::SpecBuiltDifferently {
+    pb::SpecBuiltDifferently {
+        line: built.line.to_string(),
+        item: built.item.to_string(),
+        by: built.by.to_string(),
+        at_ms: built.at.get(),
+        how: built.how.as_str().to_owned(),
+        settled: Some(spec_link(built.settled.parts())),
+    }
+}
+
+fn spec_cause(
+    reader: &mut Reader,
+    cause: Option<&pb::SpecLink>,
+) -> Option<plumage_kernel::SpecCause> {
+    let Some(cause) = cause else {
+        return reader.one("cause", Err("a spec line needs its cause"));
+    };
+    reader.one(
+        "cause",
+        plumage_kernel::SpecCause::from_parts(&cause.kind, &cause.name),
+    )
+}
+
+fn spec_settlement(
+    reader: &mut Reader,
+    settled: Option<&pb::SpecLink>,
+) -> Option<plumage_kernel::Settlement> {
+    let Some(settled) = settled else {
+        return reader.one(
+            "settled",
+            Err("what was built differently needs its settlement"),
+        );
+    };
+    reader.one(
+        "settled",
+        plumage_kernel::Settlement::from_parts(&settled.kind, &settled.name),
+    )
+}
+
 fn design_sign_off(sign_off: &SignOff) -> pb::DesignSignOff {
     pb::DesignSignOff {
         name: sign_off.name.as_str().to_owned(),
@@ -345,7 +432,7 @@ fn invalid(reader: &Reader) -> Status {
 #[tonic::async_trait]
 impl<S, C, B> ProjectService for ProjectHandler<S, C, B>
 where
-    S: ChatStore + ItemStore + PresenceStore + UsageStore + 'static,
+    S: ChatStore + ItemStore + PresenceStore + SpecStore + UsageStore + 'static,
     C: Clock + 'static,
     B: BrainStore + 'static,
 {
@@ -828,6 +915,113 @@ where
         .map_err(|error| status::sign_off_design(&error))?;
         Ok(Response::new(pb::SignOffDesignResponse {
             sign_off: Some(design_sign_off(&signed)),
+        }))
+    }
+
+    async fn write_spec_line(
+        &self,
+        request: Request<pb::WriteSpecLineRequest>,
+    ) -> Result<Response<pb::WriteSpecLineResponse>, Status> {
+        let request = request.get_ref();
+        let mut reader = Reader::default();
+        let id = reader.one("project", ProjectId::parse(&request.project));
+        let work = reader.one("work", WorkId::parse(&request.work));
+        let by = reader.one("by", PlumeName::parse(&request.by));
+        let text = reader.one("text", Line::parse(&request.text));
+        let cause = spec_cause(&mut reader, request.cause.as_ref());
+        let (Some(id), Some(work), Some(by), Some(text), Some(cause)) = (id, work, by, text, cause)
+        else {
+            return Err(invalid(&reader));
+        };
+        let line = WriteSpecLine {
+            store: &*self.store,
+            clock: &*self.clock,
+        }
+        .run(&id, &work, &by, &text, &cause)
+        .await
+        .map_err(|error| status::write_spec_line(&error))?;
+        Ok(Response::new(pb::WriteSpecLineResponse {
+            line: Some(spec_line(&line)),
+        }))
+    }
+
+    async fn rewrite_spec_line(
+        &self,
+        request: Request<pb::RewriteSpecLineRequest>,
+    ) -> Result<Response<pb::RewriteSpecLineResponse>, Status> {
+        let request = request.get_ref();
+        let mut reader = Reader::default();
+        let id = reader.one("project", ProjectId::parse(&request.project));
+        let line = reader.one("line", plumage_kernel::SpecLineId::parse(&request.line));
+        let by = reader.one("by", PlumeName::parse(&request.by));
+        let text = reader.one("text", Line::parse(&request.text));
+        let cause = spec_cause(&mut reader, request.cause.as_ref());
+        let (Some(id), Some(line), Some(by), Some(text), Some(cause)) = (id, line, by, text, cause)
+        else {
+            return Err(invalid(&reader));
+        };
+        let rewritten = RewriteSpecLine {
+            store: &*self.store,
+            clock: &*self.clock,
+        }
+        .run(&id, &line, &by, &text, &cause)
+        .await
+        .map_err(|error| status::rewrite_spec_line(&error))?;
+        Ok(Response::new(pb::RewriteSpecLineResponse {
+            line: Some(spec_line(&rewritten)),
+        }))
+    }
+
+    async fn read_spec(
+        &self,
+        request: Request<pb::ReadSpecRequest>,
+    ) -> Result<Response<pb::ReadSpecResponse>, Status> {
+        let request = request.get_ref();
+        let mut reader = Reader::default();
+        let id = reader.one("project", ProjectId::parse(&request.project));
+        let work = reader.one("work", WorkId::parse(&request.work));
+        let (Some(id), Some(work)) = (id, work) else {
+            return Err(invalid(&reader));
+        };
+        let spec = ReadSpec {
+            store: &*self.store,
+        }
+        .run(&id, &work)
+        .await
+        .map_err(|error| status::read_spec(&error))?;
+        Ok(Response::new(pb::ReadSpecResponse {
+            lines: spec.lines.iter().map(spec_line).collect(),
+            answers: spec.answers.iter().map(spec_answer).collect(),
+            built_differently: spec.built_differently.iter().map(spec_built).collect(),
+        }))
+    }
+
+    async fn report_built_differently(
+        &self,
+        request: Request<pb::ReportBuiltDifferentlyRequest>,
+    ) -> Result<Response<pb::ReportBuiltDifferentlyResponse>, Status> {
+        let request = request.get_ref();
+        let mut reader = Reader::default();
+        let id = reader.one("project", ProjectId::parse(&request.project));
+        let item = reader.one("item", ItemName::parse(&request.item));
+        let by = reader.one("by", PlumeName::parse(&request.by));
+        let line = reader.one("line", plumage_kernel::SpecLineId::parse(&request.line));
+        let how = reader.one("how", Line::parse(&request.how));
+        let settled = spec_settlement(&mut reader, request.settled.as_ref());
+        let (Some(id), Some(item), Some(by), Some(line), Some(how), Some(settled)) =
+            (id, item, by, line, how, settled)
+        else {
+            return Err(invalid(&reader));
+        };
+        let kept = ReportBuiltDifferently {
+            store: &*self.store,
+            clock: &*self.clock,
+        }
+        .run(&id, &item, &by, &line, &how, &settled)
+        .await
+        .map_err(|error| status::report_built_differently(&error))?;
+        Ok(Response::new(pb::ReportBuiltDifferentlyResponse {
+            built_differently: Some(spec_built(&kept)),
         }))
     }
 

@@ -5,26 +5,40 @@ use crate::{
 
 const ACTING_FOR: &str = "-for-";
 
-/// Who gave an answer: a person, or a plume acting on a person's request.
+/// Who gave an answer: a person, or an agent of the plumes.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Giver {
     Person(PlumeName),
-    /// A plume answered for the person, such as `kite-for-tawny`.
+    /// A plume or the designer answered. `for_person` is whom it answered for, when its name says,
+    /// as `kite-for-tawny` does.
     Agent {
         plume: PlumeName,
-        for_person: PlumeName,
+        for_person: Option<PlumeName>,
     },
 }
 
 impl Giver {
-    pub fn of(by: &PlumeName) -> Self {
-        let Some((plume, person)) = by.as_str().split_once(ACTING_FOR) else {
-            return Self::Person(by.clone());
-        };
-        match (PlumeName::parse(plume), PlumeName::parse(person)) {
-            (Ok(plume), Ok(for_person)) => Self::Agent { plume, for_person },
-            (Err(_), _) | (_, Err(_)) => Self::Person(by.clone()),
+    /// Who `by` is, given the names of every plume and designer that is known. A name that is not
+    /// one of theirs and does not say it acts for somebody is a person.
+    pub fn of(by: &PlumeName, agents: &[PlumeName]) -> Self {
+        if let Some((plume, person)) = by.as_str().split_once(ACTING_FOR) {
+            match (PlumeName::parse(plume), PlumeName::parse(person)) {
+                (Ok(plume), Ok(for_person)) => {
+                    return Self::Agent {
+                        plume,
+                        for_person: Some(for_person),
+                    };
+                }
+                (Err(_), _) | (_, Err(_)) => {}
+            }
         }
+        if agents.contains(by) {
+            return Self::Agent {
+                plume: by.clone(),
+                for_person: None,
+            };
+        }
+        Self::Person(by.clone())
     }
 
     pub fn is_agent(&self) -> bool {
@@ -131,9 +145,61 @@ impl SpecLine {
     }
 }
 
+/// Why building something other than a spec line says is not a fault: it was agreed, or a person
+/// was asked.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Settlement {
+    /// A decision of the work agreed to it.
+    Agreed(DecisionId),
+    /// A question to a person, whatever its answer will be.
+    Asked(QuestionId),
+}
+
+impl Settlement {
+    /// The kind and the name that keep this settlement.
+    pub fn parts(&self) -> (&'static str, String) {
+        match self {
+            Self::Agreed(decision) => ("agreed", decision.to_string()),
+            Self::Asked(question) => ("asked", question.to_string()),
+        }
+    }
+
+    pub fn from_parts(kind: &str, name: &str) -> Result<Self, CauseParts> {
+        let named = CauseParts::BadName;
+        match kind {
+            "agreed" => DecisionId::parse(name).map(Self::Agreed).map_err(named),
+            "asked" => QuestionId::parse(name).map(Self::Asked).map_err(named),
+            other => Err(CauseParts::UnknownKind(other.to_owned())),
+        }
+    }
+}
+
+/// A plume built something other than what a spec line says, and said so.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BuiltDifferently {
+    pub line: SpecLineId,
+    /// The item that was built.
+    pub item: ItemName,
+    pub by: PlumeName,
+    pub at: UnixMillis,
+    /// What was built instead.
+    pub how: Line,
+    pub settled: Settlement,
+}
+
+/// A piece of work's spec as it is now, with what is needed to read it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Spec {
+    pub lines: Vec<SpecLine>,
+    /// The answers that caused any wording of any line, each with who gave it.
+    pub answers: Vec<Given>,
+    /// Oldest first.
+    pub built_differently: Vec<BuiltDifferently>,
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{CauseParts, Giver, SpecCause, SpecLine, SpecWording, Unchanged};
+    use super::{CauseParts, Giver, Settlement, SpecCause, SpecLine, SpecWording, Unchanged};
     use crate::{DecisionId, Line, PlumeName, SpecLineId, UnixMillis, WorkId};
 
     fn wording(text: &str, at: i64) -> SpecWording {
@@ -191,19 +257,54 @@ mod tests {
     }
 
     #[test]
+    fn a_settlement_is_kept_as_a_kind_and_a_name() {
+        let work = WorkId::parse("tokens").unwrap();
+        let item = crate::ItemName::parse("tokens-build").unwrap();
+        for settled in [
+            Settlement::Agreed(DecisionId::of(&work, 1)),
+            Settlement::Asked(crate::QuestionId::of(&item, 2)),
+        ] {
+            let (kind, name) = settled.parts();
+            assert_eq!(Settlement::from_parts(kind, &name), Ok(settled));
+        }
+        assert_eq!(
+            Settlement::from_parts("hunch", "x"),
+            Err(CauseParts::UnknownKind("hunch".to_owned()))
+        );
+        assert!(matches!(
+            Settlement::from_parts("asked", ""),
+            Err(CauseParts::BadName(_))
+        ));
+    }
+
+    #[test]
     fn a_plume_acting_for_a_person_is_an_agent() {
         let by = PlumeName::parse("kite-for-tawny").unwrap();
-        let giver = Giver::of(&by);
+        let giver = Giver::of(&by, &[]);
         assert_eq!(
             giver,
             Giver::Agent {
                 plume: PlumeName::parse("kite").unwrap(),
-                for_person: PlumeName::parse("tawny").unwrap(),
+                for_person: Some(PlumeName::parse("tawny").unwrap()),
             }
         );
         assert!(giver.is_agent());
         let person = PlumeName::parse("tawny").unwrap();
-        assert_eq!(Giver::of(&person), Giver::Person(person));
-        assert!(!Giver::of(&PlumeName::parse("tawny").unwrap()).is_agent());
+        assert_eq!(Giver::of(&person, &[]), Giver::Person(person));
+        assert!(!Giver::of(&PlumeName::parse("tawny").unwrap(), &[]).is_agent());
+    }
+
+    #[test]
+    fn a_known_plume_or_designer_answering_as_itself_is_an_agent() {
+        let aerie = PlumeName::parse("aerie").unwrap();
+        let giver = Giver::of(&aerie, std::slice::from_ref(&aerie));
+        assert_eq!(
+            giver,
+            Giver::Agent {
+                plume: aerie.clone(),
+                for_person: None,
+            }
+        );
+        assert_eq!(Giver::of(&aerie, &[]), Giver::Person(aerie));
     }
 }

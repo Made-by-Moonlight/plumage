@@ -103,11 +103,11 @@ impl Question {
     }
 
     /// The answer, with who gave it, if the question was answered.
-    pub fn given(&self) -> Option<Given> {
+    pub fn given(&self, agents: &[PlumeName]) -> Option<Given> {
         self.later.last().and_then(|turn| match &turn.step {
             Step::Answered(text) => Some(Given {
                 question: self.id.clone(),
-                giver: Giver::of(&turn.by),
+                giver: Giver::of(&turn.by, agents),
                 at: turn.at,
                 text: text.clone(),
             }),
@@ -223,14 +223,14 @@ mod tests {
             assert_eq!(over.still_open(), Err(settled));
             assert_eq!(over.settled_at(), Some(UnixMillis::new(4)));
         }
-        assert_eq!(explained.given(), None);
+        assert_eq!(explained.given(&[]), None);
         let agent = PlumeName::parse("kite-for-tawny").unwrap();
         let answered = explained.followed_by(
             &agent,
             UnixMillis::new(5),
             Step::Answered("Hello.".parse().unwrap()),
         );
-        let given = answered.given().unwrap();
+        let given = answered.given(&[]).unwrap();
         assert!(given.giver.is_agent());
         assert_eq!(given.at, UnixMillis::new(5));
     }

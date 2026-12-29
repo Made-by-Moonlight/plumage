@@ -961,4 +961,181 @@ mod project {
             Err(ProjectApiError::InvalidFields(fields)) if fields == ["preview"]
         ));
     }
+
+    async fn decided(store: &InMemoryItemStore, in_work: &str) {
+        let proposal = ProposalId::of(&work(in_work), 1);
+        let ruling = Ruling {
+            decided: Line::parse("Tokens live a day").unwrap(),
+            why: prose("It limits a leak."),
+            considered: Vec::new(),
+        };
+        store
+            .write_ideas(
+                &project(),
+                &work(in_work),
+                &IdeasWrite::Propose(ChatProposal {
+                    id: proposal.clone(),
+                    by: wren(),
+                    at: UnixMillis::new(2),
+                    ruling: Some(ruling.clone()),
+                    drafts: Vec::new(),
+                    handled: None,
+                }),
+                &[],
+            )
+            .await
+            .unwrap();
+        store
+            .write_ideas(
+                &project(),
+                &work(in_work),
+                &IdeasWrite::Accept {
+                    proposal,
+                    decision: Some(plumage_kernel::Decision {
+                        id: DecisionId::of(&work(in_work), 1),
+                        answers: None,
+                        first: plumage_kernel::Recorded {
+                            by: PlumeName::parse("ana").unwrap(),
+                            at: UnixMillis::new(3),
+                            ruling,
+                        },
+                        edits: Vec::new(),
+                    }),
+                    sent: Vec::new(),
+                    handled: Handled {
+                        by: PlumeName::parse("ana").unwrap(),
+                        at: UnixMillis::new(4),
+                        accepted: true,
+                    },
+                },
+                &[],
+            )
+            .await
+            .unwrap();
+    }
+
+    async fn spec_store() -> InMemoryItemStore {
+        let store = InMemoryItemStore::new();
+        for id in ["plumage", "elsewhere"] {
+            store
+                .add_project(&Project {
+                    id: ProjectId::parse(id).unwrap(),
+                    title: Title::parse(id).unwrap(),
+                    created_at: UnixMillis::new(1),
+                })
+                .await
+                .unwrap();
+            store
+                .add_work(&Work {
+                    id: work("tokens"),
+                    project: ProjectId::parse(id).unwrap(),
+                    label: Title::parse("Tokens").unwrap(),
+                    state: WorkState::Open,
+                    waiting: None,
+                    archived: false,
+                    awaited: None,
+                })
+                .await
+                .unwrap();
+        }
+        decided(&store, "tokens").await;
+        asked(&store, "tokens-build", "How long should a token live?").await;
+        store
+    }
+
+    #[tokio::test]
+    async fn a_spec_is_written_rewritten_and_read_over_the_wire_with_who_answered() {
+        use plumage_kernel::{AnswerText, Giver, Settlement, SpecCause, SpecLineId};
+        let api = serve(spec_store().await);
+        let aerie = PlumeName::parse("aerie-for-tawny").unwrap();
+        let agreed = SpecCause::Agreed(DecisionId::of(&work("tokens"), 1));
+        let first = api
+            .write_spec_line(
+                &project(),
+                &work("tokens"),
+                &aerie,
+                &Line::parse("Tokens live a day").unwrap(),
+                &agreed,
+            )
+            .await
+            .unwrap();
+        assert_eq!(first.id, SpecLineId::of(&work("tokens"), 1));
+
+        let question = plumage_kernel::QuestionId::of(&ItemName::parse("tokens-build").unwrap(), 1);
+        let cause = SpecCause::Answered(question.clone());
+        let unanswered = api
+            .rewrite_spec_line(
+                &project(),
+                &first.id,
+                &aerie,
+                &Line::parse("Tokens live an hour").unwrap(),
+                &cause,
+            )
+            .await;
+        assert!(matches!(unanswered, Err(ProjectApiError::InvalidFields(_))));
+        api.answer(
+            &question,
+            &PlumeName::parse("kite-for-tawny").unwrap(),
+            &AnswerText::parse("An hour.").unwrap(),
+        )
+        .await
+        .unwrap();
+        let rewritten = api
+            .rewrite_spec_line(
+                &project(),
+                &first.id,
+                &aerie,
+                &Line::parse("Tokens live an hour").unwrap(),
+                &cause,
+            )
+            .await
+            .unwrap();
+        assert_eq!(rewritten.first.text.as_str(), "Tokens live a day");
+        assert_eq!(rewritten.latest().cause, cause);
+        let same = api
+            .rewrite_spec_line(
+                &project(),
+                &first.id,
+                &aerie,
+                &Line::parse("Tokens live an hour").unwrap(),
+                &cause,
+            )
+            .await;
+        assert!(matches!(same, Err(ProjectApiError::InvalidFields(_))));
+
+        let settled = Settlement::Asked(question.clone());
+        let item = ItemName::parse("tokens-build").unwrap();
+        let kept = api
+            .report_built_differently(
+                &project(),
+                &item,
+                &wren(),
+                &first.id,
+                &Line::parse("Tokens live ten minutes").unwrap(),
+                &settled,
+            )
+            .await
+            .unwrap();
+        assert_eq!(kept.settled, settled);
+
+        let spec = api.read_spec(&project(), &work("tokens")).await.unwrap();
+        assert_eq!(spec.lines, vec![rewritten]);
+        assert_eq!(spec.built_differently, vec![kept]);
+        let [given] = spec.answers.as_slice() else {
+            panic!("one answer behind the rewrite");
+        };
+        assert_eq!(
+            given.giver,
+            Giver::Agent {
+                plume: PlumeName::parse("kite").unwrap(),
+                for_person: Some(PlumeName::parse("tawny").unwrap()),
+            }
+        );
+
+        let elsewhere = ProjectId::parse("elsewhere").unwrap();
+        let other = api.read_spec(&elsewhere, &work("tokens")).await.unwrap();
+        assert!(other.lines.is_empty() && other.built_differently.is_empty());
+        let missing = api.read_spec(&project(), &work("nowhere")).await;
+        assert!(matches!(missing, Err(ProjectApiError::UnknownWork)));
+    }
 }
