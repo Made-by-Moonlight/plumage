@@ -1079,7 +1079,7 @@ mod board {
     }
 
     #[tokio::test]
-    async fn a_builder_and_a_designer_are_listed_with_their_tags_and_craft() {
+    async fn only_a_builder_is_listed_with_its_tags_and_craft() {
         let world = World::start();
         world.assign("wren").await;
         world.clock.advance(Duration::from_secs(5));
@@ -1120,24 +1120,14 @@ mod board {
         let repo = BTreeSet::from([RepoName::parse("plumage").unwrap()]);
         assert_eq!(
             listed,
-            [
-                PlumePresence {
-                    craft: Some(Craft::parse("codex", Some("gpt-5"), None).unwrap()),
-                    plume: PlumeName::parse("kite").unwrap(),
-                    role: PlumeRole::Designer,
-                    repos: repo.clone(),
-                    tags: BTreeSet::from([Tag::parse("ui").unwrap()]),
-                    asked_at: UnixMillis::new(1_005_000),
-                },
-                PlumePresence {
-                    craft: None,
-                    plume: PlumeName::parse("wren").unwrap(),
-                    role: PlumeRole::Builder,
-                    repos: repo,
-                    tags: BTreeSet::from([Tag::parse("auth").unwrap()]),
-                    asked_at: UnixMillis::new(1_000_000),
-                },
-            ]
+            [PlumePresence {
+                craft: None,
+                plume: PlumeName::parse("wren").unwrap(),
+                role: PlumeRole::Builder,
+                repos: repo,
+                tags: BTreeSet::from([Tag::parse("auth").unwrap()]),
+                asked_at: UnixMillis::new(1_000_000),
+            },]
         );
     }
 

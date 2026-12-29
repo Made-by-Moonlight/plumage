@@ -158,7 +158,15 @@ impl<P: RoostPorts> Roost<P> {
         let work_limit = ports.records().work_limit()?;
         let resource_limit = ports.records().resource_limit()?;
         let mut plumes = BTreeMap::new();
-        for record in records {
+        let mut has_designer = false;
+        for mut record in records {
+            if record.setup.role == Role::Designer {
+                if has_designer {
+                    continue;
+                }
+                has_designer = true;
+                record.paused = false;
+            }
             let name = record.setup.plume.clone();
             let ledger = Ledger::new(Arc::clone(&ports), record);
             if ledger.record().removal.is_some() {
@@ -582,7 +590,7 @@ impl<P: RoostPorts> Roost<P> {
         plume: Option<&PlumeName>,
         identity: Option<&GitIdentity>,
     ) -> Result<(), RoostControlError> {
-        let own = plume.map(|plume| self.find(plume)).transpose()?;
+        let own = plume.map(|plume| self.find_builder(plume)).transpose()?;
         let mut known = self.known();
         let not_written = |error| RoostControlError::NotRecorded(full_reason(&error));
         if let Some(ledger) = own {

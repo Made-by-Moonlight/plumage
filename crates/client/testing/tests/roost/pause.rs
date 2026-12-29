@@ -1,4 +1,4 @@
-use plumage_client_app::{Conversation, Tally};
+use plumage_client_app::{Conversation, PlumeRecords as _, Tally};
 use plumage_client_testing::PAUSE_LIMIT;
 use plumage_kernel::UnixMillis;
 
@@ -854,4 +854,39 @@ fn a_refusal_to_pause_one_plume_does_not_name_the_roost() {
     ] {
         assert!(!error.pause_refusal_words().to_lowercase().contains("roost"));
     }
+}
+
+#[test]
+fn a_designer_stored_as_paused_by_an_earlier_version_answers_after_the_upgrade() {
+    let world = World::new();
+    let mut stored = PlumeRecord::new(designer_setup());
+    stored.paused = true;
+    world.0.records.store(&stored).unwrap();
+    let mut extra = PlumeRecord::new(PlumeSetup {
+        role: Role::Designer,
+        ..setup("wise")
+    });
+    extra.paused = true;
+    world.0.records.store(&extra).unwrap();
+    let outcome = world.0.clock.run(async {
+        let (roost, keepers) = Roost::open(world.0.clone()).await.unwrap();
+        let person = async {
+            world.wait(MINUTE).await;
+            assert_eq!(doing_of(&roost, "owl"), Doing::Idle);
+            assert!(
+                roost
+                    .status()
+                    .plumes
+                    .iter()
+                    .all(|one| one.plume != plume("owl"))
+            );
+            assert!(matches!(
+                roost.set_identity(Some(&plume("owl")), None),
+                Err(RoostControlError::UnknownPlume)
+            ));
+            roost.stop();
+        };
+        both(keep(keepers), person).await
+    });
+    outcome.unwrap();
 }
