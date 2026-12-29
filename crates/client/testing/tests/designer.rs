@@ -8,18 +8,19 @@ mod designer {
 
     use futures_executor::block_on;
     use plumage_client_app::{
-        AgentAnswer, AgentCall, AgentSession, Assignee, BrainCallError, CheckoutError, Clock as _,
-        CommandAccess, Freshness, Keeper, PlumageCommand, PlumeSetup, ProjectApi as _,
-        REMOTE_CUT_OFF, ReadRepoError, ReadingOrder, RemoteAddress, Reply, RepoSource, Role, Roost,
-        Seat, Standing, Workspaces, WriteReplyError,
+        AgentAnswer, AgentCall, AgentSession, Assignee, BrainCallError, CheckRunner as _,
+        CheckoutError, Clock as _, CommandAccess, DrawError, Freshness, Keeper, Place,
+        PlumageCommand, PlumeSetup, ProjectApi as _, REMOTE_CUT_OFF, ReadRepoError, ReadingOrder,
+        RemoteAddress, Reply, RepoSource, Role, Roost, Seat, Standing, Toolchain, Workspaces,
+        WriteReplyError,
     };
     use plumage_client_testing::workspace_contract::{DEFAULT_BRANCH, Hands as _};
     use plumage_client_testing::{
         FakeAgent, FakeBoardApi, FakeClock, FakeEnding, FakeRoostPorts, FakeStep, FakeWorkspaces,
     };
     use plumage_kernel::{
-        ChatFiling, DecisionId, DraftItem, ItemName, PlumeName, Project, ProjectId, Prose,
-        RepoName, Ruling, Title, TokenUsage, UnixMillis, Work, WorkId, WorkState,
+        ChatFiling, ChatImage, DecisionId, DraftItem, ItemName, PlumeName, Preview, Project,
+        ProjectId, Prose, RepoName, Ruling, Title, TokenUsage, UnixMillis, Work, WorkId, WorkState,
     };
 
     const HOUR: Duration = Duration::from_hours(1);
@@ -80,6 +81,7 @@ mod designer {
                 checks: Vec::new(),
                 paths: Vec::new(),
                 out_of_scope: Vec::new(),
+                judge: Vec::new(),
                 reads: BTreeSet::new(),
                 needs: BTreeSet::new(),
                 issues: std::collections::BTreeSet::default(),
@@ -224,6 +226,7 @@ mod designer {
             Some(&WorkId::parse(raw).unwrap()),
             &sam(),
             &Prose::parse("What now?").unwrap(),
+            &[],
         ))
         .unwrap();
     }
@@ -254,6 +257,69 @@ mod designer {
         assert_eq!(
             (last.by.clone(), last.text.as_str()),
             (owl(), "Start with the store.")
+        );
+    }
+
+    const PNG: &[u8] = b"\x89PNG\r\n\x1a\n pixels";
+
+    #[test]
+    fn a_designer_is_given_the_pictures_of_the_chat_as_files_and_told_where_they_are() {
+        let ports = chat_ports();
+        block_on(ports.projects.say_in_project(
+            &project(),
+            Some(&WorkId::parse("store").unwrap()),
+            &sam(),
+            &Prose::parse("Like this?").unwrap(),
+            &[ChatImage::parse("mockup.png", PNG.to_vec()).unwrap()],
+        ))
+        .unwrap();
+        ports.harnesses.every_agent(agent([
+            WHOAMI,
+            FakeStep::Call(AgentCall::Reply(chat_reply("Yes."))),
+        ]));
+
+        run_roost(&ports);
+
+        let given = ports.workspaces.pictures(&Place {
+            plume: owl(),
+            repo: repo(),
+        });
+        assert_eq!(given.len(), 1);
+        assert_eq!(given[0].file, "1-1-mockup.png");
+        assert_eq!(given[0].bytes, PNG);
+    }
+
+    #[test]
+    fn a_chat_designer_is_told_which_file_holds_each_picture() {
+        let ports = chat_ports();
+        block_on(ports.projects.say_in_project(
+            &project(),
+            Some(&WorkId::parse("store").unwrap()),
+            &sam(),
+            &Prose::parse("Like this?").unwrap(),
+            &[ChatImage::parse("mockup.png", PNG.to_vec()).unwrap()],
+        ))
+        .unwrap();
+        let brief = block_on(ports.projects.take_chat_reply(&designer()))
+            .unwrap()
+            .unwrap();
+        let mut session = AgentSession::chatting(
+            ports.board.clone(),
+            FakeWorkspaces::new(),
+            seat(),
+            "/checks/owl/plumage".into(),
+            brief,
+        );
+        let AgentAnswer {
+            failed: false,
+            text,
+        } = block_on(session.answer(AgentCall::Whoami))
+        else {
+            panic!("whoami answers");
+        };
+        assert!(
+            text.contains("/checks/owl/plumage/.plumage-pictures/1-1-mockup.png"),
+            "{text}"
         );
     }
 
@@ -326,6 +392,8 @@ mod designer {
             "Never claim, submit or judge work",
             "Ask only when several fit or none does",
             "Name no command in your answer unless the person asks how",
+            "is really the same matter as this one, offer to join it",
+            "plumage join-work PROJECT THAT-THREAD THIS-THREAD",
         ] {
             let told = told.split_whitespace().collect::<Vec<_>>().join(" ");
             assert!(text.contains(&told), "{told}: {text}");
@@ -358,6 +426,56 @@ mod designer {
             session.answer_in_chat(&chat_reply("Again.")),
             Err(WriteReplyError::SessionOver)
         ));
+    }
+
+    #[test]
+    fn a_sentence_is_no_check_but_a_command_is() {
+        let ports = chat_ports();
+        said(&ports, "store");
+        let brief = block_on(ports.projects.take_chat_reply(&designer()))
+            .unwrap()
+            .unwrap();
+        let session = || {
+            AgentSession::chatting(
+                ports.board.clone(),
+                FakeWorkspaces::new(),
+                seat(),
+                "/checks/owl/plumage".into(),
+                brief.clone(),
+            )
+            .checking_with(ports.checks.programs(&Toolchain::default()))
+        };
+        let proposing = |check: &str| {
+            let mut reply = reply();
+            reply.drafts[0].checks = vec![check.parse().unwrap()];
+            reply
+        };
+        for sentence in [
+            "send a message with an image",
+            "send a message with a png/jpg image",
+            "verify apps/gui/lib/project_screen.dart",
+            "send an image - it shows in chat",
+            "open chat; send an image",
+            "check images & captions",
+            "FOO=1 send a message",
+        ] {
+            let Err(WriteReplyError::NotACommand { check }) =
+                session().answer_in_chat(&proposing(sentence))
+            else {
+                panic!("{sentence} is a sentence");
+            };
+            assert_eq!(check, sentence);
+        }
+        for command in [
+            "just test",
+            "mise exec -- just test",
+            "cargo test --workspace",
+            "./scripts/verify",
+            "FOO=1 cargo test",
+            "test -f Cargo.toml",
+        ] {
+            session().answer_in_chat(&proposing(command)).unwrap();
+        }
     }
 
     #[test]
@@ -526,6 +644,7 @@ mod designer {
             None,
             &sam(),
             &Prose::parse("Plumes could wear hats.").unwrap(),
+            &[],
         ))
         .unwrap();
         ports.harnesses.every_agent(agent([
@@ -560,6 +679,7 @@ mod designer {
             None,
             &sam(),
             &Prose::parse("And the tui?").unwrap(),
+            &[],
         ))
         .unwrap();
         let brief = block_on(ports.projects.take_chat_reply(&designer()))
@@ -929,6 +1049,7 @@ mod designer {
         let order = ReadingOrder {
             plume: owl(),
             repo: source(),
+            pictures: Vec::new(),
         };
 
         world.fail_next_checkout(refused_login());
@@ -957,11 +1078,124 @@ mod designer {
         let order = ReadingOrder {
             plume: owl(),
             repo: source(),
+            pictures: Vec::new(),
         };
 
         let missing = block_on(Workspaces::open_reading(&world, &order)).unwrap();
 
         assert!(matches!(missing.freshness, Freshness::Missing { .. }));
         assert_eq!(world.file_in(&missing.path, "readme"), None);
+    }
+
+    fn login() -> plumage_kernel::Line {
+        plumage_kernel::Line::parse("login").unwrap()
+    }
+
+    #[test]
+    fn a_designer_roost_draws_a_picture_of_each_design_version_that_has_none() {
+        let ports = chat_ports();
+        ports
+            .projects
+            .add_design(&project(), &login(), "<p>one</p>", &owl());
+        ports
+            .projects
+            .add_design(&project(), &login(), "<p>two</p>", &owl());
+
+        run_roost(&ports);
+
+        assert_eq!(ports.pictures.drawn(), ["<p>one</p>", "<p>two</p>"]);
+        let kept = ports.projects.previews(&project());
+        assert_eq!(kept.len(), 2);
+        assert!(
+            kept.iter()
+                .all(|made| matches!(made.preview, Preview::Picture(_)))
+        );
+        assert_eq!(
+            kept.iter().map(|made| made.version).collect::<Vec<_>>(),
+            [1, 2]
+        );
+    }
+
+    #[test]
+    fn a_version_that_has_a_preview_is_not_drawn_again() {
+        let ports = chat_ports();
+        ports
+            .projects
+            .add_design(&project(), &login(), "<p>one</p>", &owl());
+        run_roost(&ports);
+        ports
+            .projects
+            .add_design(&project(), &login(), "<p>two</p>", &owl());
+
+        run_roost(&ports);
+
+        assert_eq!(ports.pictures.drawn(), ["<p>one</p>", "<p>two</p>"]);
+    }
+
+    #[test]
+    fn without_a_browser_the_failure_names_the_reason_and_links_the_full_page() {
+        let ports = chat_ports();
+        ports
+            .projects
+            .add_design(&project(), &login(), "<p>one</p>", &owl());
+        ports.pictures.refuse_with(DrawError::NoBrowser {
+            why: "download refused".to_owned(),
+        });
+
+        run_roost(&ports);
+
+        let kept = ports.projects.previews(&project());
+        let Preview::Failed(failure) = &kept[0].preview else {
+            panic!("expected a failure, got {kept:?}");
+        };
+        assert_eq!(kept[0].name, login());
+        assert_eq!(
+            failure.reason.as_str(),
+            "no browser was found on this machine and none could be fetched: download refused"
+        );
+        assert_eq!(failure.link.as_str(), "plumage:design/plumage/1/login");
+    }
+
+    #[test]
+    fn a_browser_that_refuses_the_page_says_which_and_why() {
+        let ports = chat_ports();
+        ports
+            .projects
+            .add_design(&project(), &login(), "<p>one</p>", &owl());
+        ports.pictures.refuse_with(DrawError::Refused {
+            browser: "chromium".to_owned(),
+            why: "it crashed".to_owned(),
+        });
+
+        run_roost(&ports);
+
+        let Preview::Failed(failure) = &ports.projects.previews(&project())[0].preview else {
+            panic!("expected a failure");
+        };
+        assert_eq!(
+            failure.reason.as_str(),
+            "chromium could not draw the page: it crashed"
+        );
+    }
+
+    #[test]
+    fn something_that_is_not_a_picture_shows_as_a_failure() {
+        let ports = chat_ports();
+        ports
+            .projects
+            .add_design(&project(), &login(), "<p>one</p>", &owl());
+        ports.pictures.draw_bytes(b"not a picture".to_vec());
+
+        run_roost(&ports);
+
+        let Preview::Failed(failure) = &ports.projects.previews(&project())[0].preview else {
+            panic!("expected a failure");
+        };
+        assert!(
+            failure
+                .reason
+                .as_str()
+                .starts_with("the browser's picture cannot be kept")
+        );
     }
 }

@@ -9,7 +9,7 @@ import 'frb_generated.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-// These functions are ignored because they are not marked as `pub`: `ago`, `all`, `area_dto`, `atlas_failed`, `atlas_runtime`, `bad_text`, `board_dto`, `card_dto`, `card_level`, `changes_in`, `claim_section`, `clusters_dto`, `column_dto`, `cost_section`, `count`, `curate_refused`, `curate_runtime`, `day_start_utc`, `decision_group_dto`, `decision_section`, `each_row`, `edits_section`, `field_label`, `focus_dto`, `goal_and_scope`, `item_dto`, `item_level`, `item_name`, `joined_lines`, `lineage_dto`, `link_dto`, `links_section`, `listed`, `local_midnight`, `local`, `machine`, `many`, `named_words`, `not_answered`, `now_millis`, `person`, `plume_row_dto`, `plumes_dto`, `price_dto`, `price_refused`, `price_runtime`, `progress_section`, `question_dto`, `question_id_in`, `questions_dto`, `questions_section`, `refused_answer`, `refused_request`, `result_section`, `roost_socket`, `row`, `ruling_dto`, `runtime`, `section`, `settled`, `statement_dto`, `status_of`, `status_section`, `taking_section`, `turn_dto`, `unreadable`, `waiting_section`
+// These functions are ignored because they are not marked as `pub`: `ago`, `all`, `area_dto`, `atlas_failed`, `atlas_runtime`, `bad_text`, `board_dto`, `card_dto`, `card_level`, `changes_in`, `claim_section`, `clock`, `clusters_dto`, `column_dto`, `cost_section`, `count`, `curate_refused`, `curate_runtime`, `day_label`, `day_start_utc`, `decision_group_dto`, `decision_section`, `each_row`, `edits_section`, `field_label`, `focus_dto`, `goal_and_scope`, `item_dto`, `item_level`, `item_name`, `joined_lines`, `lineage_dto`, `link_dto`, `links_section`, `list_plumes_failure`, `listed`, `local_midnight`, `local_time`, `local`, `machine`, `many`, `named_words`, `not_answered`, `now_millis`, `person`, `plume_row_dto`, `plumes_dto`, `price_dto`, `price_refused`, `price_runtime`, `progress_section`, `question_dto`, `question_id_in`, `questions_dto`, `questions_section`, `refused_answer`, `refused_request`, `result_section`, `roost_and_plume`, `roost_socket`, `row`, `ruling_dto`, `runtime`, `section`, `settled`, `statement_dto`, `status_of`, `status_section`, `taking_section`, `turn_dto`, `unreadable`, `waiting_section`, `watch_dto`, `watch_entry_dto`, `watch_sub`
 // These types are ignored because they are neither used by any `pub` functions nor (for structs and enums) marked `#[frb(unignore)]`: `Local`
 // These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`
 
@@ -63,6 +63,8 @@ abstract class BoardClient implements RustOpaqueInterface {
     required String query,
   });
 
+  Future<void> checkChatImage({required ImageDto image});
+
   static Future<BoardClient> connect({required String server}) =>
       RustLib.instance.api.crateApiBoardClientConnect(server: server);
 
@@ -80,6 +82,8 @@ abstract class BoardClient implements RustOpaqueInterface {
   Future<List<ProjectSummaryDto>> listProjects({required bool archived});
 
   Future<BoardDto> load();
+
+  Future<void> pausePlume({required String plume});
 
   Future<PlumesDto> plumes();
 
@@ -107,21 +111,37 @@ abstract class BoardClient implements RustOpaqueInterface {
     required List<String> work,
   });
 
+  Future<void> resumePlume({required String plume});
+
   Future<void> sayInProject({
     required String project,
     String? work,
+    String? question,
     required String text,
+    required List<ImageDto> images,
   });
 
   Future<ServerHere> serverHere();
 
+  Future<void> setPlumeLimit({int? limit});
+
   Future<PriceDto> setPrice({required PriceInput input});
+
+  Future<void> signOffDesign({
+    required String project,
+    required String name,
+    required int version,
+  });
 
   Future<void> startPlumage();
 
   Future<ProjectSummaryDto> startProject({required String title});
 
   Stream<BoardPulse> watch();
+
+  Future<List<WatchEntryDto>> watchList();
+
+  Future<WatchDto> watchPlume({required String plume});
 
   Future<void> withdraw({required String name, required String reason});
 }
@@ -300,6 +320,8 @@ class CardDto {
   final String when;
   final List<String> tags;
   final String? questionId;
+  final String? mergeWhy;
+  final String? mergePullRequest;
   final bool withdrawn;
   final bool canDelete;
   final List<String> linkLines;
@@ -319,6 +341,8 @@ class CardDto {
     required this.when,
     required this.tags,
     this.questionId,
+    this.mergeWhy,
+    this.mergePullRequest,
     required this.withdrawn,
     required this.canDelete,
     required this.linkLines,
@@ -340,6 +364,8 @@ class CardDto {
       when.hashCode ^
       tags.hashCode ^
       questionId.hashCode ^
+      mergeWhy.hashCode ^
+      mergePullRequest.hashCode ^
       withdrawn.hashCode ^
       canDelete.hashCode ^
       linkLines.hashCode ^
@@ -363,6 +389,8 @@ class CardDto {
           when == other.when &&
           tags == other.tags &&
           questionId == other.questionId &&
+          mergeWhy == other.mergeWhy &&
+          mergePullRequest == other.mergePullRequest &&
           withdrawn == other.withdrawn &&
           canDelete == other.canDelete &&
           linkLines == other.linkLines &&
@@ -630,6 +658,22 @@ class ItemDto {
           tags == other.tags;
 }
 
+class LimitFailure implements FrbException {
+  final String reason;
+
+  const LimitFailure({required this.reason});
+
+  @override
+  int get hashCode => reason.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is LimitFailure &&
+          runtimeType == other.runtimeType &&
+          reason == other.reason;
+}
+
 class LineageDecisionDto {
   final String id;
   final String? decided;
@@ -830,6 +874,22 @@ class NeighbourDto {
           steps == other.steps;
 }
 
+class PauseFailure implements FrbException {
+  final String reason;
+
+  const PauseFailure({required this.reason});
+
+  @override
+  int get hashCode => reason.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is PauseFailure &&
+          runtimeType == other.runtimeType &&
+          reason == other.reason;
+}
+
 enum PlumeActivityDto { working, replying, idle, attention }
 
 class PlumeCraftDto {
@@ -888,11 +948,19 @@ class PlumeRowDto {
 class PlumesDto {
   final String? paused;
   final List<PlumeRowDto> plumes;
+  final bool here;
+  final int? limit;
 
-  const PlumesDto({this.paused, required this.plumes});
+  const PlumesDto({
+    this.paused,
+    required this.plumes,
+    required this.here,
+    this.limit,
+  });
 
   @override
-  int get hashCode => paused.hashCode ^ plumes.hashCode;
+  int get hashCode =>
+      paused.hashCode ^ plumes.hashCode ^ here.hashCode ^ limit.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -900,7 +968,9 @@ class PlumesDto {
       other is PlumesDto &&
           runtimeType == other.runtimeType &&
           paused == other.paused &&
-          plumes == other.plumes;
+          plumes == other.plumes &&
+          here == other.here &&
+          limit == other.limit;
 }
 
 class PriceDto {
@@ -1227,6 +1297,133 @@ class TurnDto {
 }
 
 enum TurnKind { asked, explained, moreWanted, answered, withdrawn }
+
+class WatchDto {
+  final String plume;
+  final String title;
+  final String sub;
+  final List<WatchLineDto> lines;
+  final WatchPulseDto pulse;
+  final String live;
+  final String? thread;
+
+  const WatchDto({
+    required this.plume,
+    required this.title,
+    required this.sub,
+    required this.lines,
+    required this.pulse,
+    required this.live,
+    this.thread,
+  });
+
+  @override
+  int get hashCode =>
+      plume.hashCode ^
+      title.hashCode ^
+      sub.hashCode ^
+      lines.hashCode ^
+      pulse.hashCode ^
+      live.hashCode ^
+      thread.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is WatchDto &&
+          runtimeType == other.runtimeType &&
+          plume == other.plume &&
+          title == other.title &&
+          sub == other.sub &&
+          lines == other.lines &&
+          pulse == other.pulse &&
+          live == other.live &&
+          thread == other.thread;
+}
+
+class WatchEntryDto {
+  final String plume;
+  final String title;
+  final String doing;
+  final bool isQuiet;
+  final bool isPaused;
+  final bool here;
+
+  const WatchEntryDto({
+    required this.plume,
+    required this.title,
+    required this.doing,
+    required this.isQuiet,
+    required this.isPaused,
+    required this.here,
+  });
+
+  @override
+  int get hashCode =>
+      plume.hashCode ^
+      title.hashCode ^
+      doing.hashCode ^
+      isQuiet.hashCode ^
+      isPaused.hashCode ^
+      here.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is WatchEntryDto &&
+          runtimeType == other.runtimeType &&
+          plume == other.plume &&
+          title == other.title &&
+          doing == other.doing &&
+          isQuiet == other.isQuiet &&
+          isPaused == other.isPaused &&
+          here == other.here;
+}
+
+enum WatchKindDto { thought, said, command }
+
+class WatchLineDto {
+  final PlatformInt64 at;
+  final WatchKindDto kind;
+  final String text;
+  final String output;
+  final WatchOutcomeDto? outcome;
+  final String result;
+
+  const WatchLineDto({
+    required this.at,
+    required this.kind,
+    required this.text,
+    required this.output,
+    this.outcome,
+    required this.result,
+  });
+
+  @override
+  int get hashCode =>
+      at.hashCode ^
+      kind.hashCode ^
+      text.hashCode ^
+      output.hashCode ^
+      outcome.hashCode ^
+      result.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is WatchLineDto &&
+          runtimeType == other.runtimeType &&
+          at == other.at &&
+          kind == other.kind &&
+          text == other.text &&
+          output == other.output &&
+          outcome == other.outcome &&
+          result == other.result;
+}
+
+enum WatchOutcomeDto { waiting, running, passed, failed, paused }
+
+enum WatchPulseDto { live, quiet, paused, over, elsewhere }
 
 class WithdrawnDto {
   final String by;

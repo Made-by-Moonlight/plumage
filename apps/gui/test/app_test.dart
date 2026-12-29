@@ -104,6 +104,9 @@ void main() {
       ),
     );
 
+    expect(find.text('Remove'), findsNothing);
+    await tester.tap(find.text('Withdrawn (1)'));
+    await tester.pumpAndSettle();
     expect(find.text('Withdrawn'), findsOneWidget);
     expect(find.text('Remove'), findsOneWidget);
   });
@@ -142,6 +145,8 @@ void main() {
     testWidgets('remove asks the desk to delete the item', (tester) async {
       final desk = FakeBoardDesk();
       await tester.pumpWidget(app(board: board, boardDesk: desk));
+      await tester.tap(find.text('Withdrawn (1)'));
+      await tester.pumpAndSettle();
       await tester.tap(find.text('Remove'));
       await tester.pumpAndSettle();
       expect(desk.calls, ['delete gone']);
@@ -156,6 +161,8 @@ void main() {
         ),
       );
       await tester.pumpWidget(app(board: board, boardDesk: desk));
+      await tester.tap(find.text('Withdrawn (1)'));
+      await tester.pumpAndSettle();
       await tester.tap(find.text('Remove'));
       await tester.pumpAndSettle();
       expect(find.text('second needs gone'), findsOneWidget);
@@ -910,6 +917,37 @@ void main() {
     expect(designPage, findsOneWidget);
   });
 
+  testWidgets('finished work waiting for a merge shows why and its link', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(1440, 1200);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final opened = <String>[];
+    final desk = FakeBoardDesk();
+    await tester.pumpWidget(
+      app(
+        board: boardWith([mergeCard]),
+        boardDesk: desk,
+        linkOpener: (url) async => opened.add(url),
+      ),
+    );
+
+    expect(
+      find.text('Needs a person to merge it: It changes tools/rules.toml.'),
+      findsOneWidget,
+    );
+    expect(mark, findsNothing);
+
+    await tester.tap(find.text('https://forge.test/pull/1'));
+    await tester.pump();
+    expect(opened, ['https://forge.test/pull/1']);
+
+    await tester.tap(find.text('Rotate plume tokens daily').first);
+    await tester.pump();
+    expect(desk.calls, contains('open token-rotation'));
+  });
+
   group('design', () {
     Future<void> openDesign(WidgetTester tester) async {
       await tester.tap(rail(Section.design));
@@ -945,9 +983,9 @@ void main() {
         find.text('Should a plume with no status yet show a blank line?'),
         findsOneWidget,
       );
-      expect(find.text('plume status · waits for your answer'), findsOneWidget);
+      expect(find.text('needs your answer'), findsWidgets);
       expect(find.text('Every plume row shows it.'), findsNothing);
-      await tester.tap(find.byKey(const Key('ask-more-plume-status')));
+      await tester.tap(find.byKey(const Key('ask-more-plume-status-q1')));
       await tester.pump();
       expect(find.text('Every plume row shows it.'), findsOneWidget);
       expect(find.text('Blank line → The row stays quiet.'), findsOneWidget);
@@ -956,9 +994,9 @@ void main() {
       expect(find.text('Every plume row shows it.'), findsNothing);
       expect(find.byKey(const Key('message-me')), findsNothing);
       expect(find.text('1 reply'), findsOneWidget);
-      expect(find.text('0 replies'), findsOneWidget);
+      expect(find.text('Reply in thread'), findsOneWidget);
       expect(
-        find.textContaining('Latest: heron · 1 h ago: Decided: keep two'),
+        find.textContaining('wren, 14:02: Should a plume with no status'),
         findsOneWidget,
       );
     });
@@ -971,9 +1009,10 @@ void main() {
       addTearDown(tester.view.reset);
       await tester.pumpWidget(app());
       await openDesign(tester);
+      expect(find.byKey(const Key('ask-plume-status-q1')), findsOneWidget);
       expect(
         find.byKey(const Key('thread-attention-plume-status')),
-        findsOneWidget,
+        findsNothing,
       );
       expect(
         find.byKey(const Key('thread-attention-tray-on-mac')),
@@ -1004,7 +1043,7 @@ void main() {
           tester
               .widget<Text>(find.byKey(const Key('thread-count-tray-on-mac')))
               .data,
-          ' · 1 message',
+          '1 message',
         );
         expect(
           find.text('What should a plume with no status show?'),
@@ -1037,7 +1076,7 @@ void main() {
       await tester.pumpWidget(app(projectDesk: desk));
       await openDesign(tester);
       expect(find.byKey(const Key('thread-pane')), findsNothing);
-      expect(find.textContaining('starts a new thread'), findsOneWidget);
+      expect(find.widgetWithText(TextField, 'Message Plumage'), findsOneWidget);
 
       await tester.tap(find.byKey(const Key('reply-tray-on-mac')));
       await tester.pumpAndSettle();
@@ -1056,7 +1095,7 @@ void main() {
         desk.calls,
         contains('say plumage tray-on-mac Start with the menu bar.'),
       );
-      expect(find.text('1 reply'), findsNWidgets(2));
+      expect(find.text('1 reply'), findsNWidgets(3));
 
       desk.arrives('tray-on-mac', 'Menu bar it is.');
       await tester.pumpWidget(app(projectDesk: desk, revision: 1));
@@ -1073,7 +1112,7 @@ void main() {
         find.byKey(const Key('thread-replies-tray-on-mac')),
         findsOneWidget,
       );
-      expect(find.text('2 replies'), findsOneWidget);
+      expect(find.text('2 replies'), findsNWidgets(2));
       expect(
         tester
             .widget<Text>(find.byKey(const Key('thread-latest-tray-on-mac')))
@@ -1127,6 +1166,59 @@ void main() {
             .text,
         'Half a thought',
       );
+    });
+
+    testWidgets('a thread names the designer writing in it only meanwhile', (
+      tester,
+    ) async {
+      tester.view.physicalSize = const Size(1440, 1600);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      final desk = FakeProjectDesk();
+      void designerIs(String? name) {
+        desk.chat = ProjectDto(
+          id: desk.chat.id,
+          title: desk.chat.title,
+          open: [
+            for (final work in desk.chat.open)
+              WorkDto(
+                id: work.id,
+                label: work.label,
+                archived: work.archived,
+                waiting: work.waiting,
+                replies: work.replies,
+                latestReply: work.latestReply,
+                designer: work.id == 'tray-on-mac' ? name : null,
+              ),
+          ],
+          messages: desk.chat.messages,
+        );
+      }
+
+      await tester.pumpWidget(app(projectDesk: desk));
+      await openDesign(tester);
+      expect(find.textContaining('is typing'), findsNothing);
+
+      designerIs('wren');
+      await tester.pumpWidget(app(projectDesk: desk, revision: 1));
+      await tester.pumpAndSettle();
+      expect(
+        find.descendant(
+          of: find.byKey(const Key('thread-typing-tray-on-mac')),
+          matching: find.text('Aerie is typing…'),
+        ),
+        findsOneWidget,
+      );
+      expect(find.textContaining('is typing'), findsOneWidget);
+
+      await tester.tap(find.byKey(const Key('reply-tray-on-mac')));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('thread-pane-typing')), findsOneWidget);
+
+      designerIs(null);
+      await tester.pumpWidget(app(projectDesk: desk, revision: 2));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('is typing'), findsNothing);
     });
 
     testWidgets('a draft stays in the thread it was typed in', (tester) async {
@@ -1337,7 +1429,7 @@ void main() {
         expect(
           find.descendant(
             of: find.byKey(const Key('thread-pane')),
-            matching: find.byKey(const Key('ask-plume-status')),
+            matching: find.byKey(const Key('question-plume-status-q1')),
           ),
           findsOneWidget,
         );
@@ -1355,6 +1447,206 @@ void main() {
         expect(find.byKey(const Key('archive-warning')), findsNothing);
       },
     );
+
+    testWidgets('every kind of message starts at the same left edge', (
+      tester,
+    ) async {
+      tester.view.physicalSize = const Size(1440, 1600);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      await tester.pumpWidget(app());
+      await openDesign(tester);
+      double left(Finder text) => tester.getTopLeft(text).dx;
+      final person = left(
+        find.text('What should a plume with no status show?'),
+      );
+      final plume = left(
+        find.text('Should a plume with no status yet show a blank line?'),
+      );
+      expect(plume, person);
+      expect(find.byKey(const Key('face-aerie')), findsNothing);
+      expect(find.byKey(const Key('face-plume-wren')), findsOneWidget);
+
+      await tester.tap(find.byKey(const Key('reply-plume-status')));
+      await tester.pumpAndSettle();
+      final pane = find.byKey(const Key('thread-pane'));
+      Finder inPane(Finder finder) =>
+          find.descendant(of: pane, matching: finder);
+      final edge = left(
+        inPane(find.text('What should a plume with no status show?')),
+      );
+      expect(
+        left(inPane(find.text('Decided: keep two status lines per item.'))),
+        edge,
+      );
+      expect(
+        left(
+          inPane(
+            find.text('Should a plume with no status yet show a blank line?'),
+          ),
+        ),
+        edge,
+      );
+      expect(inPane(find.byKey(const Key('face-aerie'))), findsOneWidget);
+      expect(inPane(find.byKey(const Key('face-plume-wren'))), findsOneWidget);
+      expect(find.text('You'), findsWidgets);
+      expect(find.text('Aerie'), findsWidgets);
+    });
+
+    testWidgets('a question is answered from its thread and then clears', (
+      tester,
+    ) async {
+      tester.view.physicalSize = const Size(1440, 1600);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      final desk = FakeProjectDesk();
+      await tester.pumpWidget(app(projectDesk: desk));
+      await openDesign(tester);
+      expect(find.text('needs your answer'), findsWidgets);
+      await tester.tap(find.byKey(const Key('answer-plume-status-q1')));
+      await tester.pumpAndSettle();
+      final pane = find.byKey(const Key('thread-pane'));
+      expect(
+        find.descendant(
+          of: pane,
+          matching: find.byKey(const Key('question-plume-status-q1')),
+        ),
+        findsOneWidget,
+      );
+      await tester.enterText(
+        find.byKey(const Key('thread-message')),
+        'Show a blank line.',
+      );
+      await tester.tap(find.byKey(const Key('thread-send')));
+      await tester.pumpAndSettle();
+      expect(
+        desk.calls,
+        contains('say plumage plume-status Show a blank line.'),
+      );
+      desk.chat = ProjectDto(
+        id: desk.chat.id,
+        title: desk.chat.title,
+        open: [quietWork, quietWork],
+        messages: desk.chat.messages,
+      );
+      await tester.pumpWidget(app(projectDesk: desk, revision: 1));
+      await tester.pumpAndSettle();
+      expect(find.text('needs your answer'), findsNothing);
+    });
+
+    testWidgets(
+      'a question stays in the chat, highlighted, beside its thread',
+      (tester) async {
+        tester.view.physicalSize = const Size(1440, 1600);
+        tester.view.devicePixelRatio = 1;
+        addTearDown(tester.view.reset);
+        await tester.pumpWidget(app());
+        await openDesign(tester);
+        await tester.tap(find.byKey(const Key('answer-plume-status-q1')));
+        await tester.pumpAndSettle();
+
+        expect(find.byKey(const Key('thread-pane')), findsOneWidget);
+        expect(find.byKey(const Key('ask-plume-status-q1')), findsOneWidget);
+        expect(
+          find.byKey(const Key('thread-attention-plume-status')),
+          findsNothing,
+        );
+        expect(find.byKey(const Key('new-line')), findsOneWidget);
+        expect(find.byKey(const Key('replies-line')), findsOneWidget);
+        expect(find.text('Close'), findsOneWidget);
+        expect(find.text('Message Plumage'), findsOneWidget);
+      },
+    );
+
+    testWidgets('Escape closes the thread and opening it focuses its reply', (
+      tester,
+    ) async {
+      tester.view.physicalSize = const Size(1440, 1600);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      await tester.pumpWidget(app());
+      await openDesign(tester);
+      await tester.tap(find.byKey(const Key('reply-tray-on-mac')));
+      await tester.pumpAndSettle();
+      final field = tester.widget<TextField>(
+        find.byKey(const Key('thread-message')),
+      );
+      expect(field.focusNode ?? FocusManager.instance.primaryFocus, isNotNull);
+      expect(
+        tester
+            .state<EditableTextState>(
+              find.descendant(
+                of: find.byKey(const Key('thread-message')),
+                matching: find.byType(EditableText),
+              ),
+            )
+            .widget
+            .focusNode
+            .hasPrimaryFocus,
+        isTrue,
+      );
+
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('thread-pane')), findsNothing);
+    });
+
+    for (final palette in PlumagePalette.values) {
+      testWidgets('the chat draws in the ${palette.label} theme', (
+        tester,
+      ) async {
+        tester.view.physicalSize = const Size(1440, 1600);
+        tester.view.devicePixelRatio = 1;
+        addTearDown(tester.view.reset);
+        await tester.pumpWidget(app(colors: palette.colors));
+        await openDesign(tester);
+        await tester.tap(find.byKey(const Key('answer-plume-status-q1')));
+        await tester.pumpAndSettle();
+
+        final plume = tester.widget<Container>(
+          find.byKey(const Key('face-plume-wren')).first,
+        );
+        expect(
+          (plume.decoration! as BoxDecoration).color,
+          palette.colors.areas.first,
+        );
+        final aerie = tester.widget<Container>(
+          find.byKey(const Key('face-aerie')).first,
+        );
+        expect(
+          (aerie.decoration! as BoxDecoration).color,
+          palette.colors.accent,
+        );
+        expect(tester.takeException(), isNull);
+      });
+    }
+
+    testWidgets('a message can be sent while another thread waits', (
+      tester,
+    ) async {
+      tester.view.physicalSize = const Size(1440, 1600);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      final desk = FakeProjectDesk();
+      await tester.pumpWidget(app(projectDesk: desk));
+      await openDesign(tester);
+      await tester.tap(find.byKey(const Key('reply-plume-status')));
+      await tester.pumpAndSettle();
+      await tester.enterText(
+        find.byKey(const Key('project-message')),
+        'Also, the tray icon is too dark.',
+      );
+      await tester.tap(find.byKey(const Key('project-send')));
+      await tester.pumpAndSettle();
+      expect(
+        desk.calls.any(
+          (call) => call.contains('Also, the tray icon is too dark.'),
+        ),
+        isTrue,
+      );
+      expect(find.byKey(const Key('thread-pane')), findsOneWidget);
+      expect(find.text('needs your answer'), findsWidgets);
+    });
 
     testWidgets('an archive warning does not follow to another thread', (
       tester,
@@ -1431,7 +1723,12 @@ void main() {
           by: 'ana',
           isMe: true,
           ago: '2 d ago',
+          clock: '10:00',
+          atMillis: 0,
+          day: 'Today',
           text: 'Should the tray hide?',
+          images: [],
+          designs: [],
           proposals: [],
           sent: [],
         ),
@@ -1440,7 +1737,12 @@ void main() {
           by: 'heron',
           isMe: false,
           ago: '2 d ago',
+          clock: '10:00',
+          atMillis: 0,
+          day: 'Today',
           text: 'No, it stays.',
+          images: [],
+          designs: [],
           proposals: [],
           sent: [],
         ),
@@ -1464,6 +1766,351 @@ void main() {
       expect(find.textContaining('No, it stays.'), findsNWidgets(2));
     });
 
+    testWidgets(
+      'a design shows as a picture that opens full size, with earlier versions',
+      (tester) async {
+        tester.view.physicalSize = const Size(1440, 1600);
+        tester.view.devicePixelRatio = 1;
+        addTearDown(tester.view.reset);
+        DesignPictureDto drawn(int version) => DesignPictureDto(
+          name: 'board',
+          version: version,
+          picture: ImageDto(name: 'board.png', bytes: pixel),
+          link: 'plumage:design/plumage/$version/board',
+        );
+        final desk = FakeProjectDesk(
+          chat: ProjectDto(
+            id: 'plumage',
+            title: 'Plumage',
+            open: const [quietWork],
+            messages: [
+              ChatMessageDto(
+                clock: '10:00',
+                atMillis: 0,
+                day: 'Today',
+                work: 'old-design',
+                by: 'heron',
+                isMe: false,
+                ago: '1 m ago',
+                text: 'Here is the board.',
+                images: const [],
+                designs: [
+                  ChatDesignDto(shown: drawn(2), earlier: [drawn(1)]),
+                  ChatDesignDto(
+                    shown: DesignPictureDto(
+                      name: 'rail',
+                      version: 1,
+                      missingReason: 'no browser was found',
+                      link: 'plumage:design/plumage/1/rail',
+                    ),
+                    earlier: const [],
+                  ),
+                ],
+                proposals: const [],
+                sent: const [],
+              ),
+            ],
+          ),
+        );
+        await tester.pumpWidget(app(projectDesk: desk));
+        await openDesign(tester);
+
+        expect(
+          find.byKey(const Key('thread-picture-old-design-design-0-label')),
+          findsOneWidget,
+        );
+        expect(find.text('board · version 2'), findsOneWidget);
+        expect(find.text('no browser was found'), findsOneWidget);
+
+        await tester.tap(
+          find.byKey(const Key('thread-picture-old-design-design-0')),
+        );
+        await tester.pumpAndSettle();
+        expect(find.byKey(const Key('design-viewer-picture')), findsOneWidget);
+
+        await tester.tap(find.byKey(const Key('design-version-1')));
+        await tester.pumpAndSettle();
+        expect(find.text('board · version 1'), findsOneWidget);
+        expect(find.byKey(const Key('design-viewer-picture')), findsOneWidget);
+
+        await tester.tap(find.byKey(const Key('design-viewer-close')));
+        await tester.pumpAndSettle();
+        await tester.tap(
+          find.byKey(const Key('thread-picture-old-design-design-1')),
+        );
+        await tester.pumpAndSettle();
+        expect(find.byKey(const Key('design-viewer-link')), findsOneWidget);
+      },
+    );
+
+    testWidgets('one click signs off the version shown, or says why not', (
+      tester,
+    ) async {
+      tester.view.physicalSize = const Size(1440, 1600);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      DesignPictureDto drawn(int version, {String? by}) => DesignPictureDto(
+        name: 'board',
+        version: version,
+        picture: ImageDto(name: 'board.png', bytes: pixel),
+        link: 'plumage:design/plumage/$version/board',
+        signedOffBy: by,
+        signedOffClock: by == null ? null : '10:05',
+      );
+      final desk = FakeProjectDesk(
+        chat: ProjectDto(
+          id: 'plumage',
+          title: 'Plumage',
+          open: const [quietWork],
+          messages: [
+            ChatMessageDto(
+              clock: '10:00',
+              atMillis: 0,
+              day: 'Today',
+              work: 'old-design',
+              by: 'heron',
+              isMe: false,
+              ago: '1 m ago',
+              text: 'Here is the board.',
+              images: const [],
+              designs: [
+                ChatDesignDto(
+                  shown: drawn(2),
+                  earlier: [drawn(1, by: 'tawny')],
+                ),
+              ],
+              proposals: const [],
+              sent: const [],
+            ),
+          ],
+        ),
+      );
+      await tester.pumpWidget(app(projectDesk: desk));
+      await openDesign(tester);
+
+      await tester.tap(
+        find.byKey(const Key('thread-picture-old-design-design-0')),
+      );
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('design-viewer-signed-off')), findsNothing);
+
+      await tester.tap(find.byKey(const Key('design-version-1')));
+      await tester.pumpAndSettle();
+      expect(find.text('Signed off by tawny at 10:05'), findsOneWidget);
+      expect(find.byKey(const Key('design-sign-off')), findsNothing);
+
+      await tester.tap(find.byKey(const Key('design-version-2')));
+      await tester.pumpAndSettle();
+      desk.failure = const ProjectFailure(problem: ProjectProblem.notAPerson);
+      await tester.tap(find.byKey(const Key('design-sign-off')));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('design-sign-off-refused')), findsOneWidget);
+
+      desk.failure = null;
+      await tester.tap(find.byKey(const Key('design-sign-off')));
+      await tester.pumpAndSettle();
+      expect(desk.calls, contains('sign off plumage board 2'));
+      expect(find.byKey(const Key('design-viewer')), findsNothing);
+    });
+
+    testWidgets('a picture-only message shows its picture in the thread card', (
+      tester,
+    ) async {
+      tester.view.physicalSize = const Size(1440, 1600);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      final desk = FakeProjectDesk(
+        chat: ProjectDto(
+          id: 'plumage',
+          title: 'Plumage',
+          open: const [quietWork],
+          messages: [
+            ChatMessageDto(
+              clock: '10:00',
+              atMillis: 0,
+              day: 'Today',
+              work: 'old-design',
+              by: 'ana',
+              isMe: true,
+              ago: '1 m ago',
+              text: picturesOnly,
+              images: [ImageDto(name: 'mockup.png', bytes: pixel)],
+              designs: const [],
+              proposals: const [],
+              sent: const [],
+            ),
+          ],
+        ),
+      );
+      await tester.pumpWidget(app(projectDesk: desk));
+      await openDesign(tester);
+      expect(
+        find.byKey(const Key('thread-picture-old-design-0')),
+        findsOneWidget,
+      );
+      expect(find.text(picturesOnly), findsNothing);
+    });
+
+    testWidgets(
+      'a picked picture shows as a preview and goes with the message',
+      (tester) async {
+        tester.view.physicalSize = const Size(1440, 1600);
+        tester.view.devicePixelRatio = 1;
+        addTearDown(tester.view.reset);
+        final desk = FakeProjectDesk();
+        final sources = FakeImageSources(
+          picked: [ImageDto(name: 'mockup.png', bytes: pixel)],
+        );
+        await tester.pumpWidget(app(projectDesk: desk, imageSources: sources));
+        await openDesign(tester);
+
+        await tester.tap(find.byKey(const Key('project-attach')));
+        await tester.pumpAndSettle();
+        expect(find.byKey(const Key('attachment-0')), findsOneWidget);
+
+        await tester.tap(find.byKey(const Key('project-send')));
+        await tester.pumpAndSettle();
+        expect(
+          desk.calls.any((call) => call.endsWith('with mockup.png')),
+          isTrue,
+        );
+        expect(find.byKey(const Key('attachment-0')), findsNothing);
+      },
+    );
+
+    testWidgets('a pasted picture can be taken off before sending', (
+      tester,
+    ) async {
+      tester.view.physicalSize = const Size(1440, 1600);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      final desk = FakeProjectDesk();
+      final sources = FakeImageSources(
+        pasted: [ImageDto(name: 'pasted.png', bytes: pixel)],
+      );
+      await tester.pumpWidget(app(projectDesk: desk, imageSources: sources));
+      await openDesign(tester);
+
+      await tester.tap(find.byKey(const Key('project-message')));
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+      await tester.sendKeyEvent(LogicalKeyboardKey.keyV);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('attachment-0')), findsOneWidget);
+
+      await tester.tap(find.byKey(const Key('attachment-remove-0')));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('attachment-0')), findsNothing);
+    });
+
+    testWidgets('a file that is not a picture is refused with a message', (
+      tester,
+    ) async {
+      tester.view.physicalSize = const Size(1440, 1600);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      final sources = FakeImageSources(
+        picked: [ImageDto(name: 'notes.txt', bytes: Uint8List(4))],
+      );
+      await tester.pumpWidget(app(imageSources: sources));
+      await openDesign(tester);
+
+      await tester.tap(find.byKey(const Key('project-attach')));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('attachment-0')), findsNothing);
+      expect(
+        find.text('Only PNG, JPEG, GIF and WebP pictures can be attached.'),
+        findsOneWidget,
+      );
+    });
+
+    testWidgets('a picture stays in the thread it was attached in', (
+      tester,
+    ) async {
+      tester.view.physicalSize = const Size(1440, 1600);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      final sources = FakeImageSources(
+        picked: [ImageDto(name: 'mockup.png', bytes: pixel)],
+      );
+      await tester.pumpWidget(app(imageSources: sources));
+      await openDesign(tester);
+
+      await tester.tap(find.byKey(const Key('reply-tray-on-mac')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('thread-attach')));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('attachment-0')), findsOneWidget);
+
+      await tester.tap(find.byKey(const Key('reply-plume-status')));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('attachment-0')), findsNothing);
+
+      await tester.tap(find.byKey(const Key('reply-tray-on-mac')));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('attachment-0')), findsOneWidget);
+    });
+
+    testWidgets('a picture stays in the project it was attached in', (
+      tester,
+    ) async {
+      tester.view.physicalSize = const Size(1440, 1600);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      final desk = FakeProjectDesk(
+        projects: [
+          summarySample,
+          const ProjectSummaryDto(id: 'other', title: 'Other', open: []),
+        ],
+      );
+      final sources = FakeImageSources(
+        picked: [ImageDto(name: 'mockup.png', bytes: pixel)],
+      );
+      await tester.pumpWidget(app(projectDesk: desk, imageSources: sources));
+      await openDesign(tester);
+
+      await tester.tap(find.byKey(const Key('project-attach')));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('attachment-0')), findsOneWidget);
+
+      await tester.tap(find.byKey(const Key('project-other')));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('attachment-0')), findsNothing);
+
+      await tester.tap(find.byKey(const Key('project-plumage')));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('attachment-0')), findsOneWidget);
+    });
+
+    testWidgets('a picture follows its thread when it gets its title', (
+      tester,
+    ) async {
+      tester.view.physicalSize = const Size(1440, 1600);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      final desk = FakeProjectDesk();
+      desk.arrives('unfiled-10', 'A question without a title.');
+      final sources = FakeImageSources(
+        picked: [ImageDto(name: 'mockup.png', bytes: pixel)],
+      );
+      await tester.pumpWidget(app(projectDesk: desk, imageSources: sources));
+      await openDesign(tester);
+
+      await tester.tap(find.byKey(const Key('reply-unfiled-10')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('thread-attach')));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('attachment-0')), findsOneWidget);
+
+      desk.titles('unfiled-10', 'cache-it', 'Cache it', 'Cache it is.');
+      await tester.pumpWidget(
+        app(projectDesk: desk, imageSources: sources, revision: 1),
+      );
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('thread-pane')), findsOneWidget);
+      expect(find.byKey(const Key('attachment-0')), findsOneWidget);
+    });
+
     testWidgets('a proposal under the designer answer is sent in one step', (
       tester,
     ) async {
@@ -1477,6 +2124,9 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('Decision: Keep two status lines per item'), findsOne);
       expect(find.byKey(const Key('draft-two-status-lines')), findsOne);
+      expect(find.byKey(const Key('judge-two-status-lines-0')), findsOne);
+      expect(find.byKey(const Key('judge-two-status-lines-1')), findsOne);
+      expect(find.text('Judge: The second line stays short.'), findsOne);
       expect(find.textContaining('status-earlier'), findsOne);
       await tester.tap(find.byKey(const Key('sent-work-status-earlier')));
       await tester.pumpAndSettle();
@@ -1658,7 +2308,10 @@ void main() {
         await tester.pumpWidget(app(projectDesk: desk));
         await openDesign(tester);
 
-        expect(find.textContaining('starts a new thread'), findsOneWidget);
+        expect(
+          find.widgetWithText(TextField, 'Message Plumage'),
+          findsOneWidget,
+        );
         await tester.enterText(
           find.byKey(const Key('project-message')),
           'Plumes could wear hats.',
@@ -2260,6 +2913,8 @@ void main() {
 
   group('plumes', () {
     const samplePlumes = PlumesDto(
+      here: true,
+      limit: 2,
       plumes: [
         PlumeRowDto(
           plume: 'wren',
@@ -2320,12 +2975,72 @@ void main() {
       });
     }
 
+    Future<void> openPlumes(
+      WidgetTester tester,
+      PlumesDto shown,
+      FakePlumeLimitDesk desk,
+    ) async {
+      await tester.pumpWidget(app(plumes: shown, limitDesk: desk));
+      await tester.tap(rail(Section.settings));
+      await tester.pump();
+      await tester.tap(find.text('Plumes on this computer'));
+      await tester.pump();
+    }
+
+    testWidgets('shows the limit and lets a person change it', (tester) async {
+      final desk = FakePlumeLimitDesk();
+      await openPlumes(tester, samplePlumes, desk);
+
+      expect(find.textContaining('At most 2 plumes work at once.'), findsOne);
+      await tester.tap(find.byKey(const Key('plume-limit-more')));
+      await tester.pump();
+      await tester.tap(find.byKey(const Key('plume-limit-less')));
+      await tester.pump();
+      await tester.tap(find.byKey(const Key('plume-limit-toggle')));
+      await tester.pump();
+
+      expect(desk.sent, [3, 1, null]);
+    });
+
+    testWidgets(
+      'offers a limit when there is none, and says why one is refused',
+      (tester) async {
+        final desk = FakePlumeLimitDesk(
+          failure: const LimitFailure(reason: 'the roost is away'),
+        );
+        await openPlumes(tester, const PlumesDto(plumes: [], here: true), desk);
+
+        expect(find.textContaining('No limit on how many plumes'), findsOne);
+        await tester.tap(find.byKey(const Key('plume-limit-toggle')));
+        await tester.pump();
+
+        expect(desk.sent, [1]);
+        expect(find.text('the roost is away'), findsOneWidget);
+      },
+    );
+
+    testWidgets('has no limit to set without a roost on this computer', (
+      tester,
+    ) async {
+      await openPlumes(
+        tester,
+        const PlumesDto(plumes: [], here: false),
+        FakePlumeLimitDesk(),
+      );
+
+      expect(find.byKey(const Key('plume-limit-words')), findsNothing);
+    });
+
     testWidgets('shows paused notice, empty state, and server failures', (
       tester,
     ) async {
       await tester.pumpWidget(
         app(
-          plumes: const PlumesDto(paused: 'Paused since 2 h ago', plumes: []),
+          plumes: const PlumesDto(
+            paused: 'Paused since 2 h ago',
+            plumes: [],
+            here: false,
+          ),
           plumesFailure: BoardFailure.serverUnreachable,
         ),
       );

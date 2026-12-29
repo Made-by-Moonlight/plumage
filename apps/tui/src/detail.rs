@@ -211,8 +211,22 @@ fn links_text(item: &ItemDetail) -> String {
             row("decision", links.decision.as_ref()),
             row("decided in", links.decided_in.as_ref()),
             rows("issues", &links.issues.iter().collect::<Vec<_>>()),
+            design_row(card),
         ],
     )
+}
+
+fn design_row(card: &Card) -> Option<String> {
+    let design = card.design.as_ref()?;
+    let state = if design.signed_off {
+        "signed off"
+    } else {
+        "not signed off yet"
+    };
+    Some(format!(
+        "  waits for design: {} in {}, {state}\n",
+        design.wait.name, design.wait.project
+    ))
 }
 
 fn taking_text(taking: Option<&Taking>, now: UnixMillis) -> String {
@@ -273,6 +287,7 @@ fn waiting_text(item: &ItemDetail) -> String {
             row("needs a person", person.as_ref()),
             row("why", waits.as_ref()),
             rows("given back", &item.given_back()),
+            rows("held back", &item.held_back()),
         ],
     )
 }
@@ -334,8 +349,8 @@ fn decision_text(decision: &Decision, now: UnixMillis) -> String {
 #[cfg(test)]
 mod tests {
     use plumage_client_app::{
-        Brief, Card, CardState, CheckRun, Checked, GaveUp, ItemDetail, Links, ProgressEntry,
-        RepoWanted, WorkResult,
+        Brief, Card, CardState, CheckRun, Checked, GaveUp, HeldBack, ItemDetail, Links,
+        ProgressEntry, RepoWanted, WorkResult,
     };
     use plumage_client_app::{RunCost, SharedDesign};
     use plumage_kernel::ItemCost;
@@ -360,7 +375,10 @@ mod tests {
             now: UnixMillis::new(120_000),
             card: Card {
                 given_up: Vec::new(),
+                held_back: Vec::new(),
                 after_merge: None,
+                merge_wait: None,
+                design: None,
                 name: ItemName::parse("token-rotation").unwrap(),
                 title: Title::parse("Rotate plume tokens daily").unwrap(),
                 kind: ItemKind::Work,
@@ -373,6 +391,7 @@ mod tests {
                 to_explain: None,
                 withdrawn: None,
                 waits_on_withdrawn: Vec::new(),
+                repo_gap: None,
                 needs: Vec::new(),
                 reworks: None,
                 decided_in: None,
@@ -553,6 +572,26 @@ mod tests {
     }
 
     #[test]
+    fn says_which_work_a_held_back_item_waits_for() {
+        let mut item = bare();
+        item.card.held_back = vec![HeldBack {
+            plume: PlumeName::parse("wren").unwrap(),
+            until: UnixMillis::new(120_000 + 4 * 60_000),
+            behind: vec![ItemName::parse("other").unwrap()],
+        }];
+        insta::assert_snapshot!(item_text(&item), @r"
+        Rotate plume tokens daily (token-rotation)
+        unclaimed, waits for other to end
+
+        Waiting
+          held back      A plume put it back because it changes the same files as other; it is not offered it until that work ends, or after 4 min more
+
+        Scope
+          level          standard
+        ");
+    }
+
+    #[test]
     fn says_an_open_item_waits_for_a_roost_with_its_repos() {
         let mut item = bare();
         item.brief.repo = Some("plumage".parse().unwrap());
@@ -620,6 +659,7 @@ mod tests {
             decision: Some("docs/repo-design.md".parse().unwrap()),
             decided_in: Some("token-lives-d1".parse().unwrap()),
             issues: std::collections::BTreeSet::default(),
+            design: None,
         };
         item.decision = Some(Decision {
             id: "token-lives-d1".parse().unwrap(),

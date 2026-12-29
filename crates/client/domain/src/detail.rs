@@ -3,12 +3,12 @@ use std::time::Duration;
 
 use plumage_kernel::ItemCost;
 use plumage_kernel::{
-    BranchName, CheckCommand, CheckOutput, CommitId, Decision, DecisionId, IssueRef, ItemEdit,
-    ItemName, Line, Outcome, Phase, PlumeName, Prose, Question, RepoName, SessionCost, TokenUsage,
-    UnixMillis, VerifyWhen, WorkId,
+    BranchName, CheckCommand, CheckOutput, CommitId, Decision, DecisionId, DesignWait, IssueRef,
+    ItemEdit, ItemName, Line, Outcome, Phase, PlumeName, Prose, Question, RepoName, SessionCost,
+    TokenUsage, UnixMillis, VerifyWhen, WorkId,
 };
 
-use crate::{Card, CardState, age_label, span_label};
+use crate::{Card, CardState, RepoGap, age_label, span_label};
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Brief {
@@ -32,6 +32,7 @@ pub struct Links {
     pub decision: Option<Line>,
     pub decided_in: Option<DecisionId>,
     pub issues: BTreeSet<IssueRef>,
+    pub design: Option<DesignWait>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -167,7 +168,7 @@ pub struct RepoWanted {
     pub asked_at: Option<UnixMillis>,
 }
 
-pub const ROOST_SILENT: Duration = Duration::from_mins(10);
+pub use plumage_kernel::ROOST_SILENT;
 
 impl ItemDetail {
     pub fn status_rows(&self) -> Vec<StatusRow> {
@@ -192,6 +193,13 @@ impl ItemDetail {
     }
 
     pub fn waits_for_repos(&self) -> Option<String> {
+        if self.card.repo_gap == Some(RepoGap::NamesNone) {
+            return Some(
+                "it names no repo, so no plume can take it; give it one with `plumage edit NAME \
+                 --repo REPO`"
+                    .to_owned(),
+            );
+        }
         let unserved = self.repos_unserved();
         if unserved.is_empty() {
             return None;
@@ -223,6 +231,30 @@ impl ItemDetail {
             .collect()
     }
 
+    pub fn held_back(&self) -> Vec<String> {
+        self.card
+            .held_back
+            .iter()
+            .map(|held| {
+                let behind = held
+                    .behind
+                    .iter()
+                    .map(ToString::to_string)
+                    .collect::<Vec<_>>();
+                let work = if behind.is_empty() {
+                    "work in progress".to_owned()
+                } else {
+                    behind.join(", ")
+                };
+                format!(
+                    "A plume put it back because it changes the same files as {work}; it is not \
+                     offered it until that work ends, or after {} more",
+                    age_label(held.until, self.now)
+                )
+            })
+            .collect()
+    }
+
     pub fn needs_person_reason(&self) -> Option<String> {
         if self.card.withdrawn.is_some() {
             return None;
@@ -243,7 +275,13 @@ impl ItemDetail {
                 }
                 Some("No plume may take this item until a person allows it.".to_owned())
             }
-            CardState::Open | CardState::Claimed { .. } | CardState::Done { .. } => None,
+            CardState::Done { .. } => self.card.merge_wait.as_ref().map(|wait| {
+                format!(
+                    "waits for a person to merge its pull request, {}: {}",
+                    wait.pull_request, wait.why
+                )
+            }),
+            CardState::Open | CardState::Claimed { .. } => None,
         }
     }
 }
@@ -268,7 +306,7 @@ mod tests {
         Brief, ItemDetail, Links, ProgressEntry, ROOST_SILENT, RepoWanted, ShownStatus, Split,
         Taking,
     };
-    use crate::{Card, CardState, GaveUp};
+    use crate::{Card, CardState, GaveUp, HeldBack, RepoGap};
 
     const MINUTE: i64 = 60_000;
 
@@ -304,7 +342,10 @@ mod tests {
             now: UnixMillis::new(60 * MINUTE),
             card: Card {
                 given_up: Vec::new(),
+                held_back: Vec::new(),
                 after_merge: None,
+                merge_wait: None,
+                design: None,
                 name: ItemName::parse("frame").unwrap(),
                 title: Title::parse("Frame the board").unwrap(),
                 kind: ItemKind::Work,
@@ -317,6 +358,7 @@ mod tests {
                 to_explain: None,
                 withdrawn: None,
                 waits_on_withdrawn: Vec::new(),
+                repo_gap: None,
                 needs: Vec::new(),
                 reworks: None,
                 decided_in: None,
@@ -413,6 +455,18 @@ mod tests {
     }
 
     #[test]
+    fn an_open_item_naming_no_repo_says_no_plume_can_take_it() {
+        let mut nameless = detail(CardState::Open, &[]);
+        assert_eq!(nameless.waits_for_repos(), None);
+        nameless.card.repo_gap = Some(RepoGap::NamesNone);
+        assert_eq!(
+            nameless.waits_for_repos().unwrap(),
+            "it names no repo, so no plume can take it; give it one with `plumage edit NAME \
+             --repo REPO`"
+        );
+    }
+
+    #[test]
     fn lists_who_gave_an_item_back_and_for_how_long() {
         let mut open = detail(CardState::Open, &[]);
         assert_eq!(open.given_back(), Vec::<String>::new());
@@ -426,11 +480,57 @@ mod tests {
                 until: UnixMillis::new(60 * MINUTE + 15 * MINUTE),
             },
         ];
+        let mut unmerged = detail(
+            CardState::Done {
+                plume: PlumeName::parse("tawny").unwrap(),
+                at: UnixMillis::new(MINUTE),
+                verdict: None,
+                craft: None,
+            },
+            &[],
+        );
+        assert_eq!(unmerged.needs_person_reason(), None);
+        unmerged.card.merge_wait = Some(plumage_kernel::MergeWait {
+            why: Line::parse("it changes guarded files: Cargo.toml").unwrap(),
+            pull_request: Line::parse("https://forge.test/pull/7").unwrap(),
+        });
+        assert_eq!(
+            unmerged.needs_person_reason().as_deref(),
+            Some(
+                "waits for a person to merge its pull request, https://forge.test/pull/7: it \
+                 changes guarded files: Cargo.toml"
+            )
+        );
         assert_eq!(
             open.given_back(),
             [
                 "A plume that gave it up is not offered it for 30 min more, unless it changes first",
                 "A plume that gave it up is not offered it for 15 min more, unless it changes first",
+            ]
+        );
+    }
+
+    #[test]
+    fn says_which_work_a_held_back_item_waits_for() {
+        let mut open = detail(CardState::Open, &[]);
+        assert_eq!(open.held_back(), Vec::<String>::new());
+        open.card.held_back = vec![
+            HeldBack {
+                plume: PlumeName::parse("snowy").unwrap(),
+                until: UnixMillis::new(60 * MINUTE + 4 * MINUTE),
+                behind: vec![ItemName::parse("a").unwrap(), ItemName::parse("b").unwrap()],
+            },
+            HeldBack {
+                plume: PlumeName::parse("tawny").unwrap(),
+                until: UnixMillis::new(60 * MINUTE + 2 * MINUTE),
+                behind: Vec::new(),
+            },
+        ];
+        assert_eq!(
+            open.held_back(),
+            [
+                "A plume put it back because it changes the same files as a, b; it is not offered it until that work ends, or after 4 min more",
+                "A plume put it back because it changes the same files as work in progress; it is not offered it until that work ends, or after 2 min more",
             ]
         );
     }

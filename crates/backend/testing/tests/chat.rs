@@ -58,6 +58,7 @@ mod chat {
             by: PlumeName::parse("heron").unwrap(),
             at: UnixMillis::new(2),
             text: Prose::parse("hello").unwrap(),
+            images: Vec::new(),
         };
 
         assert!(matches!(

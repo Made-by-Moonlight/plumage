@@ -3,6 +3,7 @@ mod designer;
 mod detail;
 mod interactive;
 mod markdown;
+mod memory;
 mod plumes;
 mod project;
 mod questions;
@@ -10,11 +11,13 @@ mod theme;
 mod view;
 mod watching;
 
+use std::num::NonZeroU32;
 use std::path::PathBuf;
 use std::process::ExitCode;
 
 use clap::{Args as ClapArgs, Parser, Subcommand, ValueEnum};
 use designer::Designer;
+use memory::Memory;
 use plumage_client_api::GrpcBoardApi;
 use plumage_client_app::{ASKED_BY_VARIABLE, DESIGNER_VARIABLE, parse_dollars};
 use plumage_client_control::{RoostSocket, default_home};
@@ -115,6 +118,20 @@ struct AddArgs {
     parent: Option<ItemName>,
     #[arg(long = "needs", help = "An item to finish before this one")]
     needs: Vec<ItemName>,
+    #[arg(
+        long = "waits-for-design",
+        value_name = "NAME",
+        requires = "design_project",
+        help = "A design to wait for: no plume is offered this until a person signs off a version"
+    )]
+    design: Option<Line>,
+    #[arg(
+        long = "design-project",
+        value_name = "PROJECT",
+        requires = "design",
+        help = "The project the design is in"
+    )]
+    design_project: Option<ProjectId>,
     #[arg(long, help = "The item whose failed verification this puts right")]
     reworks: Option<ItemName>,
     #[arg(long, help = "Where the decision behind this is written down")]
@@ -213,8 +230,6 @@ struct SpawnArgs {
         help = "It is given items with this tag first; repeat for more"
     )]
     tags: Vec<Tag>,
-    #[arg(long, help = "It answers in projects' chat, and takes no items")]
-    designer: bool,
 }
 
 #[derive(Debug, Subcommand)]
@@ -230,13 +245,16 @@ enum PlumeCommand {
     )]
     Pause {
         #[arg(
-            long,
-            help = "Stop the designers too, so that nothing answers in projects' chat"
+            help = "Pause only this plume: its session ends, its work is kept, and the others \
+                    carry on"
         )]
-        design: bool,
+        name: Option<PlumeName>,
     },
-    #[command(about = "Have every plume on this machine carry on after `plumage pause`.")]
-    Resume,
+    #[command(
+        about = "Have every plume on this machine carry on after `plumage pause`, or only the \
+                 plume named."
+    )]
+    Resume { name: Option<PlumeName> },
     #[command(
         about = "Watch a plume's session as it happens: what it says, its tool calls and what \
                  they print. Read only: nothing typed here reaches the plume, and closing it \
@@ -312,6 +330,46 @@ enum PlumeCommand {
         clear: bool,
     },
     #[command(
+        about = "Print or set what plumes on this machine may use. With a count, how many may work \
+                 at once: plumes at work keep their items when it is lowered, and the others \
+                 wait for a free place. With --cores and --memory, how much of the machine all \
+                 plumes together may use, with everything they start; it holds at once and after \
+                 a restart, and starts at half the machine. With --unlimited, all of the machine, \
+                 also after a restart. Where the system cannot hold plumes to a hard limit, \
+                 this says so, and plumes run at low priority with fewer build jobs instead. \
+                 With no options it prints the limits."
+    )]
+    Limit {
+        #[arg(help = "The most plumes at work at once, above zero")]
+        count: Option<NonZeroU32>,
+        #[arg(
+            long,
+            conflicts_with_all = ["count", "cores", "memory"],
+            help = "Take the limit on plumes at work away; every plume may work"
+        )]
+        none: bool,
+        #[arg(
+            long,
+            requires = "memory",
+            conflicts_with = "count",
+            help = "The most cores all plumes together may use"
+        )]
+        cores: Option<NonZeroU32>,
+        #[arg(
+            long,
+            requires = "cores",
+            conflicts_with = "count",
+            help = "The most memory all plumes together may use, like 8G or 512M"
+        )]
+        memory: Option<Memory>,
+        #[arg(
+            long,
+            conflicts_with_all = ["count", "none", "cores", "memory"],
+            help = "Take the limit on cores and memory away; plumes may use the whole machine"
+        )]
+        unlimited: bool,
+    },
+    #[command(
         subcommand,
         about = "List, add or remove the repos plumes on this machine work on."
     )]
@@ -375,6 +433,28 @@ enum ProjectCommand {
         archived: bool,
     },
     #[command(
+        about = "Print the page of a design a designer drew in a project's chat, exactly as it \
+                 was kept. Every version stays; leave out --version for the latest."
+    )]
+    Design {
+        project: ProjectId,
+        name: String,
+        #[arg(long, help = "The version to print; the latest if left out")]
+        version: Option<u32>,
+    },
+    #[command(
+        about = "Sign off one version of a design, or pick it from several. Only a person can; \
+                 designers and plumes are refused. Leave out --version for the latest."
+    )]
+    SignOff {
+        project: ProjectId,
+        name: String,
+        #[arg(long, help = "The version to sign off; the latest if left out")]
+        version: Option<u32>,
+        #[arg(long = "as", help = AS_PERSON)]
+        person: Option<PlumeName>,
+    },
+    #[command(
         about = "Say something in a project's chat without naming a thread. It starts a new \
                  thread, and the designer answers there and gives it a title."
     )]
@@ -428,6 +508,17 @@ enum ProjectCommand {
         work: Vec<WorkId>,
     },
     #[command(
+        about = "Join two threads that are really one: every message, decision, proposal and item \
+                 of the first moves into the second in time order, and the first is gone."
+    )]
+    JoinWork {
+        project: ProjectId,
+        #[arg(help = "The thread that goes away")]
+        from: WorkId,
+        #[arg(help = "The thread that keeps everything")]
+        into: WorkId,
+    },
+    #[command(
         about = "Remove a piece of work with its messages; a summary of it goes to the brain first."
     )]
     RemoveWork { project: ProjectId, work: WorkId },
@@ -474,7 +565,10 @@ struct PriceArgs {
 #[derive(Debug, Subcommand)]
 enum BoardCommand {
     #[command(about = "Print the board once and exit.")]
-    Board,
+    Board {
+        #[arg(long, help = "Also list the withdrawn items")]
+        withdrawn: bool,
+    },
     #[command(about = "Put a new item on the board.")]
     Add(Box<AddArgs>),
     #[command(about = "Print everything known about one item.")]

@@ -4,19 +4,22 @@ use plumage_client_domain::AskedQuestion;
 
 use crate::Assignee;
 use plumage_kernel::{
-    ChatFiling, ChatMessage, Decision, DraftItem, Fault, FeatureItem, ItemName, PlumeName, Project,
-    ProjectId, ProposalId, Prose, Question, Ruling, Title, UnixMillis, Work, WorkId, WorkIdeas,
+    ChatFiling, ChatImage, ChatMessage, Decision, DesignPreview, DesignVersion, DraftItem, Fault,
+    FeatureItem, ItemName, KeptDesign, Line, PlumeName, Previewed, Project, ProjectId, ProposalId,
+    Prose, Question, QuestionId, Ruling, SignOff, Title, UnixMillis, Work, WorkId, WorkIdeas,
 };
 
 /// A piece of work that is not done, with the question of a plume that waits on a person for it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct OpenWork {
     pub work: Work,
-    pub asked: Option<AskedQuestion>,
+    pub asked: Vec<AskedQuestion>,
     /// The messages of the thread after the one that started it.
     pub replies: u32,
     /// The last of the replies; not set while there are none.
     pub latest_reply: Option<ChatMessage>,
+    /// The designer holding this work to write a reply now; not set when none does.
+    pub designer: Option<PlumeName>,
 }
 
 /// What a person sees of a project: its open work with the questions waiting, and its chat.
@@ -114,6 +117,8 @@ pub enum ProjectApiError {
     /// Something in the proposal has to change: a name on the board, an unknown need, no repo.
     #[error("the proposal was refused: {0}")]
     ProposalRefused(String),
+    #[error("{by} is a designer or a plume; only a person signs off a design")]
+    NotAPerson { by: PlumeName },
     #[error("others kept writing in the chat; try again")]
     Contended,
     #[error("the work is not held by this designer: {}", .by.as_ref().map_or_else(|| "nobody holds it".to_owned(), |by| format!("{by} answers in it")))]
@@ -146,7 +151,7 @@ pub trait ProjectApi: Send + Sync {
         archived: bool,
     ) -> impl Future<Output = Result<ProjectView, ProjectApiError>> + Send;
 
-    /// Says something in the project's chat, filed under `work`. Without work, it starts a new
+    /// Says something in the project's chat, filed under `work`, with the pictures attached. Without work, it starts a new
     /// thread, and the designer answers there and gives it a title.
     fn say_in_project(
         &self,
@@ -154,7 +159,23 @@ pub trait ProjectApi: Send + Sync {
         work: Option<&WorkId>,
         by: &PlumeName,
         text: &Prose,
+        images: &[ChatImage],
     ) -> impl Future<Output = Result<ChatMessage, ProjectApiError>> + Send;
+
+    /// Says something in the thread of `work`, answering `question` when it still waits there and
+    /// the oldest question that waits there when none is named. Stores that cannot tell questions
+    /// apart say it as `say_in_project` does.
+    fn reply_in_project(
+        &self,
+        project: &ProjectId,
+        work: &WorkId,
+        by: &PlumeName,
+        text: &Prose,
+        images: &[ChatImage],
+        _question: Option<&QuestionId>,
+    ) -> impl Future<Output = Result<ChatMessage, ProjectApiError>> + Send {
+        self.say_in_project(project, Some(work), by, text, images)
+    }
 
     /// Every project with its open work and the questions waiting on a person for it. Archived work
     /// is left out unless `archived` asks for it.
@@ -171,6 +192,15 @@ pub trait ProjectApi: Send + Sync {
         work: &[WorkId],
         anyway: bool,
     ) -> impl Future<Output = Result<Archival, ProjectApiError>> + Send;
+
+    /// Joins the thread `from` into the thread `into`: all of its messages, decisions, proposals
+    /// and items move over in time order, and `from` is gone.
+    fn join_work(
+        &self,
+        project: &ProjectId,
+        from: &WorkId,
+        into: &WorkId,
+    ) -> impl Future<Output = Result<(), ProjectApiError>> + Send;
 
     /// Brings archived work back, all or none, as it was.
     fn restore_work(
@@ -252,4 +282,56 @@ pub trait ProjectApi: Send + Sync {
         project: &ProjectId,
         work: &WorkId,
     ) -> impl Future<Output = Result<WorkBrief, ProjectApiError>> + Send;
+
+    /// Every version of every design of the project, by name and then version.
+    fn list_designs(
+        &self,
+        project: &ProjectId,
+    ) -> impl Future<Output = Result<Vec<DesignVersion>, ProjectApiError>> + Send;
+
+    /// One version of a design with its page, exactly as it was kept.
+    fn read_design(
+        &self,
+        project: &ProjectId,
+        name: &Line,
+        version: u32,
+    ) -> impl Future<Output = Result<KeptDesign, ProjectApiError>> + Send;
+
+    /// The versions of the project's designs that have a preview, picture or failure.
+    fn list_previewed(
+        &self,
+        project: &ProjectId,
+    ) -> impl Future<Output = Result<Vec<Previewed>, ProjectApiError>> + Send;
+
+    /// What was made of one version of a design: its picture, or why there is none.
+    fn read_design_preview(
+        &self,
+        project: &ProjectId,
+        name: &Line,
+        version: u32,
+    ) -> impl Future<Output = Result<DesignPreview, ProjectApiError>> + Send;
+
+    /// Keeps what was made of one version of a design: its picture, or why there is none. Keeping
+    /// another for the same version replaces it.
+    fn keep_design_preview(
+        &self,
+        project: &ProjectId,
+        preview: &DesignPreview,
+    ) -> impl Future<Output = Result<(), ProjectApiError>> + Send;
+
+    /// `by` signs off one version of a design, or its latest if `version` is not given, in place of
+    /// the version signed off before. Refused with `NotAPerson` unless `by` is a person.
+    fn sign_off_design(
+        &self,
+        project: &ProjectId,
+        name: &Line,
+        version: Option<u32>,
+        by: &PlumeName,
+    ) -> impl Future<Output = Result<SignOff, ProjectApiError>> + Send;
+
+    /// The sign-off of each design of the project that has one.
+    fn list_sign_offs(
+        &self,
+        project: &ProjectId,
+    ) -> impl Future<Output = Result<Vec<SignOff>, ProjectApiError>> + Send;
 }

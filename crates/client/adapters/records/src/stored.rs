@@ -1,11 +1,12 @@
 use std::fmt::Display;
+use std::num::{NonZeroU32, NonZeroU64};
 use std::path::PathBuf;
 use std::str::FromStr;
 
 use plumage_client_app::{
     Conversation, Duty, GitIdentity, IdentityError, KnownProcess, Offered, PlumeRecord, PlumeSetup,
-    RemoteAddress, Removal, RepoSource, Role, SessionId, SessionMarker, SessionTrace, Submission,
-    Tally, Toolchain, ToolchainError, ToolchainVariable, UnsavedWork,
+    RemoteAddress, Removal, RepoSource, ResourceLimit, Role, SessionId, SessionMarker,
+    SessionTrace, Submission, Tally, Toolchain, ToolchainError, ToolchainVariable, UnsavedWork,
 };
 use plumage_kernel::UnixMillis;
 use serde::{Deserialize, Serialize};
@@ -52,6 +53,8 @@ pub struct Stored {
     removal: Option<StoredRemoval>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     identity: Option<StoredIdentity>,
+    #[serde(default)]
+    paused: bool,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -328,6 +331,84 @@ impl StoredToolchain {
     }
 }
 
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct StoredWorkLimit {
+    version: u32,
+    plumes_at_work: u32,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct StoredResourceLimit {
+    version: u32,
+    #[serde(default)]
+    unlimited: bool,
+    #[serde(default)]
+    cores: u32,
+    #[serde(default)]
+    memory_mib: u64,
+}
+
+impl StoredResourceLimit {
+    pub fn of(limit: Option<ResourceLimit>) -> Self {
+        match limit {
+            Some(limit) => Self {
+                version: VERSION,
+                unlimited: false,
+                cores: limit.cores.get(),
+                memory_mib: limit.memory_mib.get(),
+            },
+            None => Self {
+                version: VERSION,
+                unlimited: true,
+                cores: 0,
+                memory_mib: 0,
+            },
+        }
+    }
+
+    pub fn parse(&self) -> Result<Option<ResourceLimit>, Nonsense> {
+        if !(OLDEST..=VERSION).contains(&self.version) {
+            return Err(Nonsense::Version(self.version));
+        }
+        if self.unlimited {
+            return Ok(None);
+        }
+        let above_zero = |field: &'static str, text: String| Nonsense::Field {
+            field,
+            text,
+            why: "it is not above zero".to_owned(),
+        };
+        Ok(Some(ResourceLimit {
+            cores: NonZeroU32::new(self.cores)
+                .ok_or_else(|| above_zero("cores", self.cores.to_string()))?,
+            memory_mib: NonZeroU64::new(self.memory_mib)
+                .ok_or_else(|| above_zero("memory_mib", self.memory_mib.to_string()))?,
+        }))
+    }
+}
+
+impl StoredWorkLimit {
+    pub fn of(limit: NonZeroU32) -> Self {
+        Self {
+            version: VERSION,
+            plumes_at_work: limit.get(),
+        }
+    }
+
+    pub fn parse(&self) -> Result<NonZeroU32, Nonsense> {
+        if !(OLDEST..=VERSION).contains(&self.version) {
+            return Err(Nonsense::Version(self.version));
+        }
+        NonZeroU32::new(self.plumes_at_work).ok_or_else(|| Nonsense::Field {
+            field: "plumes_at_work",
+            text: self.plumes_at_work.to_string(),
+            why: "it is not above zero".to_owned(),
+        })
+    }
+}
+
 impl StoredPause {
     pub fn of(since: UnixMillis) -> Self {
         Self {
@@ -357,6 +438,7 @@ impl Stored {
             notices,
             removal,
             identity,
+            paused,
         } = record;
         Self {
             version: VERSION,
@@ -400,6 +482,7 @@ impl Stored {
                 delete_unsaved_work: removal.unsaved == UnsavedWork::Delete,
             }),
             identity: identity.as_ref().map(StoredIdentity::of),
+            paused: *paused,
         }
     }
 
@@ -492,6 +575,7 @@ impl Stored {
                 },
             }),
             identity: self.identity.map(StoredIdentity::parse).transpose()?,
+            paused: self.paused,
         };
         Ok(Loaded { record, legacy })
     }

@@ -2,7 +2,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use std::time::Duration;
 
-use plumage_kernel::{Craft, PlumeName, PlumePresence, Tag, UnixMillis};
+use plumage_kernel::{Craft, PlumeName, PlumePresence, PlumeRole, Tag, UnixMillis};
 
 use crate::{Card, CardState};
 
@@ -135,7 +135,7 @@ impl AreaGraph {
         }
         for seen in presence
             .iter()
-            .filter(|seen| now.since(seen.asked_at) <= window)
+            .filter(|seen| seen.role == PlumeRole::Builder && now.since(seen.asked_at) <= window)
         {
             for tag in &seen.tags {
                 if let Some(area) = areas.get_mut(tag) {
@@ -180,7 +180,10 @@ mod tests {
     fn card(name: &str, tags: &[&str], state: CardState) -> Card {
         Card {
             given_up: Vec::new(),
+            held_back: Vec::new(),
             after_merge: None,
+            merge_wait: None,
+            design: None,
             name: ItemName::parse(name).unwrap(),
             title: Title::parse("Rotate plume tokens daily").unwrap(),
             kind: ItemKind::Work,
@@ -193,6 +196,7 @@ mod tests {
             to_explain: None,
             withdrawn: None,
             waits_on_withdrawn: Vec::new(),
+            repo_gap: None,
             needs: Vec::new(),
             reworks: None,
             decided_in: None,

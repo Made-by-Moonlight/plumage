@@ -1,10 +1,11 @@
 use std::future::Future;
+use std::num::NonZeroU32;
 
 use plumage_kernel::{CheckCommand, Fault, ItemName, PlumeName, RepoName, UnixMillis, WorkId};
 
 use crate::{
-    ChosenIdentity, GitIdentity, HarnessMissing, PlumeSetup, RepoSource, Toolchain, Transcript,
-    UnsavedWork, age_label,
+    ChosenIdentity, Enforcement, GitIdentity, HarnessMissing, PlumeSetup, RepoSource,
+    ResourceLimit, Toolchain, Transcript, UnsavedWork, age_label,
 };
 
 /// What a plume is busy with.
@@ -47,6 +48,10 @@ pub enum Doing {
     /// A new release waits to be installed. The plume finished what it held and takes nothing
     /// new until that is done.
     WaitingForUpdate,
+    /// As many plumes hold work as the roost allows, so this one takes none until a place is free.
+    WaitingForPlace {
+        limit: NonZeroU32,
+    },
     /// Something outside the plume is in the way. It tries again by itself.
     Held {
         why: String,
@@ -66,9 +71,17 @@ pub enum Doing {
 
 /// What the chat of every project says while work on this machine is held up because the remote
 /// cannot be reached or refuses the login.
-pub const REMOTE_CUT_OFF: &str = "GitHub can't be reached, so work is held up and the designer \
+pub const REMOTE_CUT_OFF: &str = "GitHub can't be reached, so work is held up and Aerie \
      answers from the last copy it has, or from the board alone; unlocking your SSH keys may be \
      needed.";
+
+/// "1 plume" or "3 plumes".
+pub fn plumes_words(count: NonZeroU32) -> String {
+    format!(
+        "{count} {}",
+        if count.get() == 1 { "plume" } else { "plumes" }
+    )
+}
 
 impl Doing {
     /// For a person, in one line.
@@ -99,6 +112,10 @@ impl Doing {
                 )
             }
             Self::WaitingForUpdate => "waiting for an update to be installed".to_owned(),
+            Self::WaitingForPlace { limit } => format!(
+                "waiting for a free place, at most {} at work at once",
+                plumes_words(*limit)
+            ),
             Self::Held { why, until } => {
                 format!("waiting, next try in {}: {why}", age_label(*until, now))
             }
@@ -132,8 +149,33 @@ impl Doing {
             | Self::Answering { .. }
             | Self::AwaitingCheck { .. }
             | Self::WaitingForUpdate
+            | Self::WaitingForPlace { .. }
             | Self::Removing { waiting: None }
             | Self::Stopped => self.words(now),
+        }
+    }
+
+    /// What the plume's work is called: the item, or the work whose chat it answers in.
+    pub fn work_name(&self) -> Option<String> {
+        match self {
+            Self::Starting { item }
+            | Self::Working { item }
+            | Self::AwaitingCheck { item }
+            | Self::Checking { item, .. }
+            | Self::Paused {
+                item: Some(item), ..
+            } => Some(item.to_string()),
+            Self::Answering { work } => Some(work.to_string()),
+            Self::ClearingUp
+            | Self::LookingForWork
+            | Self::Idle
+            | Self::Paused { item: None, .. }
+            | Self::WaitingForUpdate
+            | Self::WaitingForPlace { .. }
+            | Self::Held { .. }
+            | Self::Faulty { .. }
+            | Self::Removing { .. }
+            | Self::Stopped => None,
         }
     }
 
@@ -150,6 +192,7 @@ impl Doing {
             | Self::Idle
             | Self::Paused { .. }
             | Self::WaitingForUpdate
+            | Self::WaitingForPlace { .. }
             | Self::Held { .. }
             | Self::Faulty { .. }
             | Self::Removing { .. }
@@ -171,6 +214,7 @@ impl Doing {
             | Self::Checking { .. }
             | Self::Paused { .. }
             | Self::WaitingForUpdate
+            | Self::WaitingForPlace { .. }
             | Self::Removing { waiting: None }
             | Self::Stopped => false,
         }
@@ -217,6 +261,9 @@ pub struct RoostStatus {
     /// Since when every plume here is paused, or `None` if they are not.
     pub paused: Option<UnixMillis>,
     pub plumes: Vec<PlumeStatus>,
+    /// The one designer, who answers in projects' chat and is none of the plumes above: it takes
+    /// no place in the limit and goes on answering while builds are paused.
+    pub designer: Option<PlumeStatus>,
     /// What a person should know about the machine itself.
     pub advice: Vec<String>,
     /// What sessions and checks find first on `PATH`.
@@ -225,6 +272,12 @@ pub struct RoostStatus {
     pub identity: Option<GitIdentity>,
     /// Where plumes here take work from, in the order they were added.
     pub repos: Vec<RepoSource>,
+    /// How many builder plumes may hold work at once; `None` if there is no limit.
+    pub work_limit: Option<NonZeroU32>,
+    /// How much of the machine all plumes together may use; `None` until the roost has set one.
+    pub resource_limit: Option<ResourceLimit>,
+    /// Whether that limit is held by the system; `None` until it was tried.
+    pub enforcement: Option<Enforcement>,
 }
 
 /// How far the removal of a plume got while the person waited.
@@ -283,6 +336,9 @@ pub enum RoostControlError {
     /// The roost is paused and starts nothing, but this is left over. It goes on trying to end it.
     #[error("the roost is paused, but some sessions could not be ended: {0}")]
     StillRunning(String),
+    /// Resuming one plume does not end a pause of the whole roost.
+    #[error("the whole roost is paused; resume it with `plumage resume`")]
+    RoostPaused,
     #[error("the roost was told to resume before everything had ended")]
     ResumedMeanwhile,
     #[error("the roost is stopping")]
@@ -332,9 +388,17 @@ pub trait RoostControl: Send + Sync {
 
     fn status(&self) -> impl Future<Output = Result<RoostStatus, RoostControlError>> + Send;
 
-    /// Has every plume finish what it holds and take nothing new, so that an update can be
-    /// installed, or take work again. A pause stays as it was. It is fine to ask twice.
+    /// Has every builder finish what it holds and take nothing new, so that an update can be
+    /// installed, or take work again. Designers go on answering. A pause stays as it was. It is
+    /// fine to ask twice.
     fn set_intake_closed(
+        &self,
+        closed: bool,
+    ) -> impl Future<Output = Result<(), RoostControlError>> + Send;
+
+    /// Has every designer finish the answer it writes and start no other, or answer again, those
+    /// that came in meanwhile first. A pause stays as it was. It is fine to ask twice.
+    fn set_design_closed(
         &self,
         closed: bool,
     ) -> impl Future<Output = Result<(), RoostControlError>> + Send;
@@ -345,12 +409,23 @@ pub trait RoostControl: Send + Sync {
     /// It is fine if the roost was paused already.
     fn pause(&self) -> impl Future<Output = Result<(), RoostControlError>> + Send;
 
-    /// Ends the designers' sessions too, and starts none until [`resume`](Self::resume). Asked
-    /// after [`pause`](Self::pause) it stops everything on this machine.
-    fn pause_design(&self) -> impl Future<Output = Result<(), RoostControlError>> + Send;
-
     /// Has every plume carry on. It is fine if the roost was not paused.
     fn resume(&self) -> impl Future<Output = Result<(), RoostControlError>> + Send;
+
+    /// Ends what this one plume runs and starts nothing for it until
+    /// [`resume_plume`](Self::resume_plume), also after the roost restarts. Its workspace and its
+    /// claim stay as they are, up to the server's limit, and the other plumes carry on. Returns
+    /// once nothing of it is running. It is fine if it was paused already.
+    fn pause_plume(
+        &self,
+        plume: &PlumeName,
+    ) -> impl Future<Output = Result<(), RoostControlError>> + Send;
+
+    /// Has this one plume carry on from where it was. It is fine if it was not paused.
+    fn resume_plume(
+        &self,
+        plume: &PlumeName,
+    ) -> impl Future<Output = Result<(), RoostControlError>> + Send;
 
     /// Puts these folders in front of `PATH` for every session and check started from now on, in
     /// place of the ones set before. Empty puts none there.
@@ -367,6 +442,22 @@ pub trait RoostControl: Send + Sync {
         plume: Option<&PlumeName>,
         identity: Option<&GitIdentity>,
     ) -> impl Future<Output = Result<(), RoostControlError>> + Send;
+
+    /// Sets how many builder plumes may hold work at once; `None` takes the limit away. Plumes
+    /// that hold work keep it, so a lower limit ends nothing. Plumes without work take none until
+    /// fewer than the limit hold some.
+    fn set_work_limit(
+        &self,
+        limit: Option<NonZeroU32>,
+    ) -> impl Future<Output = Result<(), RoostControlError>> + Send;
+
+    /// Sets how much of the machine all plumes together may use, cores and memory, with everything
+    /// they start, or with `None` no limit at all. It holds at once and after a restart. The answer says whether the system holds
+    /// them to it.
+    fn set_resource_limit(
+        &self,
+        limit: Option<ResourceLimit>,
+    ) -> impl Future<Output = Result<Enforcement, RoostControlError>> + Send;
 
     /// What the plume's current session has done lately: what it said, its tool calls and what they
     /// printed. This only reads. Nothing a person does with it reaches the session, and asking
@@ -390,4 +481,33 @@ pub trait RoostControl: Send + Sync {
         plume: &PlumeName,
         unsaved: UnsavedWork,
     ) -> impl Future<Output = Result<Removed, RoostControlError>> + Send;
+}
+
+impl RoostControlError {
+    /// What to tell a person on a screen who asked to pause or resume one plume and was refused.
+    /// Screens never name the roost, so this says Plumage or this computer.
+    pub fn pause_refusal_words(&self) -> String {
+        match self {
+            Self::NotRunning => "Plumage is not running on this computer.".to_owned(),
+            Self::UnknownPlume => "There is no plume with this name on this computer.".to_owned(),
+            Self::RoostPaused => {
+                "Everything on this computer is paused. Resume it first, then this plume."
+                    .to_owned()
+            }
+            Self::NotRecorded(_) => "Plumage could not write that down.".to_owned(),
+            Self::Stopping => "Plumage is stopping.".to_owned(),
+            Self::Unavailable(_) => "Plumage could not be asked just now.".to_owned(),
+            Self::AlreadyHere
+            | Self::BeingRemoved
+            | Self::UnknownHarness { .. }
+            | Self::HarnessMissing(_)
+            | Self::OtherAddress
+            | Self::UnknownRepo
+            | Self::RepoInUse { .. }
+            | Self::NotEnded(_)
+            | Self::NotSaved(_)
+            | Self::StillRunning(_)
+            | Self::ResumedMeanwhile => "Plumage could not do that just now.".to_owned(),
+        }
+    }
 }

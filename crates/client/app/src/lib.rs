@@ -7,10 +7,12 @@ mod board;
 mod brain;
 mod check;
 mod crossing;
+mod designs_shown;
 mod folds;
 mod forge;
 mod harness;
 mod machine;
+mod pictures;
 mod plumes;
 mod port;
 mod project;
@@ -19,13 +21,14 @@ mod roost;
 mod sandbox;
 mod top_bar;
 mod update;
+mod watched;
 mod workspace;
 
 pub use agent::{
     AgentAnswer, AgentCall, AgentSession, AskPersonError, Assignment, Beginning, BrainCallError,
     BrainLearn, ChatJob, Division, FilesKept, Finished, GiveBackError, Handoff, Inquiry, Job,
     OpenSessionError, Parent, ReadCheckout, ReadRepoError, SaveHandoffError, SayStatusError, Seat,
-    SplitWorkError, Standing, SubmitWorkError, SuggestWorkError, Whoami, WhoamiError,
+    SignedDesign, SplitWorkError, Standing, SubmitWorkError, SuggestWorkError, Whoami, WhoamiError,
     WithdrawError, WorkspaceProblem, WriteReplyError,
 };
 pub use atlas::{
@@ -35,21 +38,22 @@ pub use board::{
     ActOnClaimError, AddItemError, AllowItemError, AnswerQuestionError, AskQuestionError,
     AssignItemError, BoardActions, ClaimItemError, DeleteItemsError, EditItemError, JudgeItemError,
     ListPlumesError, ListPricesError, ListQuestionsError, LoadBoardError, OfferAgainError,
-    ReportChecksError, ReportStatusError, RequestContextError, SaveProgressError, SetPriceError,
-    ShowItemError, SplitItemError, SubmitItemError, VerifyAgainError, WithdrawItemError,
-    WithdrawQuestionError,
+    OpenReworkError, ReportChecksError, ReportMergeError, ReportStatusError, RequestContextError,
+    SaveProgressError, SetPriceError, ShowItemError, SplitItemError, SubmitItemError,
+    VerifyAgainError, WithdrawItemError, WithdrawQuestionError,
 };
 pub use brain::{
     BrainActions, BrainApi, BrainApiError, BrainAuthor, BrainBriefQuery, BrainSearch,
     BrainSearchHit, BrainWriteOutcome, BriefBrain, LoadBrainError, MOST_FOUND, MatchedBrainEntry,
     SearchEntriesError,
 };
-pub use check::{CheckEnd, CheckOrder, CheckOutcome, CheckRunner, RunCheckError};
+pub use check::{CheckEnd, CheckOrder, CheckOutcome, CheckRunner, ProgramFinder, RunCheckError};
 pub use crossing::{Crossing, crossings};
+pub use designs_shown::{ShownDesign, show_designs};
 pub use folds::{ThreadFolds, ThreadFoldsError};
 pub use forge::{
     CiState, FailedCheck, Forge, MergeError, MergeMethod, OpenPullRequestError, PullRequest,
-    ReadCiError,
+    PullState, ReadCiError,
 };
 pub use harness::{
     ASKED_BY_VARIABLE, CommandAccess, DESIGNER_VARIABLE, EnvVar, HOME_VARIABLE, HarnessDefinition,
@@ -62,22 +66,24 @@ pub use machine::{
     LocalServices, Machine, Program, QuitPlumageError, ServiceError, ServiceManager, ServiceState,
     StartPlumageError,
 };
+pub use pictures::{DesignPictures, DrawError};
 pub use plumage_client_domain::{
     Area, AreaGraph, AreaLink, AskedQuestion, BoardView, BrainEntry, BrainView, Brief, BrokenPage,
     Card, CardLinks, CardState, CheckRun, Checked, ClusterBy, Column, ColumnKind, DEFAULT_HOPS,
     DecisionGroup, DecisionNode, EntryKind, FOCUS_REACH, Filter as BrainFilter, Focus, Footprint,
-    Found as BrainFound, Freshness as BrainFreshness, GaveUp, Graph as BrainGraph, How as BrainHow,
-    ItemDetail, Layout as BrainLayout, LineageGraph, Links, MOST_HOPS, MoneyError, Neighbour,
-    Overlap, PLUME_PRESENT, Pausing, ProgressEntry, QuestionNode, QuestionsView, ROOST_SILENT,
-    RepoWanted, ReworkLink, Row as BrainRow, RunCost, Scope as BrainScope, SharedDesign,
-    ShownStatus, Split, StatusRow, Taking, VerificationNode, Weight, WorkNode, WorkResult,
-    age_label, build_graph, date_label, dollars, overlap, parse_dollars, price_dollars, span_label,
-    tokens_label, total_text,
+    Found as BrainFound, Freshness as BrainFreshness, GaveUp, Graph as BrainGraph, HeldBack,
+    How as BrainHow, IssueReading, IssueText, ItemDetail, Layout as BrainLayout, LineageGraph,
+    LinkedIssue, Links, MOST_HOPS, MoneyError, Neighbour, Overlap, PLUME_PRESENT, Pausing,
+    ProgressEntry, QuestionNode, QuestionsView, ROOST_SILENT, RepoWanted, ReworkLink,
+    Row as BrainRow, RunCost, Scope as BrainScope, SharedDesign, ShownStatus, Split, StatusRow,
+    Taking, UnreadIssue, VerificationNode, Weight, WorkNode, WorkResult, age_label, build_graph,
+    date_label, dollars, overlap, parse_dollars, price_dollars, span_label, tokens_label,
+    total_text,
 };
 pub use plumes::{PlumeActivity, PlumeRow, PlumesActions, PlumesView};
 pub use port::{
-    Asking, Assignee, BoardApi, BoardApiError, BoardChanges, CheckReport, ClaimAction, Draft,
-    Edited, ItemChanges, Judgement, ModelPrice, PriceChange, PriceTextError, ProgressNote,
+    Asking, Assigned, Assignee, BoardApi, BoardApiError, BoardChanges, CheckReport, ClaimAction,
+    Draft, Edited, ItemChanges, Judgement, ModelPrice, PriceChange, PriceTextError, ProgressNote,
     Questions, Reply, RunReport, Snapshot, SplitMade, Splitting, StatusSaid, Submission,
 };
 pub use project::{
@@ -87,11 +93,12 @@ pub use project::{
 pub use reason::full_reason;
 pub use roost::{
     AdmitError, Admittance, AgentDoor, ChosenIdentity, Clock, Conversation, DiskPlan, Doing, Duty,
-    GitIdentity, Heard, IdentityError, IdentitySource, Keeper, LoadRecordError, Moment,
-    NO_IDENTITY, Offered, OfferedFolder, Pace, PlumeRecord, PlumeRecords, PlumeSetup, PlumeStatus,
-    REMOTE_CUT_OFF, Removal, Removed, Role, Roost, RoostControl, RoostControlError, RoostPorts,
-    RoostStatus, SHIM_FOLDERS, SaveRecordError, ShimFolder, Tally, Toolchain, ToolchainError,
-    ToolchainVariable, Transcript, Watcher, chat_notice, shim_folders,
+    Enforcement, GitIdentity, Heard, IdentityError, IdentitySource, Keeper, LoadRecordError,
+    MachineSize, Moment, NO_IDENTITY, Offered, OfferedFolder, Pace, PlumeRecord, PlumeRecords,
+    PlumeSetup, PlumeStatus, REMOTE_CUT_OFF, Removal, Removed, ResourceChoice, ResourceGovernor,
+    ResourceLimit, Role, Roost, RoostControl, RoostControlError, RoostPorts, RoostStatus,
+    SHIM_FOLDERS, SaveRecordError, ShimFolder, Tally, Toolchain, ToolchainError, ToolchainVariable,
+    Transcript, Watcher, chat_notice, plumes_words, shim_folders,
 };
 pub use sandbox::{Limit, Sandbox, SandboxError, SandboxPolicy};
 pub use top_bar::{Choice, Entry, Face, Look, Next, Panel, TopBar, Window};
@@ -100,11 +107,16 @@ pub use update::{
     InstallUpdateError, LookForUpdateError, Packages, PackagesError, Release, UpdateNotes,
     UpdateNotesError, UpdateOutcome, UpdateWatch, Updater, UpdatesView,
 };
+pub use watched::{
+    Outcome, Presence, Pulse, WatchActions, WatchEntry, Watched, WatchedCommand, WatchedLine,
+    WatchedPlume, WatchedWhat, WatchedWork, took_words,
+};
 pub use workspace::{
-    Changes, CheckoutError, CheckoutOrder, CleanError, DeleteBranchError, DiscardError, Freshness,
-    Leftovers, Mergeability, MergeabilityError, Needed, Opening, Place, PrepareError, Prepared,
-    PublishError, Published, Reach, ReachError, ReadOrder, Reading, ReadingOrder, RemoteAddress,
-    ReplayError, ReplayOrder, Replayed, RepoSource, ResumeError, Resumed, Review, ReviewError,
-    ReviewOrder, SaveError, Saved, SavedKind, SavedWork, SharedCopy, StartFrom, Submitted, Trimmed,
-    UnsavedWork, WorkOrder, Workspaces,
+    Changes, CheckoutError, CheckoutOrder, CleanError, DeleteBranchError, DesignOrder,
+    DiscardError, Freshness, Leftovers, Mergeability, MergeabilityError, Needed, Opening,
+    PICTURES_FOLDER, Picture, Place, PrepareError, Prepared, PublishError, Published, Reach,
+    ReachError, ReadOrder, Reading, ReadingOrder, RemoteAddress, ReplayError, ReplayOrder,
+    Replayed, RepoSource, ResumeError, Resumed, Review, ReviewError, ReviewOrder, SaveError, Saved,
+    SavedKind, SavedWork, SharedCopy, StartFrom, Submitted, Trimmed, UnsavedWork, WorkOrder,
+    Workspaces,
 };

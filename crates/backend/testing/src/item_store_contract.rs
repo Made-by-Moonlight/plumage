@@ -15,8 +15,8 @@ use plumage_backend_domain::{
 };
 use plumage_kernel::{
     AnswerText, BranchName, CheckCommand, CheckOutput, Choice, Choices, CommitId, DecisionId,
-    ItemName, Line, Outcome, Phase, PlumeName, Prose, QuestionId, QuestionText, Remark, RepoName,
-    Tag, TextError, Title, UnixMillis, Verdict, VerifyWhen,
+    DesignWait, ItemName, Line, MergeWait, Outcome, Phase, PlumeName, ProjectId, Prose, QuestionId,
+    QuestionText, Remark, RepoName, Tag, TextError, Title, UnixMillis, Verdict, VerifyWhen,
 };
 use plumage_kernel::{Craft, FieldChange, IssueRef, ItemEdit, ItemField};
 
@@ -104,6 +104,10 @@ fn links() -> Result<Links, Breach> {
             "fixture ids are valid",
         )?),
         issues: issue_refs()?,
+        design: Some(DesignWait {
+            project: must(ProjectId::parse("shop"), "fixture ids are valid")?,
+            name: text(Line::parse("checkout"))?,
+        }),
     })
 }
 
@@ -157,7 +161,7 @@ fn checked() -> Result<Checked, Breach> {
     })
 }
 
-fn item(raw_name: &str, task: Task, at: UnixMillis) -> Result<Item, Breach> {
+pub(crate) fn item(raw_name: &str, task: Task, at: UnixMillis) -> Result<Item, Breach> {
     let tags = ["auth", "sessions"]
         .into_iter()
         .map(Tag::parse)
@@ -359,14 +363,12 @@ async fn keeps_history<S: ItemStore>(store: &S) -> Result<(), Breach> {
         &stale,
     )?;
     let at = replaces_results(store, &gamma, &handed_in, third).await?;
+    let (at_0, at_1_234) = (UnixMillis::new(0), UnixMillis::new(1_234));
     let released = Item {
         tags: BTreeSet::new(),
-        given_up_by: [
-            (plume("snowy")?, UnixMillis::new(0)),
-            (plume("tawny")?, UnixMillis::new(1_234)),
-        ]
-        .into(),
+        given_up_by: [(plume("snowy")?, at_0), (plume("tawny")?, at_1_234)].into(),
         built_by: [plume("barn")?, plume("tawny")?].into(),
+        held_back_by: [(plume("barn")?, UnixMillis::new(77))].into(),
         needs_person: true,
         to_explain: None,
         ..gamma
@@ -843,6 +845,7 @@ pub async fn reads_items_from_before_briefs<S: ItemStore>(store: &S) -> Result<(
                 brief: Brief::default(),
                 links: Links::default(),
                 given_up_by: BTreeMap::new(),
+                held_back_by: BTreeMap::new(),
                 ..stored.item.clone()
             },
             progress: Vec::new(),
@@ -923,6 +926,27 @@ async fn notes_where_work_was_asked_for<S: ItemStore>(store: &S) -> Result<(), B
     )
 }
 
+async fn keeps_merge_waits<S: ItemStore>(store: &S) -> Result<(), Breach> {
+    let check = "keeps what work waits for a person to merge";
+    let plain = item("unmerged", Task::Work, UnixMillis::new(5))?;
+    must(store.insert(&plain).await, check)?;
+    let waiting = Item {
+        merge_wait: Some(Box::new(MergeWait {
+            why: text(Line::parse("it changes guarded files: Cargo.toml"))?,
+            pull_request: text(Line::parse("https://example.test/pull/7"))?,
+        })),
+        ..plain
+    };
+    must(store.update(&waiting, Revision::FIRST).await, check)?;
+    let stored = read_back(store, &waiting, check).await?;
+    let settled = Item {
+        merge_wait: None,
+        ..waiting
+    };
+    must(store.update(&settled, stored.revision).await, check)?;
+    read_back(store, &settled, check).await.map(|_| ())
+}
+
 pub async fn run<S: ItemStore>(store: &S) -> Result<(), Breach> {
     notes_where_work_was_asked_for(store).await?;
     let missing = must(store.get(&name("missing")?).await, "starts empty")?;
@@ -988,6 +1012,7 @@ pub async fn run<S: ItemStore>(store: &S) -> Result<(), Breach> {
     )?;
 
     keeps_verdicts(store).await?;
+    keeps_merge_waits(store).await?;
     keeps_history(store).await?;
     Box::pin(applies_all_or_nothing(store)).await?;
     takes_one_item_per_plume(store).await?;
@@ -1007,6 +1032,7 @@ pub async fn run<S: ItemStore>(store: &S) -> Result<(), Breach> {
                 "gamma",
                 "race-one",
                 "race-two",
+                "unmerged",
                 "verify-beta",
                 "verify-built",
             ],

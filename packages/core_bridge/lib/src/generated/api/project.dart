@@ -8,21 +8,42 @@ import '../frb_generated.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-// These functions are ignored because they are not marked as `pub`: `api_failure`, `draft_dto`, `failed`, `message_dto`, `project_dto`, `project_id`, `proposal_dto`, `proposal_id`, `sent_dto`, `summaries`, `summary_dto`, `work_dto`, `work_id`
+// These functions are ignored because they are not marked as `pub`: `api_failure`, `chat_designs`, `chat_images`, `design_picture_dto`, `draft_dto`, `failed`, `image_failure`, `message_dto`, `project_dto`, `project_id`, `proposal_dto`, `proposal_id`, `sent_dto`, `summaries`, `summary_dto`, `work_dto`, `work_id`
+
+class ChatDesignDto {
+  final DesignPictureDto shown;
+  final List<DesignPictureDto> earlier;
+
+  const ChatDesignDto({required this.shown, required this.earlier});
+
+  @override
+  int get hashCode => shown.hashCode ^ earlier.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is ChatDesignDto &&
+          runtimeType == other.runtimeType &&
+          shown == other.shown &&
+          earlier == other.earlier;
+}
 
 class ChatDraftDto {
   final String name;
   final String title;
   final String outcome;
+  final List<String> judge;
 
   const ChatDraftDto({
     required this.name,
     required this.title,
     required this.outcome,
+    required this.judge,
   });
 
   @override
-  int get hashCode => name.hashCode ^ title.hashCode ^ outcome.hashCode;
+  int get hashCode =>
+      name.hashCode ^ title.hashCode ^ outcome.hashCode ^ judge.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -31,7 +52,8 @@ class ChatDraftDto {
           runtimeType == other.runtimeType &&
           name == other.name &&
           title == other.title &&
-          outcome == other.outcome;
+          outcome == other.outcome &&
+          judge == other.judge;
 }
 
 class ChatMessageDto {
@@ -39,7 +61,12 @@ class ChatMessageDto {
   final String by;
   final bool isMe;
   final String ago;
+  final String clock;
+  final PlatformInt64 atMillis;
+  final String day;
   final String text;
+  final List<ImageDto> images;
+  final List<ChatDesignDto> designs;
   final List<ChatProposalDto> proposals;
   final List<ChatSentDto> sent;
 
@@ -48,7 +75,12 @@ class ChatMessageDto {
     required this.by,
     required this.isMe,
     required this.ago,
+    required this.clock,
+    required this.atMillis,
+    required this.day,
     required this.text,
+    required this.images,
+    required this.designs,
     required this.proposals,
     required this.sent,
   });
@@ -59,7 +91,12 @@ class ChatMessageDto {
       by.hashCode ^
       isMe.hashCode ^
       ago.hashCode ^
+      clock.hashCode ^
+      atMillis.hashCode ^
+      day.hashCode ^
       text.hashCode ^
+      images.hashCode ^
+      designs.hashCode ^
       proposals.hashCode ^
       sent.hashCode;
 
@@ -72,7 +109,12 @@ class ChatMessageDto {
           by == other.by &&
           isMe == other.isMe &&
           ago == other.ago &&
+          clock == other.clock &&
+          atMillis == other.atMillis &&
+          day == other.day &&
           text == other.text &&
+          images == other.images &&
+          designs == other.designs &&
           proposals == other.proposals &&
           sent == other.sent;
 }
@@ -136,22 +178,83 @@ class ChatSentDto {
           work == other.work;
 }
 
+class DesignPictureDto {
+  final String name;
+  final int version;
+  final ImageDto? picture;
+  final String? missingReason;
+  final String link;
+  final String? signedOffBy;
+  final String? signedOffClock;
+
+  const DesignPictureDto({
+    required this.name,
+    required this.version,
+    this.picture,
+    this.missingReason,
+    required this.link,
+    this.signedOffBy,
+    this.signedOffClock,
+  });
+
+  @override
+  int get hashCode =>
+      name.hashCode ^
+      version.hashCode ^
+      picture.hashCode ^
+      missingReason.hashCode ^
+      link.hashCode ^
+      signedOffBy.hashCode ^
+      signedOffClock.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is DesignPictureDto &&
+          runtimeType == other.runtimeType &&
+          name == other.name &&
+          version == other.version &&
+          picture == other.picture &&
+          missingReason == other.missingReason &&
+          link == other.link &&
+          signedOffBy == other.signedOffBy &&
+          signedOffClock == other.signedOffClock;
+}
+
+class ImageDto {
+  final String name;
+  final Uint8List bytes;
+
+  const ImageDto({required this.name, required this.bytes});
+
+  @override
+  int get hashCode => name.hashCode ^ bytes.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is ImageDto &&
+          runtimeType == other.runtimeType &&
+          name == other.name &&
+          bytes == other.bytes;
+}
+
 class LatestReplyDto {
   final String by;
   final bool isMe;
-  final String ago;
+  final String clock;
   final String text;
 
   const LatestReplyDto({
     required this.by,
     required this.isMe,
-    required this.ago,
+    required this.clock,
     required this.text,
   });
 
   @override
   int get hashCode =>
-      by.hashCode ^ isMe.hashCode ^ ago.hashCode ^ text.hashCode;
+      by.hashCode ^ isMe.hashCode ^ clock.hashCode ^ text.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -160,7 +263,7 @@ class LatestReplyDto {
           runtimeType == other.runtimeType &&
           by == other.by &&
           isMe == other.isMe &&
-          ago == other.ago &&
+          clock == other.clock &&
           text == other.text;
 }
 
@@ -218,6 +321,10 @@ class ProjectFailure implements FrbException {
 enum ProjectProblem {
   runtimeUnavailable,
   badInput,
+  notAnImage,
+  emptyImage,
+  imageTooLarge,
+  tooManyImages,
   unknownProject,
   unknownWork,
   brainRefused,
@@ -227,6 +334,7 @@ enum ProjectProblem {
   proposalGone,
   proposalHandled,
   proposalRefused,
+  notAPerson,
 }
 
 class ProjectSummaryDto {
@@ -255,12 +363,29 @@ class ProjectSummaryDto {
 
 class WaitingDto {
   final String questionId;
+  final String itemTitle;
+  final String by;
+  final String clock;
+  final PlatformInt64 atMillis;
   final StatementDto statement;
 
-  const WaitingDto({required this.questionId, required this.statement});
+  const WaitingDto({
+    required this.questionId,
+    required this.itemTitle,
+    required this.by,
+    required this.clock,
+    required this.atMillis,
+    required this.statement,
+  });
 
   @override
-  int get hashCode => questionId.hashCode ^ statement.hashCode;
+  int get hashCode =>
+      questionId.hashCode ^
+      itemTitle.hashCode ^
+      by.hashCode ^
+      clock.hashCode ^
+      atMillis.hashCode ^
+      statement.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -268,6 +393,10 @@ class WaitingDto {
       other is WaitingDto &&
           runtimeType == other.runtimeType &&
           questionId == other.questionId &&
+          itemTitle == other.itemTitle &&
+          by == other.by &&
+          clock == other.clock &&
+          atMillis == other.atMillis &&
           statement == other.statement;
 }
 
@@ -275,17 +404,19 @@ class WorkDto {
   final String id;
   final String label;
   final bool archived;
-  final WaitingDto? waiting;
+  final List<WaitingDto> waiting;
   final int replies;
   final LatestReplyDto? latestReply;
+  final String? designer;
 
   const WorkDto({
     required this.id,
     required this.label,
     required this.archived,
-    this.waiting,
+    required this.waiting,
     required this.replies,
     this.latestReply,
+    this.designer,
   });
 
   @override
@@ -295,7 +426,8 @@ class WorkDto {
       archived.hashCode ^
       waiting.hashCode ^
       replies.hashCode ^
-      latestReply.hashCode;
+      latestReply.hashCode ^
+      designer.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -307,5 +439,6 @@ class WorkDto {
           archived == other.archived &&
           waiting == other.waiting &&
           replies == other.replies &&
-          latestReply == other.latestReply;
+          latestReply == other.latestReply &&
+          designer == other.designer;
 }

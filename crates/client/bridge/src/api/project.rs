@@ -1,17 +1,21 @@
 use plumage_client_app::{
     Archival, OpenWork, ProjectApi, ProjectApiError, ProjectList, ProjectOpen, ProjectView,
-    chat_notice,
+    ShownDesign, chat_notice, show_designs,
 };
 use plumage_kernel::{
-    ChatMessage, ChatProposal, DraftItem, ProjectId, ProposalId, Prose, SentItem, Title,
-    UnixMillis, WorkId,
+    ChatImage, ChatMessage, ChatProposal, DraftItem, ImageError, Line, PICTURES_ONLY, Preview,
+    ProjectId, ProposalId, Prose, QuestionId, SentItem, TextError, Title, WorkId,
 };
 
-use super::{BoardClient, StatementDto, ago, person, runtime, statement_dto};
+use super::{BoardClient, StatementDto, ago, clock, day_label, person, runtime, statement_dto};
 
 pub enum ProjectProblem {
     RuntimeUnavailable,
     BadInput,
+    NotAnImage,
+    EmptyImage,
+    ImageTooLarge,
+    TooManyImages,
     UnknownProject,
     UnknownWork,
     BrainRefused,
@@ -21,6 +25,16 @@ pub enum ProjectProblem {
     ProposalGone,
     ProposalHandled,
     ProposalRefused,
+    NotAPerson,
+}
+
+fn chat_images(sent: Vec<ImageDto>) -> Result<Vec<ChatImage>, ProjectFailure> {
+    let images = sent
+        .into_iter()
+        .map(|image| ChatImage::parse(&image.name, image.bytes))
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|error| image_failure(&error))?;
+    ChatImage::all(images).map_err(|error| image_failure(&error))
 }
 
 pub struct ProjectFailure {
@@ -29,6 +43,15 @@ pub struct ProjectFailure {
 
 fn failed(problem: ProjectProblem) -> ProjectFailure {
     ProjectFailure { problem }
+}
+
+fn image_failure(error: &ImageError) -> ProjectFailure {
+    failed(match error {
+        ImageError::NotAnImage => ProjectProblem::NotAnImage,
+        ImageError::Empty => ProjectProblem::EmptyImage,
+        ImageError::TooLarge { .. } => ProjectProblem::ImageTooLarge,
+        ImageError::TooMany { .. } => ProjectProblem::TooManyImages,
+    })
 }
 
 fn api_failure(error: &ProjectApiError) -> ProjectFailure {
@@ -41,6 +64,7 @@ fn api_failure(error: &ProjectApiError) -> ProjectFailure {
         ProjectApiError::ProposalNotFound => ProjectProblem::ProposalGone,
         ProjectApiError::ProposalHandled { .. } => ProjectProblem::ProposalHandled,
         ProjectApiError::ProposalRefused(_) => ProjectProblem::ProposalRefused,
+        ProjectApiError::NotAPerson { .. } => ProjectProblem::NotAPerson,
         ProjectApiError::Unreachable(_) => ProjectProblem::ServerUnreachable,
         ProjectApiError::Contended
         | ProjectApiError::NotHeld { .. }
@@ -53,21 +77,46 @@ pub struct WorkDto {
     pub id: String,
     pub label: String,
     pub archived: bool,
-    pub waiting: Option<WaitingDto>,
+    pub waiting: Vec<WaitingDto>,
     pub replies: u32,
     pub latest_reply: Option<LatestReplyDto>,
+    pub designer: Option<String>,
 }
 
 pub struct LatestReplyDto {
     pub by: String,
     pub is_me: bool,
-    pub ago: String,
+    pub clock: String,
     pub text: String,
 }
 
 pub struct WaitingDto {
     pub question_id: String,
+    pub item_title: String,
+    pub by: String,
+    pub clock: String,
+    pub at_millis: i64,
     pub statement: StatementDto,
+}
+
+pub struct ImageDto {
+    pub name: String,
+    pub bytes: Vec<u8>,
+}
+
+pub struct DesignPictureDto {
+    pub name: String,
+    pub version: u32,
+    pub picture: Option<ImageDto>,
+    pub missing_reason: Option<String>,
+    pub link: String,
+    pub signed_off_by: Option<String>,
+    pub signed_off_clock: Option<String>,
+}
+
+pub struct ChatDesignDto {
+    pub shown: DesignPictureDto,
+    pub earlier: Vec<DesignPictureDto>,
 }
 
 pub struct ChatMessageDto {
@@ -75,7 +124,12 @@ pub struct ChatMessageDto {
     pub by: String,
     pub is_me: bool,
     pub ago: String,
+    pub clock: String,
+    pub at_millis: i64,
+    pub day: String,
     pub text: String,
+    pub images: Vec<ImageDto>,
+    pub designs: Vec<ChatDesignDto>,
     pub proposals: Vec<ChatProposalDto>,
     pub sent: Vec<ChatSentDto>,
 }
@@ -84,6 +138,7 @@ pub struct ChatDraftDto {
     pub name: String,
     pub title: String,
     pub outcome: String,
+    pub judge: Vec<String>,
 }
 
 pub struct ChatProposalDto {
@@ -114,22 +169,31 @@ pub struct ProjectSummaryDto {
     pub open: Vec<WorkDto>,
 }
 
-fn work_dto(open: &OpenWork, now: UnixMillis) -> WorkDto {
+fn work_dto(open: &OpenWork) -> WorkDto {
     WorkDto {
         id: open.work.id.to_string(),
         label: open.work.label.as_str().to_owned(),
         archived: open.work.archived,
-        waiting: open.asked.as_ref().map(|asked| WaitingDto {
-            question_id: asked.question.id.to_string(),
-            statement: statement_dto(asked.question.statement()),
-        }),
+        waiting: open
+            .asked
+            .iter()
+            .map(|asked| WaitingDto {
+                question_id: asked.question.id.to_string(),
+                item_title: asked.title.as_str().to_owned(),
+                by: asked.question.opening.by.to_string(),
+                clock: clock(asked.question.opening.at),
+                at_millis: asked.question.opening.at.get(),
+                statement: statement_dto(asked.question.statement()),
+            })
+            .collect(),
         replies: open.replies,
         latest_reply: open.latest_reply.as_ref().map(|reply| LatestReplyDto {
             by: reply.by.to_string(),
             is_me: reply.by == person(),
-            ago: ago(now, reply.at),
+            clock: clock(reply.at),
             text: reply.text.to_string(),
         }),
+        designer: open.designer.as_ref().map(ToString::to_string),
     }
 }
 
@@ -138,6 +202,7 @@ fn draft_dto(draft: &DraftItem) -> ChatDraftDto {
         name: draft.name.to_string(),
         title: draft.title.as_str().to_owned(),
         outcome: draft.outcome.to_string(),
+        judge: draft.judge.iter().map(ToString::to_string).collect(),
     }
 }
 
@@ -169,7 +234,70 @@ fn sent_dto(sent: &SentItem, work: &WorkId) -> ChatSentDto {
     }
 }
 
-fn message_dto(index: usize, message: &ChatMessage, view: &ProjectView) -> ChatMessageDto {
+const NOT_DRAWN_YET: &str = "No roost has drawn this version yet.";
+
+fn design_picture_dto(shown: &ShownDesign, project: &ProjectId) -> DesignPictureDto {
+    let name = shown.version.name.as_str().to_owned();
+    let number = shown.version.version;
+    let link = format!("plumage:design/{project}/{number}/{name}");
+    let (picture, missing_reason, link) = match &shown.preview {
+        Some(Preview::Picture(image)) => (
+            Some(ImageDto {
+                name: image.name.as_str().to_owned(),
+                bytes: image.bytes.clone(),
+            }),
+            None,
+            link,
+        ),
+        Some(Preview::Failed(failure)) => (
+            None,
+            Some(failure.reason.as_str().to_owned()),
+            failure.link.as_str().to_owned(),
+        ),
+        None => (None, Some(NOT_DRAWN_YET.to_owned()), link),
+    };
+    DesignPictureDto {
+        name,
+        version: number,
+        picture,
+        missing_reason,
+        link,
+        signed_off_by: shown
+            .sign_off
+            .as_ref()
+            .map(|signed| signed.by.as_str().to_owned()),
+        signed_off_clock: shown.sign_off.as_ref().map(|signed| clock(signed.at)),
+    }
+}
+
+fn chat_designs(
+    message: &ChatMessage,
+    designs: &[ShownDesign],
+    project: &ProjectId,
+) -> Vec<ChatDesignDto> {
+    designs
+        .iter()
+        .filter(|made| made.made_in(message))
+        .map(|made| ChatDesignDto {
+            shown: design_picture_dto(made, project),
+            earlier: designs
+                .iter()
+                .filter(|other| {
+                    other.version.name == made.version.name
+                        && other.version.version < made.version.version
+                })
+                .map(|other| design_picture_dto(other, project))
+                .collect(),
+        })
+        .collect()
+}
+
+fn message_dto(
+    index: usize,
+    message: &ChatMessage,
+    view: &ProjectView,
+    designs: &[ShownDesign],
+) -> ChatMessageDto {
     let proposals = view
         .ideas
         .iter()
@@ -198,26 +326,34 @@ fn message_dto(index: usize, message: &ChatMessage, view: &ProjectView) -> ChatM
         by: message.by.to_string(),
         is_me: message.by == person(),
         ago: ago(view.now, message.at),
+        clock: clock(message.at),
+        at_millis: message.at.get(),
+        day: day_label(view.now, message.at),
         text: message.text.to_string(),
+        images: message
+            .images
+            .iter()
+            .map(|image| ImageDto {
+                name: image.name.as_str().to_owned(),
+                bytes: image.bytes.clone(),
+            })
+            .collect(),
+        designs: chat_designs(message, designs, &view.project.id),
         proposals,
         sent,
     }
 }
 
-fn project_dto(view: &ProjectView, notice: Option<&str>) -> ProjectDto {
+fn project_dto(view: &ProjectView, designs: &[ShownDesign], notice: Option<&str>) -> ProjectDto {
     ProjectDto {
         id: view.project.id.to_string(),
         title: view.project.title.as_str().to_owned(),
-        open: view
-            .open
-            .iter()
-            .map(|open| work_dto(open, view.now))
-            .collect(),
+        open: view.open.iter().map(work_dto).collect(),
         messages: view
             .messages
             .iter()
             .enumerate()
-            .map(|(index, message)| message_dto(index, message, view))
+            .map(|(index, message)| message_dto(index, message, view, designs))
             .collect(),
         notice: notice.map(str::to_owned),
     }
@@ -235,19 +371,16 @@ fn work_id(raw: &str) -> Result<WorkId, ProjectFailure> {
     WorkId::parse(raw).map_err(|_bad| failed(ProjectProblem::BadInput))
 }
 
-fn summary_dto(listed: &ProjectOpen, now: UnixMillis) -> ProjectSummaryDto {
+fn summary_dto(listed: &ProjectOpen) -> ProjectSummaryDto {
     ProjectSummaryDto {
         id: listed.project.id.to_string(),
         title: listed.project.title.as_str().to_owned(),
-        open: listed.open.iter().map(|open| work_dto(open, now)).collect(),
+        open: listed.open.iter().map(work_dto).collect(),
     }
 }
 
 fn summaries(list: &ProjectList) -> Vec<ProjectSummaryDto> {
-    list.projects
-        .iter()
-        .map(|listed| summary_dto(listed, list.now))
-        .collect()
+    list.projects.iter().map(summary_dto).collect()
 }
 
 impl BoardClient {
@@ -287,27 +420,76 @@ impl BoardClient {
         let view = runtime
             .block_on(self.api.read_project(&project, only.as_ref(), archived))
             .map_err(|error| api_failure(&error))?;
+        let designs = runtime
+            .block_on(show_designs(&self.api, &project))
+            .map_err(|error| api_failure(&error))?;
         let notice = runtime.block_on(chat_notice(self.roost.as_ref()));
-        Ok(project_dto(&view, notice))
+        Ok(project_dto(&view, &designs, notice))
+    }
+
+    pub fn check_chat_image(&self, image: ImageDto) -> Result<(), ProjectFailure> {
+        ChatImage::parse(&image.name, image.bytes)
+            .map(|_image| ())
+            .map_err(|error| image_failure(&error))
     }
 
     pub fn say_in_project(
         &self,
         project: &str,
         work: Option<String>,
+        question: Option<String>,
         text: &str,
+        images: Vec<ImageDto>,
     ) -> Result<(), ProjectFailure> {
         let project = project_id(project)?;
         let work = work.as_deref().map(work_id).transpose()?;
-        let text = Prose::parse(text).map_err(|_bad| failed(ProjectProblem::BadInput))?;
+        let question = question
+            .as_deref()
+            .map(|raw| QuestionId::parse(raw).map_err(|_bad| failed(ProjectProblem::BadInput)))
+            .transpose()?;
+        let images = chat_images(images)?;
+        let text = match Prose::parse(text) {
+            Err(TextError::Blank) if !images.is_empty() => Prose::parse(PICTURES_ONLY),
+            said => said,
+        }
+        .map_err(|_bad| failed(ProjectProblem::BadInput))?;
+        let runtime =
+            runtime().map_err(|_unstartable| failed(ProjectProblem::RuntimeUnavailable))?;
+        let said = match &work {
+            Some(work) => runtime.block_on(self.api.reply_in_project(
+                &project,
+                work,
+                &person(),
+                &text,
+                &images,
+                question.as_ref(),
+            )),
+            None => {
+                runtime.block_on(
+                    self.api
+                        .say_in_project(&project, None, &person(), &text, &images),
+                )
+            }
+        };
+        said.map(|_said| ()).map_err(|error| api_failure(&error))
+    }
+
+    pub fn sign_off_design(
+        &self,
+        project: &str,
+        name: &str,
+        version: u32,
+    ) -> Result<(), ProjectFailure> {
+        let project = project_id(project)?;
+        let name = Line::parse(name).map_err(|_bad| failed(ProjectProblem::BadInput))?;
         let runtime =
             runtime().map_err(|_unstartable| failed(ProjectProblem::RuntimeUnavailable))?;
         runtime
             .block_on(
                 self.api
-                    .say_in_project(&project, work.as_ref(), &person(), &text),
+                    .sign_off_design(&project, &name, Some(version), &person()),
             )
-            .map(|_said| ())
+            .map(|_signed| ())
             .map_err(|error| api_failure(&error))
     }
 

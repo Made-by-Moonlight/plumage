@@ -6,8 +6,8 @@ use plumage_client_app::{
     ItemChanges, Judgement, Links, ModelPrice, PriceChange, Submission, date_label, price_dollars,
 };
 use plumage_kernel::{
-    AnswerText, CommitId, ItemEdit, ItemField, ItemName, PlumeName, Prose, QuestionId, Remark,
-    Title, VerifyWhen,
+    AnswerText, CommitId, DesignWait, ItemEdit, ItemField, ItemName, PlumeName, Prose, QuestionId,
+    Remark, Title, VerifyWhen,
 };
 
 use crate::detail::item_text;
@@ -108,9 +108,9 @@ pub fn prices_text(prices: &[ModelPrice]) -> String {
     format!("{}\n", lines.join("\n"))
 }
 
-pub fn board_text(view: &BoardView) -> String {
+pub fn board_text(view: &BoardView, with_withdrawn: bool) -> String {
     let waiting = (!view.waiting.cards.is_empty()).then_some(&view.waiting);
-    let withdrawn = (!view.withdrawn.cards.is_empty()).then_some(&view.withdrawn);
+    let withdrawn = with_withdrawn.then_some(&view.withdrawn);
     waiting
         .into_iter()
         .chain(&view.columns)
@@ -172,6 +172,10 @@ fn draft(args: AddArgs, title: Title) -> Draft {
             decision: args.decision,
             decided_in: None,
             issues: std::collections::BTreeSet::default(),
+            design: args
+                .design_project
+                .zip(args.design)
+                .map(|(project, name)| DesignWait { project, name }),
         },
     }
 }
@@ -235,7 +239,12 @@ async fn judge<A: BoardApi>(
 pub async fn run<A: BoardApi>(api: &A, command: BoardCommand) -> ExitCode {
     let actions = BoardActions { api };
     match command {
-        BoardCommand::Board => print(actions.load().await.map(|view| board_text(&view))),
+        BoardCommand::Board { withdrawn } => print(
+            actions
+                .load()
+                .await
+                .map(|view| board_text(&view, withdrawn)),
+        ),
         BoardCommand::Show { name } => {
             print(actions.show(&name).await.map(|item| item_text(&item)))
         }

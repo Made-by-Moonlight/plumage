@@ -6,9 +6,10 @@ use plumage_backend_domain::{
 };
 use plumage_kernel::ItemEdit;
 use plumage_kernel::{
-    Awaited, ChatMessage, ChatProposal, Decision, Fault, Handled, IssueRef, ItemName, PlumeName,
-    PlumePresence, Project, ProjectId, ProposalId, QuestionId, RepoName, SentItem, UnixMillis,
-    Work, WorkId, WorkIdeas,
+    Awaited, ChatMessage, ChatProposal, Decision, Design, DesignPreview, DesignVersion, Fault,
+    Handled, IssueRef, ItemName, KeptDesign, Line, PlumeName, PlumePresence, Previewed, Project,
+    ProjectId, ProposalId, QuestionId, RepoName, SentItem, SignOff, UnixMillis, Work, WorkId,
+    WorkIdeas,
 };
 
 /// The time now. Comes in through a port so tests and simulations control it.
@@ -332,6 +333,69 @@ pub trait ChatStore: Send + Sync {
         message: &ChatMessage,
     ) -> impl Future<Output = Result<(), ChatWriteError>> + Send;
 
+    /// Adds a message as `file_message` does, and keeps each design with it as the next version
+    /// of the design of its name, in one transaction. Returns the versions made, in order.
+    fn file_designed_message(
+        &self,
+        project: &ProjectId,
+        message: &ChatMessage,
+        designs: &[Design],
+    ) -> impl Future<Output = Result<Vec<DesignVersion>, ChatWriteError>> + Send;
+
+    /// Every version of every design of the project, ordered by name and then version; none for a
+    /// project the store lacks.
+    fn designs(
+        &self,
+        project: &ProjectId,
+    ) -> impl Future<Output = Result<Vec<DesignVersion>, ItemStoreError>> + Send;
+
+    /// One version of the design called `name`, or its latest if `version` is not given. None if
+    /// there is no such design or version.
+    fn design(
+        &self,
+        project: &ProjectId,
+        name: &Line,
+        version: Option<u32>,
+    ) -> impl Future<Output = Result<Option<KeptDesign>, ItemStoreError>> + Send;
+
+    /// Keeps the preview of a design version, replacing the one it had. `UnknownWork` if the
+    /// project has no such version.
+    fn keep_preview(
+        &self,
+        project: &ProjectId,
+        preview: &DesignPreview,
+    ) -> impl Future<Output = Result<(), ChatWriteError>> + Send;
+
+    /// The versions of the project's designs that have a preview, ordered by name and then
+    /// version; none for a project the store lacks.
+    fn previewed(
+        &self,
+        project: &ProjectId,
+    ) -> impl Future<Output = Result<Vec<Previewed>, ItemStoreError>> + Send;
+
+    /// The preview of one version of a design. None if it has none.
+    fn preview(
+        &self,
+        project: &ProjectId,
+        name: &Line,
+        version: u32,
+    ) -> impl Future<Output = Result<Option<DesignPreview>, ItemStoreError>> + Send;
+
+    /// Keeps `sign_off` as the sign-off of its design, replacing the one it had. `UnknownWork` if
+    /// the project has no such version.
+    fn sign_off(
+        &self,
+        project: &ProjectId,
+        sign_off: &SignOff,
+    ) -> impl Future<Output = Result<(), ChatWriteError>> + Send;
+
+    /// The sign-off of each design of the project that has one, ordered by name; none for a
+    /// project the store lacks.
+    fn sign_offs(
+        &self,
+        project: &ProjectId,
+    ) -> impl Future<Output = Result<Vec<SignOff>, ItemStoreError>> + Send;
+
     /// Files every message of the work `from` under the new work `into` and deletes `from`, in
     /// one transaction. Fails with `Changed` and stores nothing if the project already has work
     /// `into`: messages are never moved into existing work.
@@ -340,6 +404,18 @@ pub trait ChatStore: Send + Sync {
         project: &ProjectId,
         from: &WorkId,
         into: &Work,
+    ) -> impl Future<Output = Result<(), ChatWriteError>> + Send;
+
+    /// Moves everything of the work `from` into the existing work `into` and deletes `from`, in
+    /// one transaction: its messages, which keep their place in time order, and its decisions,
+    /// proposals and sent items, which are numbered after the ones `into` has, so that every
+    /// item's link to its decision follows. A question or designer wait that `from` held goes to
+    /// `into` unless `into` has its own. Fails with `UnknownWork` if the project lacks either.
+    fn join_work(
+        &self,
+        project: &ProjectId,
+        from: &WorkId,
+        into: &WorkId,
     ) -> impl Future<Output = Result<(), ChatWriteError>> + Send;
 
     /// Makes one step in the work's decisions and proposals, and every change to items with it, or

@@ -1,12 +1,14 @@
 use std::collections::{BTreeMap, BTreeSet};
 
-use plumage_kernel::{DecisionId, ItemName, Line};
+use plumage_kernel::{DecisionId, ItemName, Line, Verdict};
 
 use crate::{Card, CardState};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum NeedState {
     Pending,
+    Unverified,
+    Reworking,
     Done,
     Withdrawn,
 }
@@ -34,6 +36,10 @@ impl CardLinks {
         for need in &self.waits_on {
             lines.push(match need.state {
                 NeedState::Pending => format!("waits on {}", need.name),
+                NeedState::Unverified => {
+                    format!("waits on {}: built, not verified yet", need.name)
+                }
+                NeedState::Reworking => format!("waits on {}: being reworked", need.name),
                 NeedState::Done => format!("waits on {} ✓", need.name),
                 NeedState::Withdrawn => {
                     format!("waits on {}: withdrawn, blocked until put back", need.name)
@@ -105,10 +111,13 @@ pub fn links_of(cards: &[Card]) -> BTreeMap<ItemName, CardLinks> {
                 name: name.clone(),
                 state: match by_name.get(name) {
                     Some(needed) if needed.withdrawn.is_some() => NeedState::Withdrawn,
+                    Some(needed) if finished(needed, cards) => NeedState::Done,
+                    Some(needed) if withdrawn_behind(needed, cards) => NeedState::Withdrawn,
+                    Some(needed) if being_reworked(needed, cards) => NeedState::Reworking,
                     Some(Card {
                         state: CardState::Done { .. },
                         ..
-                    }) => NeedState::Done,
+                    }) => NeedState::Unverified,
                     Some(_) | None => NeedState::Pending,
                 },
             })
@@ -131,6 +140,89 @@ pub fn links_of(cards: &[Card]) -> BTreeMap<ItemName, CardLinks> {
         );
     }
     links
+}
+
+fn followers<'a>(card: &Card, cards: &'a [Card]) -> impl Iterator<Item = &'a Card> {
+    let name = card.name.clone();
+    cards.iter().filter(move |other| {
+        other.reworks.as_ref() == Some(&name) || other.verifies.as_ref() == Some(&name)
+    })
+}
+
+fn finished(card: &Card, cards: &[Card]) -> bool {
+    let CardState::Done { verdict, .. } = &card.state else {
+        return false;
+    };
+    if let Some(work) = &card.verifies {
+        return match verdict {
+            Some(Verdict::Pass) => true,
+            Some(Verdict::Fail) => cards
+                .iter()
+                .find(|other| &other.name == work)
+                .is_some_and(|other| finished(other, cards)),
+            None => false,
+        };
+    }
+    let reworks: Vec<&Card> = cards
+        .iter()
+        .filter(|other| other.reworks.as_ref() == Some(&card.name))
+        .collect();
+    if !reworks.is_empty() {
+        return reworks.iter().all(|rework| finished(rework, cards));
+    }
+    let verdicts: BTreeSet<bool> = cards
+        .iter()
+        .filter(|other| other.verifies.as_ref() == Some(&card.name))
+        .filter_map(|check| match &check.state {
+            CardState::Done { verdict, .. } => verdict.map(|verdict| verdict == Verdict::Pass),
+            CardState::Open | CardState::Waiting(_) | CardState::Claimed { .. } => None,
+        })
+        .collect();
+    verdicts == BTreeSet::from([true])
+}
+
+fn being_reworked(need: &Card, cards: &[Card]) -> bool {
+    let mut judged: BTreeSet<&ItemName> = BTreeSet::from([&need.name]);
+    judged.extend(
+        cards
+            .iter()
+            .filter(|check| check.verifies.as_ref() == Some(&need.name))
+            .filter(|check| {
+                matches!(
+                    check.state,
+                    CardState::Done {
+                        verdict: Some(Verdict::Fail),
+                        ..
+                    }
+                )
+            })
+            .map(|check| &check.name),
+    );
+    cards.iter().any(|rework| {
+        rework
+            .reworks
+            .as_ref()
+            .is_some_and(|put_right| judged.contains(put_right))
+            && !finished(rework, cards)
+    })
+}
+
+fn withdrawn_behind(need: &Card, cards: &[Card]) -> bool {
+    let mut seen = BTreeSet::new();
+    let mut pending: Vec<&Card> = vec![need];
+    if let Some(work) = &need.verifies {
+        pending.extend(cards.iter().filter(|other| &other.name == work));
+    }
+    while let Some(card) = pending.pop() {
+        if !seen.insert(&card.name) {
+            continue;
+        }
+        if card.withdrawn.is_some() {
+            return true;
+        }
+        pending.extend(followers(card, cards));
+    }
+    false
 }
 
 fn upstream(card: &Card) -> impl Iterator<Item = &ItemName> {
@@ -254,8 +346,8 @@ fn place(
 #[cfg(test)]
 mod tests {
     use plumage_kernel::{
-        DecisionId, ItemKind, ItemName, Line, PlumeName, Remark, Title, UnixMillis, Withdrawal,
-        WorkId,
+        DecisionId, ItemKind, ItemName, Line, PlumeName, Remark, Title, UnixMillis, Verdict,
+        Withdrawal, WorkId,
     };
 
     use super::NeedState;
@@ -281,6 +373,7 @@ mod tests {
             to_explain: None,
             withdrawn: None,
             waits_on_withdrawn: Vec::new(),
+            repo_gap: None,
             needs: needs.iter().map(|need| item(need)).collect(),
             reworks: None,
             decided_in: None,
@@ -288,7 +381,10 @@ mod tests {
             claimed_before: false,
             picked_up_at: None,
             given_up: Vec::new(),
+            held_back: Vec::new(),
             after_merge: None,
+            merge_wait: None,
+            design: None,
             priority: false,
         }
     }
@@ -316,6 +412,23 @@ mod tests {
         }
     }
 
+    fn judged(name: &str, work: &str, verdict: Verdict) -> Card {
+        let check = done(Card {
+            kind: ItemKind::Verification,
+            verifies: Some(item(work)),
+            ..card(name, &[])
+        });
+        Card {
+            state: CardState::Done {
+                plume: PlumeName::parse("wren").unwrap(),
+                at: UnixMillis::new(HOUR),
+                verdict: Some(verdict),
+                craft: None,
+            },
+            ..check
+        }
+    }
+
     fn view(cards: Vec<Card>) -> BoardView {
         BoardView::arrange(UnixMillis::new(2 * HOUR), cards)
     }
@@ -324,6 +437,7 @@ mod tests {
     fn a_card_lists_what_it_waits_on_and_what_it_holds_up() {
         let view = view(vec![
             done(card("port", &[])),
+            judged("verify-port", "port", Verdict::Pass),
             card("adapter", &["port"]),
             card("budget", &["adapter"]),
             card("merges", &["adapter"]),
@@ -460,5 +574,63 @@ mod tests {
                 (None, vec!["loose@0".to_owned()]),
             ]
         );
+    }
+
+    #[test]
+    fn a_need_whose_rework_was_withdrawn_is_not_shown_as_finished() {
+        let rework = Card {
+            reworks: Some(item("x")),
+            ..withdrawn(card("x-rework-1", &[]))
+        };
+        let view = view(vec![
+            done(card("x", &[])),
+            judged("verify-x", "x", Verdict::Fail),
+            rework,
+            card("on-x", &["x"]),
+        ]);
+
+        let links = &view.links[&item("on-x")];
+
+        assert_eq!(links.waits_on[0].state, NeedState::Withdrawn);
+        assert_eq!(
+            links.lines(),
+            ["waits on x: withdrawn, blocked until put back"]
+        );
+        assert_eq!(links.summary().as_deref(), Some("waits on 1 item"));
+    }
+
+    #[test]
+    fn a_need_built_but_not_verified_says_so() {
+        let view = view(vec![
+            done(card("x", &[])),
+            card("verify-x", &[]),
+            card("on-x", &["x"]),
+        ]);
+
+        let links = &view.links[&item("on-x")];
+
+        assert_eq!(links.waits_on[0].state, NeedState::Unverified);
+        assert_eq!(links.lines(), ["waits on x: built, not verified yet"]);
+        assert_eq!(links.summary().as_deref(), Some("waits on 1 item"));
+    }
+
+    #[test]
+    fn a_need_whose_verification_failed_and_whose_rework_goes_on_says_so() {
+        let rework = Card {
+            reworks: Some(item("x")),
+            ..card("x-rework-1", &[])
+        };
+        let view = view(vec![
+            done(card("x", &[])),
+            judged("verify-x", "x", Verdict::Fail),
+            rework,
+            card("on-x", &["x"]),
+        ]);
+
+        let links = &view.links[&item("on-x")];
+
+        assert_eq!(links.waits_on[0].state, NeedState::Reworking);
+        assert_eq!(links.lines(), ["waits on x: being reworked"]);
+        assert_eq!(links.summary().as_deref(), Some("waits on 1 item"));
     }
 }

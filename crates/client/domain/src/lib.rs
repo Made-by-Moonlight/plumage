@@ -9,6 +9,7 @@ mod chain;
 mod cost;
 mod detail;
 mod guarded;
+mod issue;
 mod lineage;
 mod overlap;
 mod question;
@@ -16,7 +17,10 @@ mod semantic;
 
 pub use age::{age_label, span_label};
 pub use atlas::{Area, AreaGraph, AreaLink, FOCUS_REACH, Focus, Neighbour, PLUME_PRESENT};
-pub use board::{AfterMerge, BoardView, Card, CardState, Column, ColumnKind, GaveUp, Pausing};
+pub use board::{
+    AfterMerge, AwaitedDesign, BoardView, Card, CardState, Column, ColumnKind, GaveUp, HeldBack,
+    Pausing, RepoGap,
+};
 pub use board_links::{CardLinks, DecisionGroup, Need, NeedState, TreeRow};
 pub use brain::{
     BrainEntry, BrainView, BrokenPage, EntryKind, Filter, Found, Freshness, How, Match, Row,
@@ -32,6 +36,7 @@ pub use detail::{
     SharedDesign, ShownStatus, Split, StatusRow, Taking, WorkResult,
 };
 pub use guarded::Guarded;
+pub use issue::{IssueReading, IssueText, LinkedIssue, UnreadIssue};
 pub use lineage::{
     DecisionNode, LineageGraph, QuestionNode, ReworkLink, VerificationNode, WorkNode,
 };

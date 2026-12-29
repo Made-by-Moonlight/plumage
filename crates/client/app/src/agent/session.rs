@@ -7,24 +7,24 @@ use std::time::Duration;
 
 use plumage_client_domain::{CardState, ItemDetail};
 use plumage_kernel::{
-    BrainEntry, BranchName, ChatFiling, CommitId, Craft, Decision, EntryName, ItemName, Line,
-    PlumeName, Prose, Question, QuestionId, ReleaseReason, Remark, RepoName, Settled,
+    BrainEntry, BranchName, ChatFiling, CommitId, Craft, Decision, DesignWait, EntryName, ItemName,
+    Line, PlumeName, Prose, Question, QuestionId, ReleaseReason, Remark, RepoName, Settled,
     Stage as QuestionStage, Statement, Tag, UnixMillis, Verdict, WorkId,
 };
 
-use super::assignment::{Assignment, Beginning, Finished, Job, Parent, ReadCheckout};
+use super::assignment::{Assignment, Beginning, Finished, Job, Parent, ReadCheckout, SignedDesign};
 use super::chat::ChatJob;
 use super::wording;
 use crate::crossing;
 use crate::{
-    ActOnClaimError, AddItemError, AskQuestionError, Asking, AssignItemError, Assignee,
-    BoardActions, BoardApi, BrainApi, BrainApiError, BrainBriefQuery, BriefBrain, CheckoutError,
-    ClaimAction, Clock, Draft, Freshness, JudgeItemError, Judgement, Leftovers, LoadBoardError,
-    Needed, Opening, Place, PrepareError, Prepared, ProgressNote, Proposing, ReachError, ReadOrder,
-    RepoSource, ReportStatusError, ResumeError, ReviewError, ReviewOrder, SaveError,
-    SaveProgressError, SavedKind, SavedWork, ShowItemError, SplitItemError, Splitting, StartFrom,
-    StatusSaid, Submission, SubmitItemError, WithdrawQuestionError, WorkBrief, WorkOrder,
-    Workspaces, full_reason,
+    ActOnClaimError, AddItemError, AskQuestionError, Asking, AssignItemError, Assigned, Assignee,
+    BoardActions, BoardApi, BoardApiError, BrainApi, BrainApiError, BrainBriefQuery, BriefBrain,
+    CheckoutError, ClaimAction, Clock, DesignOrder, Draft, Freshness, JudgeItemError, Judgement,
+    Leftovers, LoadBoardError, Needed, Opening, Place, PrepareError, Prepared, ProgramFinder,
+    ProgressNote, Proposing, ReachError, ReadOrder, RepoSource, ReportStatusError, ResumeError,
+    ReviewError, ReviewOrder, SaveError, SaveProgressError, SavedKind, SavedWork, ShowItemError,
+    SplitItemError, Splitting, StartFrom, StatusSaid, Submission, SubmitItemError,
+    WithdrawQuestionError, WorkBrief, WorkOrder, Workspaces, full_reason,
 };
 
 /// The plume a session is for, the repo it works in, and every repo its roost has.
@@ -152,6 +152,12 @@ pub enum WorkspaceProblem {
         #[source]
         source: CheckoutError,
     },
+    #[error("no version of the design {} of {} is signed off", .0.name, .0.project)]
+    DesignNotSigned(DesignWait),
+    #[error("the signed-off design could not be read")]
+    DesignNotReadable(#[source] BoardApiError),
+    #[error("the signed-off design could not be put beside the work")]
+    DesignNotPut(#[source] CheckoutError),
 }
 
 impl WorkspaceProblem {
@@ -170,7 +176,10 @@ impl WorkspaceProblem {
             | Self::NotReadable { .. }
             | Self::NothingToReview
             | Self::OtherRepo { .. }
-            | Self::UnknownRepo(_) => None,
+            | Self::UnknownRepo(_)
+            | Self::DesignNotSigned(_)
+            | Self::DesignNotReadable(_)
+            | Self::DesignNotPut(_) => None,
         }
     }
 
@@ -186,7 +195,10 @@ impl WorkspaceProblem {
             | Self::NothingToReview
             | Self::OtherRepo { .. }
             | Self::UnknownRepo(_)
-            | Self::NotReadable { .. } => None,
+            | Self::NotReadable { .. }
+            | Self::DesignNotSigned(_)
+            | Self::DesignNotReadable(_)
+            | Self::DesignNotPut(_) => None,
         }
     }
 }
@@ -493,6 +505,8 @@ pub struct AgentSession<B, W> {
     pub(super) chatting: Option<Box<WorkBrief>>,
     /// How current the folder a designer reads is.
     pub(super) freshness: Freshness,
+    /// Tells a command a designer proposes as a check from a sentence. Unset, nothing is refused.
+    pub(super) programs: Option<Arc<dyn ProgramFinder>>,
     pub(super) watch: Option<StatusWatch>,
     /// Brain entries shown to or written by this session, kept as bases for later edits.
     pub(super) seen_entries: BTreeMap<EntryName, BrainEntry>,
@@ -532,6 +546,7 @@ impl<B: BoardApi, W: Workspaces> AgentSession<B, W> {
             unrecorded: Vec::new(),
             chatting: None,
             freshness: Freshness::Latest,
+            programs: None,
             watch: None,
             seen_entries: BTreeMap::new(),
         })
@@ -555,6 +570,7 @@ impl<B: BoardApi, W: Workspaces> AgentSession<B, W> {
             unrecorded: Vec::new(),
             chatting: Some(Box::new(brief)),
             freshness: Freshness::Latest,
+            programs: None,
             watch: None,
             seen_entries: BTreeMap::new(),
         }
@@ -564,6 +580,13 @@ impl<B: BoardApi, W: Workspaces> AgentSession<B, W> {
     #[must_use]
     pub fn reading(mut self, freshness: Freshness) -> Self {
         self.freshness = freshness;
+        self
+    }
+
+    /// Has a designer's proposed checks refused when they name no program these find.
+    #[must_use]
+    pub fn checking_with(mut self, programs: Arc<dyn ProgramFinder>) -> Self {
+        self.programs = Some(programs);
         self
     }
 
@@ -728,7 +751,7 @@ impl<B: BoardApi, W: Workspaces> AgentSession<B, W> {
             .assign_item(&assignee)
             .await
             .map_err(WhoamiError::Assigning)?;
-        let Some(card) = card else {
+        let Some(Assigned { card, issues }) = card else {
             self.stage = Stage::Waiting(Standing::NoWork);
             return Ok(Whoami::NoWork);
         };
@@ -747,22 +770,27 @@ impl<B: BoardApi, W: Workspaces> AgentSession<B, W> {
             finished.extend(Finished::of(needed));
         }
         let (answered, decision) = self.answers_about(&item).await?;
-        let (ready, to_read) = match &item.card.verifies {
+        let (ready, to_read, awaited) = match &item.card.verifies {
             Some(work) => {
                 let work = self.read(work).await?;
                 let to_read = repos_to_read(&item, Some(&work), &self.seat.repos);
-                (self.set_up_review(&item, work).await, to_read)
+                let awaited = work.links.design.clone();
+                (self.set_up_review(&item, work).await, to_read, awaited)
             }
             None => (
                 self.set_up_work(&item, &needs).await,
                 repos_to_read(&item, None, &self.seat.repos),
+                item.links.design.clone(),
             ),
         };
         let ready = match ready {
-            Ok(job) => self.open_reads(&to_read).await.map(|reads| (job, reads)),
+            Ok(job) => self
+                .open_beside(&to_read, awaited.as_ref())
+                .await
+                .map(|(reads, design)| (job, reads, design)),
             Err(problem) => Err(problem),
         };
-        let (job, beside) = match ready {
+        let (job, beside, design) = match ready {
             Ok(ready) => ready,
             Err(problem) => {
                 return Ok(match problem.unreachable_remote() {
@@ -790,8 +818,10 @@ impl<B: BoardApi, W: Workspaces> AgentSession<B, W> {
             finished,
             answered,
             decision,
+            issues,
             job,
             reads: beside,
+            design,
             crossings,
             brain,
         });
@@ -997,6 +1027,40 @@ impl<B: BoardApi, W: Workspaces> AgentSession<B, W> {
             }),
             Some(_) | None => Ok(()),
         }
+    }
+
+    async fn open_beside(
+        &self,
+        repos: &[RepoName],
+        awaited: Option<&DesignWait>,
+    ) -> Result<(Vec<ReadCheckout>, Option<SignedDesign>), WorkspaceProblem> {
+        let reads = self.open_reads(repos).await?;
+        let Some(wait) = awaited else {
+            return Ok((reads, None));
+        };
+        let kept = self
+            .board
+            .signed_design(wait)
+            .await
+            .map_err(WorkspaceProblem::DesignNotReadable)?
+            .ok_or_else(|| WorkspaceProblem::DesignNotSigned(wait.clone()))?;
+        let order = DesignOrder {
+            plume: self.seat.plume.clone(),
+            beside: self.seat.repo.name.clone(),
+            design: kept.clone(),
+        };
+        let path = self
+            .workspaces
+            .put_design(&order)
+            .await
+            .map_err(WorkspaceProblem::DesignNotPut)?;
+        let design = SignedDesign {
+            project: wait.project.clone(),
+            name: kept.version.name,
+            version: kept.version.version,
+            path,
+        };
+        Ok((reads, Some(design)))
     }
 
     async fn open_reads(&self, repos: &[RepoName]) -> Result<Vec<ReadCheckout>, WorkspaceProblem> {

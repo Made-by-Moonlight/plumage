@@ -8,7 +8,7 @@ use std::time::Duration;
 
 use plumage_client_app::{
     CiState, FailedCheck, Forge, MergeError, MergeMethod, OpenPullRequestError, PullRequest,
-    ReadCiError, RepoSource,
+    PullState, ReadCiError, RepoSource,
 };
 use plumage_client_domain::is_semantic;
 use plumage_kernel::{BranchName, CommitId, Fault};
@@ -239,12 +239,11 @@ impl GithubForge {
         Ok(kept)
     }
 
-    async fn find_existing_pull(
+    async fn pulls_of(
         &self,
         repo: &Repository,
         branch: &BranchName,
-        title: &str,
-    ) -> Result<Option<PullRequest>, OpenPullRequestError> {
+    ) -> Result<Vec<PullRequestSummary>, OpenPullRequestError> {
         let endpoint = format!("{}/pulls", repo.api_prefix());
         let head_filter = format!("head={}:{}", repo.owner, branch.as_str());
         let stdout = self
@@ -268,10 +267,19 @@ impl GithubForge {
             .map_err(map_open_failure)?;
         let pulls: Vec<PullRequestSummary> =
             decode_json(&endpoint, &stdout).map_err(open_unavailable)?;
-        let mut matching: Vec<PullRequestSummary> = pulls
+        Ok(pulls
             .into_iter()
             .filter(|pull| pull.head.branch == branch.as_str())
-            .collect();
+            .collect())
+    }
+
+    async fn find_existing_pull(
+        &self,
+        repo: &Repository,
+        branch: &BranchName,
+        title: &str,
+    ) -> Result<Option<PullRequest>, OpenPullRequestError> {
+        let mut matching = self.pulls_of(repo, branch).await?;
         if let Some(pos) = matching.iter().position(PullRequestSummary::is_open) {
             let open = matching.swap_remove(pos);
             if is_semantic(title) && open.title.as_deref().is_some_and(|is| !is_semantic(is)) {
@@ -520,6 +528,56 @@ impl Forge for GithubForge {
         }
         let base = self.default_branch(&parsed).await?;
         self.create_pull(&parsed, branch, &base, title).await
+    }
+
+    async fn pull_state(
+        &self,
+        repo: &RepoSource,
+        branch: &BranchName,
+    ) -> Result<PullState, OpenPullRequestError> {
+        let parsed = Repository::parse(&repo.remote).map_err(open_unavailable)?;
+        let pulls = self.pulls_of(&parsed, branch).await?;
+        if pulls.iter().any(PullRequestSummary::is_open) {
+            Ok(PullState::Open)
+        } else if pulls.iter().any(PullRequestSummary::is_merged) {
+            Ok(PullState::Merged)
+        } else if pulls.is_empty() {
+            Ok(PullState::Missing)
+        } else {
+            Ok(PullState::Closed)
+        }
+    }
+
+    async fn close(
+        &self,
+        repo: &RepoSource,
+        branch: &BranchName,
+        comment: &str,
+    ) -> Result<(), OpenPullRequestError> {
+        let parsed = Repository::parse(&repo.remote).map_err(open_unavailable)?;
+        let pulls = self.pulls_of(&parsed, branch).await?;
+        for pull in pulls.iter().filter(|pull| pull.is_open()) {
+            let said = format!("{}/issues/{}/comments", parsed.api_prefix(), pull.number);
+            let body = format!("body={comment}");
+            self.gh
+                .api(
+                    &parsed.host,
+                    &said,
+                    ["-X", "POST", said.as_str(), "-f", body.as_str()],
+                )
+                .await
+                .map_err(map_open_failure)?;
+            let endpoint = format!("{}/pulls/{}", parsed.api_prefix(), pull.number);
+            self.gh
+                .api(
+                    &parsed.host,
+                    &endpoint,
+                    ["-X", "PATCH", endpoint.as_str(), "-f", "state=closed"],
+                )
+                .await
+                .map_err(map_open_failure)?;
+        }
+        Ok(())
     }
 
     async fn ci_at(&self, repo: &RepoSource, commit: &CommitId) -> Result<CiState, ReadCiError> {

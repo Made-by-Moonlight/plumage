@@ -3,22 +3,23 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use plumage_client_app::{
-    Asking, Assignee, BoardApi, BoardApiError, BoardChanges, BrainApi, BrainApiError, BrainAuthor,
-    BrainBriefQuery, BrainSearch, BrainSearchHit, BrainWriteOutcome, BriefBrain, CheckReport,
-    ClaimAction, Clock as _, Draft, Edited, ItemChanges, Judgement, MatchedBrainEntry, ModelPrice,
-    PriceChange, ProgressNote, Questions, RunReport, Snapshot, SplitMade, Splitting, StatusSaid,
-    Submission,
+    Asking, Assigned, Assignee, BoardApi, BoardApiError, BoardChanges, BrainApi, BrainApiError,
+    BrainAuthor, BrainBriefQuery, BrainSearch, BrainSearchHit, BrainWriteOutcome, BriefBrain,
+    CheckReport, ClaimAction, Clock as _, Draft, Edited, ItemChanges, Judgement, MatchedBrainEntry,
+    ModelPrice, PriceChange, ProgressNote, Questions, RunReport, Snapshot, SplitMade, Splitting,
+    StatusSaid, Submission,
 };
 use plumage_client_domain::{
     AfterMerge, AskedQuestion, BrainEntry as BrainViewEntry, BrainView, BrokenPage, Card,
-    CardState, CheckRun, Checked, Freshness, ItemDetail, Pausing, ProgressEntry, RepoWanted,
-    WorkResult,
+    CardState, CheckRun, Checked, Freshness, ItemDetail, LinkedIssue, Pausing, ProgressEntry,
+    RepoWanted, WorkResult,
 };
 use plumage_kernel::{
     AnswerText, BrainEntry, BrainField, BrainFreshness, BrainOverlap, CheckCommand, CommitId,
-    Decision, EntryDraft, EntryName, Fault, FieldChange, ItemEdit, ItemField, ItemKind, ItemName,
-    Opening, PlumeName, PlumePresence, PlumeRole, Prose, Question, QuestionId, Remark, RepoName,
-    Settled, Stage, Step, UnixMillis, Verdict, VerifyAgainReason, Withdrawal, WorkId,
+    Decision, DesignWait, EntryDraft, EntryName, Fault, FieldChange, ItemEdit, ItemField, ItemKind,
+    ItemName, KeptDesign, MergeWait, Opening, PlumeName, PlumePresence, PlumeRole, Prose, Question,
+    QuestionId, Remark, RepoName, ReworkReason, Settled, Stage, Step, UnixMillis, Verdict,
+    VerifyAgainReason, Withdrawal, WorkId,
 };
 
 use crate::{FakeClock, InjectedFault};
@@ -106,6 +107,7 @@ struct State {
     lost_questions: usize,
     given_up: Vec<(ItemName, PlumeName)>,
     items: Vec<ItemDetail>,
+    issues: BTreeMap<ItemName, Vec<LinkedIssue>>,
     planned: VecDeque<Option<BoardApiError>>,
     heard: VecDeque<Result<(), BoardApiError>>,
     calls: Vec<&'static str>,
@@ -124,6 +126,8 @@ struct State {
     brain_freshness: Option<BrainFreshness>,
     brain_failures: VecDeque<BrainApiError>,
     brain_broken: Vec<BrokenPage>,
+    signed_designs: BTreeMap<DesignWait, KeptDesign>,
+    design_failure: Option<BoardApiError>,
 }
 
 impl State {
@@ -151,13 +155,15 @@ impl State {
             to_explain: None,
             withdrawn: None,
             waits_on_withdrawn: Vec::new(),
+            repo_gap: None,
             needs: Vec::new(),
-            reworks: None,
+            reworks: draft.links.reworks.clone(),
             decided_in: None,
             decision: None,
             claimed_before: false,
             picked_up_at: None,
             given_up: Vec::new(),
+            held_back: Vec::new(),
             after_merge: draft
                 .brief
                 .verify
@@ -167,6 +173,8 @@ impl State {
                     reason,
                     verified: false,
                 }),
+            merge_wait: None,
+            design: None,
         };
         let now = self.clock.now();
         self.items.push(ItemDetail {
@@ -293,6 +301,10 @@ impl FakeBoardApi {
                 item.decision = Some(decision.clone());
             }
         }
+    }
+
+    pub fn set_linked_issues(&self, name: &ItemName, issues: Vec<LinkedIssue>) {
+        self.state().issues.insert(name.clone(), issues);
     }
 
     pub fn submissions(&self) -> usize {
@@ -556,11 +568,9 @@ impl FakeBoardApi {
             ..ItemChanges::default()
         } == *changes;
         held && only_checks
-            && item.brief.checks.is_empty()
-            && changes
-                .checks
-                .as_ref()
-                .is_some_and(|checks| !checks.is_empty())
+            && changes.checks.as_ref().is_some_and(|checks| {
+                checks.len() > item.brief.checks.len() && checks.starts_with(&item.brief.checks)
+            })
     }
 
     fn withdraw_now(
@@ -571,7 +581,14 @@ impl FakeBoardApi {
     ) -> Result<Card, BoardApiError> {
         let mut state = self.state();
         state.called("withdraw")?;
-        Self::unheld(&state, name)?;
+        let merging = state.items.iter().any(|item| {
+            &item.card.name == name
+                && matches!(item.card.state, CardState::Done { .. })
+                && (item.card.merge_wait.is_some() || item.card.withdrawn.is_some())
+        });
+        if !merging {
+            Self::unheld(&state, name)?;
+        }
         let now = state.clock.now();
         let card = state
             .items
@@ -579,7 +596,10 @@ impl FakeBoardApi {
             .map(|item| &mut item.card)
             .find(|card| &card.name == name)
             .ok_or(BoardApiError::NotFound)?;
-        card.state = CardState::Open;
+        if !merging {
+            card.state = CardState::Open;
+        }
+        card.merge_wait = None;
         card.withdrawn.get_or_insert_with(|| Withdrawal {
             by: by.clone(),
             at: now,
@@ -786,7 +806,7 @@ impl FakeBoardApi {
         self.change("claim", name, free, |now, state| claimed(plume, now, state))
     }
 
-    fn assign_item_now(&self, assignee: &Assignee) -> Result<Option<Card>, BoardApiError> {
+    fn assign_item_now(&self, assignee: &Assignee) -> Result<Option<Assigned>, BoardApiError> {
         let mut state = self.state();
         state.called("assign_item")?;
         let now = state.clock.now();
@@ -814,10 +834,14 @@ impl FakeBoardApi {
             .iter()
             .find(|card| matches!(&card.state, CardState::Claimed { plume: by, .. } if by == plume))
         {
-            return Ok(Some(held.clone()));
+            let issues = state.issues.get(&held.name).cloned().unwrap_or_default();
+            return Ok(Some(Assigned {
+                card: held.clone(),
+                issues,
+            }));
         }
         let given_up = state.given_up.clone();
-        Ok(state
+        let taken = state
             .items
             .iter_mut()
             .zip(seen)
@@ -843,7 +867,11 @@ impl FakeBoardApi {
                 }
                 item.card.claimed_before = true;
                 item.card.clone()
-            }))
+            });
+        Ok(taken.map(|card| Assigned {
+            issues: state.issues.get(&card.name).cloned().unwrap_or_default(),
+            card,
+        }))
     }
 
     fn act_now(
@@ -863,7 +891,8 @@ impl FakeBoardApi {
             ClaimAction::Pause => paused(now, state),
             ClaimAction::Release(_) => CardState::Open,
         })?;
-        if matches!(action, ClaimAction::Release(reason) if reason.is_giving_up()) {
+        if matches!(action, ClaimAction::Release(reason) if reason.is_giving_up() || reason.is_holding_back())
+        {
             self.state().given_up.push((name.clone(), plume.clone()));
         }
         Ok(card)
@@ -882,6 +911,7 @@ fn reported(item: &ItemDetail, passed: bool) -> CheckReport {
 }
 
 pub const MOST_VERIFICATIONS: usize = 3;
+pub const MOST_REWORKS_TO_LAND: u32 = 2;
 
 impl FakeBoardApi {
     fn verify_again_now(
@@ -949,6 +979,82 @@ impl FakeBoardApi {
         let done = Prose::verification_opened_again(VerifyAgainReason::DiffChanged, commit);
         if let Some(item) = state.items.iter_mut().find(|item| item.card.name == name) {
             item.progress.push(note(by, now, done));
+        }
+        Ok(name)
+    }
+
+    fn open_rework_now(
+        &self,
+        work: &ItemName,
+        commit: &CommitId,
+        reason: ReworkReason,
+        why: &Prose,
+        by: &PlumeName,
+    ) -> Result<ItemName, BoardApiError> {
+        let mut state = self.state();
+        state.called("open_rework")?;
+        let verified = state
+            .items
+            .iter()
+            .find(|item| &item.card.name == work)
+            .cloned()
+            .ok_or(BoardApiError::NotFound)?;
+        let opened = Prose::rework_opened(reason);
+        if let Some(before) = state.items.iter().find(|item| {
+            item.links.reworks.as_ref() == Some(work)
+                && item
+                    .progress
+                    .iter()
+                    .any(|entry| entry.done == opened && entry.commit.as_ref() == Some(commit))
+        }) {
+            return Ok(before.card.name.clone());
+        }
+        let settled = matches!(verified.card.state, CardState::Done { .. })
+            && state
+                .items
+                .iter()
+                .all(|item| item.links.reworks.as_ref() != Some(work));
+        if !settled {
+            return Err(BoardApiError::NotVerified);
+        }
+        let mut root = verified.clone();
+        let mut depth = 0;
+        while let Some(earlier) = root.links.reworks.clone() {
+            root = state
+                .items
+                .iter()
+                .find(|item| item.card.name == earlier)
+                .cloned()
+                .ok_or(BoardApiError::NotFound)?;
+            depth += 1;
+        }
+        if depth >= MOST_REWORKS_TO_LAND {
+            return Err(BoardApiError::VerifiedTooOften);
+        }
+        let name = ItemName::for_rework(&root.card.name, depth + 1);
+        let draft = Draft {
+            name: name.clone(),
+            title: verified.card.title.clone(),
+            verifies: None,
+            level: verified.card.level,
+            tags: verified.card.tags.clone(),
+            brief: plumage_client_domain::Brief {
+                base_commit: Some(commit.clone()),
+                ..verified.brief.clone()
+            },
+            links: plumage_client_domain::Links {
+                reworks: Some(work.clone()),
+                ..plumage_client_domain::Links::default()
+            },
+        };
+        state.insert(&draft, false)?;
+        let now = state.clock.now();
+        if let Some(item) = state.items.iter_mut().find(|item| item.card.name == name) {
+            item.progress.push(ProgressEntry {
+                learned: Some(why.clone()),
+                commit: Some(commit.clone()),
+                ..note(by, now, opened)
+            });
         }
         Ok(name)
     }
@@ -1183,9 +1289,10 @@ impl FakeBoardApi {
         state.called("offer_again")?;
         let mut offered = Vec::new();
         for item in &mut state.items {
-            let before = item.card.given_up.len();
+            let before = item.card.given_up.len() + item.card.held_back.len();
             item.card.given_up.retain(|gave_up| &gave_up.plume != plume);
-            if item.card.given_up.len() != before {
+            item.card.held_back.retain(|held| &held.plume != plume);
+            if item.card.given_up.len() + item.card.held_back.len() != before {
                 offered.push(item.card.name.clone());
             }
         }
@@ -1245,6 +1352,16 @@ impl BoardApi for FakeBoardApi {
         self.detail_now(name)
     }
 
+    async fn signed_design(&self, wait: &DesignWait) -> Result<Option<KeptDesign>, BoardApiError> {
+        self.answering().await;
+        let mut state = self.state();
+        state.calls.push("signed_design");
+        if let Some(error) = state.design_failure.take() {
+            return Err(error);
+        }
+        Ok(state.signed_designs.get(wait).cloned())
+    }
+
     async fn add(&self, draft: &Draft) -> Result<Card, BoardApiError> {
         self.answering().await;
         self.add_now(draft)
@@ -1270,7 +1387,7 @@ impl BoardApi for FakeBoardApi {
         self.claim_now(name, plume)
     }
 
-    async fn assign_item(&self, assignee: &Assignee) -> Result<Option<Card>, BoardApiError> {
+    async fn assign_item(&self, assignee: &Assignee) -> Result<Option<Assigned>, BoardApiError> {
         self.answering().await;
         self.assign_item_now(assignee)
     }
@@ -1378,6 +1495,41 @@ impl BoardApi for FakeBoardApi {
         match reason {
             VerifyAgainReason::DiffChanged => self.verify_again_now(work, commit, by),
         }
+    }
+
+    async fn open_rework(
+        &self,
+        work: &ItemName,
+        commit: &CommitId,
+        reason: ReworkReason,
+        why: &Prose,
+        by: &PlumeName,
+    ) -> Result<ItemName, BoardApiError> {
+        self.answering().await;
+        self.open_rework_now(work, commit, reason, why, by)
+    }
+
+    async fn report_merge(
+        &self,
+        work: &ItemName,
+        wait: Option<&MergeWait>,
+    ) -> Result<(), BoardApiError> {
+        self.answering().await;
+        let mut state = self.state();
+        state.called("report_merge")?;
+        let item = state
+            .items
+            .iter_mut()
+            .find(|item| &item.card.name == work)
+            .ok_or(BoardApiError::NotFound)?;
+        if wait.is_some() && !matches!(item.card.state, CardState::Done { .. }) {
+            return Err(BoardApiError::NotVerified);
+        }
+        if wait.is_some() {
+            item.card.withdrawn = None;
+        }
+        item.card.merge_wait = wait.cloned();
+        Ok(())
     }
 
     async fn report_checks(
@@ -1560,6 +1712,14 @@ impl BoardApi for FakeBoardApi {
 }
 
 impl FakeBoardApi {
+    pub fn fail_next_signed_design(&self, error: BoardApiError) {
+        self.state().design_failure = Some(error);
+    }
+
+    pub fn sign_off_design(&self, wait: DesignWait, kept: KeptDesign) {
+        self.state().signed_designs.insert(wait, kept);
+    }
+
     pub fn put_brain_entry(&self, entry: BrainEntry) {
         self.state().brain.insert(entry.name.clone(), entry);
     }

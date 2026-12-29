@@ -382,8 +382,24 @@ pub fn event(update: &Value, calls: &mut ToolCalls) -> Option<HarnessEvent> {
             .and_then(Value::as_str)
             .filter(|text| !text.is_empty())
             .map(|text| HarnessEvent::Text(text.to_owned())),
+        "agent_thought_chunk" => thought(update).map(HarnessEvent::Thought),
         _ => None,
     }
+}
+
+fn thought(update: &Value) -> Option<String> {
+    let content = update.get("content");
+    let inside = match content {
+        Some(Value::String(text)) => Some(text.as_str()),
+        Some(content @ (Value::Object(_) | Value::Array(_))) => {
+            text(content, "text").or_else(|| text(content, "thought"))
+        }
+        Some(Value::Null | Value::Bool(_) | Value::Number(_)) | None => None,
+    };
+    inside
+        .or_else(|| text(update, "thought"))
+        .filter(|text| !text.is_empty())
+        .map(str::to_owned)
 }
 
 #[cfg(test)]
@@ -442,6 +458,26 @@ mod tests {
         }
         let deep = "[".repeat(100_000);
         assert_eq!(parse(deep.as_bytes()), None);
+    }
+
+    #[test]
+    fn a_thought_is_read_in_each_shape_it_comes_in() {
+        let mut calls = ToolCalls::default();
+        let shapes = [
+            json!({ "sessionUpdate": "agent_thought_chunk", "content": { "type": "text", "text": "hm" } }),
+            json!({ "sessionUpdate": "agent_thought_chunk", "content": "hm" }),
+            json!({ "sessionUpdate": "agent_thought_chunk", "content": { "thought": "hm" } }),
+            json!({ "sessionUpdate": "agent_thought_chunk", "thought": "hm" }),
+        ];
+        for shape in shapes {
+            assert_eq!(
+                event(&shape, &mut calls),
+                Some(HarnessEvent::Thought("hm".to_owned())),
+                "{shape}"
+            );
+        }
+        let empty = json!({ "sessionUpdate": "agent_thought_chunk", "content": { "text": "" } });
+        assert_eq!(event(&empty, &mut calls), None);
     }
 
     #[test]

@@ -1,4 +1,4 @@
-use plumage_client_app::{Conversation, Tally};
+use plumage_client_app::{Conversation, PlumeRecords as _, Tally};
 use plumage_client_testing::PAUSE_LIMIT;
 use plumage_kernel::UnixMillis;
 
@@ -685,12 +685,13 @@ fn doing_of(roost: &Roost<FakeRoostPorts>, who: &str) -> Doing {
     let found = status
         .plumes
         .into_iter()
+        .chain(status.designer)
         .find(|one| one.plume == plume(who));
     found.unwrap().doing
 }
 
 #[test]
-fn a_pause_stops_builders_but_not_designers_until_design_is_paused_too() {
+fn a_pause_stops_builders_and_the_designer_answers_on_apart_from_them() {
     let world = World::new();
     let outcome = world.0.clock.run(async {
         let (roost, mut keepers) = Roost::open(world.0.clone()).await.unwrap();
@@ -704,9 +705,21 @@ fn a_pause_stops_builders_but_not_designers_until_design_is_paused_too() {
             assert!(matches!(doing_of(&roost, "tawny"), Doing::Paused { .. }));
             assert_eq!(doing_of(&roost, "owl"), Doing::Idle);
 
-            roost.pause_design().await.unwrap();
-            world.wait(MINUTE).await;
-            assert!(matches!(doing_of(&roost, "owl"), Doing::Paused { .. }));
+            let status = roost.status();
+            assert_eq!(status.designer.unwrap().plume, plume("owl"));
+            assert!(status.plumes.iter().all(|one| one.plume != plume("owl")));
+            assert!(matches!(
+                roost.pause_plume(&plume("owl")).await,
+                Err(RoostControlError::UnknownPlume)
+            ));
+            assert!(matches!(
+                roost.resume_plume(&plume("owl")),
+                Err(RoostControlError::UnknownPlume)
+            ));
+            assert!(matches!(
+                roost.remove(&plume("owl"), UnsavedWork::Keep).await,
+                Err(RoostControlError::UnknownPlume)
+            ));
 
             roost.resume().unwrap();
             world.wait(HOUR).await;
@@ -729,13 +742,148 @@ fn a_roost_without_a_designer_gets_one_once() {
             assert!(added.is_some());
             assert!(roost.ensure_designer().unwrap().is_none());
             let status = roost.status();
-            let roles: Vec<Role> = status
-                .plumes
-                .iter()
-                .map(|one| world.0.records.get(&one.plume).unwrap().setup.role)
-                .collect();
-            assert_eq!(roles, [Role::Designer, Role::Builder]);
+            let listed: Vec<PlumeName> =
+                status.plumes.iter().map(|one| one.plume.clone()).collect();
+            assert_eq!(listed, [plume("tawny")]);
+            let designer = status.designer.unwrap();
+            let record = world.0.records.get(&designer.plume).unwrap();
+            assert_eq!(record.setup.role, Role::Designer);
             drop(added);
+            roost.stop();
+        };
+        both(keep(keepers), person).await
+    });
+    outcome.unwrap();
+}
+
+#[test]
+fn one_plume_is_paused_and_resumed_while_the_others_carry_on() {
+    let world = World::with_item("a");
+    world.add("b");
+    world.knows("snowy");
+    world.0.harnesses.every_agent(endless([WHOAMI]));
+    world.while_running(async |roost| {
+        world.wait(MINUTE).await;
+        assert_eq!(world.0.harnesses.running(), 2);
+        roost.pause_plume(&plume("tawny")).await.unwrap();
+        roost.pause_plume(&plume("tawny")).await.unwrap();
+        world.wait(MINUTE).await;
+        assert_eq!(world.0.harnesses.running(), 1);
+        assert!(matches!(doing_of(roost, "tawny"), Doing::Paused { .. }));
+        assert!(matches!(doing_of(roost, "snowy"), Doing::Working { .. }));
+        assert_eq!(roost.status().paused, None);
+        assert!(world.record().paused);
+
+        roost.resume_plume(&plume("tawny")).unwrap();
+        world.wait(MINUTE).await;
+        assert_eq!(world.0.harnesses.running(), 2);
+        assert!(!world.record().paused);
+    });
+}
+
+#[test]
+fn a_plume_paused_alone_stays_paused_after_a_restart() {
+    let world = World::with_item("a");
+    world.0.harnesses.every_agent(endless([WHOAMI]));
+    world.while_running(async |roost| {
+        world.wait(MINUTE).await;
+        roost.pause_plume(&plume("tawny")).await.unwrap();
+    });
+    world.while_running(async |roost| {
+        world.wait(HOUR).await;
+        assert_eq!(world.0.harnesses.running(), 0);
+        assert!(matches!(doing_of(roost, "tawny"), Doing::Paused { .. }));
+        roost.resume_plume(&plume("tawny")).unwrap();
+        world.wait(MINUTE).await;
+        assert_eq!(world.0.harnesses.running(), 1);
+    });
+}
+
+#[test]
+fn resuming_one_plume_does_not_end_a_pause_of_the_whole_roost() {
+    let world = World::with_item("a");
+    world.0.harnesses.every_agent(endless([WHOAMI]));
+    world.while_running(async |roost| {
+        world.wait(MINUTE).await;
+        world.pause(roost).await;
+        let refused = roost.resume_plume(&plume("tawny"));
+        assert!(matches!(refused, Err(RoostControlError::RoostPaused)));
+        world.wait(MINUTE).await;
+        assert_eq!(world.0.harnesses.running(), 0);
+        roost.resume().unwrap();
+        world.wait(MINUTE).await;
+        assert_eq!(world.0.harnesses.running(), 1);
+    });
+}
+
+#[test]
+fn resuming_the_roost_resumes_a_plume_paused_alone() {
+    let world = World::with_item("a");
+    world.0.harnesses.every_agent(endless([WHOAMI]));
+    world.while_running(async |roost| {
+        world.wait(MINUTE).await;
+        roost.pause_plume(&plume("tawny")).await.unwrap();
+        roost.resume().unwrap();
+        world.wait(MINUTE).await;
+        assert_eq!(world.0.harnesses.running(), 1);
+        assert!(!world.record().paused);
+    });
+}
+
+#[test]
+fn a_refused_resume_of_one_plume_leaves_it_marked_as_paused() {
+    let world = World::with_item("a");
+    world.0.harnesses.every_agent(endless([WHOAMI]));
+    world.while_running(async |roost| {
+        world.wait(MINUTE).await;
+        roost.pause_plume(&plume("tawny")).await.unwrap();
+        world.pause(roost).await;
+        let refused = roost.resume_plume(&plume("tawny"));
+        assert!(matches!(refused, Err(RoostControlError::RoostPaused)));
+        assert!(world.record().paused);
+    });
+}
+
+#[test]
+fn a_refusal_to_pause_one_plume_does_not_name_the_roost() {
+    for error in [
+        RoostControlError::NotRunning,
+        RoostControlError::UnknownPlume,
+        RoostControlError::RoostPaused,
+        RoostControlError::Stopping,
+    ] {
+        assert!(!error.pause_refusal_words().to_lowercase().contains("roost"));
+    }
+}
+
+#[test]
+fn a_designer_stored_as_paused_by_an_earlier_version_answers_after_the_upgrade() {
+    let world = World::new();
+    let mut stored = PlumeRecord::new(designer_setup());
+    stored.paused = true;
+    world.0.records.store(&stored).unwrap();
+    let mut extra = PlumeRecord::new(PlumeSetup {
+        role: Role::Designer,
+        ..setup("wise")
+    });
+    extra.paused = true;
+    world.0.records.store(&extra).unwrap();
+    let outcome = world.0.clock.run(async {
+        let (roost, keepers) = Roost::open(world.0.clone()).await.unwrap();
+        let person = async {
+            world.wait(MINUTE).await;
+            assert_eq!(doing_of(&roost, "owl"), Doing::Idle);
+            assert!(
+                roost
+                    .status()
+                    .plumes
+                    .iter()
+                    .all(|one| one.plume != plume("owl"))
+            );
+            assert!(matches!(
+                roost.set_identity(Some(&plume("owl")), None),
+                Err(RoostControlError::UnknownPlume)
+            ));
             roost.stop();
         };
         both(keep(keepers), person).await

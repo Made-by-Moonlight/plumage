@@ -164,7 +164,12 @@ impl<P: RoostPorts> Keeper<P> {
         Ok(title)
     }
 
-    async fn failed_again(&self, repo: &RepoSource, commit: &CommitId, number: u64) -> Vec<String> {
+    pub(super) async fn failed_again(
+        &self,
+        repo: &RepoSource,
+        commit: &CommitId,
+        number: u64,
+    ) -> Vec<String> {
         let mut facts = vec![format!(
             "The checks of pull request #{number} failed at commit {commit}, and failed again \
              when they were run once more"
@@ -215,7 +220,10 @@ impl<P: RoostPorts> Keeper<P> {
                 ))?;
                 Ok(Ready::Waiting)
             }
-            Landing::Changed(_, why) | Landing::Blocked(why) => Ok(Ready::Blocked(vec![why])),
+            Landing::ChecksFailed(facts) => Ok(Ready::Blocked(facts)),
+            Landing::Changed(_, why) | Landing::Conflicts(why) | Landing::Blocked(why) => {
+                Ok(Ready::Blocked(vec![why]))
+            }
         }
     }
 

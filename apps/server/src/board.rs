@@ -5,9 +5,9 @@ use plumage_backend_app::{
     ActOnClaim, AddItem, AllowItem, AnswerQuestion, AskQuestion, AssignItem, ChatStore,
     ClaimAction, ClaimItem, Clock, DeleteItems, EditItem, GetItem, ItemStore, ListBoard,
     ListPlumeCosts, ListPlumes, ListPrices, ListQuestions, NewItem, OfferAgain, OpenRework,
-    PresenceStore, ReadLinkedIssues, ReportChecks, ReportDesignUsage, ReportStatus, ReportUsage,
-    RequestContext, SaveProgress, SetPrice, SplitItem, Submission, SubmitItem, SuggestItem,
-    Tracker, UsageStore, VerifyAgain, WithdrawItem, WithdrawQuestion,
+    PresenceStore, ReadLinkedIssues, ReportChecks, ReportDesignUsage, ReportMerge, ReportStatus,
+    ReportUsage, RequestContext, SaveProgress, SetPrice, SplitItem, Submission, SubmitItem,
+    SuggestItem, Tracker, UsageStore, VerifyAgain, WithdrawItem, WithdrawQuestion,
 };
 use plumage_backend_domain::{
     Asking, Assignee, CheckRuns, ClaimLimits, DefaultChecks, Item, ProgressNote, Task,
@@ -428,6 +428,9 @@ where
                         item,
                         board.waits_on_withdrawn.get(&item.name),
                         board.verified.contains(&item.name),
+                        board.repo_gaps.get(&item.name),
+                        &board.in_progress,
+                        board.awaiting_design.contains(&item.name),
                     )
                 })
                 .collect(),
@@ -852,15 +855,18 @@ where
         let work = reader.one("work", ItemName::parse(&request.work));
         let commit = reader.one("commit", CommitId::parse(&request.commit));
         let reason = reader.one("reason", wire::rework_reason(request.reason));
+        let why = reader.one("why", Prose::parse(&request.why));
         let by = reader.one("by", PlumeName::parse(&request.by));
-        let (Some(work), Some(commit), Some(reason), Some(by)) = (work, commit, reason, by) else {
+        let (Some(work), Some(commit), Some(reason), Some(why), Some(by)) =
+            (work, commit, reason, why, by)
+        else {
             return Err(status::invalid(&reader.violations));
         };
         let rework = OpenRework {
             store: &*self.store,
             clock: &*self.clock,
         }
-        .run(&work, &commit, reason, &by)
+        .run(&work, &commit, reason, &why, &by)
         .await
         .map_err(|error| status::open_rework(&error))?;
         Ok(Response::new(pb::OpenReworkResponse {
@@ -891,6 +897,29 @@ where
         Ok(Response::new(pb::VerifyAgainResponse {
             verification: verification.to_string(),
         }))
+    }
+
+    async fn report_merge(
+        &self,
+        request: Request<pb::ReportMergeRequest>,
+    ) -> Result<Response<pb::ReportMergeResponse>, Status> {
+        let request = request.get_ref();
+        let mut reader = Reader::default();
+        let item = reader.one("item", ItemName::parse(&request.item));
+        let wait = reader.merge_wait(request.wait.as_ref());
+        let Some(item) = item else {
+            return Err(status::invalid(&reader.violations));
+        };
+        if !reader.violations.is_empty() {
+            return Err(status::invalid(&reader.violations));
+        }
+        ReportMerge {
+            store: &*self.store,
+        }
+        .run(&item, wait)
+        .await
+        .map_err(|error| status::report_merge(&error))?;
+        Ok(Response::new(pb::ReportMergeResponse {}))
     }
 
     async fn report_usage(

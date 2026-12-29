@@ -1,12 +1,14 @@
 use std::fmt::Display;
 use std::io;
+use std::num::{NonZeroU32, NonZeroU64};
 use std::path::PathBuf;
 use std::str::FromStr;
 
 use plumage_client_app::{
-    ChosenIdentity, Doing, GitIdentity, HarnessMissing, IdentityError, IdentitySource, PlumeSetup,
-    PlumeStatus, RemoteAddress, Removed, RepoSource, Role, RoostControlError, ToolCall, ToolKind,
-    ToolStatus, Toolchain, ToolchainError, ToolchainVariable, Transcript, UnsavedWork, full_reason,
+    ChosenIdentity, Doing, Enforcement, GitIdentity, HarnessMissing, IdentityError, IdentitySource,
+    PlumeSetup, PlumeStatus, RemoteAddress, Removed, RepoSource, ResourceLimit, Role,
+    RoostControlError, ToolCall, ToolKind, ToolStatus, Toolchain, ToolchainError,
+    ToolchainVariable, Transcript, UnsavedWork, full_reason,
 };
 use plumage_client_app::{Heard, Moment};
 use plumage_kernel::{CheckCommand, PlumeName, RepoName, UnixMillis};
@@ -32,16 +34,22 @@ pub enum WireError {
 #[serde(tag = "ask", rename_all = "snake_case")]
 pub enum Request {
     Spawn(Spawning),
-    SpawnDesigner(Spawning),
     Plumes,
     Watch {
         plume: String,
     },
     Pause,
-    PauseDesign,
     Resume,
+    PausePlume {
+        plume: String,
+    },
+    ResumePlume {
+        plume: String,
+    },
     CloseIntake,
     OpenIntake,
+    CloseDesign,
+    OpenDesign,
     Retry {
         plume: String,
     },
@@ -65,6 +73,69 @@ pub enum Request {
         name: String,
         checks: Vec<String>,
     },
+    WorkLimit {
+        #[serde(default)]
+        limit: Option<u32>,
+    },
+    ResourceLimit {
+        #[serde(default)]
+        limit: Option<WireResources>,
+    },
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
+pub struct WireResources {
+    cores: u32,
+    memory_mib: u64,
+}
+
+impl WireResources {
+    pub fn of(limit: ResourceLimit) -> Self {
+        Self {
+            cores: limit.cores.get(),
+            memory_mib: limit.memory_mib.get(),
+        }
+    }
+
+    pub fn parse(self) -> Result<ResourceLimit, WireError> {
+        let above_zero = |field: &'static str| WireError::Field {
+            field,
+            why: "it is not above zero".to_owned(),
+        };
+        Ok(ResourceLimit {
+            cores: NonZeroU32::new(self.cores).ok_or_else(|| above_zero("cores"))?,
+            memory_mib: NonZeroU64::new(self.memory_mib).ok_or_else(|| above_zero("memory_mib"))?,
+        })
+    }
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(tag = "held", rename_all = "snake_case")]
+pub enum WireEnforcement {
+    Enforced,
+    Soft { why: String },
+    Unlimited,
+    NotEnforced { why: String },
+}
+
+impl WireEnforcement {
+    pub fn of(enforcement: &Enforcement) -> Self {
+        match enforcement {
+            Enforcement::Enforced => Self::Enforced,
+            Enforcement::Soft(why) => Self::Soft { why: why.clone() },
+            Enforcement::Unlimited => Self::Unlimited,
+            Enforcement::NotEnforced(why) => Self::NotEnforced { why: why.clone() },
+        }
+    }
+
+    pub fn parse(self) -> Enforcement {
+        match self {
+            Self::Enforced => Enforcement::Enforced,
+            Self::Soft { why } => Enforcement::Soft(why),
+            Self::Unlimited => Enforcement::Unlimited,
+            Self::NotEnforced { why } => Enforcement::NotEnforced(why),
+        }
+    }
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -116,14 +187,23 @@ pub enum Reply {
         paused: Option<i64>,
         plumes: Vec<Plume>,
         #[serde(default)]
+        designer: Option<Box<Plume>>,
+        #[serde(default)]
         advice: Vec<String>,
         #[serde(default)]
-        toolchain: StoredToolchain,
+        toolchain: Box<StoredToolchain>,
         #[serde(default)]
         identity: Option<WireIdentity>,
         #[serde(default)]
         repos: Vec<WireRepo>,
+        #[serde(default)]
+        work_limit: Option<u32>,
+        #[serde(default)]
+        resource_limit: Option<WireResources>,
+        #[serde(default)]
+        enforcement: Option<WireEnforcement>,
     },
+    Enforcement(WireEnforcement),
     Watching {
         moments: Vec<WireMoment>,
     },
@@ -242,6 +322,7 @@ enum State {
         until: i64,
     },
     WaitingForUpdate,
+    WaitingForPlace(u32),
     Faulty(String),
     Removing {
         waiting: Option<String>,
@@ -264,6 +345,7 @@ pub enum Refusal {
     NotEnded(String),
     NotSaved(String),
     StillRunning(String),
+    RoostPaused,
     ResumedMeanwhile,
     Stopping,
     Failed(String),
@@ -272,6 +354,17 @@ pub enum Refusal {
 #[derive(Debug, thiserror::Error)]
 #[error("{0}")]
 struct Said(String);
+
+pub fn work_limit(limit: Option<u32>) -> Result<Option<NonZeroU32>, WireError> {
+    limit
+        .map(|count| {
+            NonZeroU32::new(count).ok_or_else(|| WireError::Field {
+                field: "work_limit",
+                why: "it is not above zero".to_owned(),
+            })
+        })
+        .transpose()
+}
 
 pub fn parse<T>(field: &'static str, text: &str) -> Result<T, WireError>
 where
@@ -295,10 +388,7 @@ impl Request {
             remote: bringing.map(|repo| repo.remote.as_str().to_owned()),
             tags: setup.tags.iter().map(ToString::to_string).collect(),
         };
-        match setup.role {
-            Role::Builder => Self::Spawn(spawning),
-            Role::Designer => Self::SpawnDesigner(spawning),
-        }
+        Self::Spawn(spawning)
     }
 
     pub fn remove(plume: &PlumeName, unsaved: UnsavedWork) -> Self {
@@ -365,12 +455,15 @@ pub fn unsaved_work(delete: bool) -> UnsavedWork {
 pub struct WireMoment {
     serial: u64,
     heard: WireHeard,
+    at: i64,
+    until: i64,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 enum WireHeard {
     Said(String),
+    Thought(String),
     Tool {
         id: String,
         title: String,
@@ -408,6 +501,7 @@ impl WireMoment {
     fn of(moment: &Moment) -> Self {
         let heard = match &moment.heard {
             Heard::Said(said) => WireHeard::Said(said.clone()),
+            Heard::Thought(thought) => WireHeard::Thought(thought.clone()),
             Heard::Tool(call) => WireHeard::Tool {
                 id: call.id.clone(),
                 title: call.title.clone(),
@@ -435,12 +529,15 @@ impl WireMoment {
         Self {
             serial: moment.serial,
             heard,
+            at: moment.at.get(),
+            until: moment.until.get(),
         }
     }
 
     fn parse(self) -> Moment {
         let heard = match self.heard {
             WireHeard::Said(said) => Heard::Said(said),
+            WireHeard::Thought(thought) => Heard::Thought(thought),
             WireHeard::Tool {
                 id,
                 title,
@@ -474,6 +571,8 @@ impl WireMoment {
         Moment {
             serial: self.serial,
             heard,
+            at: UnixMillis::new(self.at),
+            until: UnixMillis::new(self.until),
         }
     }
 }
@@ -571,6 +670,7 @@ impl Plume {
                     untold,
                 },
                 Doing::WaitingForUpdate => State::WaitingForUpdate,
+                Doing::WaitingForPlace { limit } => State::WaitingForPlace(limit.get()),
                 Doing::Held { why, until } => State::Held {
                     why,
                     until: until.get(),
@@ -627,6 +727,12 @@ impl Plume {
                     untold,
                 },
                 State::WaitingForUpdate => Doing::WaitingForUpdate,
+                State::WaitingForPlace(count) => Doing::WaitingForPlace {
+                    limit: NonZeroU32::new(count).ok_or_else(|| WireError::Field {
+                        field: "work_limit",
+                        why: "it is not above zero".to_owned(),
+                    })?,
+                },
                 State::Held { why, until } => Doing::Held {
                     why,
                     until: UnixMillis::new(until),
@@ -663,6 +769,7 @@ impl Refusal {
             RoostControlError::NotEnded(why) => Self::NotEnded(why),
             RoostControlError::NotSaved(why) => Self::NotSaved(why),
             RoostControlError::StillRunning(why) => Self::StillRunning(why),
+            RoostControlError::RoostPaused => Self::RoostPaused,
             RoostControlError::ResumedMeanwhile => Self::ResumedMeanwhile,
             RoostControlError::Stopping => Self::Stopping,
             error @ (RoostControlError::NotRunning | RoostControlError::Unavailable(_)) => {
@@ -696,6 +803,7 @@ impl Refusal {
             Self::NotEnded(why) => RoostControlError::NotEnded(why),
             Self::NotSaved(why) => RoostControlError::NotSaved(why),
             Self::StillRunning(why) => RoostControlError::StillRunning(why),
+            Self::RoostPaused => RoostControlError::RoostPaused,
             Self::ResumedMeanwhile => RoostControlError::ResumedMeanwhile,
             Self::Stopping => RoostControlError::Stopping,
             Self::Failed(why) => {

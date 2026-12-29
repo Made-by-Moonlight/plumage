@@ -10,20 +10,21 @@ mod board {
         AssignItemError, Change, CheckReport, ClaimAction, ClaimItem, ClaimItemError, EditItem,
         GetItem, GetItemError, InsertError, ItemStore, ItemStoreError, ListBoard, ListBoardError,
         ListQuestions, ListQuestionsError, NewItem, OfferAgain, OfferAgainError, OpenRework,
-        OpenReworkError, RepoWanted, ReportChecks, ReportChecksError, ReportStatus,
-        ReportStatusError, RequestContext, RequestContextError, Revision, SaveProgress,
-        SaveProgressError, SplitItem, Submission, SubmitItem, SubmitItemError, TakeError,
-        UpdateError, VerifyAgain, VerifyAgainError, WithdrawQuestion, WithdrawQuestionError,
+        OpenReworkError, RepoWanted, ReportChecks, ReportChecksError, ReportMerge,
+        ReportMergeError, ReportStatus, ReportStatusError, RequestContext, RequestContextError,
+        Revision, SaveProgress, SaveProgressError, SplitItem, Submission, SubmitItem,
+        SubmitItemError, TakeError, UpdateError, VerifyAgain, VerifyAgainError, WithdrawItem,
+        WithdrawQuestion, WithdrawQuestionError,
     };
     use plumage_backend_domain::{
         Asking, Assignee, Brief, CheckRun, CheckRuns, DefaultChecks, Item, ItemChanges, ItemState,
-        Lease, Links, PauseLimit, ProgressNote, Question, Stage, Statement, Task,
+        Lease, Links, PauseLimit, ProgressNote, Question, RepoGap, Stage, Statement, Task,
     };
     use plumage_backend_testing::{FixedClock, InMemoryItemStore, item_store_contract};
     use plumage_kernel::{
-        CheckCommand, Choices, CommitId, DecisionId, ItemName, Line, Outcome, Phase, PlumeName,
-        Prose, QuestionId, QuestionText, ReleaseReason, RepoName, ReworkReason, StatusSource,
-        Title, UnixMillis, Verdict, VerifyAgainReason, VerifyWhen, WorkId,
+        CheckCommand, Choices, CommitId, DecisionId, ItemName, Line, MergeWait, Outcome, Phase,
+        PlumeName, Prose, QuestionId, QuestionText, ReleaseReason, RepoName, ReworkReason,
+        StatusSource, Title, UnixMillis, Verdict, VerifyAgainReason, VerifyWhen, WorkId,
     };
 
     const LEASE: Lease = Lease {
@@ -346,6 +347,10 @@ mod board {
             })
         }
 
+        fn report_merge(&self, raw: &str, wait: Option<MergeWait>) -> Result<(), ReportMergeError> {
+            block_on(ReportMerge { store: &self.store }.run(&name(raw), wait))
+        }
+
         fn allow(&self, raw: &str) -> Result<Item, AllowItemError> {
             block_on(AllowItem { store: &self.store }.run(&name(raw)))
         }
@@ -360,7 +365,8 @@ mod board {
                 store: &self.store,
                 clock: &self.clock,
             };
-            block_on(open.run(&name(raw), &commit(digit), reason, &plume("kite")))
+            let why = Prose::parse("The checks failed in job rust.").unwrap();
+            block_on(open.run(&name(raw), &commit(digit), reason, &why, &plume("kite")))
         }
 
         fn verify_again(&self, raw: &str, digit: &str) -> Result<ItemName, VerifyAgainError> {
@@ -599,6 +605,10 @@ mod board {
             decision: None,
             decided_in: None,
             issues: std::collections::BTreeSet::default(),
+            design: Some(plumage_kernel::DesignWait {
+                project: plumage_kernel::ProjectId::parse("shop").unwrap(),
+                name: plumage_kernel::Line::parse("checkout").unwrap(),
+            }),
         };
         let added = world.add_new(linked("y", links.clone())).unwrap();
         assert_eq!(added.links, links);
@@ -882,6 +892,41 @@ mod board {
     }
 
     #[test]
+    fn an_item_held_back_by_every_plume_is_offered_again_once_the_other_work_ends() {
+        let world = World::new();
+        world.add_here("x", Task::Work);
+        world.add_here("other", Task::Work);
+        let overlapping = ClaimAction::Release(ReleaseReason::Overlapping);
+        for who in ["tawny", "snowy", "barn"] {
+            world.claim("x", who).unwrap();
+            world.act("x", who, overlapping).unwrap();
+        }
+        let held = world.get("x").unwrap();
+        assert!(!held.needs_person && held.given_up_by.is_empty());
+        assert_eq!(held.held_back_by.len(), 3);
+        world.claim("other", "owl").unwrap();
+        for who in ["tawny", "snowy", "barn"] {
+            assert_eq!(world.assign(who).unwrap(), None);
+        }
+
+        world.clock.advance(Duration::from_secs(1));
+        world.submit("other", "owl", "Done.").unwrap();
+        let report = world
+            .report("other", "owl", built_at("other"), &[])
+            .unwrap();
+        world
+            .claim(report.verification.unwrap().as_str(), "owl")
+            .unwrap();
+        for who in ["tawny", "snowy", "barn"] {
+            assert_eq!(world.assign(who).unwrap().as_deref(), Some("x"));
+            world
+                .act("x", who, ClaimAction::Release(ReleaseReason::Split))
+                .unwrap();
+        }
+        assert!(!world.get("x").unwrap().needs_person);
+    }
+
+    #[test]
     fn a_paused_plume_keeps_its_item_until_the_limit() {
         let world = World::new();
         world.add("x", Task::Work).unwrap();
@@ -1104,6 +1149,56 @@ mod board {
         ));
     }
 
+    fn merge_wait() -> MergeWait {
+        MergeWait {
+            why: Line::parse("it changes guarded files: Cargo.toml").unwrap(),
+            pull_request: Line::parse("https://example.test/pull/7").unwrap(),
+        }
+    }
+
+    #[test]
+    fn done_work_waits_for_a_person_to_merge_it_until_it_is_merged() {
+        let world = World::new();
+        world.add("x", Task::Work).unwrap();
+        world.build("x", "tawny");
+
+        world.report_merge("x", Some(merge_wait())).unwrap();
+        world.report_merge("x", Some(merge_wait())).unwrap();
+        assert_eq!(
+            world.get("x").unwrap().merge_wait,
+            Some(Box::new(merge_wait()))
+        );
+
+        world.report_merge("x", None).unwrap();
+        world.report_merge("x", None).unwrap();
+        assert_eq!(world.get("x").unwrap().merge_wait, None);
+    }
+
+    #[test]
+    fn a_merge_wait_is_refused_for_work_that_is_not_done_and_reports_every_failure() {
+        let world = World::new();
+        assert!(matches!(
+            world.report_merge("x", None),
+            Err(ReportMergeError::NotFound)
+        ));
+        world.add("x", Task::Work).unwrap();
+        assert!(matches!(
+            world.report_merge("x", Some(merge_wait())),
+            Err(ReportMergeError::NotDoneWork)
+        ));
+        world.build("x", "tawny");
+        world.store.lose_next_updates(3);
+        assert!(matches!(
+            world.report_merge("x", Some(merge_wait())),
+            Err(ReportMergeError::Contended)
+        ));
+        world.store.set_unavailable(true);
+        assert!(matches!(
+            world.report_merge("x", Some(merge_wait())),
+            Err(ReportMergeError::Unavailable(_))
+        ));
+    }
+
     #[test]
     fn submitting_reports_every_refusal() {
         let world = World::new();
@@ -1306,6 +1401,91 @@ mod board {
     }
 
     #[test]
+    fn what_needs_work_whose_rework_was_withdrawn_waits_on_it_for_a_person() {
+        let world = World::new();
+        world.add_here("x", Task::Work);
+        world.build("x", "tawny");
+        world.claim("verify-x", "snowy").unwrap();
+        let rework = world
+            .judge("verify-x", "snowy", Verdict::Fail)
+            .unwrap()
+            .unwrap();
+        world
+            .add_new(NewItem {
+                links: Links {
+                    needs: [name("x")].into(),
+                    ..Links::default()
+                },
+                ..new_item("on-x", Task::Work)
+            })
+            .unwrap();
+        let withdraw = WithdrawItem {
+            store: &world.store,
+            clock: &world.clock,
+        };
+        let reason = "Not worth redoing.".parse().unwrap();
+        block_on(withdraw.run(&rework, &plume("kit"), &reason)).unwrap();
+
+        let list = ListBoard {
+            store: &world.store,
+            clock: &world.clock,
+        };
+        let board = block_on(list.run()).unwrap();
+        assert_eq!(
+            board.waits_on_withdrawn.get(&name("on-x")),
+            Some(&vec![rework.clone()])
+        );
+        let get = GetItem {
+            store: &world.store,
+            clock: &world.clock,
+        };
+        let view = block_on(get.run(&name("on-x"))).unwrap();
+        assert_eq!(view.waits_on_withdrawn, [rework]);
+    }
+
+    #[test]
+    fn an_open_item_that_no_roost_could_serve_is_listed_with_what_is_missing() {
+        let world = World::new();
+        world.add_new(new_item("nameless", Task::Work)).unwrap();
+        world
+            .add_new(NewItem {
+                brief: Brief {
+                    repo: Some(RepoName::parse("plumage").unwrap()),
+                    reads: [RepoName::parse("docs").unwrap()].into(),
+                    ..brief()
+                },
+                ..new_item("reading", Task::Work)
+            })
+            .unwrap();
+        world.add_here("served", Task::Work);
+        assert_eq!(world.assign("wren").unwrap().as_deref(), Some("served"));
+
+        let list = ListBoard {
+            store: &world.store,
+            clock: &world.clock,
+        };
+        let board = block_on(list.run()).unwrap();
+        let docs = RepoName::parse("docs").unwrap();
+        assert_eq!(
+            board.repo_gaps.get(&name("nameless")),
+            Some(&RepoGap::NamesNone)
+        );
+        assert_eq!(
+            board.repo_gaps.get(&name("reading")),
+            Some(&RepoGap::Unserved(vec![docs.clone()]))
+        );
+        assert_eq!(board.repo_gaps.len(), 2);
+        let get = GetItem {
+            store: &world.store,
+            clock: &world.clock,
+        };
+        let view = block_on(get.run(&name("nameless"))).unwrap();
+        assert_eq!(view.repo_gap, Some(RepoGap::NamesNone));
+        let view = block_on(get.run(&name("reading"))).unwrap();
+        assert_eq!(view.repo_gap, Some(RepoGap::Unserved(vec![docs])));
+    }
+
+    #[test]
     fn verified_work_gets_one_rework_for_a_commit_and_reason() {
         let world = World::new();
         world.add_here("x", Task::Work);
@@ -1324,6 +1504,10 @@ mod board {
         let note = &rework.progress[0].note;
         assert_eq!(note.commit, Some(commit("c")));
         assert_eq!(note.done, Prose::rework_opened(ReworkReason::Conflict));
+        assert_eq!(
+            note.learned,
+            Some(Prose::parse("The checks failed in job rust.").unwrap())
+        );
 
         world.build("x-rework-1", "heron");
         let again = world.open_rework("x", "c", ReworkReason::Conflict);
@@ -1352,6 +1536,31 @@ mod board {
         assert_eq!(second.unwrap(), name("x-rework-2"));
         let note = &world.detail("x-rework-2").progress[0].note;
         assert_eq!(note.done, Prose::rework_opened(ReworkReason::CiFailed));
+    }
+
+    #[test]
+    fn work_is_reworked_for_landing_only_twice_and_then_a_person_looks_at_it() {
+        let world = World::new();
+        world.add_here("x", Task::Work);
+        world.verified("x");
+        let mut last = "x".to_owned();
+        for number in 1..=2 {
+            let rework = world
+                .open_rework(&last, "c", ReworkReason::CiFailed)
+                .unwrap();
+            assert_eq!(rework, name(&format!("x-rework-{number}")));
+            world.claim(rework.as_str(), "heron").unwrap();
+            world.submit(rework.as_str(), "heron", "Fixed.").unwrap();
+            world.report(rework.as_str(), "heron", "b", &[]).unwrap();
+            let verification = format!("verify-x-rework-{number}");
+            world.claim(&verification, "snowy").unwrap();
+            world.judge(&verification, "snowy", Verdict::Pass).unwrap();
+            last = rework.to_string();
+        }
+        assert!(matches!(
+            world.open_rework(&last, "d", ReworkReason::CiFailed),
+            Err(OpenReworkError::TooOften)
+        ));
     }
 
     #[test]

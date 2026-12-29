@@ -1,10 +1,11 @@
 use std::collections::VecDeque;
 use std::future::{Ready, ready};
+use std::num::NonZeroU32;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use plumage_client_app::{
-    Doing, GitIdentity, PlumeSetup, PlumeStatus, Removed, RepoSource, RoostControl,
-    RoostControlError, RoostStatus, Toolchain, Transcript, UnsavedWork,
+    Doing, Enforcement, GitIdentity, PlumeSetup, PlumeStatus, Removed, RepoSource, ResourceLimit,
+    RoostControl, RoostControlError, RoostStatus, Toolchain, Transcript, UnsavedWork,
 };
 use plumage_kernel::{CheckCommand, Fault, PlumeName, RepoName, UnixMillis};
 
@@ -33,6 +34,7 @@ struct State {
     presence: Presence,
     paused: Option<UnixMillis>,
     intake_closed: bool,
+    design_closed: bool,
     looks_until_idle: Option<usize>,
     cut_off: bool,
     plumes: Vec<PlumeStatus>,
@@ -40,6 +42,9 @@ struct State {
     toolchain: Toolchain,
     identity: Option<GitIdentity>,
     repos: Vec<RepoSource>,
+    work_limit: Option<NonZeroU32>,
+    resource_limit: Option<ResourceLimit>,
+    enforcement: Option<Enforcement>,
     refusals: VecDeque<RoostControlError>,
     orders: Vec<&'static str>,
     transcripts: Vec<(PlumeName, Transcript)>,
@@ -101,6 +106,10 @@ impl FakeRoostControl {
         self.state().intake_closed
     }
 
+    pub fn is_design_closed(&self) -> bool {
+        self.state().design_closed
+    }
+
     pub fn orders(&self) -> Vec<&'static str> {
         self.state().orders.clone()
     }
@@ -124,12 +133,16 @@ impl FakeRoostControl {
             None => {}
         }
         Ok(RoostStatus {
+            designer: None,
             paused: state.paused,
             plumes: state.plumes.clone(),
             advice: state.advice.clone(),
             toolchain: state.toolchain.clone(),
             identity: state.identity.clone(),
             repos: state.repos.clone(),
+            work_limit: state.work_limit,
+            resource_limit: state.resource_limit,
+            enforcement: state.enforcement.clone(),
         })
     }
 
@@ -249,10 +262,6 @@ impl RoostControl for FakeRoostControl {
         })
     }
 
-    fn pause_design(&self) -> impl Future<Output = Result<(), RoostControlError>> {
-        self.order("pause_design", |_| Ok(()))
-    }
-
     fn resume(&self) -> impl Future<Output = Result<(), RoostControlError>> {
         self.order("resume", |state| {
             state.paused = None;
@@ -280,6 +289,23 @@ impl RoostControl for FakeRoostControl {
         )
     }
 
+    fn set_design_closed(
+        &self,
+        closed: bool,
+    ) -> impl Future<Output = Result<(), RoostControlError>> {
+        self.order(
+            if closed {
+                "close_design"
+            } else {
+                "open_design"
+            },
+            |state| {
+                state.design_closed = closed;
+                Ok(())
+            },
+        )
+    }
+
     fn set_identity(
         &self,
         plume: Option<&PlumeName>,
@@ -291,6 +317,28 @@ impl RoostControl for FakeRoostControl {
                 None => state.identity = identity.cloned(),
             }
             Ok(())
+        })
+    }
+
+    fn set_work_limit(
+        &self,
+        limit: Option<NonZeroU32>,
+    ) -> impl Future<Output = Result<(), RoostControlError>> {
+        self.order("work_limit", |state| {
+            state.work_limit = limit;
+            Ok(())
+        })
+    }
+
+    fn set_resource_limit(
+        &self,
+        limit: Option<ResourceLimit>,
+    ) -> impl Future<Output = Result<Enforcement, RoostControlError>> {
+        self.order("resource_limit", |state| {
+            state.resource_limit = limit;
+            let enforcement = limit.map_or(Enforcement::Unlimited, |_| Enforcement::Enforced);
+            state.enforcement = Some(enforcement.clone());
+            Ok(enforcement)
         })
     }
 
@@ -319,6 +367,31 @@ impl RoostControl for FakeRoostControl {
                 shown.map_or_else(Default::default, |(_, transcript)| transcript.clone())
             }),
         )
+    }
+
+    fn pause_plume(
+        &self,
+        plume: &PlumeName,
+    ) -> impl Future<Output = Result<(), RoostControlError>> {
+        self.order("pause_plume", |state| {
+            let plume = known(state, plume)?;
+            plume.doing = Doing::Paused {
+                item: None,
+                untold: None,
+            };
+            Ok(())
+        })
+    }
+
+    fn resume_plume(
+        &self,
+        plume: &PlumeName,
+    ) -> impl Future<Output = Result<(), RoostControlError>> {
+        self.order("resume_plume", |state| {
+            let plume = known(state, plume)?;
+            plume.doing = Doing::LookingForWork;
+            Ok(())
+        })
     }
 
     fn retry(&self, plume: &PlumeName) -> impl Future<Output = Result<(), RoostControlError>> {

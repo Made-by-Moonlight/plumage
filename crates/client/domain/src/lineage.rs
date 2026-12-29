@@ -348,7 +348,10 @@ mod tests {
     fn work_card(name: &str, state: CardState) -> Card {
         Card {
             given_up: Vec::new(),
+            held_back: Vec::new(),
             after_merge: None,
+            merge_wait: None,
+            design: None,
             name: item(name),
             title: Title::parse("Rotate tokens").unwrap(),
             kind: ItemKind::Work,
@@ -361,6 +364,7 @@ mod tests {
             to_explain: None,
             withdrawn: None,
             waits_on_withdrawn: Vec::new(),
+            repo_gap: None,
             needs: Vec::new(),
             reworks: None,
             decided_in: None,

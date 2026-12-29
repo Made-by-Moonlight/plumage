@@ -7,11 +7,13 @@ use plumage_backend_domain::{
     Brief, CheckRunsError, Claim, Completion, Item, ItemState, Links, Listing, Stage, Task, Term,
 };
 use plumage_kernel::{
-    CheckCommand, ChoicesError, CommitId, CommitIdError, DecisionId, IssueRef, IssueRefError,
-    ItemLevel, ItemName, Line, NameError, Outcome, PlumeName, Prose, Remark, RepoName, Tag,
-    TextError, Title, TitleError, UnixMillis, Verdict, VerifyWhen,
+    CheckCommand, ChoicesError, CommitId, CommitIdError, DecisionId, DesignWait, ImageError,
+    IssueRef, IssueRefError, ItemLevel, ItemName, Line, NameError, Outcome, PlumeName, ProjectId,
+    Prose, Remark, RepoName, Tag, TextError, Title, TitleError, UnixMillis, Verdict, VerifyWhen,
 };
-use plumage_kernel::{Craft, EffortLevel, ModelName, PlumePresence, PlumeRole, Withdrawal};
+use plumage_kernel::{
+    Craft, EffortLevel, MergeWait, ModelName, PlumePresence, PlumeRole, Withdrawal,
+};
 
 use crate::question::OpenQuestions;
 
@@ -56,6 +58,11 @@ pub struct ItemRow {
     claimed_before: bool,
     first_claimed_at: Option<i64>,
     worked_ms: Option<i64>,
+    merge_why: Option<String>,
+    merge_pull: Option<String>,
+    held_back_by: String,
+    design_project: Option<String>,
+    design_name: Option<String>,
     listing: String,
     harness: Option<String>,
     model: Option<String>,
@@ -86,6 +93,12 @@ pub enum CorruptRow {
         column: &'static str,
         #[source]
         source: TextError,
+    },
+    #[error("stored picture of message {row:?} is not valid")]
+    Image {
+        row: String,
+        #[source]
+        source: ImageError,
     },
     #[error("stored item {row:?} has an invalid commit id in `{column}`")]
     Commit {
@@ -198,12 +211,24 @@ pub struct Columns<'a> {
     pub claimed_before: bool,
     pub first_claimed_at: Option<i64>,
     pub worked_ms: Option<i64>,
+    pub merge_why: Option<&'a str>,
+    pub merge_pull: Option<&'a str>,
+    pub held_back_by: String,
+    pub design_project: Option<&'a str>,
+    pub design_name: Option<&'a str>,
     pub listing: &'static str,
     pub harness: Option<&'a str>,
     pub model: Option<&'a str>,
     pub effort: Option<&'a str>,
     pub level: &'static str,
     pub priority: bool,
+}
+
+fn verified(task: &Task) -> Option<&str> {
+    match task {
+        Task::Work => None,
+        Task::Verify(work) => Some(work.as_str()),
+    }
 }
 
 pub fn revision_column(revision: Revision) -> i64 {
@@ -216,10 +241,7 @@ pub fn joined<'t>(parts: impl Iterator<Item = &'t str>, separator: &str) -> Stri
 
 impl<'a> Columns<'a> {
     pub fn of(item: &'a Item) -> Self {
-        let verifies = match &item.task {
-            Task::Work => None,
-            Task::Verify(work) => Some(work.as_str()),
-        };
+        let verifies = verified(&item.task);
         let Item { brief, links, .. } = item;
         let base = Columns {
             name: item.name.as_str(),
@@ -250,6 +272,9 @@ impl<'a> Columns<'a> {
             expires_at: None,
             done_at: None,
             given_up_by: given_up_column(&item.given_up_by),
+            held_back_by: given_up_column(&item.held_back_by),
+            design_project: links.design.as_ref().map(|wait| wait.project.as_str()),
+            design_name: links.design.as_ref().map(|wait| wait.name.as_str()),
             paused_at: None,
             built_by: joined(item.built_by.iter().map(PlumeName::as_str), " "),
             needs_person: item.needs_person,
@@ -263,6 +288,11 @@ impl<'a> Columns<'a> {
             worked_ms: item
                 .worked
                 .map(|spent| i64::try_from(spent.as_millis()).unwrap_or(i64::MAX)),
+            merge_why: item.merge_wait.as_ref().map(|wait| wait.why.as_str()),
+            merge_pull: item
+                .merge_wait
+                .as_ref()
+                .map(|wait| wait.pull_request.as_str()),
             listing: item.listing.as_str(),
             harness: None,
             model: None,
@@ -402,6 +432,13 @@ pub fn bad_text(row: &str, column: &'static str) -> impl Fn(TextError) -> Corrup
     }
 }
 
+pub fn bad_image(row: &str) -> impl Fn(ImageError) -> CorruptRow {
+    move |source| CorruptRow::Image {
+        row: row.to_owned(),
+        source,
+    }
+}
+
 pub fn bad_commit(row: &str, column: &'static str) -> impl Fn(CommitIdError) -> CorruptRow {
     move |source| CorruptRow::Commit {
         row: row.to_owned(),
@@ -464,6 +501,8 @@ impl ItemRow {
                 added_at: UnixMillis::new(self.added_at),
                 state,
                 given_up_by: given_up(&self.given_up_by).map_err(bad_name(row, "given_up_by"))?,
+                held_back_by: given_up(&self.held_back_by)
+                    .map_err(bad_name(row, "held_back_by"))?,
                 built_by: plumes(&self.built_by).map_err(bad_name(row, "built_by"))?,
                 needs_person: self.needs_person,
                 to_explain,
@@ -474,6 +513,7 @@ impl ItemRow {
                 worked: self
                     .worked_ms
                     .map(|spent| Duration::from_millis(u64::try_from(spent).unwrap_or(0))),
+                merge_wait: self.merge_wait()?,
             },
             revision: Revision(revision),
         })
@@ -504,6 +544,18 @@ impl ItemRow {
                 None => VerifyWhen::BeforeMerge,
             },
         })
+    }
+
+    fn merge_wait(&self) -> Result<Option<Box<MergeWait>>, CorruptRow> {
+        let row = self.name.as_str();
+        let (Some(why), Some(pull)) = (self.merge_why.as_deref(), self.merge_pull.as_deref())
+        else {
+            return Ok(None);
+        };
+        Ok(Some(Box::new(MergeWait {
+            why: Line::parse(why).map_err(bad_text(row, "merge_why"))?,
+            pull_request: Line::parse(pull).map_err(bad_text(row, "merge_pull"))?,
+        })))
     }
 
     fn withdrawal(&self) -> Result<Option<Withdrawal>, CorruptRow> {
@@ -545,7 +597,18 @@ impl ItemRow {
             decided_in: optional(self.decided_in.as_deref(), DecisionId::parse)
                 .map_err(bad_name(row, "decided_in"))?,
             issues: issues(row, "issues", &self.issues)?,
+            design: self.design(row)?,
         })
+    }
+
+    fn design(&self, row: &str) -> Result<Option<DesignWait>, CorruptRow> {
+        let project = optional(self.design_project.as_deref(), ProjectId::parse)
+            .map_err(bad_name(row, "design_project"))?;
+        let name = optional(self.design_name.as_deref(), Line::parse)
+            .map_err(bad_text(row, "design_name"))?;
+        Ok(project
+            .zip(name)
+            .map(|(project, name)| DesignWait { project, name }))
     }
 
     fn craft(&self) -> Result<Option<Craft>, CorruptRow> {

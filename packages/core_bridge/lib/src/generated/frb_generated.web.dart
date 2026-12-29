@@ -95,6 +95,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   EditInput dco_decode_box_autoadd_edit_input(dynamic raw);
 
   @protected
+  ImageDto dco_decode_box_autoadd_image_dto(dynamic raw);
+
+  @protected
   LatestReplyDto dco_decode_box_autoadd_latest_reply_dto(dynamic raw);
 
   @protected
@@ -113,7 +116,7 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   int dco_decode_box_autoadd_u_32(dynamic raw);
 
   @protected
-  WaitingDto dco_decode_box_autoadd_waiting_dto(dynamic raw);
+  WatchOutcomeDto dco_decode_box_autoadd_watch_outcome_dto(dynamic raw);
 
   @protected
   WithdrawnDto dco_decode_box_autoadd_withdrawn_dto(dynamic raw);
@@ -164,6 +167,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   CardStatus dco_decode_card_status(dynamic raw);
 
   @protected
+  ChatDesignDto dco_decode_chat_design_dto(dynamic raw);
+
+  @protected
   ChatDraftDto dco_decode_chat_draft_dto(dynamic raw);
 
   @protected
@@ -192,6 +198,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   DecisionGroupDto dco_decode_decision_group_dto(dynamic raw);
+
+  @protected
+  DesignPictureDto dco_decode_design_picture_dto(dynamic raw);
 
   @protected
   EditInput dco_decode_edit_input(dynamic raw);
@@ -227,10 +236,19 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   int dco_decode_i_32(dynamic raw);
 
   @protected
+  PlatformInt64 dco_decode_i_64(dynamic raw);
+
+  @protected
+  ImageDto dco_decode_image_dto(dynamic raw);
+
+  @protected
   ItemDto dco_decode_item_dto(dynamic raw);
 
   @protected
   LatestReplyDto dco_decode_latest_reply_dto(dynamic raw);
+
+  @protected
+  LimitFailure dco_decode_limit_failure(dynamic raw);
 
   @protected
   LineageDecisionDto dco_decode_lineage_decision_dto(dynamic raw);
@@ -278,6 +296,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<CardDto> dco_decode_list_card_dto(dynamic raw);
 
   @protected
+  List<ChatDesignDto> dco_decode_list_chat_design_dto(dynamic raw);
+
+  @protected
   List<ChatDraftDto> dco_decode_list_chat_draft_dto(dynamic raw);
 
   @protected
@@ -299,10 +320,16 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<DecisionGroupDto> dco_decode_list_decision_group_dto(dynamic raw);
 
   @protected
+  List<DesignPictureDto> dco_decode_list_design_picture_dto(dynamic raw);
+
+  @protected
   List<GraphEdgeDto> dco_decode_list_graph_edge_dto(dynamic raw);
 
   @protected
   List<GraphNodeDto> dco_decode_list_graph_node_dto(dynamic raw);
+
+  @protected
+  List<ImageDto> dco_decode_list_image_dto(dynamic raw);
 
   @protected
   List<LineageDecisionDto> dco_decode_list_lineage_decision_dto(dynamic raw);
@@ -353,6 +380,15 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<TurnDto> dco_decode_list_turn_dto(dynamic raw);
 
   @protected
+  List<WaitingDto> dco_decode_list_waiting_dto(dynamic raw);
+
+  @protected
+  List<WatchEntryDto> dco_decode_list_watch_entry_dto(dynamic raw);
+
+  @protected
+  List<WatchLineDto> dco_decode_list_watch_line_dto(dynamic raw);
+
+  @protected
   List<WorkDto> dco_decode_list_work_dto(dynamic raw);
 
   @protected
@@ -363,6 +399,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   CardLevel? dco_decode_opt_box_autoadd_card_level(dynamic raw);
+
+  @protected
+  ImageDto? dco_decode_opt_box_autoadd_image_dto(dynamic raw);
 
   @protected
   LatestReplyDto? dco_decode_opt_box_autoadd_latest_reply_dto(dynamic raw);
@@ -380,7 +419,7 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   int? dco_decode_opt_box_autoadd_u_32(dynamic raw);
 
   @protected
-  WaitingDto? dco_decode_opt_box_autoadd_waiting_dto(dynamic raw);
+  WatchOutcomeDto? dco_decode_opt_box_autoadd_watch_outcome_dto(dynamic raw);
 
   @protected
   WithdrawnDto? dco_decode_opt_box_autoadd_withdrawn_dto(dynamic raw);
@@ -390,6 +429,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   List<PlumeCraftDto>? dco_decode_opt_list_plume_craft_dto(dynamic raw);
+
+  @protected
+  PauseFailure dco_decode_pause_failure(dynamic raw);
 
   @protected
   PlumeActivityDto dco_decode_plume_activity_dto(dynamic raw);
@@ -485,6 +527,24 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   WaitingDto dco_decode_waiting_dto(dynamic raw);
 
   @protected
+  WatchDto dco_decode_watch_dto(dynamic raw);
+
+  @protected
+  WatchEntryDto dco_decode_watch_entry_dto(dynamic raw);
+
+  @protected
+  WatchKindDto dco_decode_watch_kind_dto(dynamic raw);
+
+  @protected
+  WatchLineDto dco_decode_watch_line_dto(dynamic raw);
+
+  @protected
+  WatchOutcomeDto dco_decode_watch_outcome_dto(dynamic raw);
+
+  @protected
+  WatchPulseDto dco_decode_watch_pulse_dto(dynamic raw);
+
+  @protected
   WithdrawnDto dco_decode_withdrawn_dto(dynamic raw);
 
   @protected
@@ -556,6 +616,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   EditInput sse_decode_box_autoadd_edit_input(SseDeserializer deserializer);
 
   @protected
+  ImageDto sse_decode_box_autoadd_image_dto(SseDeserializer deserializer);
+
+  @protected
   LatestReplyDto sse_decode_box_autoadd_latest_reply_dto(
     SseDeserializer deserializer,
   );
@@ -580,7 +643,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   int sse_decode_box_autoadd_u_32(SseDeserializer deserializer);
 
   @protected
-  WaitingDto sse_decode_box_autoadd_waiting_dto(SseDeserializer deserializer);
+  WatchOutcomeDto sse_decode_box_autoadd_watch_outcome_dto(
+    SseDeserializer deserializer,
+  );
 
   @protected
   WithdrawnDto sse_decode_box_autoadd_withdrawn_dto(
@@ -635,6 +700,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   CardStatus sse_decode_card_status(SseDeserializer deserializer);
 
   @protected
+  ChatDesignDto sse_decode_chat_design_dto(SseDeserializer deserializer);
+
+  @protected
   ChatDraftDto sse_decode_chat_draft_dto(SseDeserializer deserializer);
 
   @protected
@@ -663,6 +731,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   DecisionGroupDto sse_decode_decision_group_dto(SseDeserializer deserializer);
+
+  @protected
+  DesignPictureDto sse_decode_design_picture_dto(SseDeserializer deserializer);
 
   @protected
   EditInput sse_decode_edit_input(SseDeserializer deserializer);
@@ -698,10 +769,19 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   int sse_decode_i_32(SseDeserializer deserializer);
 
   @protected
+  PlatformInt64 sse_decode_i_64(SseDeserializer deserializer);
+
+  @protected
+  ImageDto sse_decode_image_dto(SseDeserializer deserializer);
+
+  @protected
   ItemDto sse_decode_item_dto(SseDeserializer deserializer);
 
   @protected
   LatestReplyDto sse_decode_latest_reply_dto(SseDeserializer deserializer);
+
+  @protected
+  LimitFailure sse_decode_limit_failure(SseDeserializer deserializer);
 
   @protected
   LineageDecisionDto sse_decode_lineage_decision_dto(
@@ -761,6 +841,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<CardDto> sse_decode_list_card_dto(SseDeserializer deserializer);
 
   @protected
+  List<ChatDesignDto> sse_decode_list_chat_design_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   List<ChatDraftDto> sse_decode_list_chat_draft_dto(
     SseDeserializer deserializer,
   );
@@ -790,6 +875,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  List<DesignPictureDto> sse_decode_list_design_picture_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   List<GraphEdgeDto> sse_decode_list_graph_edge_dto(
     SseDeserializer deserializer,
   );
@@ -798,6 +888,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<GraphNodeDto> sse_decode_list_graph_node_dto(
     SseDeserializer deserializer,
   );
+
+  @protected
+  List<ImageDto> sse_decode_list_image_dto(SseDeserializer deserializer);
 
   @protected
   List<LineageDecisionDto> sse_decode_list_lineage_decision_dto(
@@ -860,6 +953,19 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<TurnDto> sse_decode_list_turn_dto(SseDeserializer deserializer);
 
   @protected
+  List<WaitingDto> sse_decode_list_waiting_dto(SseDeserializer deserializer);
+
+  @protected
+  List<WatchEntryDto> sse_decode_list_watch_entry_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  List<WatchLineDto> sse_decode_list_watch_line_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   List<WorkDto> sse_decode_list_work_dto(SseDeserializer deserializer);
 
   @protected
@@ -872,6 +978,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   CardLevel? sse_decode_opt_box_autoadd_card_level(
     SseDeserializer deserializer,
   );
+
+  @protected
+  ImageDto? sse_decode_opt_box_autoadd_image_dto(SseDeserializer deserializer);
 
   @protected
   LatestReplyDto? sse_decode_opt_box_autoadd_latest_reply_dto(
@@ -895,7 +1004,7 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   int? sse_decode_opt_box_autoadd_u_32(SseDeserializer deserializer);
 
   @protected
-  WaitingDto? sse_decode_opt_box_autoadd_waiting_dto(
+  WatchOutcomeDto? sse_decode_opt_box_autoadd_watch_outcome_dto(
     SseDeserializer deserializer,
   );
 
@@ -911,6 +1020,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<PlumeCraftDto>? sse_decode_opt_list_plume_craft_dto(
     SseDeserializer deserializer,
   );
+
+  @protected
+  PauseFailure sse_decode_pause_failure(SseDeserializer deserializer);
 
   @protected
   PlumeActivityDto sse_decode_plume_activity_dto(SseDeserializer deserializer);
@@ -1008,6 +1120,24 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   WaitingDto sse_decode_waiting_dto(SseDeserializer deserializer);
 
   @protected
+  WatchDto sse_decode_watch_dto(SseDeserializer deserializer);
+
+  @protected
+  WatchEntryDto sse_decode_watch_entry_dto(SseDeserializer deserializer);
+
+  @protected
+  WatchKindDto sse_decode_watch_kind_dto(SseDeserializer deserializer);
+
+  @protected
+  WatchLineDto sse_decode_watch_line_dto(SseDeserializer deserializer);
+
+  @protected
+  WatchOutcomeDto sse_decode_watch_outcome_dto(SseDeserializer deserializer);
+
+  @protected
+  WatchPulseDto sse_decode_watch_pulse_dto(SseDeserializer deserializer);
+
+  @protected
   WithdrawnDto sse_decode_withdrawn_dto(SseDeserializer deserializer);
 
   @protected
@@ -1092,6 +1222,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_box_autoadd_image_dto(
+    ImageDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_box_autoadd_latest_reply_dto(
     LatestReplyDto self,
     SseSerializer serializer,
@@ -1122,8 +1258,8 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_box_autoadd_u_32(int self, SseSerializer serializer);
 
   @protected
-  void sse_encode_box_autoadd_waiting_dto(
-    WaitingDto self,
+  void sse_encode_box_autoadd_watch_outcome_dto(
+    WatchOutcomeDto self,
     SseSerializer serializer,
   );
 
@@ -1182,6 +1318,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_card_status(CardStatus self, SseSerializer serializer);
 
   @protected
+  void sse_encode_chat_design_dto(ChatDesignDto self, SseSerializer serializer);
+
+  @protected
   void sse_encode_chat_draft_dto(ChatDraftDto self, SseSerializer serializer);
 
   @protected
@@ -1217,6 +1356,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_decision_group_dto(
     DecisionGroupDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_design_picture_dto(
+    DesignPictureDto self,
     SseSerializer serializer,
   );
 
@@ -1257,6 +1402,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_i_32(int self, SseSerializer serializer);
 
   @protected
+  void sse_encode_i_64(PlatformInt64 self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_image_dto(ImageDto self, SseSerializer serializer);
+
+  @protected
   void sse_encode_item_dto(ItemDto self, SseSerializer serializer);
 
   @protected
@@ -1264,6 +1415,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
     LatestReplyDto self,
     SseSerializer serializer,
   );
+
+  @protected
+  void sse_encode_limit_failure(LimitFailure self, SseSerializer serializer);
 
   @protected
   void sse_encode_lineage_decision_dto(
@@ -1341,6 +1495,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_list_card_dto(List<CardDto> self, SseSerializer serializer);
 
   @protected
+  void sse_encode_list_chat_design_dto(
+    List<ChatDesignDto> self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_list_chat_draft_dto(
     List<ChatDraftDto> self,
     SseSerializer serializer,
@@ -1383,6 +1543,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_list_design_picture_dto(
+    List<DesignPictureDto> self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_list_graph_edge_dto(
     List<GraphEdgeDto> self,
     SseSerializer serializer,
@@ -1393,6 +1559,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
     List<GraphNodeDto> self,
     SseSerializer serializer,
   );
+
+  @protected
+  void sse_encode_list_image_dto(List<ImageDto> self, SseSerializer serializer);
 
   @protected
   void sse_encode_list_lineage_decision_dto(
@@ -1482,6 +1651,24 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_list_turn_dto(List<TurnDto> self, SseSerializer serializer);
 
   @protected
+  void sse_encode_list_waiting_dto(
+    List<WaitingDto> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_watch_entry_dto(
+    List<WatchEntryDto> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_watch_line_dto(
+    List<WatchLineDto> self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_list_work_dto(List<WorkDto> self, SseSerializer serializer);
 
   @protected
@@ -1493,6 +1680,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_opt_box_autoadd_card_level(
     CardLevel? self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_opt_box_autoadd_image_dto(
+    ImageDto? self,
     SseSerializer serializer,
   );
 
@@ -1524,8 +1717,8 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_opt_box_autoadd_u_32(int? self, SseSerializer serializer);
 
   @protected
-  void sse_encode_opt_box_autoadd_waiting_dto(
-    WaitingDto? self,
+  void sse_encode_opt_box_autoadd_watch_outcome_dto(
+    WatchOutcomeDto? self,
     SseSerializer serializer,
   );
 
@@ -1543,6 +1736,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
     List<PlumeCraftDto>? self,
     SseSerializer serializer,
   );
+
+  @protected
+  void sse_encode_pause_failure(PauseFailure self, SseSerializer serializer);
 
   @protected
   void sse_encode_plume_activity_dto(
@@ -1651,6 +1847,27 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_waiting_dto(WaitingDto self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_watch_dto(WatchDto self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_watch_entry_dto(WatchEntryDto self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_watch_kind_dto(WatchKindDto self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_watch_line_dto(WatchLineDto self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_watch_outcome_dto(
+    WatchOutcomeDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_watch_pulse_dto(WatchPulseDto self, SseSerializer serializer);
 
   @protected
   void sse_encode_withdrawn_dto(WithdrawnDto self, SseSerializer serializer);

@@ -1,14 +1,16 @@
 use std::collections::BTreeSet;
 
-use plumage_backend_app::{ChatStore, ChatWriteError, IdeasWrite};
+use plumage_backend_app::{ChatStore, ChatWriteError, IdeasWrite, ItemStore};
+use plumage_backend_domain::Task;
 use plumage_kernel::{
-    Awaited, ChatMessage, ChatProposal, Decision, DraftItem, Handled, ItemName, Line, Outcome,
-    PlumeName, Project, ProjectId, Prose, QuestionId, Recorded, ReplyHold, RepoName, Ruling,
-    SentItem, Title, UnixMillis, Work, WorkId, WorkIdeas, WorkState,
+    Awaited, ChatImage, ChatMessage, ChatProposal, Decision, DecisionId, Design, DesignPreview,
+    DraftItem, Handled, ItemName, Line, Outcome, PlumeName, Preview, PreviewFailure, Previewed,
+    Project, ProjectId, Prose, QuestionId, Recorded, ReplyHold, RepoName, Ruling, SentItem,
+    SignOff, Title, UnixMillis, Work, WorkId, WorkIdeas, WorkState,
 };
 
 pub use crate::item_store_contract::Breach;
-use crate::item_store_contract::{ensure, must};
+use crate::item_store_contract::{ensure, item, must};
 
 fn valid<T, E: std::fmt::Debug>(result: Result<T, E>) -> Result<T, Breach> {
     must(result, "fixture values are valid")
@@ -48,6 +50,7 @@ fn said(work: &str, at: i64, text: &str) -> Result<ChatMessage, Breach> {
         by: valid(PlumeName::parse("heron"))?,
         at: UnixMillis::new(at),
         text: valid(Prose::parse(text))?,
+        images: Vec::new(),
     })
 }
 
@@ -173,6 +176,282 @@ async fn files_messages_under_work<S: ChatStore>(store: &S) -> Result<(), Breach
         check,
         &lost,
     )
+}
+
+async fn keeps_pictures_with_their_message<S: ChatStore>(store: &S) -> Result<(), Breach> {
+    let check = "keeps the pictures of a message in order and drops them with it";
+    let plumage = project_id("pictures")?;
+    must(store.add_project(&project("pictures", 1)?).await, check)?;
+    must(store.add_work(&work("pictures", "shots")?).await, check)?;
+    must(store.add_work(&work("pictures", "other")?).await, check)?;
+    let png = b"\x89PNG\r\n\x1a\n one".to_vec();
+    let gif = b"GIF89a two".to_vec();
+    let pictures = vec![
+        valid(ChatImage::parse("first.png", png))?,
+        valid(ChatImage::parse("second.gif", gif))?,
+    ];
+    let with = ChatMessage {
+        images: pictures,
+        ..said("shots", 2, "look")?
+    };
+    must(
+        store
+            .file_message(&plumage, &said("other", 1, "plain")?)
+            .await,
+        check,
+    )?;
+    must(store.file_message(&plumage, &with).await, check)?;
+
+    let whole = must(store.chat_messages(&plumage, None).await, check)?;
+    ensure(
+        whole.first().is_some_and(|plain| plain.images.is_empty()) && whole.get(1) == Some(&with),
+        check,
+        &whole,
+    )?;
+    let only = must(
+        store
+            .chat_messages(&plumage, Some(&work_id("shots")?))
+            .await,
+        check,
+    )?;
+    ensure(only == vec![with.clone()], check, &only)?;
+    let elsewhere = must(
+        store
+            .chat_messages(&plumage, Some(&work_id("other")?))
+            .await,
+        check,
+    )?;
+    ensure(
+        elsewhere.iter().all(|m| m.images.is_empty()),
+        check,
+        &elsewhere,
+    )?;
+
+    must(store.remove_work(&plumage, &work_id("shots")?).await, check)?;
+    must(store.add_work(&work("pictures", "shots")?).await, check)?;
+    let gone = must(store.chat_messages(&plumage, None).await, check)?;
+    ensure(gone.iter().all(|m| m.images.is_empty()), check, &gone)?;
+    must(store.remove_project(&plumage).await, check)
+}
+
+async fn keeps_every_version_of_a_design<S: ChatStore>(store: &S) -> Result<(), Breach> {
+    let check =
+        "keeps each version of a design unchanged, per project, and drops them with the project";
+    let sketchy = project_id("sketchy")?;
+    must(store.add_project(&project("sketchy", 1)?).await, check)?;
+    must(store.add_project(&project("clean", 1)?).await, check)?;
+    must(store.add_work(&work("sketchy", "draw")?).await, check)?;
+    let login = valid(Line::parse("login"))?;
+    let page = |html: &str| valid(Design::parse(&login, html));
+    let (one, two) = (page("<p>one</p>")?, page("<p>two</p>")?);
+    let other = valid(Design::parse(&valid(Line::parse("home"))?, "<p>home</p>"))?;
+
+    let first = must(
+        store
+            .file_designed_message(&sketchy, &said("draw", 2, "a")?, &[one.clone(), other])
+            .await,
+        check,
+    )?;
+    let second = must(
+        store
+            .file_designed_message(&sketchy, &said("draw", 3, "b")?, std::slice::from_ref(&two))
+            .await,
+        check,
+    )?;
+    ensure(
+        first.iter().map(|made| made.version).collect::<Vec<_>>() == [1, 1]
+            && second.iter().map(|made| made.version).collect::<Vec<_>>() == [2],
+        check,
+        (&first, &second),
+    )?;
+
+    let latest = must(store.design(&sketchy, &login, None).await, check)?;
+    ensure(
+        latest
+            .as_ref()
+            .map(|kept| (kept.version.version, kept.html.as_str()))
+            == Some((2, "<p>two</p>")),
+        check,
+        &latest,
+    )?;
+    let earlier = must(store.design(&sketchy, &login, Some(1)).await, check)?;
+    ensure(
+        earlier.as_ref().map(|kept| kept.html.as_str()) == Some("<p>one</p>"),
+        check,
+        &earlier,
+    )?;
+    let missing = must(store.design(&sketchy, &login, Some(3)).await, check)?;
+    ensure(missing.is_none(), check, &missing)?;
+    let listed = must(store.designs(&sketchy).await, check)?;
+    let names: Vec<_> = listed
+        .iter()
+        .map(|made| (made.name.as_str(), made.version))
+        .collect();
+    ensure(
+        names == [("home", 1), ("login", 1), ("login", 2)]
+            && listed.iter().all(|made| made.by.as_str() == "heron"),
+        check,
+        &listed,
+    )?;
+    let elsewhere = must(store.designs(&project_id("clean")?).await, check)?;
+    ensure(elsewhere.is_empty(), check, &elsewhere)?;
+
+    let lost = store
+        .file_designed_message(&sketchy, &said("nowhere", 4, "c")?, &[one])
+        .await;
+    ensure(
+        matches!(lost, Err(ChatWriteError::UnknownWork)),
+        check,
+        &lost,
+    )?;
+    let still = must(store.designs(&sketchy).await, check)?;
+    ensure(still.len() == 3, check, &still)?;
+
+    must(store.remove_project(&sketchy).await, check)?;
+    let gone = must(store.designs(&sketchy).await, check)?;
+    ensure(gone.is_empty(), check, &gone)?;
+    must(store.remove_project(&project_id("clean")?).await, check)
+}
+
+async fn keeps_one_sign_off_for_each_design<S: ChatStore>(store: &S) -> Result<(), Breach> {
+    let check = "keeps the sign-off of a design version, replaces it, refuses a missing version, and drops it with the project";
+    let signed = project_id("signed")?;
+    must(store.add_project(&project("signed", 1)?).await, check)?;
+    must(store.add_work(&work("signed", "draw")?).await, check)?;
+    let login = valid(Line::parse("login"))?;
+    let page = valid(Design::parse(&login, "<p>one</p>"))?;
+    must(
+        store
+            .file_designed_message(&signed, &said("draw", 2, "a")?, &[page.clone(), page])
+            .await,
+        check,
+    )?;
+    let none = must(store.sign_offs(&signed).await, check)?;
+    ensure(none.is_empty(), check, &none)?;
+
+    let first = SignOff {
+        name: login.clone(),
+        version: 1,
+        by: valid(PlumeName::parse("sam"))?,
+        at: UnixMillis::new(5),
+    };
+    must(store.sign_off(&signed, &first).await, check)?;
+    let listed = must(store.sign_offs(&signed).await, check)?;
+    ensure(listed == [first.clone()], check, &listed)?;
+
+    let second = SignOff {
+        version: 2,
+        at: UnixMillis::new(6),
+        ..first.clone()
+    };
+    must(store.sign_off(&signed, &second).await, check)?;
+    let replaced = must(store.sign_offs(&signed).await, check)?;
+    ensure(replaced == [second.clone()], check, &replaced)?;
+
+    let lost = store
+        .sign_off(
+            &signed,
+            &SignOff {
+                version: 3,
+                ..first
+            },
+        )
+        .await;
+    ensure(
+        matches!(lost, Err(ChatWriteError::UnknownWork)),
+        check,
+        &lost,
+    )?;
+
+    must(store.remove_project(&signed).await, check)?;
+    let gone = must(store.sign_offs(&signed).await, check)?;
+    ensure(gone.is_empty(), check, &gone)
+}
+
+async fn keeps_a_preview_for_each_version_of_a_design<S: ChatStore>(
+    store: &S,
+) -> Result<(), Breach> {
+    let check = "keeps the picture or the failure of a design version, replaces it, and drops it with the project";
+    let drawn = project_id("drawn")?;
+    must(store.add_project(&project("drawn", 1)?).await, check)?;
+    must(store.add_work(&work("drawn", "draw")?).await, check)?;
+    let login = valid(Line::parse("login"))?;
+    let page = valid(Design::parse(&login, "<p>one</p>"))?;
+    must(
+        store
+            .file_designed_message(&drawn, &said("draw", 2, "a")?, &[page.clone(), page])
+            .await,
+        check,
+    )?;
+    let none = must(store.previewed(&drawn).await, check)?;
+    ensure(none.is_empty(), check, &none)?;
+
+    let mut bytes = b"\x89PNG\r\n\x1a\n".to_vec();
+    bytes.extend_from_slice(&[7, 8, 9]);
+    let picture = DesignPreview {
+        name: login.clone(),
+        version: 1,
+        preview: Preview::Picture(valid(ChatImage::parse("login", bytes))?),
+    };
+    let failure = DesignPreview {
+        name: login.clone(),
+        version: 2,
+        preview: Preview::Failed(PreviewFailure::new(&drawn, &login, 2, "no browser")),
+    };
+    must(store.keep_preview(&drawn, &picture).await, check)?;
+    must(store.keep_preview(&drawn, &failure).await, check)?;
+    let listed = must(store.previewed(&drawn).await, check)?;
+    ensure(
+        listed
+            == [
+                Previewed {
+                    name: login.clone(),
+                    version: 1,
+                },
+                Previewed {
+                    name: login.clone(),
+                    version: 2,
+                },
+            ],
+        check,
+        &listed,
+    )?;
+    let first = must(store.preview(&drawn, &login, 1).await, check)?;
+    ensure(first.as_ref() == Some(&picture), check, &first)?;
+    let second = must(store.preview(&drawn, &login, 2).await, check)?;
+    ensure(second.as_ref() == Some(&failure), check, &second)?;
+
+    let redrawn = DesignPreview {
+        name: login.clone(),
+        version: 2,
+        preview: picture.preview.clone(),
+    };
+    must(store.keep_preview(&drawn, &redrawn).await, check)?;
+    let replaced = must(store.preview(&drawn, &login, 2).await, check)?;
+    ensure(replaced.as_ref() == Some(&redrawn), check, &replaced)?;
+    let kept = must(store.previewed(&drawn).await, check)?;
+    ensure(kept.len() == 2, check, &kept)?;
+
+    let lost = store
+        .keep_preview(
+            &drawn,
+            &DesignPreview {
+                version: 3,
+                ..picture.clone()
+            },
+        )
+        .await;
+    ensure(
+        matches!(lost, Err(ChatWriteError::UnknownWork)),
+        check,
+        &lost,
+    )?;
+    let missing = must(store.preview(&drawn, &login, 3).await, check)?;
+    ensure(missing.is_none(), check, &missing)?;
+
+    must(store.remove_project(&drawn).await, check)?;
+    let gone = must(store.previewed(&drawn).await, check)?;
+    ensure(gone.is_empty(), check, &gone)
 }
 
 async fn archives_work_and_brings_it_back<S: ChatStore>(store: &S) -> Result<(), Breach> {
@@ -437,6 +716,7 @@ fn proposal_of(ideas: &WorkIdeas, ruled: bool, names: &[&str]) -> Result<ChatPro
                 checks: Vec::new(),
                 paths: Vec::new(),
                 out_of_scope: Vec::new(),
+                judge: vec![valid(Line::parse("Images show in the chat"))?],
                 reads: BTreeSet::new(),
                 needs: BTreeSet::new(),
                 issues: BTreeSet::new(),
@@ -613,15 +893,230 @@ async fn takes_or_puts_aside_a_proposal_once_and_drops_it_with_the_work<S: ChatS
     must(store.remove_project(&plumage).await, check)
 }
 
-pub async fn run<S: ChatStore>(store: &S) -> Result<(), Breach> {
+async fn settles_one_decision_and_leaves_one_proposal<S: ChatStore>(
+    store: &S,
+    project: &ProjectId,
+    work: &WorkId,
+    sent_name: &str,
+    open_name: &str,
+) -> Result<(), Breach> {
+    let check = "gives a piece of work a decision with an item and a proposal not yet handled";
+    let first = proposal_of(&WorkIdeas::none(work), true, &[sent_name])?;
+    must(
+        store
+            .write_ideas(project, work, &IdeasWrite::Propose(first.clone()), &[])
+            .await,
+        check,
+    )?;
+    let by = valid(PlumeName::parse("ethan"))?;
+    let decision = Decision {
+        id: DecisionId::of(work, 1),
+        answers: None,
+        first: Recorded {
+            by: by.clone(),
+            at: UnixMillis::new(5),
+            ruling: must(first.ruling.clone().ok_or("a ruling"), check)?,
+        },
+        edits: Vec::new(),
+    };
+    let sent: Vec<SentItem> = first
+        .drafts
+        .iter()
+        .map(|draft| SentItem {
+            draft: draft.clone(),
+            by: by.clone(),
+            at: UnixMillis::new(5),
+        })
+        .collect();
+    let accept = IdeasWrite::Accept {
+        proposal: first.id.clone(),
+        decision: Some(decision.clone()),
+        sent,
+        handled: handled(true, 5)?,
+    };
+    must(store.write_ideas(project, work, &accept, &[]).await, check)?;
+    let read = must(store.work_ideas(project).await, check)?;
+    let ideas = must(
+        read.iter()
+            .find(|ideas| &ideas.work == work)
+            .ok_or("the work has ideas"),
+        check,
+    )?;
+    let second = proposal_of(ideas, true, &[open_name])?;
+    must(
+        store
+            .write_ideas(project, work, &IdeasWrite::Propose(second), &[])
+            .await,
+        check,
+    )
+}
+
+async fn joins_work_into_the_work_that_is_kept<S: ChatStore + ItemStore>(
+    store: &S,
+) -> Result<(), Breach> {
+    let (south_decision, linked) = joins_two_stocked_works(store).await?;
+    finds_all_of_it_in_the_kept_work(store, &south_decision, &linked).await
+}
+
+async fn joins_two_stocked_works<S: ChatStore + ItemStore>(
+    store: &S,
+) -> Result<(Recorded, ItemName), Breach> {
+    let check = "joins work into other work with all it holds, in time order";
+    let plumage = project_id("plumage")?;
+    must(store.add_project(&project("plumage", 1)?).await, check)?;
+    let north = work_id("north")?;
+    let south = work_id("south")?;
+    must(store.add_work(&work("plumage", "north")?).await, check)?;
+    must(store.add_work(&work("plumage", "south")?).await, check)?;
+    for (under, at, text) in [
+        ("north", 10, "north first"),
+        ("south", 20, "south first"),
+        ("north", 30, "north second"),
+        ("south", 40, "south second"),
+    ] {
+        must(
+            store.file_message(&plumage, &said(under, at, text)?).await,
+            check,
+        )?;
+    }
+    settles_one_decision_and_leaves_one_proposal(
+        store,
+        &plumage,
+        &north,
+        "north-sent",
+        "north-open",
+    )
+    .await?;
+    settles_one_decision_and_leaves_one_proposal(
+        store,
+        &plumage,
+        &south,
+        "south-sent",
+        "south-open",
+    )
+    .await?;
+    let before = must(store.work_ideas(&plumage).await, check)?;
+    let south_decision = must(
+        before
+            .iter()
+            .find(|ideas| ideas.work == south)
+            .and_then(|ideas| ideas.decisions.first())
+            .ok_or("south has a decision"),
+        check,
+    )?
+    .first
+    .clone();
+
+    let mut carried = item("south-sent", Task::Work, UnixMillis::new(6))?;
+    carried.links.decided_in = Some(DecisionId::of(&south, 1));
+    must(store.insert(&carried).await, check)?;
+
+    let nowhere = store
+        .join_work(&plumage, &south, &work_id("nowhere")?)
+        .await;
+    ensure(
+        matches!(nowhere, Err(ChatWriteError::UnknownWork)),
+        check,
+        &nowhere,
+    )?;
+    must(store.join_work(&plumage, &south, &north).await, check)?;
+    Ok((south_decision, carried.name))
+}
+
+async fn finds_all_of_it_in_the_kept_work<S: ChatStore + ItemStore>(
+    store: &S,
+    south_decision: &Recorded,
+    linked: &ItemName,
+) -> Result<(), Breach> {
+    let check = "joins work into other work with all it holds, in time order";
+    let plumage = project_id("plumage")?;
+    let north = work_id("north")?;
+    let south = work_id("south")?;
+    let found = must(store.project_work(&plumage).await, check)?;
+    let ids: Vec<&str> = found.iter().map(|stored| stored.id.as_str()).collect();
+    ensure(ids == ["north"], check, &ids)?;
+    let moved = must(store.chat_messages(&plumage, Some(&north)).await, check)?;
+    ensure(
+        texts(&moved) == ["north first", "south first", "north second", "south second"],
+        check,
+        &moved,
+    )?;
+    let gone = must(store.chat_messages(&plumage, Some(&south)).await, check)?;
+    ensure(gone.is_empty(), check, &gone)?;
+
+    let read = must(store.work_ideas(&plumage).await, check)?;
+    ensure(read.len() == 1, check, &read)?;
+    let joined = must(read.first().ok_or("the kept work has ideas"), check)?;
+    let decisions: Vec<String> = joined
+        .decisions
+        .iter()
+        .map(|it| it.id.to_string())
+        .collect();
+    ensure(decisions == ["north-d1", "north-d2"], check, &decisions)?;
+    let proposals: Vec<String> = joined
+        .proposals
+        .iter()
+        .map(|it| it.id.to_string())
+        .collect();
+    ensure(
+        proposals == ["north-p1", "north-p2", "north-p3", "north-p4"],
+        check,
+        &proposals,
+    )?;
+    let handled: Vec<bool> = joined
+        .proposals
+        .iter()
+        .map(|it| it.handled.is_some())
+        .collect();
+    ensure(handled == [true, false, true, false], check, &handled)?;
+    let sent: Vec<(&str, String)> = joined
+        .sent
+        .iter()
+        .map(|it| (it.draft.name.as_str(), it.draft.decision.to_string()))
+        .collect();
+    ensure(
+        sent == [
+            ("north-sent", "north-d1".to_owned()),
+            ("south-sent", "north-d2".to_owned()),
+        ],
+        check,
+        &sent,
+    )?;
+    let waiting_drafts: Vec<(&str, String)> = joined
+        .proposals
+        .iter()
+        .skip(2)
+        .filter(|it| it.handled.is_none())
+        .flat_map(|it| &it.drafts)
+        .map(|draft| (draft.name.as_str(), draft.decision.to_string()))
+        .collect();
+    ensure(
+        waiting_drafts == [("south-open", "north-d3".to_owned())],
+        check,
+        &waiting_drafts,
+    )?;
+    let kept_decision = must(joined.decisions.get(1).ok_or("a second decision"), check)?;
+    ensure(&kept_decision.first == south_decision, check, kept_decision)?;
+    let linked = must(store.get(linked).await, check)?;
+    let link = linked.and_then(|stored| stored.item.links.decided_in);
+    ensure(link == Some(DecisionId::of(&north, 2)), check, &link)?;
+    must(store.remove_project(&plumage).await, check)
+}
+
+pub async fn run<S: ChatStore + ItemStore>(store: &S) -> Result<(), Breach> {
     keeps_projects_apart(store).await?;
     keeps_work_in_the_order_it_was_added(store).await?;
     files_messages_under_work(store).await?;
+    keeps_pictures_with_their_message(store).await?;
+    keeps_every_version_of_a_design(store).await?;
+    keeps_a_preview_for_each_version_of_a_design(store).await?;
+    keeps_one_sign_off_for_each_design(store).await?;
     archives_work_and_brings_it_back(store).await?;
     removes_work_with_its_messages(store).await?;
     removes_a_project_with_all_of_it(store).await?;
     swaps_the_designer_wait_only_from_what_it_was(store).await?;
     refiles_unfiled_work_under_its_work(store).await?;
+    joins_work_into_the_work_that_is_kept(store).await?;
     let proposed = proposes_in_the_order_it_expects(store).await?;
     takes_or_puts_aside_a_proposal_once_and_drops_it_with_the_work(store, proposed).await
 }

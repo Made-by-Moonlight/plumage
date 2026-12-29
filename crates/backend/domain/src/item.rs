@@ -2,8 +2,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::time::Duration;
 
 use plumage_kernel::{
-    Craft, ItemKind, ItemLevel, ItemName, Line, Phase, PlumeName, QuestionId, ReleaseReason, Tag,
-    Title, UnixMillis, Verdict,
+    Craft, ItemKind, ItemLevel, ItemName, Line, MergeWait, Phase, PlumeName, QuestionId,
+    ReleaseReason, Tag, Title, UnixMillis, Verdict,
 };
 
 use crate::{Brief, Links, ProgressEntry, ProgressNote, Question, StatusReport};
@@ -128,6 +128,7 @@ pub struct Item {
     pub added_at: UnixMillis,
     pub state: ItemState,
     pub given_up_by: BTreeMap<PlumeName, UnixMillis>,
+    pub held_back_by: BTreeMap<PlumeName, UnixMillis>,
     pub built_by: BTreeSet<PlumeName>,
     pub needs_person: bool,
     pub to_explain: Option<Box<Question>>,
@@ -136,6 +137,7 @@ pub struct Item {
     pub listing: Listing,
     pub first_claimed_at: Option<UnixMillis>,
     pub worked: Option<Duration>,
+    pub merge_wait: Option<Box<MergeWait>>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -182,6 +184,12 @@ pub enum ClaimError {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum MergeWaitError {
+    #[error("only work that is done can wait to be merged")]
+    NotDoneWork,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum HoldError {
     #[error("nobody holds this item")]
     NotClaimed,
@@ -219,6 +227,7 @@ impl Item {
             added_at,
             state: ItemState::Open,
             given_up_by: BTreeMap::new(),
+            held_back_by: BTreeMap::new(),
             built_by: BTreeSet::new(),
             needs_person: false,
             to_explain: None,
@@ -227,6 +236,7 @@ impl Item {
             listing: Listing::Listed,
             first_claimed_at: None,
             worked: Some(Duration::ZERO),
+            merge_wait: None,
         })
     }
 
@@ -262,12 +272,33 @@ impl Item {
         Item {
             needs_person: false,
             given_up_by: BTreeMap::new(),
+            held_back_by: BTreeMap::new(),
+            ..self.clone()
+        }
+    }
+
+    pub fn waiting_to_merge(&self, wait: MergeWait) -> Result<Item, MergeWaitError> {
+        match (&self.task, &self.state) {
+            (Task::Work, ItemState::Done(_)) => Ok(Item {
+                merge_wait: Some(Box::new(wait)),
+                withdrawn: None,
+                ..self.clone()
+            }),
+            (Task::Work, ItemState::Open | ItemState::Waiting(_) | ItemState::Claimed(_))
+            | (Task::Verify(_), _) => Err(MergeWaitError::NotDoneWork),
+        }
+    }
+
+    #[must_use]
+    pub fn merge_settled(&self) -> Item {
+        Item {
+            merge_wait: None,
             ..self.clone()
         }
     }
 
     pub fn is_allowed(&self) -> bool {
-        !self.needs_person && self.given_up_by.is_empty()
+        !self.needs_person && self.given_up_by.is_empty() && self.held_back_by.is_empty()
     }
 
     pub fn claim(
@@ -378,6 +409,9 @@ impl Item {
             released.given_up_by.insert(plume.clone(), now);
             released.needs_person |= released.given_up_by.len() >= GIVE_UPS_THAT_NEED_A_PERSON;
         }
+        if reason.is_holding_back() {
+            released.held_back_by.insert(plume.clone(), now);
+        }
         Ok(released)
     }
 
@@ -472,13 +506,13 @@ mod tests {
     use std::time::Duration;
 
     use plumage_kernel::{
-        BranchName, ItemKind, ItemName, Line, Outcome, Phase, PlumeName, Prose, ReleaseReason,
-        Title, UnixMillis,
+        BranchName, ItemKind, ItemName, Line, MergeWait, Outcome, Phase, PlumeName, Prose,
+        ReleaseReason, Title, UnixMillis,
     };
 
     use super::{
-        Claim, ClaimError, Completion, HoldError, Item, ItemState, Lease, Listing, NewItemError,
-        PauseLimit, Task, Term,
+        Claim, ClaimError, Completion, HoldError, Item, ItemState, Lease, Listing, MergeWaitError,
+        NewItemError, PauseLimit, Task, Term,
     };
     use crate::{Brief, Links, ProgressNote};
 
@@ -632,6 +666,37 @@ mod tests {
             at: at(20),
             verdict: None,
         }))
+    }
+
+    fn merge_wait() -> MergeWait {
+        MergeWait {
+            why: Line::parse("it changes guarded files").unwrap(),
+            pull_request: Line::parse("https://example.test/pull/7").unwrap(),
+        }
+    }
+
+    #[test]
+    fn done_work_waits_to_be_merged_until_the_merge_is_settled() {
+        let waiting = done().waiting_to_merge(merge_wait()).unwrap();
+
+        assert_eq!(waiting.merge_wait, Some(Box::new(merge_wait())));
+        assert_eq!(waiting.merge_settled().merge_wait, None);
+    }
+
+    #[test]
+    fn only_done_work_waits_to_be_merged() {
+        assert_eq!(
+            work().waiting_to_merge(merge_wait()),
+            Err(MergeWaitError::NotDoneWork)
+        );
+        let verification = Item {
+            task: Task::Verify(ItemName::parse("x").unwrap()),
+            ..done()
+        };
+        assert_eq!(
+            verification.waiting_to_merge(merge_wait()),
+            Err(MergeWaitError::NotDoneWork)
+        );
     }
 
     #[test]
@@ -866,17 +931,15 @@ mod tests {
     #[test]
     fn giving_up_is_remembered_for_each_plume() {
         let mut item = work();
-        for (who, reason) in [
-            ("tawny", ReleaseReason::GaveUp),
-            ("snowy", ReleaseReason::Overlapping),
-            ("tawny", ReleaseReason::GaveUp),
-        ] {
+        for who in ["tawny", "snowy", "tawny"] {
             let unflagged = Item {
                 needs_person: false,
                 ..item
             };
             let claimed = unflagged.claim(&plume(who), at(10), LEASE).unwrap();
-            item = claimed.release(&plume(who), at(20), reason).unwrap();
+            item = claimed
+                .release(&plume(who), at(20), ReleaseReason::GaveUp)
+                .unwrap();
         }
 
         assert_eq!(item.state, ItemState::Open);
@@ -884,5 +947,31 @@ mod tests {
             item.given_up_by,
             [(plume("snowy"), at(20)), (plume("tawny"), at(20))].into()
         );
+    }
+
+    #[test]
+    fn holding_back_is_remembered_but_never_flags_the_item_for_a_person() {
+        let mut item = work();
+        for who in ["tawny", "snowy", "barn"] {
+            let claimed = item.claim(&plume(who), at(10), LEASE).unwrap();
+            item = claimed
+                .release(&plume(who), at(20), ReleaseReason::Overlapping)
+                .unwrap();
+        }
+
+        assert!(!item.needs_person);
+        assert!(item.given_up_by.is_empty());
+        assert_eq!(
+            item.held_back_by,
+            [
+                (plume("barn"), at(20)),
+                (plume("snowy"), at(20)),
+                (plume("tawny"), at(20)),
+            ]
+            .into()
+        );
+        assert!(!item.is_allowed());
+        assert!(item.allowed().held_back_by.is_empty());
+        assert!(item.allowed().is_allowed());
     }
 }

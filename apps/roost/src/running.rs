@@ -1,10 +1,12 @@
 use std::future::ready;
+use std::num::NonZeroU32;
 use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use plumage_client_app::{
-    Clock, Forge, GitIdentity, Keeper, PlumeSetup, PlumeStatus, Removed, RepoSource, Roost,
-    RoostControl, RoostControlError, RoostStatus, Toolchain, Transcript, UnsavedWork,
+    Clock, Enforcement, Forge, GitIdentity, Keeper, PlumeSetup, PlumeStatus, Removed, RepoSource,
+    ResourceGovernor, ResourceLimit, Roost, RoostControl, RoostControlError, RoostStatus,
+    Toolchain, Transcript, UnsavedWork, full_reason,
 };
 use plumage_kernel::{CheckCommand, PlumeName, RepoName};
 use tokio::task::JoinSet;
@@ -12,16 +14,16 @@ use tokio::task::JoinSet;
 use crate::ports::{Outside, SystemClock};
 use crate::surroundings::Surroundings;
 
-pub struct Running<F: Forge + 'static> {
-    roost: Roost<Outside<F>>,
+pub struct Running<F: Forge + 'static, G: ResourceGovernor + 'static> {
+    roost: Roost<Outside<F, G>>,
     keepers: Mutex<Option<JoinSet<()>>>,
     surroundings: Surroundings,
 }
 
-impl<F: Forge + 'static> Running<F> {
+impl<F: Forge + 'static, G: ResourceGovernor + 'static> Running<F, G> {
     pub fn start(
-        roost: Roost<Outside<F>>,
-        keepers: Vec<Keeper<Outside<F>>>,
+        roost: Roost<Outside<F, G>>,
+        keepers: Vec<Keeper<Outside<F, G>>>,
         surroundings: Surroundings,
     ) -> Self {
         let mut running = JoinSet::new();
@@ -33,6 +35,34 @@ impl<F: Forge + 'static> Running<F> {
             roost,
             keepers: Mutex::new(Some(running)),
             surroundings,
+        }
+    }
+
+    fn say_held(limit: Option<ResourceLimit>, held: &Enforcement) {
+        match limit {
+            Some(limit) => eprintln!(
+                "plumage-roost: at most {limit} for all plumes, {}",
+                held.words()
+            ),
+            None => eprintln!(
+                "plumage-roost: no limit on the machine for all plumes, {}",
+                held.words()
+            ),
+        }
+    }
+
+    pub async fn hold_to_its_limit(&self) {
+        match self.roost.hold_to_its_limit().await {
+            Ok(Some(held)) => Self::say_held(self.roost.status().resource_limit, &held),
+            Ok(None) => {
+                eprintln!(
+                    "plumage-roost: the size of this machine is unknown, so plumes use it all"
+                );
+            }
+            Err(error) => eprintln!(
+                "plumage-roost: the limit on the machine could not be kept: {}",
+                full_reason(&error)
+            ),
         }
     }
 
@@ -84,10 +114,14 @@ impl<F: Forge + 'static> Running<F> {
             let RoostStatus {
                 paused,
                 plumes: now,
+                designer: _,
                 advice: _,
                 toolchain,
                 identity: _,
                 repos: _,
+                work_limit: _,
+                resource_limit: _,
+                enforcement: _,
             } = self.status_here();
             let harnesses_now = self.surroundings.harnesses(&toolchain);
             if harnesses != harnesses_now {
@@ -123,7 +157,7 @@ impl<F: Forge + 'static> Running<F> {
     }
 }
 
-impl<F: Forge + 'static> RoostControl for Running<F> {
+impl<F: Forge + 'static, G: ResourceGovernor + 'static> RoostControl for Running<F, G> {
     fn spawn(
         &self,
         setup: &PlumeSetup,
@@ -156,15 +190,19 @@ impl<F: Forge + 'static> RoostControl for Running<F> {
         self.roost.pause().await
     }
 
-    async fn pause_design(&self) -> Result<(), RoostControlError> {
-        self.roost.pause_design().await
-    }
-
     fn set_intake_closed(
         &self,
         closed: bool,
     ) -> impl Future<Output = Result<(), RoostControlError>> {
         self.roost.set_intake_closed(closed);
+        ready(Ok(()))
+    }
+
+    fn set_design_closed(
+        &self,
+        closed: bool,
+    ) -> impl Future<Output = Result<(), RoostControlError>> {
+        self.roost.set_design_closed(closed);
         ready(Ok(()))
     }
 
@@ -193,8 +231,42 @@ impl<F: Forge + 'static> RoostControl for Running<F> {
         ready(self.roost.watch(plume))
     }
 
+    async fn pause_plume(&self, plume: &PlumeName) -> Result<(), RoostControlError> {
+        self.roost.pause_plume(plume).await
+    }
+
+    fn resume_plume(
+        &self,
+        plume: &PlumeName,
+    ) -> impl Future<Output = Result<(), RoostControlError>> {
+        ready(self.roost.resume_plume(plume))
+    }
+
     fn retry(&self, plume: &PlumeName) -> impl Future<Output = Result<(), RoostControlError>> {
         ready(self.roost.retry(plume))
+    }
+
+    fn set_work_limit(
+        &self,
+        limit: Option<NonZeroU32>,
+    ) -> impl Future<Output = Result<(), RoostControlError>> {
+        let set = self.roost.set_work_limit(limit);
+        if set.is_ok() {
+            match limit {
+                Some(limit) => eprintln!("plumage-roost: at most {limit} plumes at work at once"),
+                None => eprintln!("plumage-roost: no limit on plumes at work"),
+            }
+        }
+        ready(set)
+    }
+
+    async fn set_resource_limit(
+        &self,
+        limit: Option<ResourceLimit>,
+    ) -> Result<Enforcement, RoostControlError> {
+        let held = self.roost.set_resource_limit(limit).await?;
+        Self::say_held(limit, &held);
+        Ok(held)
     }
 
     fn set_toolchain(

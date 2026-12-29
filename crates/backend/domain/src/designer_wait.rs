@@ -93,6 +93,11 @@ pub fn kept_wait(
     }
 }
 
+pub fn writing_designer(work: &Work, now: UnixMillis) -> Option<&PlumeName> {
+    let hold = waiting(work)?.hold.as_ref()?;
+    (now < hold.until).then_some(&hold.by)
+}
+
 pub fn answered_wait(awaited: &Awaited, hold: &ReplyHold) -> Option<Awaited> {
     if awaited.asked_at <= hold.since {
         return None;
@@ -111,7 +116,7 @@ mod tests {
         Awaited, PlumeName, ProjectId, ReplyHold, Title, UnixMillis, Work, WorkId, WorkState,
     };
 
-    use super::{AnswerError, answered_wait, ask_designer, own_hold, take_work};
+    use super::{AnswerError, answered_wait, ask_designer, own_hold, take_work, writing_designer};
     use crate::Lease;
 
     const LEASE: Lease = Lease {
@@ -154,6 +159,22 @@ mod tests {
                 until: at(until),
             }),
         }
+    }
+
+    #[test]
+    fn a_designer_is_writing_while_its_hold_lasts() {
+        let all = work("a", Some(held(1, "kite", 10, 50)));
+        assert_eq!(writing_designer(&all, at(49)), Some(&plume("kite")));
+        assert_eq!(writing_designer(&all, at(50)), None);
+    }
+
+    #[test]
+    fn no_designer_is_writing_without_a_hold_or_after_an_answer() {
+        assert_eq!(writing_designer(&work("a", None), at(5)), None);
+        assert_eq!(writing_designer(&work("a", Some(asked(1))), at(5)), None);
+        let mut done = work("a", Some(held(1, "kite", 10, 50)));
+        done.state = WorkState::Done;
+        assert_eq!(writing_designer(&done, at(20)), None);
     }
 
     #[test]

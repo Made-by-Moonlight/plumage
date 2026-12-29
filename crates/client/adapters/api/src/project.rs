@@ -3,9 +3,10 @@ use plumage_client_app::{
     ProjectOpen, ProjectView, Proposing, WorkBrief,
 };
 use plumage_kernel::{
-    ChatFiling, ChatMessage, ChatProposal, CheckCommand, DraftItem, Fault, FeatureItem, Handled,
-    Line, Outcome, PlumeName, Project, ProjectId, ProposalId, Prose, RepoName, SentItem, Title,
-    UnixMillis, Work, WorkId, WorkIdeas, WorkState,
+    ChatFiling, ChatImage, ChatMessage, ChatProposal, CheckCommand, DesignPreview, DesignVersion,
+    DraftItem, Fault, FeatureItem, Handled, KeptDesign, Line, Outcome, PlumeName, Preview,
+    PreviewFailure, Previewed, Project, ProjectId, ProposalId, Prose, QuestionId, RepoName,
+    SentItem, SignOff, Title, UnixMillis, Work, WorkId, WorkIdeas, WorkState,
 };
 use plumage_protocol::brain::v1::FeatureItem as BrainFeatureItem;
 use plumage_protocol::project::v1 as pb;
@@ -20,6 +21,57 @@ use crate::wire::{
 
 fn unreadable(error: WireError) -> ProjectApiError {
     ProjectApiError::BadResponse(Fault::new(error))
+}
+
+fn design_version(sent: &pb::DesignVersion) -> Result<DesignVersion, WireError> {
+    Ok(DesignVersion {
+        name: text("design.name", Line::parse)(&sent.name)?,
+        version: sent.version,
+        by: plume("design.by", &sent.by)?,
+        at: UnixMillis::new(sent.at_ms),
+    })
+}
+
+fn wire_preview(preview: &DesignPreview) -> pb::DesignPreview {
+    pb::DesignPreview {
+        name: preview.name.as_str().to_owned(),
+        version: preview.version,
+        preview: Some(match &preview.preview {
+            Preview::Picture(picture) => pb::design_preview::Preview::Picture(wire_image(picture)),
+            Preview::Failed(failure) => {
+                pb::design_preview::Preview::Failure(pb::DesignPreviewFailure {
+                    reason: failure.reason.as_str().to_owned(),
+                    link: failure.link.as_str().to_owned(),
+                })
+            }
+        }),
+    }
+}
+
+fn kept_preview(sent: &pb::DesignPreview) -> Result<DesignPreview, WireError> {
+    let preview = match sent.preview.as_ref().ok_or(WireError::MissingPreview)? {
+        pb::design_preview::Preview::Picture(picture) => Preview::Picture(
+            ChatImage::parse(&picture.name, picture.data.clone()).map_err(WireError::Image)?,
+        ),
+        pb::design_preview::Preview::Failure(failure) => Preview::Failed(PreviewFailure {
+            reason: prose("preview.reason", &failure.reason)?,
+            link: prose("preview.link", &failure.link)?,
+        }),
+    };
+    Ok(DesignPreview {
+        name: text("preview.name", Line::parse)(&sent.name)?,
+        version: sent.version,
+        preview,
+    })
+}
+
+fn signed_off(sent: &pb::DesignSignOff) -> Result<SignOff, WireError> {
+    Ok(SignOff {
+        name: text("sign_off.name", Line::parse)(&sent.name)?,
+        version: sent.version,
+        by: wire::plume("sign_off.by", &sent.by)?,
+        at: UnixMillis::new(sent.at_ms),
+    })
 }
 
 fn project_id(field: &'static str, raw: &str) -> Result<ProjectId, WireError> {
@@ -102,21 +154,40 @@ fn brief(sent: &pb::WorkBrief) -> Result<WorkBrief, WireError> {
     })
 }
 
+fn wire_image(image: &ChatImage) -> pb::ChatImage {
+    pb::ChatImage {
+        name: image.name.as_str().to_owned(),
+        media_type: image.kind.media_type().to_owned(),
+        data: image.bytes.clone(),
+    }
+}
+
 fn message(sent: &pb::ChatMessage) -> Result<ChatMessage, WireError> {
     Ok(ChatMessage {
         work: work_id("message.work", &sent.work)?,
         by: plume("message.by", &sent.by)?,
         at: UnixMillis::new(sent.at_ms),
         text: prose("message.text", &sent.text)?,
+        images: sent
+            .images
+            .iter()
+            .map(|picture| ChatImage::parse(&picture.name, picture.data.clone()))
+            .collect::<Result<_, _>>()
+            .map_err(WireError::Image)?,
     })
 }
 
 fn open_work(sent: &pb::OpenWork) -> Result<OpenWork, WireError> {
     Ok(OpenWork {
         work: work(sent.work.as_ref().ok_or(WireError::MissingWork)?)?,
-        asked: sent.asked.as_ref().map(wire::asked).transpose()?,
+        asked: sent
+            .questions
+            .iter()
+            .map(wire::asked)
+            .collect::<Result<_, _>>()?,
         replies: sent.replies,
         latest_reply: sent.latest_reply.as_ref().map(message).transpose()?,
+        designer: given(&sent.designer, |raw| plume("designer", raw))?,
     })
 }
 
@@ -134,6 +205,7 @@ fn chat_draft(raw: &pb::ChatDraft) -> Result<DraftItem, WireError> {
         checks: each(&raw.checks, text("draft.checks", CheckCommand::parse))?,
         paths: each(&raw.paths, text("draft.paths", Line::parse))?,
         out_of_scope: each(&raw.out_of_scope, text("draft.out_of_scope", Line::parse))?,
+        judge: each(&raw.judge, text("draft.judge", Line::parse))?,
         reads: each(&raw.reads, text("draft.reads", RepoName::parse))?
             .into_iter()
             .collect(),
@@ -161,6 +233,7 @@ fn chat_draft_request(draft: &DraftItem, carries_ruling: bool) -> pb::ChatDraft 
         checks: all_sent(&draft.checks),
         paths: all_sent(&draft.paths),
         out_of_scope: all_sent(&draft.out_of_scope),
+        judge: all_sent(&draft.judge),
         needs: draft.needs.iter().map(ToString::to_string).collect(),
         reads: draft.reads.iter().map(ToString::to_string).collect(),
         issues: draft.issues.iter().map(ToString::to_string).collect(),
@@ -285,25 +358,22 @@ impl ProjectApi for GrpcBoardApi {
         work: Option<&WorkId>,
         by: &PlumeName,
         said: &Prose,
+        images: &[ChatImage],
     ) -> Result<ChatMessage, ProjectApiError> {
-        let response = self
-            .project
-            .clone()
-            .say_in_project(pb::SayInProjectRequest {
-                project: project.to_string(),
-                work: work.map_or_else(Default::default, ToString::to_string),
-                by: by.to_string(),
-                text: said.to_string(),
-            })
+        self.say(project, work, by, said, images, None).await
+    }
+
+    async fn reply_in_project(
+        &self,
+        project: &ProjectId,
+        work: &WorkId,
+        by: &PlumeName,
+        said: &Prose,
+        images: &[ChatImage],
+        question: Option<&QuestionId>,
+    ) -> Result<ChatMessage, ProjectApiError> {
+        self.say(project, Some(work), by, said, images, question)
             .await
-            .map_err(into_project_error)?
-            .into_inner();
-        response
-            .message
-            .as_ref()
-            .ok_or(WireError::MissingMessage)
-            .and_then(message)
-            .map_err(unreadable)
     }
 
     async fn list_projects(&self, archived: bool) -> Result<ProjectList, ProjectApiError> {
@@ -362,6 +432,24 @@ impl ProjectApi for GrpcBoardApi {
             .collect::<Result<_, _>>()
             .map(Archival::Waiting)
             .map_err(unreadable)
+    }
+
+    async fn join_work(
+        &self,
+        project: &ProjectId,
+        from: &WorkId,
+        into: &WorkId,
+    ) -> Result<(), ProjectApiError> {
+        self.project
+            .clone()
+            .join_work(pb::JoinWorkRequest {
+                project: project.to_string(),
+                from: from.to_string(),
+                into: into.to_string(),
+            })
+            .await
+            .map_err(into_project_error)?;
+        Ok(())
     }
 
     async fn restore_work(
@@ -477,6 +565,7 @@ impl ProjectApi for GrpcBoardApi {
                     .iter()
                     .map(|draft| chat_draft_request(draft, carries_ruling))
                     .collect(),
+                designs: Vec::new(),
             })
             .await
             .map_err(into_project_error)?
@@ -554,6 +643,198 @@ impl ProjectApi for GrpcBoardApi {
             .as_ref()
             .ok_or(WireError::MissingBrief)
             .and_then(brief)
+            .map_err(unreadable)
+    }
+
+    async fn list_designs(
+        &self,
+        project: &ProjectId,
+    ) -> Result<Vec<DesignVersion>, ProjectApiError> {
+        let response = self
+            .project
+            .clone()
+            .list_designs(pb::ListDesignsRequest {
+                project: project.to_string(),
+            })
+            .await
+            .map_err(into_project_error)?
+            .into_inner();
+        response
+            .designs
+            .iter()
+            .map(design_version)
+            .collect::<Result<_, _>>()
+            .map_err(unreadable)
+    }
+
+    async fn read_design(
+        &self,
+        project: &ProjectId,
+        name: &Line,
+        version: u32,
+    ) -> Result<KeptDesign, ProjectApiError> {
+        let response = self
+            .project
+            .clone()
+            .read_design(pb::ReadDesignRequest {
+                project: project.to_string(),
+                name: name.as_str().to_owned(),
+                version,
+            })
+            .await
+            .map_err(into_project_error)?
+            .into_inner();
+        let kept = response
+            .design
+            .as_ref()
+            .ok_or(WireError::MissingDesign)
+            .and_then(design_version)
+            .map_err(unreadable)?;
+        Ok(KeptDesign {
+            version: kept,
+            html: response.html,
+        })
+    }
+
+    async fn list_previewed(&self, project: &ProjectId) -> Result<Vec<Previewed>, ProjectApiError> {
+        let response = self
+            .project
+            .clone()
+            .list_previewed_designs(pb::ListPreviewedDesignsRequest {
+                project: project.to_string(),
+            })
+            .await
+            .map_err(into_project_error)?
+            .into_inner();
+        response
+            .designs
+            .iter()
+            .map(|sent| {
+                Ok(Previewed {
+                    name: text("design.name", Line::parse)(&sent.name)?,
+                    version: sent.version,
+                })
+            })
+            .collect::<Result<_, WireError>>()
+            .map_err(unreadable)
+    }
+
+    async fn read_design_preview(
+        &self,
+        project: &ProjectId,
+        name: &Line,
+        version: u32,
+    ) -> Result<DesignPreview, ProjectApiError> {
+        let response = self
+            .project
+            .clone()
+            .read_design_preview(pb::ReadDesignPreviewRequest {
+                project: project.to_string(),
+                name: name.as_str().to_owned(),
+                version,
+            })
+            .await
+            .map_err(into_project_error)?
+            .into_inner();
+        response
+            .preview
+            .as_ref()
+            .ok_or(WireError::MissingPreview)
+            .and_then(kept_preview)
+            .map_err(unreadable)
+    }
+
+    async fn sign_off_design(
+        &self,
+        project: &ProjectId,
+        name: &Line,
+        version: Option<u32>,
+        by: &PlumeName,
+    ) -> Result<SignOff, ProjectApiError> {
+        let response = self
+            .project
+            .clone()
+            .sign_off_design(pb::SignOffDesignRequest {
+                project: project.to_string(),
+                name: name.as_str().to_owned(),
+                version: version.unwrap_or_default(),
+                by: by.to_string(),
+            })
+            .await
+            .map_err(into_project_error)?
+            .into_inner();
+        response
+            .sign_off
+            .as_ref()
+            .ok_or(WireError::MissingSignOff)
+            .and_then(signed_off)
+            .map_err(unreadable)
+    }
+
+    async fn list_sign_offs(&self, project: &ProjectId) -> Result<Vec<SignOff>, ProjectApiError> {
+        let response = self
+            .project
+            .clone()
+            .list_design_sign_offs(pb::ListDesignSignOffsRequest {
+                project: project.to_string(),
+            })
+            .await
+            .map_err(into_project_error)?
+            .into_inner();
+        response
+            .sign_offs
+            .iter()
+            .map(signed_off)
+            .collect::<Result<_, _>>()
+            .map_err(unreadable)
+    }
+
+    async fn keep_design_preview(
+        &self,
+        project: &ProjectId,
+        preview: &DesignPreview,
+    ) -> Result<(), ProjectApiError> {
+        self.project
+            .clone()
+            .keep_design_preview(pb::KeepDesignPreviewRequest {
+                project: project.to_string(),
+                preview: Some(wire_preview(preview)),
+            })
+            .await
+            .map_err(into_project_error)?;
+        Ok(())
+    }
+}
+
+impl GrpcBoardApi {
+    async fn say(
+        &self,
+        project: &ProjectId,
+        work: Option<&WorkId>,
+        by: &PlumeName,
+        said: &Prose,
+        images: &[ChatImage],
+        question: Option<&QuestionId>,
+    ) -> Result<ChatMessage, ProjectApiError> {
+        let response = self
+            .project
+            .clone()
+            .say_in_project(pb::SayInProjectRequest {
+                project: project.to_string(),
+                work: work.map_or_else(Default::default, ToString::to_string),
+                by: by.to_string(),
+                text: said.to_string(),
+                images: images.iter().map(wire_image).collect(),
+                question: question.map_or_else(Default::default, ToString::to_string),
+            })
+            .await
+            .map_err(into_project_error)?
+            .into_inner();
+        response
+            .message
+            .as_ref()
+            .ok_or(WireError::MissingMessage)
+            .and_then(message)
             .map_err(unreadable)
     }
 }

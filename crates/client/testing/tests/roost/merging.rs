@@ -1,6 +1,9 @@
-use plumage_client_app::{CiState, MergeError, MergeMethod};
-use plumage_client_domain::AfterMerge;
-use plumage_kernel::{BranchName, CommitId, Line, Prose, Verdict, VerifyAgainReason, VerifyWhen};
+use plumage_client_app::{CiState, FailedCheck, MergeError, MergeMethod};
+use plumage_client_domain::{AfterMerge, BoardView, CardState};
+use plumage_kernel::{
+    BranchName, CommitId, Line, Prose, Remark, ReworkReason, UnixMillis, Verdict,
+    VerifyAgainReason, VerifyWhen,
+};
 
 use super::*;
 
@@ -187,29 +190,23 @@ fn a_merge_that_hit_the_forge_but_lost_its_answer_is_not_repeated() {
 }
 
 #[test]
-fn red_checks_conflicts_and_a_moved_branch_stop_the_merge() {
-    for trouble in ["red", "conflict", "moved"] {
-        let world = World::with_item("a");
-        let commit = world.built_by_someone_else();
-        match trouble {
-            "red" => world.0.forge.report_ci(&commit, CiState::Failed),
-            "conflict" => world.0.workspaces.conflict_next_merge(&["feature"]),
-            _ => world
-                .0
-                .forge
-                .push(&branch(), &CommitId::parse(&"c".repeat(40)).unwrap()),
-        }
+fn a_moved_branch_stops_the_merge() {
+    let world = World::with_item("a");
+    world.built_by_someone_else();
+    world
+        .0
+        .forge
+        .push(&branch(), &CommitId::parse(&"c".repeat(40)).unwrap());
 
-        world.verify_with(Verdict::Pass);
+    world.verify_with(Verdict::Pass);
 
-        assert_eq!(world.0.forge.merges(), [], "{trouble}");
-        assert_eq!(world.record().duty, Duty::Free, "{trouble}");
-        assert!(
-            world.record().notices[0].contains("was not merged"),
-            "{trouble}: {:?}",
-            world.record().notices
-        );
-    }
+    assert_eq!(world.0.forge.merges(), []);
+    assert_eq!(world.record().duty, Duty::Free);
+    assert!(
+        world.record().notices[0].contains("was not merged"),
+        "{:?}",
+        world.record().notices
+    );
 }
 
 #[test]
@@ -348,6 +345,211 @@ fn files_the_repo_guards_are_left_for_a_person_to_merge() {
         "{:?}",
         world.record().notices
     );
+}
+
+#[test]
+fn work_left_for_a_person_to_merge_waits_on_the_board_with_why_and_its_link_until_it_is_merged() {
+    let world = World::with_item("a");
+    let commit = world.built_by_someone_else();
+    world
+        .0
+        .workspaces
+        .change_in_every_commit(&["tools/rules.toml"], Some(GUARDED_RULES));
+
+    world.verify_with(Verdict::Pass);
+
+    let wait = world.item("a").card.merge_wait.expect("it waits");
+    assert!(
+        wait.why.as_str().contains("guarded files")
+            && wait.why.as_str().contains("tools/rules.toml"),
+        "{wait:?}"
+    );
+    assert_eq!(wait.pull_request.as_str(), "https://forge.test/pull/1");
+    let view = BoardView::arrange(UnixMillis::new(0), vec![world.item("a").card]);
+    assert_eq!(view.waiting.cards.len(), 1);
+
+    let status = world.doing_after(HOUR);
+    assert_eq!(status.doing, Doing::Idle);
+    assert!(
+        world.item("a").card.merge_wait.is_some(),
+        "still not merged"
+    );
+
+    let pull = world.0.forge.pulls()[0].clone();
+    block_on(plumage_client_app::Forge::merge(
+        &world.0.forge,
+        &source(),
+        pull.number,
+        &commit,
+        MergeMethod::Rebase,
+    ))
+    .unwrap();
+
+    world.doing_after(HOUR);
+
+    assert_eq!(world.item("a").card.merge_wait, None);
+}
+
+#[test]
+fn work_left_for_a_person_to_merge_stops_waiting_once_its_pull_request_is_closed() {
+    let world = World::with_item("a");
+    world.built_by_someone_else();
+    world
+        .0
+        .workspaces
+        .change_in_every_commit(&["tools/rules.toml"], Some(GUARDED_RULES));
+    world.verify_with(Verdict::Pass);
+    assert!(world.item("a").card.merge_wait.is_some());
+
+    world.0.forge.close_pull(&branch());
+    world.doing_after(HOUR);
+
+    assert_eq!(world.item("a").card.merge_wait, None);
+}
+
+#[test]
+fn work_whose_pull_request_is_closed_is_withdrawn_and_put_back_when_it_is_reopened() {
+    let world = World::with_item("a");
+    world.built_by_someone_else();
+    world
+        .0
+        .workspaces
+        .change_in_every_commit(&["tools/rules.toml"], Some(GUARDED_RULES));
+    world.verify_with(Verdict::Pass);
+
+    world.0.forge.close_pull(&branch());
+    world.doing_after(HOUR);
+
+    let card = world.item("a").card;
+    assert_eq!(card.merge_wait, None);
+    assert_eq!(
+        card.withdrawn.as_ref().map(|withdrawal| &withdrawal.reason),
+        Some(&Remark::pull_request_closed())
+    );
+    assert!(matches!(card.state, CardState::Done { .. }));
+    let view = BoardView::arrange(UnixMillis::new(0), vec![card]);
+    assert_eq!(view.withdrawn.cards.len(), 1);
+    assert_eq!(view.waiting.cards.len(), 0);
+
+    world.0.forge.reopen_pull(&branch());
+    world.doing_after(HOUR);
+
+    let card = world.item("a").card;
+    assert_eq!(card.withdrawn, None);
+    assert!(card.merge_wait.is_some());
+}
+
+#[test]
+fn a_pull_request_reopened_while_the_plume_holds_other_work_does_not_end_that_work() {
+    let world = World::with_item("a");
+    world.built_by_someone_else();
+    world
+        .0
+        .workspaces
+        .change_in_every_commit(&["tools/rules.toml"], Some(GUARDED_RULES));
+    world.verify_with(Verdict::Pass);
+    world.0.forge.close_pull(&branch());
+    world.doing_after(HOUR);
+    assert!(world.item("a").card.withdrawn.is_some());
+
+    world.add_checked("b", &[CHECK]);
+    world.0.checks.on(CHECK, FakeCheck::Takes(HOUR * 4));
+    world.0.harnesses.every_agent(super::checks::writes("done"));
+    world.during(HOUR, |_| world.0.forge.reopen_pull(&branch()));
+
+    assert!(world.item("a").card.merge_wait.is_some());
+    assert_eq!(
+        world.record().duty,
+        Duty::Submitted {
+            item: name("b"),
+            repo: repo()
+        }
+    );
+}
+
+#[test]
+fn done_work_waiting_to_be_merged_is_withdrawn_by_a_person_and_merged_work_is_refused() {
+    let world = World::with_item("a");
+    let commit = world.built_by_someone_else();
+    world
+        .0
+        .workspaces
+        .change_in_every_commit(&["tools/rules.toml"], Some(GUARDED_RULES));
+    world.verify_with(Verdict::Pass);
+    let actions = plumage_client_app::BoardActions {
+        api: &world.0.board,
+    };
+    let (item, person) = (name("a"), plume("barn"));
+    let reason = Remark::pull_request_closed();
+
+    let card = block_on(actions.withdraw(&item, &person, &reason)).unwrap();
+    assert_eq!(card.merge_wait, None);
+    assert!(card.withdrawn.is_some());
+    assert!(matches!(card.state, CardState::Done { .. }));
+
+    let other = World::with_item("a");
+    let merged = other.built_by_someone_else();
+    assert_eq!(merged, commit);
+    other
+        .0
+        .workspaces
+        .change_in_every_commit(&["tools/rules.toml"], Some(GUARDED_RULES));
+    other.verify_with(Verdict::Pass);
+    let pull = other.0.forge.pulls()[0].clone();
+    block_on(plumage_client_app::Forge::merge(
+        &other.0.forge,
+        &source(),
+        pull.number,
+        &merged,
+        MergeMethod::Rebase,
+    ))
+    .unwrap();
+    other.doing_after(HOUR);
+    let actions = plumage_client_app::BoardActions {
+        api: &other.0.board,
+    };
+    let refused = block_on(actions.withdraw(&item, &person, &reason)).unwrap_err();
+    assert_eq!(refused.to_string(), "this item is done and merged");
+}
+
+#[test]
+fn work_whose_pull_request_is_merged_by_a_person_is_not_withdrawn() {
+    let world = World::with_item("a");
+    let commit = world.built_by_someone_else();
+    world
+        .0
+        .workspaces
+        .change_in_every_commit(&["tools/rules.toml"], Some(GUARDED_RULES));
+    world.verify_with(Verdict::Pass);
+    let pull = world.0.forge.pulls()[0].clone();
+    block_on(plumage_client_app::Forge::merge(
+        &world.0.forge,
+        &source(),
+        pull.number,
+        &commit,
+        MergeMethod::Rebase,
+    ))
+    .unwrap();
+
+    world.doing_after(HOUR);
+
+    assert_eq!(world.item("a").card.withdrawn, None);
+}
+
+#[test]
+fn work_that_cannot_be_merged_for_another_reason_waits_for_a_person_too() {
+    let world = World::with_item("a");
+    world.built_by_someone_else();
+    world
+        .0
+        .forge
+        .push(&branch(), &CommitId::parse(&"c".repeat(40)).unwrap());
+
+    world.verify_with(Verdict::Pass);
+
+    let wait = world.item("a").card.merge_wait.expect("it waits");
+    assert!(wait.why.as_str().contains("moved on"), "{wait:?}");
+    assert_eq!(wait.pull_request.as_str(), "https://forge.test/pull/1");
 }
 
 #[test]
@@ -683,4 +885,283 @@ fn a_refusal_that_ended_another_way_does_not_shorten_the_wait_for_the_next_one()
 
     assert_eq!(world.record().duty, Duty::Free);
     assert_eq!(world.record().notices, Vec::<String>::new());
+}
+
+fn failed_job() -> FailedCheck {
+    FailedCheck {
+        job: "rust".to_owned(),
+        step: Some("just test".to_owned()),
+        log_tail: vec!["assertion failed: left == right".to_owned()],
+    }
+}
+
+fn reworks_of_a(world: &World) -> Vec<String> {
+    let snapshot = block_on(world.0.board.snapshot()).unwrap();
+    snapshot
+        .cards
+        .iter()
+        .filter(|card| card.name.as_str().starts_with("a-rework-"))
+        .map(|card| card.name.to_string())
+        .collect()
+}
+
+#[test]
+fn checks_that_failed_are_run_again_first_and_do_not_rework_work_that_passes_then() {
+    let world = World::with_item("a");
+    let commit = world.built_by_someone_else();
+    world.0.forge.report_ci(&commit, CiState::Failed);
+    world.0.forge.rerun_ends_as(CiState::Passed);
+
+    world.verify_with(Verdict::Pass);
+
+    assert_eq!(world.0.forge.reruns(), std::slice::from_ref(&commit));
+    assert_eq!(reworks_of_a(&world), Vec::<String>::new());
+    assert_eq!(world.0.forge.merges().len(), 1);
+}
+
+#[test]
+fn checks_that_fail_again_open_a_rework_that_names_the_failed_check() {
+    let world = World::with_item("a");
+    let commit = world.built_by_someone_else();
+    world.0.forge.report_ci(&commit, CiState::Failed);
+    world.0.forge.rerun_ends_as(CiState::Failed);
+    world.0.forge.report_failures(vec![failed_job()]);
+
+    world.verify_with(Verdict::Pass);
+
+    assert_eq!(world.0.forge.reruns(), std::slice::from_ref(&commit));
+    assert_eq!(world.0.forge.merges(), []);
+    assert_eq!(reworks_of_a(&world), ["a-rework-1"]);
+    let rework = world.item("a-rework-1");
+    assert_eq!(rework.links.reworks, Some(name("a")));
+    assert_eq!(rework.brief.base_commit, Some(commit.clone()));
+    let opened = &rework.progress[0];
+    assert_eq!(opened.done, Prose::rework_opened(ReworkReason::CiFailed));
+    assert_eq!(opened.commit, Some(commit));
+    let why = opened.learned.as_ref().expect("it says why").as_str();
+    assert!(why.contains("Failed job: rust, step: just test"), "{why}");
+    assert!(why.contains("assertion failed: left == right"), "{why}");
+    assert_eq!(world.item("a").card.merge_wait, None);
+    assert_eq!(world.record().duty, Duty::Free);
+}
+
+fn rework_branch() -> BranchName {
+    BranchName::for_item(&name("a-rework-1"))
+}
+
+fn submitted_rework(world: &World) -> CommitId {
+    let commit = world.built_by_someone_else();
+    world.0.forge.report_ci(&commit, CiState::Failed);
+    world.0.forge.rerun_ends_as(CiState::Failed);
+    world.0.forge.report_failures(vec![failed_job()]);
+    world.0.harnesses.next_agent(judges(Verdict::Pass));
+    world.0.harnesses.next_agent(agent([
+        WHOAMI,
+        FakeStep::Write("feature", "fixed"),
+        submit(),
+    ]));
+
+    world.doing_after(HOUR);
+
+    let briefs = world.0.harnesses.answers();
+    let built = briefs
+        .iter()
+        .find(|brief| brief.contains("a builder. This session has one item: a-rework-1"))
+        .unwrap_or_else(|| panic!("no builder was given the rework: {briefs:?}"));
+    assert!(
+        built.contains("Failed job: rust, step: just test"),
+        "{built}"
+    );
+    assert!(built.contains("assertion failed: left == right"), "{built}");
+    assert!(world.is_done("a-rework-1"));
+    world
+        .item("a-rework-1")
+        .result
+        .and_then(|result| result.final_commit)
+        .expect("the rework was submitted")
+}
+
+#[test]
+fn a_rework_for_failed_checks_is_built_from_the_failed_check_verified_and_the_work_then_merges() {
+    let world = World::with_item("a");
+    let fixed = submitted_rework(&world);
+    world.0.forge.push(&branch(), &fixed);
+    world.0.forge.report_ci(&fixed, CiState::Passed);
+    world.add_verification("verify-a-rework-1", Some("a-rework-1"));
+    world.0.harnesses.next_agent(judges(Verdict::Pass));
+
+    world.doing_after(HOUR);
+
+    assert!(world.is_done("verify-a-rework-1"));
+    assert_eq!(world.0.forge.merges().len(), 1);
+}
+
+#[test]
+fn a_rework_that_has_not_merged_closes_no_pull_request() {
+    let world = World::with_item("a");
+    submitted_rework(&world);
+
+    world.doing_after(HOUR);
+
+    assert!(world.0.forge.is_open(&branch()));
+    assert_eq!(world.0.forge.closed_with_comment(), []);
+}
+
+#[test]
+fn a_rework_that_merges_closes_the_pull_requests_of_every_attempt_it_replaces() {
+    let world = World::with_item("a");
+    let fixed = submitted_rework(&world);
+    world.0.forge.push(&rework_branch(), &fixed);
+    world.0.forge.report_ci(&fixed, CiState::Passed);
+    world.add_verification("verify-a-rework-1", Some("a-rework-1"));
+    world.0.harnesses.next_agent(judges(Verdict::Pass));
+
+    world.doing_after(HOUR);
+
+    assert_eq!(world.0.forge.merges().len(), 1);
+    assert!(!world.0.forge.is_open(&branch()));
+    let comments = world.0.forge.closed_with_comment();
+    assert_eq!(comments.len(), 1);
+    assert_eq!(comments[0].0, branch());
+    assert!(comments[0].1.contains("a-rework-1"), "{}", comments[0].1);
+    assert!(world.0.forge.pulls().iter().any(|pull| pull.merged));
+}
+
+#[test]
+fn a_rework_that_merges_closes_every_attempt_in_the_chain_it_replaces() {
+    let world = World::with_item("a");
+    let first = submitted_rework(&world);
+    let second_branch = BranchName::for_item(&name("a-rework-2"));
+    let draft = Draft {
+        name: name("a-rework-2"),
+        title: Title::parse("Rotate plume tokens daily").unwrap(),
+        verifies: None,
+        level: plumage_kernel::ItemLevel::Standard,
+        tags: Vec::new(),
+        brief: Brief {
+            outcome: Some("It works.".parse().unwrap()),
+            repo: Some(repo()),
+            ..Brief::default()
+        },
+        links: Links {
+            reworks: Some(name("a-rework-1")),
+            ..Links::default()
+        },
+    };
+    block_on(world.0.board.add(&draft)).unwrap();
+    let barn = plume("barn");
+    let submission = Submission {
+        summary: prose("Done."),
+        final_commit: Some(first.clone()),
+    };
+    block_on(world.0.board.claim(&name("a-rework-2"), &barn)).unwrap();
+    block_on(
+        world
+            .0
+            .board
+            .submit(&name("a-rework-2"), &barn, &submission),
+    )
+    .unwrap();
+    world.0.board.finish(&name("a-rework-2"));
+    for attempt in [rework_branch(), second_branch.clone()] {
+        world.0.forge.push(&attempt, &first);
+        block_on(plumage_client_app::Forge::find_or_open(
+            &world.0.forge,
+            &source(),
+            &attempt,
+            "feat: Attempt",
+        ))
+        .unwrap();
+    }
+    world.0.forge.report_ci(&first, CiState::Passed);
+    world.add_verification("verify-a-rework-2", Some("a-rework-2"));
+    world.0.harnesses.next_agent(judges(Verdict::Pass));
+
+    world.doing_after(HOUR);
+
+    assert!(!world.0.forge.is_open(&branch()));
+    assert!(!world.0.forge.is_open(&rework_branch()));
+    let closed: Vec<BranchName> = world
+        .0
+        .forge
+        .closed_with_comment()
+        .into_iter()
+        .inspect(|(_, comment)| assert!(comment.contains("a-rework-2"), "{comment}"))
+        .map(|(branch, _)| branch)
+        .collect();
+    assert!(closed.contains(&branch()), "{closed:?}");
+    assert!(closed.contains(&rework_branch()), "{closed:?}");
+}
+
+#[test]
+fn a_pull_request_plumage_did_not_open_is_left_open_when_a_rework_merges() {
+    let world = World::with_item("a");
+    let fixed = submitted_rework(&world);
+    let stranger = BranchName::parse("plumage/not-on-the-board").unwrap();
+    let person = BranchName::parse("someone/else").unwrap();
+    for branch in [&stranger, &person] {
+        world.0.forge.push(branch, &fixed);
+        block_on(plumage_client_app::Forge::find_or_open(
+            &world.0.forge,
+            &source(),
+            branch,
+            "feat: Theirs",
+        ))
+        .unwrap();
+    }
+    world.0.forge.push(&rework_branch(), &fixed);
+    world.0.forge.report_ci(&fixed, CiState::Passed);
+    world.add_verification("verify-a-rework-1", Some("a-rework-1"));
+    world.0.harnesses.next_agent(judges(Verdict::Pass));
+
+    world.doing_after(HOUR);
+
+    assert!(!world.0.forge.is_open(&branch()));
+    assert!(world.0.forge.is_open(&stranger));
+    assert!(world.0.forge.is_open(&person));
+}
+
+#[test]
+fn withdrawing_an_item_closes_its_pull_request_and_keeps_its_branch() {
+    let world = World::with_item("a");
+    world.built_by_someone_else();
+    world
+        .0
+        .workspaces
+        .change_in_every_commit(&["tools/rules.toml"], Some(GUARDED_RULES));
+    world.verify_with(Verdict::Pass);
+    assert!(world.0.forge.is_open(&branch()));
+    let actions = plumage_client_app::BoardActions {
+        api: &world.0.board,
+    };
+    let reason = Remark::parse("Not wanted any more.").unwrap();
+    block_on(actions.withdraw(&name("a"), &plume("barn"), &reason)).unwrap();
+
+    world.doing_after(HOUR);
+
+    assert!(!world.0.forge.is_open(&branch()));
+    let comments = world.0.forge.closed_with_comment();
+    assert_eq!(comments.len(), 1);
+    assert!(comments[0].1.contains("withdrawn"), "{}", comments[0].1);
+    assert_eq!(world.0.forge.pulls().len(), 1);
+}
+
+#[test]
+fn work_that_conflicts_with_the_default_branch_gets_a_rework_that_names_the_files() {
+    let world = World::with_item("a");
+    let commit = world.built_by_someone_else();
+    world.0.workspaces.conflict_next_merge(&["feature"]);
+
+    world.verify_with(Verdict::Pass);
+
+    assert_eq!(world.0.forge.merges(), []);
+    assert_eq!(reworks_of_a(&world), ["a-rework-1"]);
+    let opened = &world.item("a-rework-1").progress[0];
+    assert_eq!(opened.done, Prose::rework_opened(ReworkReason::Conflict));
+    assert_eq!(opened.commit, Some(commit));
+    let why = opened.learned.as_ref().expect("it says why").as_str();
+    assert!(
+        why.contains("conflicts with the default branch in: feature"),
+        "{why}"
+    );
 }

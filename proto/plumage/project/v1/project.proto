@@ -25,6 +25,10 @@ service ProjectService {
   rpc ArchiveWork(ArchiveWorkRequest) returns (ArchiveWorkResponse);
   // Brings archived work back, all or none, as it was.
   rpc RestoreWork(RestoreWorkRequest) returns (RestoreWorkResponse);
+  // Joins two threads that are really one: every message, decision, proposal and sent item of
+  // `from` moves into `into` in time order, the items on the board keep their link to their
+  // decision, and `from` is gone. Refused if a plume waits on a person in both.
+  rpc JoinWork(JoinWorkRequest) returns (JoinWorkResponse);
   // Removes a piece of work with its messages, after a summary of it is written to the brain. The
   // server chooses where and as whom: the first repo on the board, the commit of its latest merged
   // work, and the person as author. If the brain refuses, nothing is removed.
@@ -44,6 +48,22 @@ service ProjectService {
   // step; a titled one is never moved.
   // The answer may propose a decision and drafts, which count once a person accepts them.
   rpc AnswerChatReply(AnswerChatReplyRequest) returns (AnswerChatReplyResponse);
+  // The versions of the project's designs, which designers attach to their replies.
+  rpc ListDesigns(ListDesignsRequest) returns (ListDesignsResponse);
+  // One version of a design as it was kept, or its latest. Earlier versions stay.
+  rpc ReadDesign(ReadDesignRequest) returns (ReadDesignResponse);
+  // Keeps what a roost made of one version of a design: its picture, or why there is none. Keeping
+  // another for the same version replaces it.
+  rpc KeepDesignPreview(KeepDesignPreviewRequest) returns (KeepDesignPreviewResponse);
+  // The versions of the project's designs that have a preview, picture or failure.
+  rpc ListPreviewedDesigns(ListPreviewedDesignsRequest) returns (ListPreviewedDesignsResponse);
+  // The preview of one version of a design.
+  rpc ReadDesignPreview(ReadDesignPreviewRequest) returns (ReadDesignPreviewResponse);
+  // A person signs off one version of a design, or picks it from several: it takes the place of the
+  // version signed off before. A designer or a plume is refused with ERROR_REASON_NOT_A_PERSON.
+  rpc SignOffDesign(SignOffDesignRequest) returns (SignOffDesignResponse);
+  // The sign-off of each design of the project that has one.
+  rpc ListDesignSignOffs(ListDesignSignOffsRequest) returns (ListDesignSignOffsResponse);
   // What a designer needs to answer in one piece of work, without taking it.
   rpc ReadWorkBrief(ReadWorkBriefRequest) returns (ReadWorkBriefResponse);
   // A person takes what a designer proposed in a piece of work, in one step: its decision is
@@ -78,21 +98,53 @@ message Work {
   bool archived = 6;
 }
 
+// A picture attached to a chat message. Only PNG, JPEG, GIF and WebP are kept, found from the
+// bytes and not from the name.
+message ChatImage {
+  // What people see it called, such as `screenshot.png`.
+  string name = 1;
+  // Set by the server when it answers; ignored in a request.
+  string media_type = 2;
+  bytes data = 3;
+}
+
+// A self-contained HTML page a designer attaches to a reply. It must hold everything itself: a page
+// with a script, one that loads anything from outside the page, an empty one, or one over 1 MiB is
+// refused with the reason. At most eight to a reply.
+message Design {
+  // What the design is called. A page sent under a name that exists is its next version.
+  string name = 1;
+  string html = 2;
+}
+
+// One kept version of a design. The first is 1.
+message DesignVersion {
+  string name = 1;
+  uint32 version = 2;
+  string by = 3;
+  int64 at_ms = 4;
+}
+
 message ChatMessage {
   string work = 1;
   string by = 2;
   int64 at_ms = 3;
   string text = 4;
+  repeated ChatImage images = 5;
 }
 
 message OpenWork {
   Work work = 1;
-  // Not set unless a plume waits on a person for this work.
-  plumage.board.v1.AskedQuestion asked = 2;
+  reserved 2;
+  reserved "asked";
   // Messages of the thread after the one that started it.
   uint32 replies = 3;
   // The last of the replies. Not set while there are none.
   ChatMessage latest_reply = 4;
+  // The designer holding this work to write a reply now. Empty if none does.
+  string designer = 5;
+  // The questions of plumes that wait on a person for this work, oldest first.
+  repeated plumage.board.v1.AskedQuestion questions = 6;
 }
 
 message ReadProjectRequest {
@@ -140,6 +192,8 @@ message ChatDraft {
   repeated string issues = 13;
   // True when the item is taken before others once it is sent.
   bool priority = 14;
+  // Points for the verifier to judge, apart from the commands in `checks`.
+  repeated string judge = 15;
 }
 
 message SentDraft {
@@ -177,7 +231,13 @@ message SayInProjectRequest {
   // Empty: the message starts a new thread.
   string work = 2;
   string by = 3;
+  // May be blank when the message holds pictures.
   string text = 4;
+  // At most four, each at most 5 MiB.
+  repeated ChatImage images = 5;
+  // Empty: the message answers the oldest question that waits in the thread. Otherwise the one
+  // question it answers, if that still waits there.
+  string question = 6;
 }
 
 message SayInProjectResponse {
@@ -202,6 +262,16 @@ message RestoreWorkRequest {
 }
 
 message RestoreWorkResponse {}
+
+message JoinWorkRequest {
+  string project = 1;
+  // The thread that goes away.
+  string from = 2;
+  // The thread that keeps everything.
+  string into = 3;
+}
+
+message JoinWorkResponse {}
 
 message RemoveWorkRequest {
   string project = 1;
@@ -308,10 +378,109 @@ message AnswerChatReplyRequest {
   plumage.board.v1.Ruling ruling = 7;
   // Drafts to propose. With a ruling they carry it out and their decision is ignored.
   repeated ChatDraft drafts = 8;
+  // Pages to keep with the answer, each unchanged as the next version of the design of its name.
+  // If any is refused, nothing is kept and the answer is not written.
+  repeated Design designs = 9;
 }
 
 message AnswerChatReplyResponse {
   ChatMessage message = 1;
+  // The versions the answer made, in the order of the designs sent.
+  repeated DesignVersion designs = 2;
+}
+
+message ListDesignsRequest {
+  string project = 1;
+}
+
+message ListDesignsResponse {
+  // Every version of every design, by name and then version. The pages are not included.
+  repeated DesignVersion designs = 1;
+}
+
+message ReadDesignRequest {
+  string project = 1;
+  string name = 2;
+  // 0: the latest version.
+  uint32 version = 3;
+}
+
+message ReadDesignResponse {
+  DesignVersion design = 1;
+  // The page exactly as it was kept.
+  string html = 2;
+}
+
+// Why a version of a design has no picture.
+message DesignPreviewFailure {
+  string reason = 1;
+  // Where its full page is.
+  string link = 2;
+}
+
+// What a roost made of one version of a design.
+message DesignPreview {
+  string name = 1;
+  uint32 version = 2;
+  oneof preview {
+    ChatImage picture = 3;
+    DesignPreviewFailure failure = 4;
+  }
+}
+
+message KeepDesignPreviewRequest {
+  string project = 1;
+  DesignPreview preview = 2;
+}
+
+message KeepDesignPreviewResponse {}
+
+message ListPreviewedDesignsRequest {
+  string project = 1;
+}
+
+message ListPreviewedDesignsResponse {
+  // The name and version of each previewed design. The previews are not included.
+  repeated DesignVersion designs = 1;
+}
+
+message ReadDesignPreviewRequest {
+  string project = 1;
+  string name = 2;
+  uint32 version = 3;
+}
+
+message ReadDesignPreviewResponse {
+  DesignPreview preview = 1;
+}
+
+message DesignSignOff {
+  string name = 1;
+  uint32 version = 2;
+  string by = 3;
+  int64 at_ms = 4;
+}
+
+message SignOffDesignRequest {
+  string project = 1;
+  string name = 2;
+  // 0: the latest version.
+  uint32 version = 3;
+  // The person who signs off.
+  string by = 4;
+}
+
+message SignOffDesignResponse {
+  DesignSignOff sign_off = 1;
+}
+
+message ListDesignSignOffsRequest {
+  string project = 1;
+}
+
+message ListDesignSignOffsResponse {
+  // By name.
+  repeated DesignSignOff sign_offs = 1;
 }
 
 message ReadWorkBriefRequest {

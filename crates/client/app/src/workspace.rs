@@ -3,7 +3,8 @@ use std::future::Future;
 use std::path::PathBuf;
 
 use plumage_kernel::{
-    BranchName, CheckCommand, CommitId, Craft, Fault, ItemName, Line, PlumeName, RepoName,
+    BranchName, ChatImage, ChatMessage, CheckCommand, CommitId, Craft, Fault, ItemName, KeptDesign,
+    Line, PlumeName, RepoName,
 };
 
 use crate::GitIdentity;
@@ -332,7 +333,7 @@ pub enum Mergeability {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Changes {
     pub files: Vec<PathBuf>,
-    /// The text of `tools/rules.toml` at that commit. `None` for a repo without one.
+    /// The text of `tools/rules.toml` on the latest default branch, never the commit's own. `None` for a repo without one.
     pub rules: Option<String>,
     /// The first line of each commit it adds, newest first, without merge commits.
     pub subjects: Vec<String>,
@@ -502,6 +503,56 @@ pub struct CheckoutOrder {
 pub struct ReadingOrder {
     pub plume: PlumeName,
     pub repo: RepoSource,
+    /// Put in [`PICTURES_FOLDER`] of the checkout, for the session to look at.
+    pub pictures: Vec<Picture>,
+}
+
+/// The folder of a reading checkout that holds the pictures people attached to the chat. Nothing
+/// there is kept.
+pub const PICTURES_FOLDER: &str = ".plumage-pictures";
+
+/// The pictures the messages of a brief carry, as the files the designer's agent opens. The same
+/// file name is found again by [`picture_file`].
+pub(crate) fn pictures_of(messages: &[ChatMessage]) -> Vec<Picture> {
+    messages
+        .iter()
+        .enumerate()
+        .flat_map(|(message, said)| {
+            said.images
+                .iter()
+                .enumerate()
+                .map(move |(position, image)| Picture {
+                    file: picture_file(message, position, image),
+                    bytes: image.bytes.clone(),
+                })
+        })
+        .collect()
+}
+
+/// The name of the file that holds the `position`th picture of the `message`th message.
+pub(crate) fn picture_file(message: usize, position: usize, image: &ChatImage) -> String {
+    let stem: String = image
+        .name
+        .as_str()
+        .chars()
+        .take_while(|c| *c != '.')
+        .map(|c| if c.is_ascii_alphanumeric() { c } else { '-' })
+        .collect();
+    format!(
+        "{}-{}-{}.{}",
+        message + 1,
+        position + 1,
+        stem,
+        image.kind.extension()
+    )
+}
+
+/// A picture of the chat, as a file the designer's agent can open.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Picture {
+    /// The file's name in [`PICTURES_FOLDER`]; one that holds no folder separator.
+    pub file: String,
+    pub bytes: Vec<u8>,
 }
 
 /// How current what a designer reads is.
@@ -529,6 +580,15 @@ pub struct ReadOrder {
     /// The repo of the workspace it goes beside.
     pub beside: RepoName,
     pub repo: RepoSource,
+}
+
+/// A signed-off design for a session to read beside its workspace.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DesignOrder {
+    pub plume: PlumeName,
+    /// The repo of the workspace it goes beside.
+    pub beside: RepoName,
+    pub design: KeptDesign,
 }
 
 /// A checkout to run checks in could not be made or removed.
@@ -720,6 +780,14 @@ pub trait Workspaces: Send + Sync {
         &self,
         order: &ReadOrder,
     ) -> impl Future<Output = Result<Reading, CheckoutError>> + Send;
+
+    /// Writes the page of a signed-off design, byte for byte, in a file beside the workspace of
+    /// `beside`, and returns its path, which is the same for the same design. A design put there
+    /// before is replaced. [`close_reads`](Self::close_reads) deletes it with the other folders.
+    fn put_design(
+        &self,
+        order: &DesignOrder,
+    ) -> impl Future<Output = Result<PathBuf, CheckoutError>> + Send;
 
     /// Deletes every folder [`open_read`](Self::open_read) made beside this workspace, with what
     /// was written there. It is fine if there are none.

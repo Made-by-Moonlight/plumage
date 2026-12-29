@@ -9,8 +9,10 @@ use std::sync::Arc;
 use plumage_client_acp::{AcpHarnesses, Programs, ShellChecks};
 use plumage_client_api::{BadServerUrl, GrpcBoardApi};
 use plumage_client_app::{
-    Forge, HarnessDefinition, LoadRecordError, Pace, PlumageCommand, Roost, full_reason,
+    Forge, HarnessDefinition, LoadRecordError, Pace, PlumageCommand, ResourceGovernor, Roost,
+    full_reason,
 };
+use plumage_client_browser::Browsers;
 use plumage_client_control::{SOCKET, run_folder, serve};
 use plumage_client_git::{GitWorkspaces, Identity, Limits};
 use plumage_client_mcp::{Door, OpenDoorError, PrivateFolder};
@@ -19,6 +21,12 @@ use plumage_client_records::RecordFiles;
 use ports::{Outside, SystemClock};
 use running::Running;
 use surroundings::{Surroundings, ssh_agent, variable};
+
+fn applications_folders() -> Vec<PathBuf> {
+    let mut folders = vec![PathBuf::from("/Applications")];
+    folders.extend(variable("HOME").map(|home| home.join("Applications")));
+    folders
+}
 
 #[derive(Debug, Clone)]
 pub struct Options {
@@ -58,9 +66,10 @@ fn shared_cache(mut pace: Pace, home: &Path) -> Pace {
     pace
 }
 
-pub async fn run<F: Forge + 'static>(
+pub async fn run<F: Forge + 'static, G: ResourceGovernor + 'static>(
     options: Options,
     forge: F,
+    governor: G,
     stop: impl Future<Output = ()>,
 ) -> Result<(), RunError> {
     let Options {
@@ -121,8 +130,14 @@ pub async fn run<F: Forge + 'static>(
         harnesses: AcpHarnesses::default().with_programs(programs),
         checks: ShellChecks::default(),
         forge,
+        pictures: Browsers::new(
+            home.join("browser"),
+            std::env::var_os("PATH"),
+            applications_folders(),
+        ),
         records: RecordFiles::new(home.join("records")),
         door,
+        governor,
         clock: SystemClock,
         definitions,
         pace,
@@ -130,8 +145,12 @@ pub async fn run<F: Forge + 'static>(
     };
     let (roost, keepers) = Roost::open(outside).await.map_err(RunError::Records)?;
     let (_socket, listener) = folder.listen(SOCKET).map_err(no_folder)?;
-    eprintln!("plumage-roost: running {} plumes", keepers.len());
+    eprintln!(
+        "plumage-roost: running {} plumes",
+        roost.status().plumes.len()
+    );
     let running = Arc::new(Running::start(roost, keepers, surroundings));
+    running.hold_to_its_limit().await;
     if let Err(error) = running.ensure_designer() {
         eprintln!(
             "plumage-roost: no designer could be added: {}",

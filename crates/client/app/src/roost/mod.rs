@@ -1,4 +1,5 @@
 mod checking;
+mod closing;
 mod control;
 mod designing;
 mod identity;
@@ -8,9 +9,11 @@ mod merging;
 mod pace;
 mod pause;
 mod ports;
+mod previewing;
 mod pulling;
 mod record;
 mod removal;
+mod resources;
 mod roster;
 mod session;
 mod signal;
@@ -22,7 +25,7 @@ mod watching;
 
 pub use control::{
     Doing, PlumeStatus, REMOTE_CUT_OFF, Removed, RoostControl, RoostControlError, RoostStatus,
-    chat_notice,
+    chat_notice, plumes_words,
 };
 pub use identity::{ChosenIdentity, GitIdentity, IdentityError, IdentitySource, NO_IDENTITY};
 pub use keeper::Keeper;
@@ -32,6 +35,7 @@ pub use record::{
     Conversation, Duty, LoadRecordError, Offered, PlumeRecord, PlumeRecords, PlumeSetup, Removal,
     Role, SaveRecordError, Tally,
 };
+pub use resources::{Enforcement, MachineSize, ResourceChoice, ResourceGovernor, ResourceLimit};
 pub use roster::Roost;
 pub use toolchain::{
     OfferedFolder, SHIM_FOLDERS, ShimFolder, Toolchain, ToolchainError, ToolchainVariable,

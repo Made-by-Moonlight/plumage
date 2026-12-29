@@ -962,7 +962,7 @@ mod roost {
                     harness: "careful".to_owned(),
                     model: None,
                     tags: vec![Tag::parse("ui").unwrap()],
-                    role: Role::Designer,
+                    role: Role::Builder,
                 },
                 Some(&repo),
             )
@@ -989,7 +989,7 @@ mod roost {
             [
                 (
                     "barn",
-                    PlumeRole::Designer,
+                    PlumeRole::Builder,
                     Some(Craft::parse("careful", None, None).unwrap())
                 ),
                 (
@@ -1024,7 +1024,7 @@ mod roost {
         let asked = Prose::parse("Have the draft read aloud too.").unwrap();
         world
             .api
-            .say_in_project(&started.id, None, &wren, &asked)
+            .say_in_project(&started.id, None, &wren, &asked, &[])
             .await
             .unwrap();
 

@@ -1,12 +1,15 @@
+use std::collections::HashMap;
+
 use plumage_backend_app::{Change, ChatStore, ChatWriteError, IdeasWrite, ItemStoreError};
 use plumage_kernel::{
-    Awaited, ChatMessage, PlumeName, Project, ProjectId, Prose, QuestionId, ReplyHold, Title,
-    UnixMillis, Work, WorkId, WorkIdeas, WorkState,
+    Awaited, ChatImage, ChatMessage, Design, DesignPreview, DesignVersion, Fault, KeptDesign, Line,
+    PlumeName, Preview, PreviewFailure, Previewed, Project, ProjectId, Prose, QuestionId,
+    ReplyHold, SignOff, TextError, Title, UnixMillis, Work, WorkId, WorkIdeas, WorkState,
 };
 use sqlx::PgConnection;
 
 use crate::ideas;
-use crate::row::{CorruptRow, bad_name, bad_text};
+use crate::row::{CorruptRow, bad_image, bad_name, bad_text};
 use crate::{PgItemStore, corrupt, fault, unreadable};
 
 #[derive(Debug, sqlx::FromRow)]
@@ -31,8 +34,86 @@ struct WorkRow {
 }
 
 #[derive(Debug, sqlx::FromRow)]
+struct ImageRow {
+    number: i64,
+    name: String,
+    data: Vec<u8>,
+}
+
+#[derive(Debug, sqlx::FromRow)]
+struct DesignRow {
+    name: String,
+    version: i64,
+    by_name: String,
+    at: i64,
+}
+
+#[derive(Debug, sqlx::FromRow)]
+struct KeptDesignRow {
+    name: String,
+    version: i64,
+    by_name: String,
+    at: i64,
+    html: String,
+}
+
+#[derive(Debug, sqlx::FromRow)]
+struct PreviewedRow {
+    name: String,
+    version: i64,
+}
+
+#[derive(Debug, sqlx::FromRow)]
+struct PreviewRow {
+    picture: Option<Vec<u8>>,
+    reason: Option<String>,
+    link: Option<String>,
+}
+
+fn count_of(row: &str, version: i64) -> Result<u32, CorruptRow> {
+    u32::try_from(version).map_err(|source| CorruptRow::Count {
+        row: row.to_owned(),
+        column: "version",
+        source,
+    })
+}
+
+impl PreviewRow {
+    fn into_preview(
+        self,
+        project: &ProjectId,
+        name: &Line,
+        version: u32,
+    ) -> Result<DesignPreview, CorruptRow> {
+        let row = format!("{project}/{name}");
+        let preview = match (self.picture, self.reason, self.link) {
+            (Some(bytes), _, _) => {
+                Preview::Picture(ChatImage::parse(name.as_str(), bytes).map_err(bad_image(&row))?)
+            }
+            (None, Some(reason), Some(link)) => Preview::Failed(PreviewFailure {
+                reason: Prose::parse(&reason).map_err(bad_text(&row, "reason"))?,
+                link: Prose::parse(&link).map_err(bad_text(&row, "link"))?,
+            }),
+            (None, _, _) => {
+                return Err(CorruptRow::Text {
+                    row,
+                    column: "reason",
+                    source: TextError::Blank,
+                });
+            }
+        };
+        Ok(DesignPreview {
+            name: name.clone(),
+            version,
+            preview,
+        })
+    }
+}
+
+#[derive(Debug, sqlx::FromRow)]
 struct MessageRow {
     project: String,
+    number: i64,
     work: String,
     by_name: String,
     at: i64,
@@ -107,16 +188,114 @@ impl WorkRow {
     }
 }
 
+fn design_version(
+    project: &ProjectId,
+    name: &str,
+    version: i64,
+    by_name: &str,
+    at: i64,
+) -> Result<DesignVersion, CorruptRow> {
+    let row = format!("{project}/{name}");
+    Ok(DesignVersion {
+        name: Line::parse(name).map_err(bad_text(&row, "name"))?,
+        version: u32::try_from(version).map_err(|source| CorruptRow::Count {
+            row: row.clone(),
+            column: "version",
+            source,
+        })?,
+        by: PlumeName::parse(by_name).map_err(bad_name(&row, "by_name"))?,
+        at: UnixMillis::new(at),
+    })
+}
+
 impl MessageRow {
-    fn into_message(self) -> Result<ChatMessage, CorruptRow> {
+    fn into_message(self, images: Vec<ChatImage>) -> Result<ChatMessage, CorruptRow> {
         let row = format!("{}/{}", self.project, self.work);
         Ok(ChatMessage {
             work: WorkId::parse(&self.work).map_err(bad_name(&row, "work"))?,
             by: PlumeName::parse(&self.by_name).map_err(bad_name(&row, "by_name"))?,
             at: UnixMillis::new(self.at),
             text: Prose::parse(&self.body).map_err(bad_text(&row, "body"))?,
+            images,
         })
     }
+}
+
+async fn insert_message(
+    connection: &mut PgConnection,
+    project: &ProjectId,
+    message: &ChatMessage,
+) -> Result<(), ChatWriteError> {
+    if !has_project(connection, project).await?
+        || !has_work(connection, project, &message.work).await?
+    {
+        return Err(ChatWriteError::UnknownWork);
+    }
+    let number: i64 = sqlx::query_scalar(
+        "INSERT INTO chat_messages (project, number, work, by_name, at, body) \
+         VALUES ($1, (SELECT COALESCE(MAX(number), 0) + 1 FROM chat_messages WHERE project = $1), \
+             $2, $3, $4, $5) RETURNING number",
+    )
+    .bind(project.as_str())
+    .bind(message.work.as_str())
+    .bind(message.by.as_str())
+    .bind(message.at.get())
+    .bind(message.text.as_str())
+    .fetch_one(&mut *connection)
+    .await
+    .map_err(unwritable_chat)?;
+    for (position, image) in (0_i64..).zip(&message.images) {
+        sqlx::query(
+            "INSERT INTO chat_images (project, number, position, name, media_type, data) \
+             VALUES ($1, $2, $3, $4, $5, $6)",
+        )
+        .bind(project.as_str())
+        .bind(number)
+        .bind(position)
+        .bind(image.name.as_str())
+        .bind(image.kind.media_type())
+        .bind(image.bytes.as_slice())
+        .execute(&mut *connection)
+        .await
+        .map_err(unwritable_chat)?;
+    }
+    Ok(())
+}
+
+async fn insert_designs(
+    connection: &mut PgConnection,
+    project: &ProjectId,
+    message: &ChatMessage,
+    designs: &[Design],
+) -> Result<Vec<DesignVersion>, ChatWriteError> {
+    let mut kept = Vec::with_capacity(designs.len());
+    for design in designs {
+        let version: i64 = sqlx::query_scalar(
+            "INSERT INTO chat_designs (project, name, version, by_name, at, html) \
+             VALUES ($1, $2, \
+                 (SELECT COALESCE(MAX(version), 0) + 1 FROM chat_designs \
+                     WHERE project = $1 AND name = $2), \
+                 $3, $4, $5) RETURNING version",
+        )
+        .bind(project.as_str())
+        .bind(design.name.as_str())
+        .bind(message.by.as_str())
+        .bind(message.at.get())
+        .bind(design.html.as_str())
+        .fetch_one(&mut *connection)
+        .await
+        .map_err(unwritable_chat)?;
+        let version = design_version(
+            project,
+            design.name.as_str(),
+            version,
+            message.by.as_str(),
+            message.at.get(),
+        )
+        .map_err(corrupt_chat)?;
+        kept.push(version);
+    }
+    Ok(kept)
 }
 
 async fn has_project(
@@ -227,6 +406,10 @@ fn held(work: &Work) -> Option<&ReplyHold> {
     work.awaited.as_ref()?.hold.as_ref()
 }
 
+fn corrupt_chat(error: CorruptRow) -> ChatWriteError {
+    ChatWriteError::Unavailable(Fault::new(error))
+}
+
 pub(crate) fn unwritable_chat(error: sqlx::Error) -> ChatWriteError {
     ChatWriteError::Unavailable(fault(error))
 }
@@ -266,7 +449,7 @@ impl ChatStore for PgItemStore {
         only: Option<&WorkId>,
     ) -> Result<Vec<ChatMessage>, ItemStoreError> {
         let rows: Vec<MessageRow> = sqlx::query_as(
-            "SELECT project, work, by_name, at, body FROM chat_messages \
+            "SELECT project, number, work, by_name, at, body FROM chat_messages \
              WHERE project = $1 AND ($2::text IS NULL OR work = $2) ORDER BY number",
         )
         .bind(project.as_str())
@@ -274,8 +457,30 @@ impl ChatStore for PgItemStore {
         .fetch_all(&self.pool)
         .await
         .map_err(unreadable)?;
+        let pictures: Vec<ImageRow> = sqlx::query_as(
+            "SELECT i.number, i.name, i.data FROM chat_images i \
+             JOIN chat_messages m ON m.project = i.project AND m.number = i.number \
+             WHERE i.project = $1 AND ($2::text IS NULL OR m.work = $2) \
+             ORDER BY i.number, i.position",
+        )
+        .bind(project.as_str())
+        .bind(only.map(WorkId::as_str))
+        .fetch_all(&self.pool)
+        .await
+        .map_err(unreadable)?;
+        let mut kept: HashMap<i64, Vec<ChatImage>> = HashMap::new();
+        for picture in pictures {
+            let row = format!("{project}/{}", picture.number);
+            let image = ChatImage::parse(&picture.name, picture.data)
+                .map_err(bad_image(&row))
+                .map_err(corrupt)?;
+            kept.entry(picture.number).or_default().push(image);
+        }
         rows.into_iter()
-            .map(MessageRow::into_message)
+            .map(|row| {
+                let images = kept.remove(&row.number).unwrap_or_default();
+                row.into_message(images)
+            })
             .collect::<Result<_, _>>()
             .map_err(corrupt)
     }
@@ -368,25 +573,189 @@ impl ChatStore for PgItemStore {
         message: &ChatMessage,
     ) -> Result<(), ChatWriteError> {
         let mut transaction = self.pool.begin().await.map_err(unwritable_chat)?;
-        if !has_project(&mut transaction, project).await?
-            || !has_work(&mut transaction, project, &message.work).await?
-        {
-            return Err(ChatWriteError::UnknownWork);
-        }
-        sqlx::query(
-            "INSERT INTO chat_messages (project, number, work, by_name, at, body) \
-             VALUES ($1, (SELECT COALESCE(MAX(number), 0) + 1 FROM chat_messages WHERE project = $1), \
-                 $2, $3, $4, $5)",
+        insert_message(&mut transaction, project, message).await?;
+        transaction.commit().await.map_err(unwritable_chat)
+    }
+
+    async fn file_designed_message(
+        &self,
+        project: &ProjectId,
+        message: &ChatMessage,
+        designs: &[Design],
+    ) -> Result<Vec<DesignVersion>, ChatWriteError> {
+        let mut transaction = self.pool.begin().await.map_err(unwritable_chat)?;
+        insert_message(&mut transaction, project, message).await?;
+        let kept = insert_designs(&mut transaction, project, message, designs).await?;
+        transaction.commit().await.map_err(unwritable_chat)?;
+        Ok(kept)
+    }
+
+    async fn designs(&self, project: &ProjectId) -> Result<Vec<DesignVersion>, ItemStoreError> {
+        let rows: Vec<DesignRow> = sqlx::query_as(
+            "SELECT name, version, by_name, at FROM chat_designs \
+             WHERE project = $1 ORDER BY name, version",
         )
         .bind(project.as_str())
-        .bind(message.work.as_str())
-        .bind(message.by.as_str())
-        .bind(message.at.get())
-        .bind(message.text.as_str())
-        .execute(&mut *transaction)
+        .fetch_all(&self.pool)
+        .await
+        .map_err(unreadable)?;
+        rows.into_iter()
+            .map(|row| design_version(project, &row.name, row.version, &row.by_name, row.at))
+            .collect::<Result<_, _>>()
+            .map_err(corrupt)
+    }
+
+    async fn design(
+        &self,
+        project: &ProjectId,
+        name: &Line,
+        version: Option<u32>,
+    ) -> Result<Option<KeptDesign>, ItemStoreError> {
+        let row: Option<KeptDesignRow> = sqlx::query_as(
+            "SELECT name, version, by_name, at, html FROM chat_designs \
+             WHERE project = $1 AND name = $2 AND ($3::bigint IS NULL OR version = $3) \
+             ORDER BY version DESC LIMIT 1",
+        )
+        .bind(project.as_str())
+        .bind(name.as_str())
+        .bind(version.map(i64::from))
+        .fetch_optional(&self.pool)
+        .await
+        .map_err(unreadable)?;
+        row.map(|row| {
+            Ok(KeptDesign {
+                version: design_version(project, &row.name, row.version, &row.by_name, row.at)?,
+                html: row.html,
+            })
+        })
+        .transpose()
+        .map_err(corrupt)
+    }
+
+    async fn keep_preview(
+        &self,
+        project: &ProjectId,
+        preview: &DesignPreview,
+    ) -> Result<(), ChatWriteError> {
+        let (picture, reason, link) = match &preview.preview {
+            Preview::Picture(image) => (Some(image.bytes.as_slice()), None, None),
+            Preview::Failed(failure) => (
+                None,
+                Some(failure.reason.as_str()),
+                Some(failure.link.as_str()),
+            ),
+        };
+        let made = sqlx::query(
+            "INSERT INTO design_previews (project, name, version, picture, reason, link) \
+             SELECT $1, $2, $3, $4::bytea, $5::text, $6::text FROM chat_designs \
+             WHERE project = $1 AND name = $2 AND version = $3 \
+             ON CONFLICT (project, name, version) DO UPDATE SET \
+                 picture = excluded.picture, reason = excluded.reason, link = excluded.link",
+        )
+        .bind(project.as_str())
+        .bind(preview.name.as_str())
+        .bind(i64::from(preview.version))
+        .bind(picture)
+        .bind(reason)
+        .bind(link)
+        .execute(&self.pool)
         .await
         .map_err(unwritable_chat)?;
-        transaction.commit().await.map_err(unwritable_chat)
+        if made.rows_affected() == 0 {
+            return Err(ChatWriteError::UnknownWork);
+        }
+        Ok(())
+    }
+
+    async fn previewed(&self, project: &ProjectId) -> Result<Vec<Previewed>, ItemStoreError> {
+        let rows: Vec<PreviewedRow> = sqlx::query_as(
+            "SELECT name, version FROM design_previews WHERE project = $1 ORDER BY name, version",
+        )
+        .bind(project.as_str())
+        .fetch_all(&self.pool)
+        .await
+        .map_err(unreadable)?;
+        rows.into_iter()
+            .map(|row| {
+                let at = format!("{project}/{}", row.name);
+                Ok(Previewed {
+                    name: Line::parse(&row.name).map_err(bad_text(&at, "name"))?,
+                    version: count_of(&at, row.version)?,
+                })
+            })
+            .collect::<Result<_, CorruptRow>>()
+            .map_err(corrupt)
+    }
+
+    async fn preview(
+        &self,
+        project: &ProjectId,
+        name: &Line,
+        version: u32,
+    ) -> Result<Option<DesignPreview>, ItemStoreError> {
+        let row: Option<PreviewRow> = sqlx::query_as(
+            "SELECT picture, reason, link FROM design_previews \
+             WHERE project = $1 AND name = $2 AND version = $3",
+        )
+        .bind(project.as_str())
+        .bind(name.as_str())
+        .bind(i64::from(version))
+        .fetch_optional(&self.pool)
+        .await
+        .map_err(unreadable)?;
+        row.map(|row| row.into_preview(project, name, version))
+            .transpose()
+            .map_err(corrupt)
+    }
+
+    async fn sign_off(
+        &self,
+        project: &ProjectId,
+        sign_off: &SignOff,
+    ) -> Result<(), ChatWriteError> {
+        let made = sqlx::query(
+            "INSERT INTO design_sign_offs (project, name, version, by_name, at) \
+             SELECT $1, $2, $3::bigint, $4, $5::bigint FROM chat_designs \
+             WHERE project = $1 AND name = $2 AND version = $3 \
+             ON CONFLICT (project, name) DO UPDATE SET \
+                 version = excluded.version, by_name = excluded.by_name, at = excluded.at",
+        )
+        .bind(project.as_str())
+        .bind(sign_off.name.as_str())
+        .bind(i64::from(sign_off.version))
+        .bind(sign_off.by.as_str())
+        .bind(sign_off.at.get())
+        .execute(&self.pool)
+        .await
+        .map_err(unwritable_chat)?;
+        if made.rows_affected() == 0 {
+            return Err(ChatWriteError::UnknownWork);
+        }
+        Ok(())
+    }
+
+    async fn sign_offs(&self, project: &ProjectId) -> Result<Vec<SignOff>, ItemStoreError> {
+        let rows: Vec<DesignRow> = sqlx::query_as(
+            "SELECT name, version, by_name, at FROM design_sign_offs \
+             WHERE project = $1 ORDER BY name",
+        )
+        .bind(project.as_str())
+        .fetch_all(&self.pool)
+        .await
+        .map_err(unreadable)?;
+        rows.into_iter()
+            .map(|row| {
+                design_version(project, &row.name, row.version, &row.by_name, row.at).map(
+                    |signed| SignOff {
+                        name: signed.name,
+                        version: signed.version,
+                        by: signed.by,
+                        at: signed.at,
+                    },
+                )
+            })
+            .collect::<Result<_, _>>()
+            .map_err(corrupt)
     }
 
     async fn refile_work(
@@ -416,6 +785,102 @@ impl ChatStore for PgItemStore {
             .execute(&mut *transaction)
             .await
             .map_err(unwritable_chat)?;
+        transaction.commit().await.map_err(unwritable_chat)
+    }
+
+    async fn join_work(
+        &self,
+        project: &ProjectId,
+        from: &WorkId,
+        into: &WorkId,
+    ) -> Result<(), ChatWriteError> {
+        let mut transaction = self.pool.begin().await.map_err(unwritable_chat)?;
+        if !has_work(&mut transaction, project, from).await?
+            || !has_work(&mut transaction, project, into).await?
+        {
+            return Err(ChatWriteError::UnknownWork);
+        }
+        let project_id = project.as_str();
+        let (from, into) = (from.as_str(), into.as_str());
+        let decisions = after(
+            &mut transaction,
+            "SELECT COALESCE(MAX(number), 0) FROM chat_decisions WHERE project = $1 AND work = $2",
+            project_id,
+            into,
+        )
+        .await?;
+        let proposals = after(
+            &mut transaction,
+            "SELECT COALESCE(MAX(number), 0) FROM chat_proposals WHERE project = $1 AND work = $2",
+            project_id,
+            into,
+        )
+        .await?;
+        let sent = after(
+            &mut transaction,
+            "SELECT COALESCE(MAX(sent_position), 0) FROM chat_drafts WHERE project = $1 AND work = $2",
+            project_id,
+            into,
+        )
+        .await?;
+        for sql in [
+            "UPDATE chat_work SET \
+                 waiting = COALESCE(waiting, (SELECT waiting FROM chat_work WHERE project = $1 AND id = $2)), \
+                 awaited_at = CASE WHEN awaited_at IS NULL THEN \
+                     (SELECT awaited_at FROM chat_work WHERE project = $1 AND id = $2) ELSE awaited_at END, \
+                 held_by = CASE WHEN awaited_at IS NULL THEN \
+                     (SELECT held_by FROM chat_work WHERE project = $1 AND id = $2) ELSE held_by END, \
+                 held_since = CASE WHEN awaited_at IS NULL THEN \
+                     (SELECT held_since FROM chat_work WHERE project = $1 AND id = $2) ELSE held_since END, \
+                 held_until = CASE WHEN awaited_at IS NULL THEN \
+                     (SELECT held_until FROM chat_work WHERE project = $1 AND id = $2) ELSE held_until END \
+             WHERE project = $1 AND id = $3",
+            "UPDATE chat_messages SET work = $3 WHERE project = $1 AND work = $2",
+            "UPDATE design_usage SET work = $3 WHERE work = $2",
+            "UPDATE items SET decided_in = $3 || '-d' || (CAST(substr(decided_in, length($2) + 3) AS BIGINT) + $4), \
+                 revision = revision + 1 \
+             WHERE substr(decided_in, 1, length($2) + 2) = $2 || '-d' \
+                 AND substr(decided_in, length($2) + 3) <> '' \
+                 AND substr(decided_in, length($2) + 3) !~ '[^0-9]'",
+            "INSERT INTO chat_decisions (project, work, number, by_name, at, decided, why, considered, answers) \
+             SELECT project, $3, number + $4, by_name, at, decided, why, considered, answers \
+             FROM chat_decisions WHERE project = $1 AND work = $2",
+            "INSERT INTO chat_decision_edits (project, work, decision, number, by_name, at, decided, why, considered) \
+             SELECT project, $3, decision + $4, number, by_name, at, decided, why, considered \
+             FROM chat_decision_edits WHERE project = $1 AND work = $2",
+            "INSERT INTO chat_proposals (project, work, number, by_name, at, decided, why, considered, \
+                 handled_by, handled_at, accepted) \
+             SELECT project, $3, number + $5, by_name, at, decided, why, considered, handled_by, handled_at, accepted \
+             FROM chat_proposals WHERE project = $1 AND work = $2",
+            "INSERT INTO chat_drafts (project, work, proposal, name, position, title, decision, tags, outcome, \
+                 why, repo, checks, paths, out_of_scope, needs, reads, issues, priority, judge, sent_by, sent_at, \
+                 sent_position) \
+             SELECT project, $3, proposal + $5, name, position, title, decision + $4, tags, outcome, why, repo, \
+                 checks, paths, out_of_scope, needs, reads, issues, priority, judge, sent_by, sent_at, \
+                 CASE WHEN sent_position IS NULL THEN NULL ELSE sent_position + $6 END \
+             FROM chat_drafts WHERE project = $1 AND work = $2",
+            "DELETE FROM chat_drafts WHERE project = $1 AND work = $2",
+            "DELETE FROM chat_proposals WHERE project = $1 AND work = $2",
+            "DELETE FROM chat_decision_edits WHERE project = $1 AND work = $2",
+            "DELETE FROM chat_decisions WHERE project = $1 AND work = $2",
+            "DELETE FROM chat_work WHERE project = $1 AND id = $2",
+        ] {
+            let mut query = sqlx::query(sql);
+            for number in 1..=placeholders(sql) {
+                query = match number {
+                    1 => query.bind(project_id),
+                    2 => query.bind(from),
+                    3 => query.bind(into),
+                    4 => query.bind(decisions),
+                    5 => query.bind(proposals),
+                    _ => query.bind(sent),
+                };
+            }
+            query
+                .execute(&mut *transaction)
+                .await
+                .map_err(unwritable_chat)?;
+        }
         transaction.commit().await.map_err(unwritable_chat)
     }
 
@@ -480,6 +945,21 @@ impl ChatStore for PgItemStore {
             .execute(&mut *transaction)
             .await
             .map_err(unwritable_chat)?;
+        sqlx::query("DELETE FROM design_sign_offs WHERE project = $1")
+            .bind(project.as_str())
+            .execute(&mut *transaction)
+            .await
+            .map_err(unwritable_chat)?;
+        sqlx::query("DELETE FROM design_previews WHERE project = $1")
+            .bind(project.as_str())
+            .execute(&mut *transaction)
+            .await
+            .map_err(unwritable_chat)?;
+        sqlx::query("DELETE FROM chat_designs WHERE project = $1")
+            .bind(project.as_str())
+            .execute(&mut *transaction)
+            .await
+            .map_err(unwritable_chat)?;
         sqlx::query("DELETE FROM projects WHERE id = $1")
             .bind(project.as_str())
             .execute(&mut *transaction)
@@ -487,4 +967,25 @@ impl ChatStore for PgItemStore {
             .map_err(unwritable_chat)?;
         transaction.commit().await.map_err(unwritable_chat)
     }
+}
+
+async fn after(
+    connection: &mut PgConnection,
+    sql: &'static str,
+    project: &str,
+    work: &str,
+) -> Result<i64, ChatWriteError> {
+    sqlx::query_scalar(sql)
+        .bind(project)
+        .bind(work)
+        .fetch_one(connection)
+        .await
+        .map_err(unwritable_chat)
+}
+
+fn placeholders(sql: &str) -> usize {
+    (1..=6)
+        .rev()
+        .find(|number| sql.contains(&format!("${number}")))
+        .unwrap_or(0)
 }

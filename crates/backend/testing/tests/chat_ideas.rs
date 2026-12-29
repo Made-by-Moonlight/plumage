@@ -101,6 +101,7 @@ mod chat_ideas {
             checks: Vec::new(),
             paths: Vec::new(),
             out_of_scope: Vec::new(),
+            judge: Vec::new(),
             reads: BTreeSet::new(),
             needs: needs.iter().map(|raw| name(raw)).collect(),
             issues: BTreeSet::new(),
@@ -123,6 +124,7 @@ mod chat_ideas {
                 Some(&work()),
                 &ethan(),
                 &Prose::parse("Rotate daily?").unwrap(),
+                Vec::new(),
             ),
         )
         .unwrap();
@@ -262,6 +264,7 @@ mod chat_ideas {
                 None,
                 &ethan(),
                 &Prose::parse("Rotate daily?").unwrap(),
+                Vec::new(),
             ),
         )
         .unwrap()
@@ -464,6 +467,7 @@ mod chat_ideas {
             added_at: UnixMillis::new(2),
             state: plumage_backend_domain::ItemState::Open,
             given_up_by: std::collections::BTreeMap::new(),
+            held_back_by: std::collections::BTreeMap::new(),
             built_by: BTreeSet::new(),
             needs_person: false,
             to_explain: None,
@@ -472,6 +476,7 @@ mod chat_ideas {
             listing: Listing::Listed,
             first_claimed_at: None,
             worked: Some(std::time::Duration::ZERO),
+            merge_wait: None,
         };
         block_on(store.insert(&taken)).unwrap();
         assert!(matches!(

@@ -2,15 +2,15 @@ use std::collections::BTreeMap;
 use std::future::Future;
 
 use plumage_client_domain::{
-    AskedQuestion, Brief, Card, CheckRun, ItemDetail, Links, MoneyError, parse_dollars,
+    AskedQuestion, Brief, Card, CheckRun, ItemDetail, LinkedIssue, Links, MoneyError, parse_dollars,
 };
 use plumage_kernel::{
     AnswerText, BranchName, ChatFiling, CommitId, Craft, DraftItem, Fault, ItemCost, ItemLevel,
-    ItemName, Micros, Phase, PlumeName, PlumePresence, Prose, Question, QuestionId, ReleaseReason,
-    Remark, RepoName, Ruling, Statement, StatusSource, Tag, Title, TokenUsage, UnixMillis, Verdict,
-    VerifyAgainReason, WorkId,
+    ItemName, MergeWait, Micros, Phase, PlumeName, PlumePresence, Prose, Question, QuestionId,
+    ReleaseReason, Remark, RepoName, ReworkReason, Ruling, Statement, StatusSource, Tag, Title,
+    TokenUsage, UnixMillis, Verdict, VerifyAgainReason, WorkId,
 };
-use plumage_kernel::{CheckCommand, ItemEdit, Line, Outcome};
+use plumage_kernel::{CheckCommand, DesignWait, ItemEdit, KeptDesign, Line, Outcome};
 
 /// The board as the server last saw it, with the server's own clock.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -157,6 +157,14 @@ pub struct Assignee {
     pub tags: Vec<Tag>,
     /// What the plume works with. The server records it on the item and beside the plume.
     pub craft: Option<Craft>,
+}
+
+/// The item a plume was given, with the text of the issues it links as the tracker held them when
+/// the plume was given it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Assigned {
+    pub card: Card,
+    pub issues: Vec<LinkedIssue>,
 }
 
 /// What a plume does with an item it holds.
@@ -368,6 +376,13 @@ pub trait BoardApi: Send + Sync {
         name: &ItemName,
     ) -> impl Future<Output = Result<ItemDetail, BoardApiError>> + Send;
 
+    /// The version of the awaited design that a person signed off, with its page exactly as it was
+    /// kept, or `None` while none is signed off.
+    fn signed_design(
+        &self,
+        wait: &DesignWait,
+    ) -> impl Future<Output = Result<Option<KeptDesign>, BoardApiError>> + Send;
+
     fn add(&self, draft: &Draft) -> impl Future<Output = Result<Card, BoardApiError>> + Send;
 
     /// Puts an item on the board that no plume takes until a person allows it.
@@ -393,7 +408,7 @@ pub trait BoardApi: Send + Sync {
     fn assign_item(
         &self,
         assignee: &Assignee,
-    ) -> impl Future<Output = Result<Option<Card>, BoardApiError>> + Send;
+    ) -> impl Future<Output = Result<Option<Assigned>, BoardApiError>> + Send;
 
     fn act(
         &self,
@@ -446,6 +461,27 @@ pub trait BoardApi: Send + Sync {
         reason: VerifyAgainReason,
         by: &PlumeName,
     ) -> impl Future<Output = Result<ItemName, BoardApiError>> + Send;
+
+    /// Opens a rework on verified work that cannot land, from `commit`, and returns it. `why` says
+    /// which check failed or what conflicts and is the rework's first progress note. Asking again
+    /// for the same commit and reason returns the one opened before.
+    fn open_rework(
+        &self,
+        work: &ItemName,
+        commit: &CommitId,
+        reason: ReworkReason,
+        why: &Prose,
+        by: &PlumeName,
+    ) -> impl Future<Output = Result<ItemName, BoardApiError>> + Send;
+
+    /// Says that verified work waits for a person to merge it, with why and where its pull request
+    /// is, or, with `None`, that its pull request is merged or closed. Saying the same again is
+    /// safe.
+    fn report_merge(
+        &self,
+        work: &ItemName,
+        wait: Option<&MergeWait>,
+    ) -> impl Future<Output = Result<(), BoardApiError>> + Send;
 
     /// Says how the checks of submitted work went, one run for each check the item names.
     /// `commit` must be the one submitted last. When the work is verified after merge,

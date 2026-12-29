@@ -51,7 +51,7 @@ fn clean(raw: &str, shape: Shape, max: usize) -> Result<String, TextError> {
 }
 
 macro_rules! text_type {
-    ($(#[$meta:meta])* $name:ident, $shape:expr, $max:literal) => {
+    ($(#[$meta:meta])* $name:ident, $shape:expr, $max:expr) => {
         $(#[$meta])*
         #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
         pub struct $name(String);
@@ -138,6 +138,30 @@ text_type!(
     10_000
 );
 
+impl Prose {
+    /// Text made to fit: control characters other than line breaks and tabs become spaces, and
+    /// what is too long is cut. Nothing becomes a note that there was nothing to say.
+    pub fn lossy(raw: &str) -> Self {
+        let cleaned: String = raw
+            .chars()
+            .map(|c| {
+                if c.is_control() && !matches!(c, '\n' | '\t') {
+                    ' '
+                } else {
+                    c
+                }
+            })
+            .take(10_000)
+            .collect();
+        let trimmed = cleaned.trim();
+        if trimmed.is_empty() {
+            Self("(nothing was said)".to_owned())
+        } else {
+            Self(trimmed.to_owned())
+        }
+    }
+}
+
 /// What a plume asks a person. One sentence of at most 150 characters, without a commit hash or
 /// an item id, because a person reads it at a glance and has no use for either.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -149,6 +173,8 @@ pub const MOST_QUESTION: usize = 150;
 pub const MOST_FACTS: usize = 1_000;
 /// The most characters a designer's reply may have unless the person asked for detail.
 pub const MOST_REPLY: usize = 1_200;
+/// The most characters a person's answer to a question may have.
+pub const MOST_ANSWER: usize = 5_000;
 const MOST_STORED_QUESTION: usize = 2_000;
 const SHORTEST_HASH: usize = 7;
 const MOST_ITEM_WORDS: usize = 2;
@@ -224,7 +250,7 @@ text_type!(
     /// What a person answered, at most 5,000 characters.
     AnswerText,
     Shape::Prose,
-    5_000
+    MOST_ANSWER
 );
 text_type!(
     /// What somebody says about an open question without asking or answering it: what a person
@@ -443,6 +469,11 @@ impl Prose {
 }
 
 impl Remark {
+    /// Why work that is done was taken off the board: its pull request was closed, not merged.
+    pub fn pull_request_closed() -> Self {
+        Self("The pull request was closed without being merged.".to_owned())
+    }
+
     /// Why a rework that waited for something new is offered again after a person edited it.
     pub fn edited_instead() -> Self {
         Self("The item was edited, which is something new to go on.".to_owned())
@@ -596,6 +627,8 @@ mod tests {
         assert!(!both.as_str().contains('…'));
         let why = Prose::rework_waits();
         assert_eq!(Prose::parse(why.as_str()), Ok(why));
+        let closed = Remark::pull_request_closed();
+        assert_eq!(Remark::parse(closed.as_str()), Ok(closed));
         let edited = Remark::edited_instead();
         assert_eq!(Remark::parse(edited.as_str()), Ok(edited));
         let work = crate::WorkId::parse(&"t".repeat(64)).unwrap();

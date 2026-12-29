@@ -6,8 +6,9 @@ use plumage_backend_domain::{DesignUsage, Item, ModelPrice, Question, SessionUsa
 use plumage_backend_postgres::PgItemStore;
 use plumage_backend_sqlite::SqliteItemStore;
 use plumage_kernel::{
-    Awaited, ChatMessage, ItemName, PlumeName, PlumePresence, Project, ProjectId, QuestionId,
-    UnixMillis, Work, WorkId, WorkIdeas,
+    Awaited, ChatMessage, Design, DesignPreview, DesignVersion, ItemName, KeptDesign, Line,
+    PlumeName, PlumePresence, Previewed, Project, ProjectId, QuestionId, SignOff, UnixMillis, Work,
+    WorkId, WorkIdeas,
 };
 
 pub enum AnyStore {
@@ -315,6 +316,87 @@ impl ChatStore for AnyStore {
         }
     }
 
+    async fn file_designed_message(
+        &self,
+        project: &ProjectId,
+        message: &ChatMessage,
+        designs: &[Design],
+    ) -> Result<Vec<DesignVersion>, ChatWriteError> {
+        match self {
+            AnyStore::Sqlite(store) => store.file_designed_message(project, message, designs).await,
+            AnyStore::Postgres(store) => {
+                store.file_designed_message(project, message, designs).await
+            }
+        }
+    }
+
+    async fn designs(&self, project: &ProjectId) -> Result<Vec<DesignVersion>, ItemStoreError> {
+        match self {
+            AnyStore::Sqlite(store) => store.designs(project).await,
+            AnyStore::Postgres(store) => store.designs(project).await,
+        }
+    }
+
+    async fn design(
+        &self,
+        project: &ProjectId,
+        name: &Line,
+        version: Option<u32>,
+    ) -> Result<Option<KeptDesign>, ItemStoreError> {
+        match self {
+            AnyStore::Sqlite(store) => store.design(project, name, version).await,
+            AnyStore::Postgres(store) => store.design(project, name, version).await,
+        }
+    }
+
+    async fn keep_preview(
+        &self,
+        project: &ProjectId,
+        preview: &DesignPreview,
+    ) -> Result<(), ChatWriteError> {
+        match self {
+            AnyStore::Sqlite(store) => store.keep_preview(project, preview).await,
+            AnyStore::Postgres(store) => store.keep_preview(project, preview).await,
+        }
+    }
+
+    async fn previewed(&self, project: &ProjectId) -> Result<Vec<Previewed>, ItemStoreError> {
+        match self {
+            AnyStore::Sqlite(store) => store.previewed(project).await,
+            AnyStore::Postgres(store) => store.previewed(project).await,
+        }
+    }
+
+    async fn preview(
+        &self,
+        project: &ProjectId,
+        name: &Line,
+        version: u32,
+    ) -> Result<Option<DesignPreview>, ItemStoreError> {
+        match self {
+            AnyStore::Sqlite(store) => store.preview(project, name, version).await,
+            AnyStore::Postgres(store) => store.preview(project, name, version).await,
+        }
+    }
+
+    async fn sign_off(
+        &self,
+        project: &ProjectId,
+        sign_off: &SignOff,
+    ) -> Result<(), ChatWriteError> {
+        match self {
+            AnyStore::Sqlite(store) => store.sign_off(project, sign_off).await,
+            AnyStore::Postgres(store) => store.sign_off(project, sign_off).await,
+        }
+    }
+
+    async fn sign_offs(&self, project: &ProjectId) -> Result<Vec<SignOff>, ItemStoreError> {
+        match self {
+            AnyStore::Sqlite(store) => store.sign_offs(project).await,
+            AnyStore::Postgres(store) => store.sign_offs(project).await,
+        }
+    }
+
     async fn refile_work(
         &self,
         project: &ProjectId,
@@ -324,6 +406,18 @@ impl ChatStore for AnyStore {
         match self {
             AnyStore::Sqlite(store) => store.refile_work(project, from, into).await,
             AnyStore::Postgres(store) => store.refile_work(project, from, into).await,
+        }
+    }
+
+    async fn join_work(
+        &self,
+        project: &ProjectId,
+        from: &WorkId,
+        into: &WorkId,
+    ) -> Result<(), ChatWriteError> {
+        match self {
+            AnyStore::Sqlite(store) => store.join_work(project, from, into).await,
+            AnyStore::Postgres(store) => store.join_work(project, from, into).await,
         }
     }
 

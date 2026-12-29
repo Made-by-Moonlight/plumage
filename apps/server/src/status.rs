@@ -1,19 +1,22 @@
 use plumage_backend_app::{
     AcceptChatProposalError, AnswerInChatError, ArchiveWorkError, DiscardChatProposalError,
-    KeepChatReplyError, ListProjectsError, ReadProjectError, ReadWorkBriefError,
-    RemoveProjectError, RestoreWorkError, SayInProjectError, StartProjectError, TakeWorkError,
+    JoinWorkError, KeepChatReplyError, KeepPreviewError, ListDesignsError, ListPreviewedError,
+    ListProjectsError, ListSignOffsError, ReadDesignError, ReadPreviewError, ReadProjectError,
+    ReadWorkBriefError, RemoveProjectError, RestoreWorkError, SayInProjectError,
+    SignOffDesignError, StartProjectError, TakeWorkError,
 };
 use plumage_backend_app::{
     ActOnClaimError, AddItemError, AllowItemError, AnswerQuestionError, AskQuestionError,
     AssignItemError, ClaimItemError, DeleteItemsError, EditItemError, GetItemError, ListBoardError,
     ListPlumeCostsError, ListPlumesError, ListPricesError, ListQuestionsError, OfferAgainError,
     OpenReworkError, ReadLinkedIssuesError, ReportChecksError, ReportDesignUsageError,
-    ReportStatusError, ReportUsageError, RequestContextError, SaveProgressError, SetPriceError,
-    SplitItemError, SubmitItemError, VerifyAgainError, WithdrawItemError, WithdrawQuestionError,
+    ReportMergeError, ReportStatusError, ReportUsageError, RequestContextError, SaveProgressError,
+    SetPriceError, SplitItemError, SubmitItemError, VerifyAgainError, WithdrawItemError,
+    WithdrawQuestionError,
 };
 use plumage_backend_app::{BrainStoreError, BriefBrainError, SearchBrainError, WriteBrainError};
 use plumage_backend_domain::ProposeError;
-use plumage_kernel::{Fault, ItemName, PlumeName, QuestionId};
+use plumage_kernel::{Fault, ItemName, MOST_ANSWER, PlumeName, QuestionId};
 use plumage_protocol::errors::v1::ErrorReason;
 use tonic::{Code, Status};
 use tonic_types::{ErrorDetails, StatusExt};
@@ -191,6 +194,18 @@ pub fn verify_again(error: &VerifyAgainError) -> Status {
     }
 }
 
+pub fn report_merge(error: &ReportMergeError) -> Status {
+    let message = error.to_string();
+    match error {
+        ReportMergeError::NotFound => status(Code::NotFound, ErrorReason::ItemNotFound, message),
+        ReportMergeError::NotDoneWork => {
+            status(Code::FailedPrecondition, ErrorReason::NotVerified, message)
+        }
+        ReportMergeError::Contended => status(Code::Aborted, ErrorReason::Contended, message),
+        ReportMergeError::Unavailable(fault) => unavailable(fault),
+    }
+}
+
 pub fn open_rework(error: &OpenReworkError) -> Status {
     let message = error.to_string();
     match error {
@@ -198,6 +213,11 @@ pub fn open_rework(error: &OpenReworkError) -> Status {
         OpenReworkError::NotVerified => {
             status(Code::FailedPrecondition, ErrorReason::NotVerified, message)
         }
+        OpenReworkError::TooOften => status(
+            Code::FailedPrecondition,
+            ErrorReason::VerifiedTooOften,
+            message,
+        ),
         OpenReworkError::Contended => status(Code::Aborted, ErrorReason::Contended, message),
         OpenReworkError::Unavailable(fault) => unavailable(fault),
     }
@@ -756,6 +776,7 @@ pub fn say_in_project(error: &SayInProjectError) -> Status {
     match error {
         SayInProjectError::UnknownProject => no_project(message),
         SayInProjectError::UnknownWork | SayInProjectError::Archived => no_work(message),
+        SayInProjectError::TooLongToAnswer(_) => too_long(MOST_ANSWER, message),
         SayInProjectError::Unavailable(fault) => unavailable(fault),
     }
 }
@@ -843,6 +864,84 @@ pub fn discard_chat_proposal(error: &DiscardChatProposalError) -> Status {
     }
 }
 
+pub fn list_designs(error: &ListDesignsError) -> Status {
+    let message = error.to_string();
+    match error {
+        ListDesignsError::UnknownProject => no_project(message),
+        ListDesignsError::Unavailable(fault) => unavailable(fault),
+    }
+}
+
+pub fn read_design(error: &ReadDesignError) -> Status {
+    let message = error.to_string();
+    match error {
+        ReadDesignError::UnknownProject => no_project(message),
+        ReadDesignError::UnknownDesign => invalid(&[FieldViolation {
+            field: "name",
+            problem: message,
+        }]),
+        ReadDesignError::Unavailable(fault) => unavailable(fault),
+    }
+}
+
+pub fn sign_off_design(error: &SignOffDesignError) -> Status {
+    let message = error.to_string();
+    match error {
+        SignOffDesignError::UnknownProject => no_project(message),
+        SignOffDesignError::UnknownDesign => invalid(&[FieldViolation {
+            field: "name",
+            problem: message,
+        }]),
+        SignOffDesignError::NotAPerson { by } => status_with(
+            Code::PermissionDenied,
+            ErrorReason::NotAPerson,
+            message,
+            vec![("by".to_owned(), by.to_string())],
+        ),
+        SignOffDesignError::Unavailable(fault) => unavailable(fault),
+    }
+}
+
+pub fn list_sign_offs(error: &ListSignOffsError) -> Status {
+    let message = error.to_string();
+    match error {
+        ListSignOffsError::UnknownProject => no_project(message),
+        ListSignOffsError::Unavailable(fault) => unavailable(fault),
+    }
+}
+
+pub fn keep_preview(error: &KeepPreviewError) -> Status {
+    let message = error.to_string();
+    match error {
+        KeepPreviewError::UnknownProject => no_project(message),
+        KeepPreviewError::UnknownDesign => invalid(&[FieldViolation {
+            field: "preview",
+            problem: message,
+        }]),
+        KeepPreviewError::Unavailable(fault) => unavailable(fault),
+    }
+}
+
+pub fn list_previewed(error: &ListPreviewedError) -> Status {
+    let message = error.to_string();
+    match error {
+        ListPreviewedError::UnknownProject => no_project(message),
+        ListPreviewedError::Unavailable(fault) => unavailable(fault),
+    }
+}
+
+pub fn read_preview(error: &ReadPreviewError) -> Status {
+    let message = error.to_string();
+    match error {
+        ReadPreviewError::UnknownProject => no_project(message),
+        ReadPreviewError::NoPreview => invalid(&[FieldViolation {
+            field: "name",
+            problem: message,
+        }]),
+        ReadPreviewError::Unavailable(fault) => unavailable(fault),
+    }
+}
+
 pub fn read_work_brief(error: &ReadWorkBriefError) -> Status {
     let message = error.to_string();
     match error {
@@ -858,6 +957,23 @@ pub fn archive_work(error: &ArchiveWorkError) -> Status {
         ArchiveWorkError::UnknownProject => no_project(message),
         ArchiveWorkError::UnknownWork => no_work(message),
         ArchiveWorkError::Unavailable(fault) => unavailable(fault),
+    }
+}
+
+pub fn join_work(error: &JoinWorkError) -> Status {
+    let message = error.to_string();
+    match error {
+        JoinWorkError::UnknownProject => no_project(message),
+        JoinWorkError::UnknownWork => no_work(message),
+        JoinWorkError::SameWork => invalid(&[FieldViolation {
+            field: "into",
+            problem: message,
+        }]),
+        JoinWorkError::BothWaiting => invalid(&[FieldViolation {
+            field: "from",
+            problem: message,
+        }]),
+        JoinWorkError::Unavailable(fault) => unavailable(fault),
     }
 }
 
@@ -934,9 +1050,9 @@ mod tests {
         AssignItemError, ClaimItemError, DeleteItemsError, EditItemError, GetItemError,
         ListBoardError, ListPlumeCostsError, ListPlumesError, ListPricesError, ListQuestionsError,
         OfferAgainError, OpenReworkError, ReportChecksError, ReportDesignUsageError,
-        ReportStatusError, ReportUsageError, RequestContextError, SaveProgressError, SetPriceError,
-        SplitItemError, SubmitItemError, VerifyAgainError, WithdrawItemError,
-        WithdrawQuestionError,
+        ReportMergeError, ReportStatusError, ReportUsageError, RequestContextError,
+        SaveProgressError, SetPriceError, SplitItemError, SubmitItemError, VerifyAgainError,
+        WithdrawItemError, WithdrawQuestionError,
     };
     use plumage_backend_domain::LinkError;
     use plumage_kernel::{Fault, ItemName, PlumeName, QuestionId};
@@ -1205,6 +1321,28 @@ mod tests {
     }
 
     #[test]
+    fn maps_report_merge_errors() {
+        insta::assert_snapshot!(table(&[
+            (
+                "ReportMergeError::NotFound",
+                super::report_merge(&ReportMergeError::NotFound),
+            ),
+            (
+                "ReportMergeError::NotDoneWork",
+                super::report_merge(&ReportMergeError::NotDoneWork),
+            ),
+            (
+                "ReportMergeError::Contended",
+                super::report_merge(&ReportMergeError::Contended),
+            ),
+            (
+                "ReportMergeError::Unavailable",
+                super::report_merge(&ReportMergeError::Unavailable(fault())),
+            ),
+        ]));
+    }
+
+    #[test]
     fn maps_open_rework_errors() {
         insta::assert_snapshot!(table(&[
             (
@@ -1214,6 +1352,10 @@ mod tests {
             (
                 "OpenReworkError::NotVerified",
                 super::open_rework(&OpenReworkError::NotVerified),
+            ),
+            (
+                "OpenReworkError::TooOften",
+                super::open_rework(&OpenReworkError::TooOften),
             ),
             (
                 "OpenReworkError::Contended",

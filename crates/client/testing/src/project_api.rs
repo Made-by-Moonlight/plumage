@@ -8,8 +8,9 @@ use plumage_client_app::{
     ProjectList, ProjectOpen, ProjectView, Proposing, WorkBrief,
 };
 use plumage_kernel::{
-    Awaited, ChatFiling, ChatMessage, ChatProposal, Decision, DraftItem, Fault, Handled, PlumeName,
-    Project, ProjectId, ProposalId, Prose, Recorded, ReplyHold, SentItem, Title, Work, WorkId,
+    Awaited, ChatFiling, ChatImage, ChatMessage, ChatProposal, Decision, DesignPreview,
+    DesignVersion, DraftItem, Fault, Handled, KeptDesign, Line, PlumeName, Previewed, Project,
+    ProjectId, ProposalId, Prose, Recorded, ReplyHold, SentItem, SignOff, Title, Work, WorkId,
     WorkIdeas, WorkState,
 };
 
@@ -23,6 +24,9 @@ struct State {
     work: Vec<Work>,
     messages: Vec<(ProjectId, ChatMessage)>,
     ideas: Vec<(ProjectId, WorkIdeas)>,
+    designs: Vec<(ProjectId, KeptDesign)>,
+    previews: Vec<(ProjectId, DesignPreview)>,
+    sign_offs: Vec<(ProjectId, SignOff)>,
 }
 
 impl State {
@@ -116,7 +120,12 @@ impl State {
         Ok((work, ideas, proposal))
     }
 
-    fn open_of(&self, project: &ProjectId, archived: bool) -> Vec<OpenWork> {
+    fn open_of(
+        &self,
+        project: &ProjectId,
+        archived: bool,
+        now: plumage_kernel::UnixMillis,
+    ) -> Vec<OpenWork> {
         self.work
             .iter()
             .filter(|work| {
@@ -134,9 +143,15 @@ impl State {
                 let replies = thread.len().saturating_sub(1);
                 OpenWork {
                     work: work.clone(),
-                    asked: None,
+                    asked: Vec::new(),
                     replies: u32::try_from(replies).unwrap_or(u32::MAX),
                     latest_reply: thread.last().filter(|_| replies > 0).copied().cloned(),
+                    designer: work
+                        .awaited
+                        .as_ref()
+                        .and_then(|awaited| awaited.hold.as_ref())
+                        .filter(|hold| now < hold.until)
+                        .map(|hold| hold.by.clone()),
                 }
             })
             .collect()
@@ -207,6 +222,9 @@ impl FakeProjectApi {
             work: Vec::new(),
             messages: Vec::new(),
             ideas: Vec::new(),
+            designs: Vec::new(),
+            previews: Vec::new(),
+            sign_offs: Vec::new(),
         })))
     }
 
@@ -224,6 +242,37 @@ impl FakeProjectApi {
     pub fn with_work(self, work: Work) -> Self {
         self.state().work.push(work);
         self
+    }
+
+    pub fn add_design(&self, project: &ProjectId, name: &Line, html: &str, by: &PlumeName) {
+        let mut state = self.state();
+        let before = state
+            .designs
+            .iter()
+            .filter(|(of, kept)| of == project && &kept.version.name == name)
+            .count();
+        let version = DesignVersion {
+            name: name.clone(),
+            version: u32::try_from(before).map_or(u32::MAX, |count| count.saturating_add(1)),
+            by: by.clone(),
+            at: state.clock.now(),
+        };
+        state.designs.push((
+            project.clone(),
+            KeptDesign {
+                version,
+                html: html.to_owned(),
+            },
+        ));
+    }
+
+    pub fn previews(&self, project: &ProjectId) -> Vec<DesignPreview> {
+        self.state()
+            .previews
+            .iter()
+            .filter(|(of, _)| of == project)
+            .map(|(_, kept)| kept.clone())
+            .collect()
     }
 
     pub fn work(&self, project: &ProjectId, id: &WorkId) -> Option<Work> {
@@ -246,7 +295,7 @@ impl FakeProjectApi {
         let found = state.project(project)?.clone();
         if let Some(id) = only
             && state
-                .open_of(project, true)
+                .open_of(project, true, state.clock.now())
                 .iter()
                 .all(|open| &open.work.id != id)
         {
@@ -255,7 +304,7 @@ impl FakeProjectApi {
         Ok(ProjectView {
             now: state.clock.now(),
             project: found,
-            open: state.open_of(project, archived),
+            open: state.open_of(project, archived, state.clock.now()),
             messages: state
                 .messages
                 .iter()
@@ -281,6 +330,7 @@ impl FakeProjectApi {
         work: Option<&WorkId>,
         by: &PlumeName,
         text: &Prose,
+        images: &[ChatImage],
     ) -> Result<ChatMessage, ProjectApiError> {
         let mut state = self.state();
         let at = state.clock.now();
@@ -316,6 +366,7 @@ impl FakeProjectApi {
             by: by.clone(),
             at,
             text: text.clone(),
+            images: images.to_vec(),
         };
         state.messages.push((project.clone(), message.clone()));
         Ok(message)
@@ -328,7 +379,7 @@ impl FakeProjectApi {
             .iter()
             .map(|project| ProjectOpen {
                 project: project.clone(),
-                open: state.open_of(&project.id, archived),
+                open: state.open_of(&project.id, archived, state.clock.now()),
             })
             .collect();
         projects.sort_by(|a, b| a.project.id.cmp(&b.project.id));
@@ -390,6 +441,49 @@ impl FakeProjectApi {
         state
             .messages
             .retain(|(owner, message)| !(owner == project && &message.work == work));
+        Ok(())
+    }
+
+    fn join_work_now(
+        &self,
+        project: &ProjectId,
+        from: &WorkId,
+        into: &WorkId,
+    ) -> Result<(), ProjectApiError> {
+        let mut state = self.state();
+        state.work_mut(project, from)?;
+        state.work_mut(project, into)?;
+        if from == into {
+            return Err(ProjectApiError::InvalidFields(vec!["into".to_owned()]));
+        }
+        state
+            .work
+            .retain(|found| !(&found.project == project && &found.id == from));
+        for (owner, message) in &mut state.messages {
+            if owner == project && &message.work == from {
+                message.work.clone_from(into);
+            }
+        }
+        let moved = state
+            .ideas
+            .iter()
+            .position(|(owner, ideas)| owner == project && &ideas.work == from)
+            .map(|index| state.ideas.remove(index).1);
+        if let Some(moved) = moved {
+            match state
+                .ideas
+                .iter_mut()
+                .find(|(owner, ideas)| owner == project && &ideas.work == into)
+            {
+                Some((_, kept)) => {
+                    let own = std::mem::replace(kept, WorkIdeas::none(into));
+                    *kept = own.joined(moved);
+                }
+                None => state
+                    .ideas
+                    .push((project.clone(), WorkIdeas::none(into).joined(moved))),
+            }
+        }
         Ok(())
     }
 
@@ -535,6 +629,7 @@ impl FakeProjectApi {
             by: plume.clone(),
             at,
             text: text.clone(),
+            images: Vec::new(),
         };
         state.messages.push((project.clone(), message.clone()));
         Ok(message)
@@ -663,8 +758,9 @@ impl ProjectApi for FakeProjectApi {
         work: Option<&WorkId>,
         by: &PlumeName,
         text: &Prose,
+        images: &[ChatImage],
     ) -> impl Future<Output = Result<ChatMessage, ProjectApiError>> + Send {
-        std::future::ready(self.say_in_project_now(project, work, by, text))
+        std::future::ready(self.say_in_project_now(project, work, by, text, images))
     }
 
     fn list_projects(
@@ -704,6 +800,15 @@ impl ProjectApi for FakeProjectApi {
         work: &WorkId,
     ) -> impl Future<Output = Result<(), ProjectApiError>> + Send {
         std::future::ready(self.remove_work_now(project, work))
+    }
+
+    fn join_work(
+        &self,
+        project: &ProjectId,
+        from: &WorkId,
+        into: &WorkId,
+    ) -> impl Future<Output = Result<(), ProjectApiError>> + Send {
+        std::future::ready(self.join_work_now(project, from, into))
     }
 
     fn remove_project(
@@ -768,6 +873,158 @@ impl ProjectApi for FakeProjectApi {
         work: &WorkId,
     ) -> impl Future<Output = Result<WorkBrief, ProjectApiError>> + Send {
         std::future::ready(self.read_work_brief_now(project, work))
+    }
+
+    fn list_designs(
+        &self,
+        project: &ProjectId,
+    ) -> impl Future<Output = Result<Vec<DesignVersion>, ProjectApiError>> + Send {
+        let state = self.state();
+        std::future::ready(state.project(project).map(|_| {
+            state
+                .designs
+                .iter()
+                .filter(|(of, _)| of == project)
+                .map(|(_, kept)| kept.version.clone())
+                .collect()
+        }))
+    }
+
+    fn read_design(
+        &self,
+        project: &ProjectId,
+        name: &Line,
+        version: u32,
+    ) -> impl Future<Output = Result<KeptDesign, ProjectApiError>> + Send {
+        let state = self.state();
+        std::future::ready(state.project(project).and_then(|_| {
+            state
+                .designs
+                .iter()
+                .find(|(of, kept)| {
+                    of == project && &kept.version.name == name && kept.version.version == version
+                })
+                .map(|(_, kept)| kept.clone())
+                .ok_or_else(|| ProjectApiError::InvalidFields(vec!["name".to_owned()]))
+        }))
+    }
+
+    fn list_previewed(
+        &self,
+        project: &ProjectId,
+    ) -> impl Future<Output = Result<Vec<Previewed>, ProjectApiError>> + Send {
+        let state = self.state();
+        std::future::ready(state.project(project).map(|_| {
+            state
+                .previews
+                .iter()
+                .filter(|(of, _)| of == project)
+                .map(|(_, kept)| Previewed {
+                    name: kept.name.clone(),
+                    version: kept.version,
+                })
+                .collect()
+        }))
+    }
+
+    fn read_design_preview(
+        &self,
+        project: &ProjectId,
+        name: &Line,
+        version: u32,
+    ) -> impl Future<Output = Result<DesignPreview, ProjectApiError>> + Send {
+        let state = self.state();
+        std::future::ready(state.project(project).and_then(|_| {
+            state
+                .previews
+                .iter()
+                .find(|(of, held)| of == project && &held.name == name && held.version == version)
+                .map(|(_, held)| held.clone())
+                .ok_or_else(|| ProjectApiError::InvalidFields(vec!["name".to_owned()]))
+        }))
+    }
+
+    fn keep_design_preview(
+        &self,
+        project: &ProjectId,
+        preview: &DesignPreview,
+    ) -> impl Future<Output = Result<(), ProjectApiError>> + Send {
+        let mut state = self.state();
+        let known = state.designs.iter().any(|(of, kept)| {
+            of == project
+                && kept.version.name == preview.name
+                && kept.version.version == preview.version
+        });
+        let kept = state.project(project).and_then(|_| {
+            if known {
+                Ok(())
+            } else {
+                Err(ProjectApiError::InvalidFields(vec!["preview".to_owned()]))
+            }
+        });
+        if kept.is_ok() {
+            state.previews.retain(|(of, held)| {
+                !(of == project && held.name == preview.name && held.version == preview.version)
+            });
+            state.previews.push((project.clone(), preview.clone()));
+        }
+        std::future::ready(kept)
+    }
+
+    fn sign_off_design(
+        &self,
+        project: &ProjectId,
+        name: &Line,
+        version: Option<u32>,
+        by: &PlumeName,
+    ) -> impl Future<Output = Result<SignOff, ProjectApiError>> + Send {
+        let mut state = self.state();
+        let signed = state.project(project).and_then(|_| {
+            if by.is_acting_for() {
+                return Err(ProjectApiError::NotAPerson { by: by.clone() });
+            }
+            let found = state
+                .designs
+                .iter()
+                .filter(|(of, kept)| {
+                    of == project
+                        && &kept.version.name == name
+                        && version.is_none_or(|wanted| kept.version.version == wanted)
+                })
+                .map(|(_, kept)| kept.version.version)
+                .max()
+                .ok_or_else(|| ProjectApiError::InvalidFields(vec!["name".to_owned()]))?;
+            Ok(SignOff {
+                name: name.clone(),
+                version: found,
+                by: by.clone(),
+                at: state.clock.now(),
+            })
+        });
+        if let Ok(sign_off) = &signed {
+            state
+                .sign_offs
+                .retain(|(of, held)| !(of == project && &held.name == name));
+            state.sign_offs.push((project.clone(), sign_off.clone()));
+        }
+        std::future::ready(signed)
+    }
+
+    fn list_sign_offs(
+        &self,
+        project: &ProjectId,
+    ) -> impl Future<Output = Result<Vec<SignOff>, ProjectApiError>> + Send {
+        let state = self.state();
+        std::future::ready(state.project(project).map(|_| {
+            let mut found: Vec<SignOff> = state
+                .sign_offs
+                .iter()
+                .filter(|(of, _)| of == project)
+                .map(|(_, held)| held.clone())
+                .collect();
+            found.sort_by(|a, b| a.name.as_str().cmp(b.name.as_str()));
+            found
+        }))
     }
 }
 

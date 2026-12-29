@@ -7,6 +7,7 @@ import 'package:material_ui/material_ui.dart';
 
 import 'failures.dart';
 import 'item_sheet.dart';
+import 'markdown_text.dart';
 
 class BoardScreen extends StatefulWidget {
   const BoardScreen({
@@ -32,6 +33,7 @@ enum BoardView { columns, decisions }
 
 class _BoardScreenState extends State<BoardScreen> {
   BoardView view = BoardView.columns;
+  bool showWithdrawn = false;
   String? selected;
 
   void select(String name) => setState(() => selected = name);
@@ -95,6 +97,10 @@ class _BoardScreenState extends State<BoardScreen> {
                 BoardToolbar(
                   view: view,
                   chainOf: selected,
+                  withdrawn: shown.withdrawn.cards.length,
+                  showWithdrawn: showWithdrawn,
+                  onShowWithdrawn: (next) =>
+                      setState(() => showWithdrawn = next),
                   onView: (next) => setState(() => view = next),
                   onClear: clear,
                 ),
@@ -120,6 +126,8 @@ class _BoardScreenState extends State<BoardScreen> {
                         waiting: shown.waiting,
                         chain: marked,
                         onOpenQuestion: widget.onOpenQuestion,
+                        onOpen: (name) =>
+                            unawaited(showItem(context, desk, name)),
                       ),
                     ),
                     const SizedBox(height: 20),
@@ -134,7 +142,7 @@ class _BoardScreenState extends State<BoardScreen> {
                           unawaited(showItem(context, desk, name)),
                     ),
                   ),
-                  if (shown.withdrawn.cards.isNotEmpty) ...[
+                  if (showWithdrawn && shown.withdrawn.cards.isNotEmpty) ...[
                     const SizedBox(height: 20),
                     ConstrainedBox(
                       constraints: BoxConstraints(
@@ -163,12 +171,18 @@ class BoardToolbar extends StatelessWidget {
     super.key,
     required this.view,
     required this.chainOf,
+    required this.withdrawn,
+    required this.showWithdrawn,
+    required this.onShowWithdrawn,
     required this.onView,
     required this.onClear,
   });
 
   final BoardView view;
   final String? chainOf;
+  final int withdrawn;
+  final bool showWithdrawn;
+  final ValueChanged<bool> onShowWithdrawn;
   final ValueChanged<BoardView> onView;
   final VoidCallback onClear;
 
@@ -193,6 +207,12 @@ class BoardToolbar extends StatelessWidget {
           showSelectedIcon: false,
           onSelectionChanged: (chosen) => onView(chosen.first),
         ),
+        if (view == BoardView.columns)
+          FilterChip(
+            label: Text('Withdrawn ($withdrawn)'),
+            selected: showWithdrawn,
+            onSelected: onShowWithdrawn,
+          ),
         if (name != null) ...[
           Text(
             'Chain of $name',
@@ -321,11 +341,13 @@ class WaitingSection extends StatelessWidget {
     required this.waiting,
     required this.chain,
     required this.onOpenQuestion,
+    required this.onOpen,
   });
 
   final ColumnDto waiting;
   final Set<String>? chain;
   final ValueChanged<String> onOpenQuestion;
+  final ValueChanged<String> onOpen;
 
   @override
   Widget build(BuildContext context) {
@@ -350,7 +372,7 @@ class WaitingSection extends StatelessWidget {
                 child: WaitingRow(
                   card: card,
                   onTap: question == null
-                      ? null
+                      ? () => onOpen(card.name)
                       : () => onOpenQuestion(question),
                 ),
               );
@@ -456,6 +478,7 @@ class WaitingRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final colors = PlumageTheme.of(context);
+    final pullRequest = card.mergePullRequest;
     return Semantics(
       button: true,
       child: Material(
@@ -472,7 +495,10 @@ class WaitingRow extends StatelessWidget {
             padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
             child: Row(
               children: [
-                const QuestionMark(label: 'Open question'),
+                if (pullRequest == null)
+                  const QuestionMark(label: 'Open question')
+                else
+                  Icon(Icons.call_merge, color: colors.attention, size: 20),
                 const SizedBox(width: 12),
                 Expanded(
                   child: Column(
@@ -487,12 +513,20 @@ class WaitingRow extends StatelessWidget {
                         ),
                       ),
                       const SizedBox(height: 2),
-                      Text(
-                        card.subtitle,
-                        maxLines: 2,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(color: colors.attention),
-                      ),
+                      if (pullRequest == null)
+                        Text(
+                          card.subtitle,
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(color: colors.attention),
+                        )
+                      else ...[
+                        Text(
+                          'Needs a person to merge it: ${card.mergeWhy}',
+                          style: TextStyle(color: colors.attention),
+                        ),
+                        PullRequestLink(url: pullRequest),
+                      ],
                       LinkLines(lines: card.linkLines),
                     ],
                   ),
@@ -505,6 +539,28 @@ class WaitingRow extends StatelessWidget {
               ],
             ),
           ),
+        ),
+      ),
+    );
+  }
+}
+
+class PullRequestLink extends StatelessWidget {
+  const PullRequestLink({super.key, required this.url});
+
+  final String url;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = PlumageTheme.of(context);
+    final open = LinkOpener.maybeOf(context);
+    return InkWell(
+      onTap: open == null ? null : () => unawaited(open(url)),
+      child: Text(
+        url,
+        style: TextStyle(
+          color: colors.accent,
+          decoration: TextDecoration.underline,
         ),
       ),
     );
@@ -558,10 +614,14 @@ class BoardColumns extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final shown = [
+      for (final column in board.columns)
+        if (column.id != ColumnId.withdrawn) column,
+    ];
     return Row(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        for (final (index, column) in board.columns.indexed) ...[
+        for (final (index, column) in shown.indexed) ...[
           if (index > 0) const SizedBox(width: 16),
           Expanded(
             child: BoardColumn(

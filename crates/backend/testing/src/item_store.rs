@@ -14,8 +14,9 @@ use plumage_backend_domain::{
 };
 use plumage_kernel::ItemEdit;
 use plumage_kernel::{
-    Awaited, ChatMessage, Fault, ItemName, PlumeName, PlumePresence, Project, ProjectId,
-    QuestionId, RepoName, UnixMillis, Work, WorkId, WorkIdeas,
+    Awaited, ChatMessage, DecisionId, Design, DesignPreview, DesignVersion, Fault, ItemName,
+    KeptDesign, Line, PlumeName, PlumePresence, Previewed, Project, ProjectId, QuestionId,
+    RepoName, SignOff, UnixMillis, Work, WorkId, WorkIdeas,
 };
 
 use crate::InjectedFault;
@@ -58,6 +59,9 @@ struct Chats {
     projects: BTreeMap<ProjectId, Project>,
     work: Vec<Work>,
     messages: Vec<(ProjectId, ChatMessage)>,
+    designs: Vec<(ProjectId, KeptDesign)>,
+    previews: Vec<(ProjectId, DesignPreview)>,
+    sign_offs: Vec<(ProjectId, SignOff)>,
     ideas: BTreeMap<(ProjectId, WorkId), WorkIdeas>,
 }
 
@@ -124,10 +128,10 @@ impl InMemoryItemStore {
         }
     }
 
-    fn chat_write(
+    fn chat_write<T>(
         &self,
-        write: impl FnOnce(&mut Chats) -> Result<(), ChatWriteError>,
-    ) -> Result<(), ChatWriteError> {
+        write: impl FnOnce(&mut Chats) -> Result<T, ChatWriteError>,
+    ) -> Result<T, ChatWriteError> {
         match self.fault() {
             Some(fault) => Err(ChatWriteError::Unavailable(fault)),
             None => write(&mut self.chats()),
@@ -543,6 +547,185 @@ impl ChatStore for InMemoryItemStore {
         }))
     }
 
+    fn file_designed_message(
+        &self,
+        project: &ProjectId,
+        message: &ChatMessage,
+        designs: &[Design],
+    ) -> impl Future<Output = Result<Vec<DesignVersion>, ChatWriteError>> {
+        ready(self.chat_write(|chats| {
+            if !chats.has_work(project, &message.work) {
+                return Err(ChatWriteError::UnknownWork);
+            }
+            chats.messages.push((project.clone(), message.clone()));
+            let mut made = Vec::with_capacity(designs.len());
+            for design in designs {
+                let before = chats
+                    .designs
+                    .iter()
+                    .filter(|(of, kept)| of == project && kept.version.name == design.name)
+                    .count();
+                let version = DesignVersion {
+                    name: design.name.clone(),
+                    version: u32::try_from(before)
+                        .map_or(u32::MAX, |count| count.saturating_add(1)),
+                    by: message.by.clone(),
+                    at: message.at,
+                };
+                chats.designs.push((
+                    project.clone(),
+                    KeptDesign {
+                        version: version.clone(),
+                        html: design.html.clone(),
+                    },
+                ));
+                made.push(version);
+            }
+            Ok(made)
+        }))
+    }
+
+    fn designs(
+        &self,
+        project: &ProjectId,
+    ) -> impl Future<Output = Result<Vec<DesignVersion>, ItemStoreError>> {
+        ready(self.chat_read(|chats| {
+            let mut found: Vec<DesignVersion> = chats
+                .designs
+                .iter()
+                .filter(|(of, _)| of == project)
+                .map(|(_, kept)| kept.version.clone())
+                .collect();
+            found.sort_by(|a, b| {
+                a.name
+                    .as_str()
+                    .cmp(b.name.as_str())
+                    .then(a.version.cmp(&b.version))
+            });
+            found
+        }))
+    }
+
+    fn design(
+        &self,
+        project: &ProjectId,
+        name: &Line,
+        version: Option<u32>,
+    ) -> impl Future<Output = Result<Option<KeptDesign>, ItemStoreError>> {
+        ready(self.chat_read(|chats| {
+            chats
+                .designs
+                .iter()
+                .filter(|(of, kept)| {
+                    of == project
+                        && &kept.version.name == name
+                        && version.is_none_or(|wanted| kept.version.version == wanted)
+                })
+                .map(|(_, kept)| kept)
+                .max_by_key(|kept| kept.version.version)
+                .cloned()
+        }))
+    }
+
+    fn keep_preview(
+        &self,
+        project: &ProjectId,
+        preview: &DesignPreview,
+    ) -> impl Future<Output = Result<(), ChatWriteError>> {
+        ready(self.chat_write(|chats| {
+            let exists = chats.designs.iter().any(|(of, kept)| {
+                of == project
+                    && kept.version.name == preview.name
+                    && kept.version.version == preview.version
+            });
+            if !exists {
+                return Err(ChatWriteError::UnknownWork);
+            }
+            chats.previews.retain(|(of, kept)| {
+                !(of == project && kept.name == preview.name && kept.version == preview.version)
+            });
+            chats.previews.push((project.clone(), preview.clone()));
+            Ok(())
+        }))
+    }
+
+    fn previewed(
+        &self,
+        project: &ProjectId,
+    ) -> impl Future<Output = Result<Vec<Previewed>, ItemStoreError>> {
+        ready(self.chat_read(|chats| {
+            let mut found: Vec<Previewed> = chats
+                .previews
+                .iter()
+                .filter(|(of, _)| of == project)
+                .map(|(_, kept)| Previewed {
+                    name: kept.name.clone(),
+                    version: kept.version,
+                })
+                .collect();
+            found.sort_by(|a, b| {
+                a.name
+                    .as_str()
+                    .cmp(b.name.as_str())
+                    .then(a.version.cmp(&b.version))
+            });
+            found
+        }))
+    }
+
+    fn preview(
+        &self,
+        project: &ProjectId,
+        name: &Line,
+        version: u32,
+    ) -> impl Future<Output = Result<Option<DesignPreview>, ItemStoreError>> {
+        ready(self.chat_read(|chats| {
+            chats
+                .previews
+                .iter()
+                .find(|(of, kept)| of == project && &kept.name == name && kept.version == version)
+                .map(|(_, kept)| kept.clone())
+        }))
+    }
+
+    fn sign_off(
+        &self,
+        project: &ProjectId,
+        sign_off: &SignOff,
+    ) -> impl Future<Output = Result<(), ChatWriteError>> {
+        ready(self.chat_write(|chats| {
+            let exists = chats.designs.iter().any(|(of, kept)| {
+                of == project
+                    && kept.version.name == sign_off.name
+                    && kept.version.version == sign_off.version
+            });
+            if !exists {
+                return Err(ChatWriteError::UnknownWork);
+            }
+            chats
+                .sign_offs
+                .retain(|(of, kept)| !(of == project && kept.name == sign_off.name));
+            chats.sign_offs.push((project.clone(), sign_off.clone()));
+            Ok(())
+        }))
+    }
+
+    fn sign_offs(
+        &self,
+        project: &ProjectId,
+    ) -> impl Future<Output = Result<Vec<SignOff>, ItemStoreError>> {
+        ready(self.chat_read(|chats| {
+            let mut found: Vec<SignOff> = chats
+                .sign_offs
+                .iter()
+                .filter(|(of, _)| of == project)
+                .map(|(_, kept)| kept.clone())
+                .collect();
+            found.sort_by(|a, b| a.name.as_str().cmp(b.name.as_str()));
+            found
+        }))
+    }
+
     fn refile_work(
         &self,
         project: &ProjectId,
@@ -565,6 +748,68 @@ impl ChatStore for InMemoryItemStore {
             chats
                 .work
                 .retain(|stored| !(&stored.project == project && &stored.id == from));
+            Ok(())
+        }))
+    }
+
+    fn join_work(
+        &self,
+        project: &ProjectId,
+        from: &WorkId,
+        into: &WorkId,
+    ) -> impl Future<Output = Result<(), ChatWriteError>> {
+        ready(self.chat_write(|chats| {
+            if !chats.has_work(project, from) || !chats.has_work(project, into) {
+                return Err(ChatWriteError::UnknownWork);
+            }
+            let gone = chats
+                .work
+                .iter()
+                .find(|stored| &stored.project == project && &stored.id == from)
+                .cloned()
+                .ok_or(ChatWriteError::UnknownWork)?;
+            if let Some(kept) = chats
+                .work
+                .iter_mut()
+                .find(|stored| &stored.project == project && &stored.id == into)
+            {
+                kept.waiting = kept.waiting.take().or(gone.waiting);
+                kept.awaited = kept.awaited.take().or(gone.awaited);
+            }
+            chats
+                .work
+                .retain(|stored| !(&stored.project == project && &stored.id == from));
+            for (of, message) in &mut chats.messages {
+                if of == project && &message.work == from {
+                    message.work = into.clone();
+                }
+            }
+            let moved = chats.ideas.remove(&(project.clone(), from.clone()));
+            let kept = chats
+                .ideas
+                .remove(&(project.clone(), into.clone()))
+                .unwrap_or_else(|| WorkIdeas::none(into));
+            let decisions = u32::try_from(kept.decisions.len()).unwrap_or(u32::MAX);
+            let joined = match moved {
+                Some(moved) => kept.joined(moved),
+                None => kept,
+            };
+            if !joined.decisions.is_empty() || !joined.proposals.is_empty() {
+                chats.ideas.insert((project.clone(), into.clone()), joined);
+            }
+            for entry in self.items().values_mut() {
+                let moved = entry
+                    .item
+                    .links
+                    .decided_in
+                    .as_ref()
+                    .filter(|id| id.work() == from)
+                    .map(|id| DecisionId::of(into, id.number().saturating_add(decisions)));
+                if moved.is_some() {
+                    entry.item.links.decided_in = moved;
+                    entry.revision = entry.revision.next();
+                }
+            }
             Ok(())
         }))
     }
@@ -619,6 +864,9 @@ impl ChatStore for InMemoryItemStore {
                 .ok_or(ChatWriteError::UnknownProject)?;
             chats.work.retain(|stored| &stored.project != project);
             chats.messages.retain(|(of, _)| of != project);
+            chats.designs.retain(|(of, _)| of != project);
+            chats.previews.retain(|(of, _)| of != project);
+            chats.sign_offs.retain(|(of, _)| of != project);
             chats.ideas.retain(|(of, _), _| of != project);
             Ok(())
         }))

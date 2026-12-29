@@ -1,9 +1,10 @@
-use plumage_backend_domain::{Backlog, Item, ItemState, Listing};
+use plumage_backend_domain::{Backlog, Item, ItemState, Listing, RepoGap};
 use std::collections::{BTreeMap, BTreeSet};
 
-use plumage_kernel::{Fault, ItemName, UnixMillis};
+use plumage_kernel::{Fault, ItemName, RepoName, UnixMillis};
 
-use crate::{Clock, ItemStore, ItemStoreError};
+use crate::signed_designs::signed_off_designs;
+use crate::{ChatStore, Clock, ItemStore, ItemStoreError};
 
 /// Every item on the board, each with its state as of `now`: lapsed claims read as open, and only
 /// the plumes it is still not offered to as having given it up.
@@ -11,10 +12,19 @@ use crate::{Clock, ItemStore, ItemStoreError};
 pub struct Board {
     pub now: UnixMillis,
     pub items: Vec<Item>,
-    /// For each item that needs withdrawn items, those. Such an item waits for good.
+    /// For each item that needs work that was withdrawn, or whose rework was, those withdrawn items.
+    /// Such an item waits until a person decides what to do.
     pub waits_on_withdrawn: BTreeMap<ItemName, Vec<ItemName>>,
     /// Every work item with a passing verification.
     pub verified: BTreeSet<ItemName>,
+    /// For each open item no plume can be offered for want of a repo, what is missing: it names no
+    /// repo, or no roost asked for work lately in some repo it needs.
+    pub repo_gaps: BTreeMap<ItemName, RepoGap>,
+    /// The items that wait for a design none of whose versions is signed off yet. Nobody is
+    /// offered them until one is.
+    pub awaiting_design: BTreeSet<ItemName>,
+    /// The work being done now, which held-back items wait to end.
+    pub in_progress: Vec<ItemName>,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -28,13 +38,27 @@ pub struct ListBoard<'a, S, C> {
     pub clock: &'a C,
 }
 
-impl<S: ItemStore, C: Clock> ListBoard<'_, S, C> {
+impl<S: ItemStore + ChatStore, C: Clock> ListBoard<'_, S, C> {
     pub async fn run(&self) -> Result<Board, ListBoardError> {
         let now = self.clock.now();
         let stored = self.store.list().await.map_err(|error| match error {
             ItemStoreError::Unavailable(fault) => ListBoardError::Unavailable(fault),
         })?;
-        let backlog = Backlog::new(stored.iter().map(|stored| &stored.item), now);
+        let asked: BTreeMap<RepoName, UnixMillis> = self
+            .store
+            .work_asked()
+            .await
+            .map_err(|error| match error {
+                ItemStoreError::Unavailable(fault) => ListBoardError::Unavailable(fault),
+            })?
+            .into_iter()
+            .map(|seen| (seen.repo, seen.at))
+            .collect();
+        let signed_off = signed_off_designs(self.store, stored.iter().map(|stored| &stored.item))
+            .await
+            .map_err(|ItemStoreError::Unavailable(fault)| ListBoardError::Unavailable(fault))?;
+        let backlog =
+            Backlog::new(stored.iter().map(|stored| &stored.item), now).with_signed_off(signed_off);
         let items = stored
             .iter()
             .map(|stored| {
@@ -45,19 +69,18 @@ impl<S: ItemStore, C: Clock> ListBoard<'_, S, C> {
                 }
             })
             .collect::<Vec<Item>>();
-        let withdrawn: BTreeSet<&ItemName> = items
-            .iter()
-            .filter(|item| item.withdrawn.is_some())
-            .map(|item| &item.name)
-            .collect();
         let waits_on_withdrawn = items
             .iter()
             .filter_map(|item| {
-                let needs = item.links.needs.iter();
-                let gone: Vec<ItemName> = needs
-                    .filter(|need| withdrawn.contains(need))
+                let mut gone: Vec<ItemName> = item
+                    .links
+                    .needs
+                    .iter()
+                    .flat_map(|need| backlog.withdrawn_behind(need))
                     .cloned()
                     .collect();
+                gone.sort();
+                gone.dedup();
                 (!gone.is_empty()).then(|| (item.name.clone(), gone))
             })
             .collect();
@@ -66,15 +89,27 @@ impl<S: ItemStore, C: Clock> ListBoard<'_, S, C> {
             .filter(|item| backlog.has_passed_verification(&item.name))
             .map(|item| item.name.clone())
             .collect();
+        let repo_gaps = items
+            .iter()
+            .filter_map(|item| Some((item.name.clone(), backlog.repo_gap(item, &asked)?)))
+            .collect();
+        let awaiting_design = items
+            .iter()
+            .filter(|item| backlog.awaits_design(item))
+            .map(|item| item.name.clone())
+            .collect();
         let items = items
             .into_iter()
             .filter(|item| item.listing == Listing::Listed)
             .collect();
         Ok(Board {
             now,
+            awaiting_design,
             items,
             waits_on_withdrawn,
             verified,
+            repo_gaps,
+            in_progress: backlog.in_progress(),
         })
     }
 }

@@ -14,10 +14,13 @@ mod brain_store;
 mod chat_ideas;
 mod claim_item;
 mod curate_item;
+mod design_previews;
 mod get_item;
+mod join_work;
 mod keep_chat_reply;
 mod linked_issues;
 mod list_board;
+mod list_designs;
 mod list_plumes;
 mod list_projects;
 mod list_questions;
@@ -27,21 +30,26 @@ mod open_rework;
 mod plume_costs;
 mod ports;
 mod prices;
+mod read_design;
 mod read_project;
 mod remove_project;
 mod report_checks;
+mod report_merge;
 mod report_status;
 mod report_usage;
 mod request_context;
 mod save_progress;
 mod say_in_project;
 mod search_brain;
+mod sign_off_design;
+mod signed_designs;
 mod split_item;
 mod start_project;
 mod submit_item;
 mod suggest_item;
 mod take_work;
 mod verify_again;
+mod waiting_questions;
 mod withdraw_question;
 
 pub use accept_chat_proposal::{
@@ -51,7 +59,7 @@ pub use accept_chat_proposal::{
 pub use act_on_claim::{ActOnClaim, ActOnClaimError, ClaimAction};
 pub use add_item::{AddItem, AddItemError, NewItem};
 pub use allow_item::{AllowItem, AllowItemError};
-pub use answer_in_chat::{AnswerInChat, AnswerInChatError};
+pub use answer_in_chat::{AnswerInChat, AnswerInChatError, Answered, Reply};
 pub use answer_question::{AnswerQuestion, AnswerQuestionError};
 pub use archive_work::{ArchiveWork, ArchiveWorkError, Archived, RestoreWork, RestoreWorkError};
 pub use ask_question::{AskQuestion, AskQuestionError};
@@ -68,12 +76,17 @@ pub use claim_item::{ClaimItem, ClaimItemError};
 pub use curate_item::{
     DeleteItems, DeleteItemsError, EditItem, EditItemError, WithdrawItem, WithdrawItemError,
 };
+pub use design_previews::{
+    KeepPreview, KeepPreviewError, ListPreviewed, ListPreviewedError, ReadPreview, ReadPreviewError,
+};
 pub use get_item::{
     GetItem, GetItemError, ItemView, PricedDesign, PricedSession, RepoWanted, SharedDesign,
 };
+pub use join_work::{JoinWork, JoinWorkError};
 pub use keep_chat_reply::{KeepChatReply, KeepChatReplyError};
 pub use linked_issues::{LinkedIssue, ReadLinkedIssues, ReadLinkedIssuesError};
 pub use list_board::{Board, ListBoard, ListBoardError};
+pub use list_designs::{ListDesigns, ListDesignsError};
 pub use list_plumes::{ListPlumes, ListPlumesError};
 pub use list_projects::{ListProjects, ListProjectsError, ProjectList, ProjectOpen};
 pub use list_questions::{AskedQuestion, ListQuestions, ListQuestionsError, Questions};
@@ -86,9 +99,11 @@ pub use ports::{
     TrackerError, UpdateError, UsageStore, WorkAsked,
 };
 pub use prices::{ListPrices, ListPricesError, NewPrice, SetPrice, SetPriceError};
+pub use read_design::{ReadDesign, ReadDesignError};
 pub use read_project::{OpenWork, ProjectView, ReadProject, ReadProjectError};
 pub use remove_project::{RemoveProject, RemoveProjectError, RemoveWork};
 pub use report_checks::{CheckReport, ReportChecks, ReportChecksError};
+pub use report_merge::{ReportMerge, ReportMergeError};
 pub use report_status::{ReportStatus, ReportStatusError};
 pub use report_usage::{ReportDesignUsage, ReportDesignUsageError, ReportUsage, ReportUsageError};
 pub use request_context::{RequestContext, RequestContextError};
@@ -98,6 +113,7 @@ pub use search_brain::{
     Cached, Embedder, EmbedderError, Found, FoundEntries, FoundEntry, Ranking, SearchBrain,
     SearchBrainError, VectorCache, VectorCacheError,
 };
+pub use sign_off_design::{ListSignOffs, ListSignOffsError, SignOffDesign, SignOffDesignError};
 pub use split_item::{Split, SplitItem, SplitItemError};
 pub use start_project::{StartProject, StartProjectError};
 pub use submit_item::{Submission, SubmitItem, SubmitItemError};

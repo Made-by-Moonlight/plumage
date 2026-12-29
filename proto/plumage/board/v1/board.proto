@@ -105,6 +105,10 @@ service BoardService {
   // at most. Asking again for the same commit and reason names the verification opened before and
   // creates nothing, even once it is done.
   rpc VerifyAgain(VerifyAgainRequest) returns (VerifyAgainResponse);
+  // A roost says that work a verifier passed waits for a person to merge it, or, with no wait given,
+  // that its pull request is merged or closed. Saying the same again changes nothing. Only work that
+  // is done waits to be merged.
+  rpc ReportMerge(ReportMergeRequest) returns (ReportMergeResponse);
 
 
   // A roost says how many tokens one run of a session spent on an item. Saying it again for the
@@ -167,6 +171,25 @@ message Item {
   // When a plume first took the item, kept through giving it back and being taken over. Not set
   // for work finished before the time was kept, unless a session of it was reported.
   optional int64 picked_up_at_ms = 23;
+  // Set while verified work waits for a person to merge it, with why and where its pull request is.
+  MergeWait merge_wait = 24;
+  // The design the item waits for, with whether a version of it is signed off yet.
+  DesignWait waits_for_design = 28;
+  // Set on an open item that names no repo, and no repo can be taken from the work it verifies, so
+  // no plume can ever be offered it.
+  bool names_no_repo = 25;
+  // The repos an open item needs that no roost asked for work in lately, so no plume is offered it.
+  repeated string unserved_repos = 26;
+  // The plumes that put the item back because it changes the same files as work in progress, and
+  // are not offered it until that work ends or the wait lapses, ordered by name.
+  repeated HeldBack held_back = 27;
+}
+
+message MergeWait {
+  // Why a roost did not merge the work, such as that it changes files its repo guards.
+  string why = 1;
+  // The address of the work's pull request.
+  string pull_request = 2;
 }
 
 enum ItemLevel {
@@ -184,6 +207,14 @@ message GaveUp {
   string plume = 1;
   int64 at_ms = 2;
   int64 until_ms = 3;
+}
+
+message HeldBack {
+  string plume = 1;
+  int64 at_ms = 2;
+  int64 until_ms = 3;
+  // The work in progress it waits for. Only set where the server lists the board or one item.
+  repeated string behind = 4;
 }
 
 message Withdrawal {
@@ -319,6 +350,17 @@ message Links {
   // Tracker issues the item is about, as GitHub, GitLab or Linear issue URLs. Stored and returned in
   // their canonical form; a URL that is none of those is refused as an invalid field.
   repeated string issues = 6;
+  // The design the item waits for. No plume is offered the item until a version of it is signed
+  // off. A design that is not drawn yet may be named.
+  DesignWait design = 7;
+}
+
+// A design of a project, as the chat names it.
+message DesignWait {
+  string project = 1;
+  string name = 2;
+  // Set by the server: true once a version of the design is signed off. Ignored when sent.
+  bool signed_off = 3;
 }
 
 // What was decided, why, and what else was considered.
@@ -973,6 +1015,8 @@ message OpenReworkRequest {
   ReworkReason reason = 3;
   // Who asks, for the progress log.
   string by = 4;
+  // Which check failed or what conflicts, and why, as the rework's first progress note says it.
+  string why = 5;
 }
 
 message OpenReworkResponse {
@@ -1000,6 +1044,14 @@ message VerifyAgainResponse {
   // The verification, opened now or before.
   string verification = 1;
 }
+
+message ReportMergeRequest {
+  string item = 1;
+  // Unset once the pull request is merged or closed.
+  MergeWait wait = 2;
+}
+
+message ReportMergeResponse {}
 
 message ReportUsageRequest {
   string item = 1;

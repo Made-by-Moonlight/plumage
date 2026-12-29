@@ -100,6 +100,7 @@ name_type!(
 const LONGEST_SLUG: usize = MAX_NAME_LEN - 11;
 
 const UNFILED: &str = "unfiled-";
+const OTHER_QUESTIONS: &str = "other-questions";
 
 impl WorkId {
     /// The work that keeps a message a person wrote without naming work, written at `at`, until
@@ -113,12 +114,22 @@ impl WorkId {
         self.0.starts_with(UNFILED)
     }
 
+    /// The work that gathers the questions waiting on a person about items no other work sent.
+    pub fn other_questions() -> Self {
+        Self(OTHER_QUESTIONS.to_owned())
+    }
+
+    /// Whether this is the work that gathers questions about items no other work sent.
+    pub fn is_other_questions(&self) -> bool {
+        self.0 == OTHER_QUESTIONS
+    }
+
     /// The name of new work with this title: its words in lowercase joined by `-`, then `-2`, `-3`
     /// and so on when `number` is more than 1. `work` stands in for a title without words. A name
-    /// taken by unfiled work is never given.
+    /// taken by unfiled work or by the work for other questions is never given.
     pub fn from_title(title: &str, number: u32) -> Self {
         let name = slug(title, number, "work");
-        if name.starts_with(UNFILED) {
+        if name.starts_with(UNFILED) || name == OTHER_QUESTIONS {
             Self(
                 format!("work-{name}")
                     .chars()
@@ -359,6 +370,12 @@ impl PlumeName {
         Self::parse(name.trim_end_matches('-')).unwrap_or_else(|_unusable| Self("person".into()))
     }
 
+    /// Whether this is what a plume goes by when it acts on a person's request, as `acting_for`
+    /// makes it.
+    pub fn is_acting_for(&self) -> bool {
+        self.0.contains("-for-")
+    }
+
     /// What a plume that acts on a person's request goes by, such as `kite-for-tawny`: its own name
     /// first, so the change is never taken for the person's own. The person's name is cut short
     /// to fit.
@@ -392,6 +409,16 @@ mod tests {
         assert!(!named.is_unfiled());
         let long = WorkId::from_title(&format!("unfiled {}", "word ".repeat(40)), u32::MAX);
         assert!(WorkId::parse(long.as_str()).is_ok());
+    }
+
+    #[test]
+    fn the_work_for_other_questions_is_told_apart_and_never_named_from_a_title() {
+        let other = WorkId::other_questions();
+        assert!(other.is_other_questions());
+        assert!(!WorkId::unfiled(UnixMillis::new(1)).is_other_questions());
+        let named = WorkId::from_title("Other questions", 1);
+        assert_eq!(named.as_str(), "work-other-questions");
+        assert!(!named.is_other_questions());
     }
 
     #[test]

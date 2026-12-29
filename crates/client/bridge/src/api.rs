@@ -1,3 +1,4 @@
+use std::num::NonZeroU32;
 use std::path::PathBuf;
 use std::sync::{Mutex, OnceLock};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -11,14 +12,16 @@ use crate::brain_state::BrainState;
 use crate::frb_generated::StreamSink;
 use flutter_rust_bridge::frb;
 use plumage_client_api::{GrpcBoardApi, is_on_this_machine};
+use plumage_client_app::Outcome as CommandOutcome;
 use plumage_client_app::{
     AnswerQuestionError, Area, AreaFocus, AreaLink, AskedQuestion, AtlasActions, BoardActions,
     BoardApi, BoardChanges, BoardView, Card, CardLinks, CardState, Clusters, Column, ColumnKind,
     DecisionGroup, DeleteItemsError, ItemChanges, ItemDetail, LineageGraph, ListPlumesError,
     ListQuestionsError, LoadBoardError, LoadClustersError, LoadFocusError, LoadLineageError,
-    LocalServices, Machine, ModelPrice, PlumeActivity, PlumeRow, PlumesActions, PlumesView,
-    PriceChange, QuestionsView, RequestContextError, ServiceState, age_label, date_label,
-    full_reason, price_dollars, span_label, total_text,
+    LocalServices, Machine, ModelPrice, Pace, PlumeActivity, PlumeRow, PlumesActions, PlumesView,
+    PriceChange, Pulse, QuestionsView, RequestContextError, RoostControl as _, RoostControlError,
+    ServiceState, WatchActions, WatchedPlume, WatchedWhat, age_label, date_label, full_reason,
+    price_dollars, span_label, took_words, total_text,
 };
 use plumage_client_control::{RoostSocket, default_home};
 use plumage_client_systemd::SystemdUnits;
@@ -97,6 +100,8 @@ pub struct CardDto {
     pub when: String,
     pub tags: Vec<String>,
     pub question_id: Option<String>,
+    pub merge_why: Option<String>,
+    pub merge_pull_request: Option<String>,
     pub withdrawn: bool,
     pub can_delete: bool,
     pub link_lines: Vec<String>,
@@ -248,6 +253,38 @@ fn local_midnight(now: UnixMillis) -> UnixMillis {
     match jiff::ZonedDateTime::new(instant, jiff::tz::TimeZone::system()).start_of_day() {
         Ok(start) => UnixMillis::new(start.timestamp().as_millisecond()),
         Err(_unrepresentable) => day_start_utc(now),
+    }
+}
+
+fn local_time(at: UnixMillis) -> Option<jiff::ZonedDateTime> {
+    match jiff::Timestamp::from_millisecond(at.get()) {
+        Ok(instant) => Some(jiff::ZonedDateTime::new(
+            instant,
+            jiff::tz::TimeZone::system(),
+        )),
+        Err(_unrepresentable) => None,
+    }
+}
+
+pub(crate) fn clock(at: UnixMillis) -> String {
+    match local_time(at) {
+        Some(zoned) => zoned.strftime("%H:%M").to_string(),
+        None => String::new(),
+    }
+}
+
+pub(crate) fn day_label(now: UnixMillis, at: UnixMillis) -> String {
+    let midnight = local_midnight(now).get();
+    const MILLIS_PER_DAY: i64 = 86_400_000;
+    if at.get() >= midnight {
+        return "Today".to_owned();
+    }
+    if at.get() >= midnight - MILLIS_PER_DAY {
+        return "Yesterday".to_owned();
+    }
+    match local_time(at) {
+        Some(zoned) => zoned.strftime("%a %-d %b").to_string(),
+        None => String::new(),
     }
 }
 
@@ -606,6 +643,11 @@ fn card_dto(card: &Card, view: &BoardView) -> CardDto {
         when: card.when(view.now),
         tags: card.tags.iter().map(ToString::to_string).collect(),
         question_id: card.question().map(|question| question.id.to_string()),
+        merge_why: card.merge_wait.as_ref().map(|wait| wait.why.to_string()),
+        merge_pull_request: card
+            .merge_wait
+            .as_ref()
+            .map(|wait| wait.pull_request.to_string()),
         withdrawn: card.withdrawn.is_some(),
         can_delete: card.can_delete(),
         link_lines: links.map_or_else(Vec::new, CardLinks::lines),
@@ -965,6 +1007,17 @@ fn links_section(detail: &ItemDetail) -> Option<SectionDto> {
                 links.reworks.as_ref().map(|one| row("reworks", one)),
                 links.decision.as_ref().map(|one| row("decision", one)),
                 links.decided_in.as_ref().map(|one| row("decided in", one)),
+                card.design.as_ref().map(|design| {
+                    let state = if design.signed_off {
+                        "signed off"
+                    } else {
+                        "not signed off yet"
+                    };
+                    row(
+                        "waits for design",
+                        format!("{} in {}, {state}", design.wait.name, design.wait.project),
+                    )
+                }),
             ],
         ]
         .concat(),
@@ -1184,6 +1237,7 @@ fn waiting_section(detail: &ItemDetail) -> Option<SectionDto> {
                 detail.waits_for_repos().map(|why| row("why", why)),
             ],
             many(each_row("given back", &detail.given_back())),
+            many(each_row("held back", &detail.held_back())),
         ]
         .concat(),
     )
@@ -1570,6 +1624,12 @@ pub struct PlumeRowDto {
 pub struct PlumesDto {
     pub paused: Option<String>,
     pub plumes: Vec<PlumeRowDto>,
+    pub here: bool,
+    pub limit: Option<u32>,
+}
+
+pub struct LimitFailure {
+    pub reason: String,
 }
 
 fn plume_row_dto(row: &PlumeRow) -> PlumeRowDto {
@@ -1593,6 +1653,8 @@ fn plumes_dto(view: &PlumesView) -> PlumesDto {
             .paused_since
             .map(|since| format!("Paused since {} ago", age_label(view.now, since))),
         plumes: view.plumes.iter().map(plume_row_dto).collect(),
+        here: view.roost_here,
+        limit: view.work_limit.map(NonZeroU32::get),
     }
 }
 
@@ -1612,6 +1674,282 @@ impl BoardClient {
                 ListPlumesError::ServerMisbehaved(_) => BoardFailure::ServerMisbehaved,
             })?;
         Ok(plumes_dto(&view))
+    }
+}
+
+pub enum WatchKindDto {
+    Thought,
+    Said,
+    Command,
+}
+
+pub enum WatchOutcomeDto {
+    Waiting,
+    Running,
+    Passed,
+    Failed,
+    Paused,
+}
+
+pub struct WatchLineDto {
+    pub at: i64,
+    pub kind: WatchKindDto,
+    pub text: String,
+    pub output: String,
+    pub outcome: Option<WatchOutcomeDto>,
+    pub result: String,
+}
+
+pub struct WatchEntryDto {
+    pub plume: String,
+    pub title: String,
+    pub doing: String,
+    pub is_quiet: bool,
+    pub is_paused: bool,
+    pub here: bool,
+}
+
+pub enum WatchPulseDto {
+    Live,
+    Quiet,
+    Paused,
+    Over,
+    Elsewhere,
+}
+
+pub struct WatchDto {
+    pub plume: String,
+    pub title: String,
+    pub sub: String,
+    pub lines: Vec<WatchLineDto>,
+    pub pulse: WatchPulseDto,
+    pub live: String,
+    pub thread: Option<String>,
+}
+
+fn watch_entry_dto(entry: &plumage_client_app::WatchEntry) -> WatchEntryDto {
+    WatchEntryDto {
+        plume: entry.plume.to_string(),
+        title: entry
+            .work
+            .clone()
+            .unwrap_or_else(|| entry.plume.to_string()),
+        doing: entry.doing.clone(),
+        is_quiet: entry.is_quiet,
+        is_paused: entry.is_paused,
+        here: entry.here,
+    }
+}
+
+fn watch_sub(opened: &WatchedPlume) -> String {
+    let Some(work) = &opened.work else {
+        return format!("{} has no work", opened.plume);
+    };
+    let mut parts = vec![format!(
+        "{} {}",
+        if work.checking {
+            "Being checked by"
+        } else {
+            "Being built by"
+        },
+        opened.plume
+    )];
+    if let Some(craft) = &work.craft {
+        parts.push(format!("on {craft}"));
+    }
+    if let Some(span) = work.for_how_long {
+        parts.push(format!("for {}", span_label(span)));
+    }
+    if let Some(cost) = &work.cost {
+        parts.push(cost.clone());
+    }
+    parts.join(", ")
+}
+
+fn watch_dto(opened: &WatchedPlume) -> WatchDto {
+    let title = opened
+        .work
+        .as_ref()
+        .map_or_else(|| opened.plume.to_string(), |work| work.title.clone());
+    let thread = opened.work.as_ref().and_then(|work| work.thread.clone());
+    let Some(session) = &opened.session else {
+        return WatchDto {
+            plume: opened.plume.to_string(),
+            title,
+            sub: format!("{}: {}", opened.plume, opened.status),
+            lines: Vec::new(),
+            pulse: WatchPulseDto::Elsewhere,
+            thread,
+            live: format!(
+                "{} works on another machine, so only its status is shown here. What a session \
+                 prints stays on the machine that runs it.",
+                opened.plume
+            ),
+        };
+    };
+    let sub = watch_sub(opened);
+    let lines = session
+        .lines
+        .iter()
+        .map(|line| match &line.what {
+            WatchedWhat::Thought(text) => WatchLineDto {
+                at: line.at.get(),
+                kind: WatchKindDto::Thought,
+                text: text.clone(),
+                output: String::new(),
+                outcome: None,
+                result: String::new(),
+            },
+            WatchedWhat::Said(text) => WatchLineDto {
+                at: line.at.get(),
+                kind: WatchKindDto::Said,
+                text: text.clone(),
+                output: String::new(),
+                outcome: None,
+                result: String::new(),
+            },
+            WatchedWhat::Command(command) => {
+                let took = took_words(command.took);
+                let (outcome, result) = match command.outcome {
+                    CommandOutcome::Waiting => (WatchOutcomeDto::Waiting, "waiting".to_owned()),
+                    CommandOutcome::Running => (WatchOutcomeDto::Running, "running".to_owned()),
+                    CommandOutcome::Passed => (WatchOutcomeDto::Passed, format!("passed, {took}")),
+                    CommandOutcome::Failed => (WatchOutcomeDto::Failed, format!("failed, {took}")),
+                    CommandOutcome::Paused => (WatchOutcomeDto::Paused, "paused".to_owned()),
+                };
+                WatchLineDto {
+                    at: line.at.get(),
+                    kind: WatchKindDto::Command,
+                    text: command.title.clone(),
+                    output: command.output.clone(),
+                    outcome: Some(outcome),
+                    result,
+                }
+            }
+        })
+        .collect();
+    WatchDto {
+        plume: opened.plume.to_string(),
+        title,
+        sub,
+        thread,
+        lines,
+        pulse: match session.pulse {
+            Pulse::Live => WatchPulseDto::Live,
+            Pulse::Quiet { .. } => WatchPulseDto::Quiet,
+            Pulse::Paused => WatchPulseDto::Paused,
+            Pulse::Over => WatchPulseDto::Over,
+        },
+        live: session.pulse_words(),
+    }
+}
+
+impl BoardClient {
+    pub fn watch_list(&self) -> Result<Vec<WatchEntryDto>, BoardFailure> {
+        let now = now_millis();
+        let pace = Pace::default();
+        let actions = WatchActions {
+            board: &self.api,
+            roost: self.roost.as_ref(),
+            pace: &pace,
+        };
+        let entries = runtime()?
+            .block_on(actions.list(local_midnight(now), now))
+            .map_err(list_plumes_failure)?;
+        Ok(entries.iter().map(watch_entry_dto).collect())
+    }
+
+    pub fn watch_plume(&self, plume: String) -> Result<WatchDto, BoardFailure> {
+        let now = now_millis();
+        let pace = Pace::default();
+        let plume =
+            PlumeName::parse(&plume).map_err(|_unparsable| BoardFailure::BoardUnavailable)?;
+        let actions = WatchActions {
+            board: &self.api,
+            roost: self.roost.as_ref(),
+            pace: &pace,
+        };
+        let opened = runtime()?
+            .block_on(actions.open(&plume, local_midnight(now), now))
+            .map_err(list_plumes_failure)?;
+        Ok(watch_dto(&opened))
+    }
+}
+
+impl BoardClient {
+    pub fn pause_plume(&self, plume: String) -> Result<(), PauseFailure> {
+        let (roost, plume) = self.roost_and_plume(&plume)?;
+        runtime()
+            .map_err(|_unstartable| PauseFailure {
+                reason: "the app has no async runtime".to_owned(),
+            })?
+            .block_on(roost.pause_plume(&plume))
+            .map_err(|error| PauseFailure {
+                reason: error.pause_refusal_words(),
+            })
+    }
+
+    pub fn resume_plume(&self, plume: String) -> Result<(), PauseFailure> {
+        let (roost, plume) = self.roost_and_plume(&plume)?;
+        runtime()
+            .map_err(|_unstartable| PauseFailure {
+                reason: "the app has no async runtime".to_owned(),
+            })?
+            .block_on(roost.resume_plume(&plume))
+            .map_err(|error| PauseFailure {
+                reason: error.pause_refusal_words(),
+            })
+    }
+
+    fn roost_and_plume(&self, plume: &str) -> Result<(&RoostSocket, PlumeName), PauseFailure> {
+        let Some(roost) = self.roost.as_ref() else {
+            return Err(PauseFailure {
+                reason: RoostControlError::NotRunning.pause_refusal_words(),
+            });
+        };
+        let plume = PlumeName::parse(plume).map_err(|_unparsable| PauseFailure {
+            reason: "that is not a plume's name".to_owned(),
+        })?;
+        Ok((roost, plume))
+    }
+}
+
+pub struct PauseFailure {
+    pub reason: String,
+}
+
+fn list_plumes_failure(error: ListPlumesError) -> BoardFailure {
+    match error {
+        ListPlumesError::ServerUnreachable(_) => BoardFailure::ServerUnreachable,
+        ListPlumesError::BoardUnavailable => BoardFailure::BoardUnavailable,
+        ListPlumesError::ServerMisbehaved(_) => BoardFailure::ServerMisbehaved,
+    }
+}
+
+impl BoardClient {
+    pub fn set_plume_limit(&self, limit: Option<u32>) -> Result<(), LimitFailure> {
+        let Some(roost) = self.roost.as_ref() else {
+            return Err(LimitFailure {
+                reason: "no roost runs on this computer".to_owned(),
+            });
+        };
+        let limit = match limit.map(NonZeroU32::new) {
+            Some(None) => {
+                return Err(LimitFailure {
+                    reason: "at least one plume has to be allowed to work".to_owned(),
+                });
+            }
+            Some(Some(count)) => Some(count),
+            None => None,
+        };
+        runtime()
+            .map_err(|_unstartable| LimitFailure {
+                reason: "the app has no async runtime".to_owned(),
+            })?
+            .block_on(roost.set_work_limit(limit))
+            .map_err(|error| LimitFailure {
+                reason: full_reason(&error),
+            })
     }
 }
 
@@ -1653,13 +1991,15 @@ pub fn init_app() {
 
 #[cfg(test)]
 mod tests {
-    use plumage_client_app::{Brief, Card, CardState, GaveUp, ItemDetail, Links, ProgressEntry};
+    use plumage_client_app::{
+        BoardView, Brief, Card, CardState, GaveUp, HeldBack, ItemDetail, Links, ProgressEntry,
+    };
     use plumage_kernel::{
         Choices, ItemCost, ItemKind, ItemName, Opening, PlumeName, Prose, Question, QuestionId,
         Statement, Title, UnixMillis,
     };
 
-    use super::item_dto;
+    use super::{card_dto, item_dto};
 
     fn bare() -> ItemDetail {
         ItemDetail {
@@ -1676,6 +2016,7 @@ mod tests {
                 to_explain: None,
                 withdrawn: None,
                 waits_on_withdrawn: Vec::new(),
+                repo_gap: None,
                 needs: Vec::new(),
                 reworks: None,
                 decided_in: None,
@@ -1683,7 +2024,10 @@ mod tests {
                 claimed_before: false,
                 picked_up_at: None,
                 given_up: Vec::new(),
+                held_back: Vec::new(),
                 after_merge: None,
+                merge_wait: None,
+                design: None,
                 level: plumage_kernel::ItemLevel::Standard,
                 priority: false,
             },
@@ -1716,6 +2060,36 @@ mod tests {
                     .map(|row| (row.label, row.value))
                     .collect()
             })
+    }
+
+    #[test]
+    fn a_held_back_card_says_which_work_it_waits_for() {
+        let mut held = bare();
+        held.card.held_back = vec![HeldBack {
+            plume: PlumeName::parse("wren").unwrap(),
+            until: UnixMillis::new(120_000 + 4 * 60_000),
+            behind: vec![ItemName::parse("other").unwrap()],
+        }];
+        let view = BoardView::arrange(UnixMillis::new(120_000), vec![held.card.clone()]);
+
+        assert_eq!(card_dto(&held.card, &view).when, "waits for other to end");
+    }
+
+    #[test]
+    fn item_detail_says_which_work_a_held_back_item_waits_for() {
+        let mut held = bare();
+        held.card.held_back = vec![HeldBack {
+            plume: PlumeName::parse("wren").unwrap(),
+            until: UnixMillis::new(120_000 + 4 * 60_000),
+            behind: vec![ItemName::parse("other").unwrap()],
+        }];
+        assert_eq!(
+            waiting_rows(&held),
+            vec![(
+                "held back".to_owned(),
+                "A plume put it back because it changes the same files as other; it is not offered it until that work ends, or after 4 min more".to_owned(),
+            )]
+        );
     }
 
     #[test]
@@ -1801,6 +2175,30 @@ mod tests {
             vec![(
                 "needs a person".to_owned(),
                 "waits for an answer to token-rotation-q1: Hello or hi?".to_owned(),
+            )]
+        );
+    }
+
+    #[test]
+    fn item_detail_says_why_and_where_work_waits_for_a_person_to_merge_it() {
+        let mut unmerged = bare();
+        unmerged.card.state = CardState::Done {
+            plume: PlumeName::parse("wren").unwrap(),
+            at: UnixMillis::new(60_000),
+            verdict: None,
+            craft: None,
+        };
+        unmerged.card.merge_wait = Some(plumage_kernel::MergeWait {
+            why: plumage_kernel::Line::parse("it changes guarded files: Cargo.toml").unwrap(),
+            pull_request: plumage_kernel::Line::parse("https://forge.test/pull/7").unwrap(),
+        });
+        assert_eq!(
+            waiting_rows(&unmerged),
+            vec![(
+                "needs a person".to_owned(),
+                "waits for a person to merge its pull request, https://forge.test/pull/7: it \
+                 changes guarded files: Cargo.toml"
+                    .to_owned(),
             )]
         );
     }

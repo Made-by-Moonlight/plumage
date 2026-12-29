@@ -1,10 +1,11 @@
+use std::num::NonZeroU32;
 use std::path::PathBuf;
 
 use plumage_kernel::{Craft, Fault, ItemName, PlumeName, RepoName, Tag, UnixMillis};
 
 use crate::{
-    Assignee, GitIdentity, ItemDetail, RepoSource, SessionId, SessionTrace, Submission, Toolchain,
-    UnsavedWork,
+    Assignee, GitIdentity, ItemDetail, RepoSource, ResourceChoice, ResourceLimit, SessionId,
+    SessionTrace, Submission, Toolchain, UnsavedWork,
 };
 
 /// What a person decides about a plume when adding it.
@@ -160,6 +161,9 @@ pub struct PlumeRecord {
     pub removal: Option<Removal>,
     /// What this plume's commits carry in place of the roost's.
     pub identity: Option<GitIdentity>,
+    /// A person paused this plume alone. It stays so until a person resumes it, also after the
+    /// roost restarts.
+    pub paused: bool,
 }
 
 impl PlumeRecord {
@@ -174,6 +178,7 @@ impl PlumeRecord {
             notices: Vec::new(),
             removal: None,
             identity: None,
+            paused: false,
         }
     }
 }
@@ -221,6 +226,18 @@ pub trait PlumeRecords: Send + Sync {
     fn toolchain(&self) -> Result<Toolchain, LoadRecordError>;
 
     fn set_toolchain(&self, toolchain: &Toolchain) -> Result<(), SaveRecordError>;
+
+    /// How many builder plumes may hold work at once; `None` if no limit was ever set.
+    fn work_limit(&self) -> Result<Option<NonZeroU32>, LoadRecordError>;
+
+    fn set_work_limit(&self, limit: Option<NonZeroU32>) -> Result<(), SaveRecordError>;
+
+    /// How much of the machine all plumes may use; `Unchosen` if nobody ever said, which is not
+    /// the same as `Unlimited`.
+    fn resource_limit(&self) -> Result<ResourceChoice, LoadRecordError>;
+
+    /// Writes the limit, or with `None` that there is no limit.
+    fn set_resource_limit(&self, limit: Option<ResourceLimit>) -> Result<(), SaveRecordError>;
 
     /// The identity commits carry in every plume that has none of its own; `None` if none was ever
     /// set.

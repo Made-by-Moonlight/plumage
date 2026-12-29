@@ -67,7 +67,7 @@ impl Designer {
                 BoardCommand::Answer { person, .. } | BoardCommand::MoreContext { person, .. } => {
                     fill(person)
                 }
-                BoardCommand::Board
+                BoardCommand::Board { .. }
                 | BoardCommand::Show { .. }
                 | BoardCommand::Questions
                 | BoardCommand::Allow { .. }
@@ -84,12 +84,15 @@ impl Designer {
                     Err(Refusal::ChatThroughReply)
                 }
                 ProjectCommand::AcceptProposal { person, .. }
-                | ProjectCommand::DiscardProposal { person, .. } => fill(person),
+                | ProjectCommand::DiscardProposal { person, .. }
+                | ProjectCommand::SignOff { person, .. } => fill(person),
                 ProjectCommand::Projects { .. }
                 | ProjectCommand::StartProject { .. }
                 | ProjectCommand::Project { .. }
+                | ProjectCommand::Design { .. }
                 | ProjectCommand::ArchiveWork { .. }
                 | ProjectCommand::RestoreWork { .. }
+                | ProjectCommand::JoinWork { .. }
                 | ProjectCommand::RemoveWork { .. }
                 | ProjectCommand::RemoveProject { .. } => Ok(()),
             },
@@ -121,14 +124,18 @@ mod tests {
     fn every_command_parses_beside_the_designers_own_options() {
         use clap::CommandFactory;
         Args::command().debug_assert();
-        let spawn = Args::try_parse_from([
-            "plumage",
-            "spawn",
-            "owl",
-            "--harness",
-            "claude",
-            "--designer",
-        ]);
+        let spawn = Args::try_parse_from(["plumage", "spawn", "owl", "--harness", "claude"]);
+        assert!(
+            Args::try_parse_from([
+                "plumage",
+                "spawn",
+                "owl",
+                "--harness",
+                "claude",
+                "--designer"
+            ])
+            .is_err()
+        );
         assert!(matches!(
             spawn.unwrap().command,
             Some(Command::Plume(crate::PlumeCommand::Spawn(_)))

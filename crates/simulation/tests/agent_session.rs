@@ -5,12 +5,13 @@ mod agent_session {
     use std::sync::Arc;
     use std::time::Duration;
 
-    use plumage_backend_app::{Author, BrainStore, Edit};
+    use plumage_backend_app::{Author, BrainStore, Edit, TrackedIssue, Tracker, TrackerError};
     use plumage_backend_domain::{
         ClaimLimits, DefaultChecks, Entry, EntryDraft, Lease, Merge, PauseLimit,
     };
     use plumage_backend_testing::{
-        ConceptEmbedder, FixedClock, InMemoryBrainStore, InMemoryItemStore, InMemoryVectorCache,
+        ConceptEmbedder, FixedClock, InMemoryBrainStore, InMemoryItemStore, InMemoryTracker,
+        InMemoryVectorCache,
     };
     use plumage_client_api::GrpcBoardApi;
     use plumage_client_app::{
@@ -18,11 +19,14 @@ mod agent_session {
         FilesKept, Handoff, Inquiry, Job, RemoteAddress, RepoSource, Seat, Standing,
         SubmitWorkError, Whoami,
     };
-    use plumage_client_domain::{Brief, CardState, ItemDetail, Links};
+    use plumage_client_domain::{
+        Brief, CardState, IssueReading, ItemDetail, LinkedIssue, Links, UnreadIssue,
+    };
     use plumage_client_git::{GitWorkspaces, Identity, Limits};
     use plumage_kernel::{
-        CheckCommand, Choice, Choices, CommitId, EntryKind, EntryName, ItemName, Line, Outcome,
-        PlumeName, Prose, Question, RepoName, Statement, Step, Tag, Title, UnixMillis, Verdict,
+        CheckCommand, Choice, Choices, CommitId, EntryKind, EntryName, IssueRef, ItemName, Line,
+        Outcome, PlumeName, Prose, Question, RepoName, Statement, Step, Tag, Title, UnixMillis,
+        Verdict,
     };
     use tempfile::TempDir;
     use tonic::transport::server::TcpIncoming;
@@ -54,9 +58,21 @@ mod agent_session {
         ItemName::parse(raw).unwrap()
     }
 
+    struct SharedTracker(Arc<InMemoryTracker>);
+
+    impl Tracker for SharedTracker {
+        fn read(
+            &self,
+            issue: &IssueRef,
+        ) -> impl std::future::Future<Output = Result<TrackedIssue, TrackerError>> + Send {
+            self.0.read(issue)
+        }
+    }
+
     struct World {
         home: TempDir,
         api: GrpcBoardApi,
+        tracker: Arc<InMemoryTracker>,
     }
 
     impl World {
@@ -64,11 +80,12 @@ mod agent_session {
             let incoming = TcpIncoming::bind("127.0.0.1:0".parse().unwrap()).unwrap();
             let api =
                 GrpcBoardApi::new(&format!("http://{}", incoming.local_addr().unwrap())).unwrap();
+            let tracker = Arc::new(InMemoryTracker::new());
             tokio::spawn(plumage_server::serve(
                 incoming,
                 InMemoryItemStore::new(),
                 FixedClock::at(UnixMillis::new(1_000_000)),
-                plumage_server::UnconfiguredTracker,
+                SharedTracker(Arc::clone(&tracker)),
                 ClaimLimits {
                     lease: Lease {
                         ttl: Duration::from_secs(60),
@@ -88,7 +105,7 @@ mod agent_session {
             git(&author, &["add", "."]);
             git(&author, &["commit", "-qm", "Start"]);
             git(&author, &["push", "-q", "../remote", "main"]);
-            Self { home, api }
+            Self { home, api, tracker }
         }
 
         async fn add(&self, raw: &str, verifies: Option<&str>) {
@@ -465,8 +482,8 @@ mod agent_session {
             },
         };
         tawny.split(division).await.unwrap();
-        finish_piece(&world, "snowy", "barn", "greeting-word").await;
-        finish_piece(&world, "owl", "wren", "greeting-page").await;
+        Box::pin(finish_piece(&world, "snowy", "barn", "greeting-word")).await;
+        Box::pin(finish_piece(&world, "owl", "wren", "greeting-page")).await;
 
         let author = world.home.path().join("author");
         for part in ["greeting-word", "greeting-page"] {
@@ -529,6 +546,117 @@ mod agent_session {
     async fn has_no_work(world: &World, who: &str) -> bool {
         let (mut session, _) = world.session(who).await;
         matches!(session.whoami().await, Ok(Whoami::NoWork))
+    }
+
+    const ISSUE: &str = "https://github.com/acme/widgets/issues/7";
+
+    fn tracked(body: &str) -> TrackedIssue {
+        TrackedIssue {
+            title: "Greeting".to_owned(),
+            body: body.to_owned(),
+            state: "open".to_owned(),
+        }
+    }
+
+    fn found(body: &str) -> Vec<LinkedIssue> {
+        vec![LinkedIssue {
+            issue: IssueRef::parse(ISSUE).unwrap(),
+            reading: IssueReading::Found(plumage_client_domain::IssueText {
+                title: "Greeting".to_owned(),
+                state: "open".to_owned(),
+                body: body.to_owned(),
+            }),
+        }]
+    }
+
+    async fn given_issues(
+        world: &World,
+        who: &str,
+        text: &str,
+        verdict: Verdict,
+    ) -> Vec<LinkedIssue> {
+        let (mut session, folder) = world.session(who).await;
+        let Whoami::Assigned(assignment) = session.whoami().await.unwrap() else {
+            panic!("expected an item: {:?}", session.standing());
+        };
+        match assignment.job {
+            Job::Build { .. } => {
+                std::fs::write(folder.join("greeting"), text).unwrap();
+                git(&folder, &["add", "."]);
+                git(&folder, &["commit", "-qm", "Greet"]);
+                session
+                    .submit(prose("It is there."), None, None)
+                    .await
+                    .unwrap();
+            }
+            Job::Verify { .. } => {
+                session
+                    .submit(prose("Judged."), Some(verdict), None)
+                    .await
+                    .unwrap();
+            }
+        }
+        assignment.issues
+    }
+
+    #[tokio::test]
+    async fn a_decision_that_links_an_issue_gives_its_text_afresh_to_building_rework_and_checking()
+    {
+        let world = World::start();
+        world
+            .tracker
+            .set_issue(IssueRef::parse(ISSUE).unwrap(), tracked("First wording."));
+        let decided = Links {
+            decision: Some(Line::parse(ISSUE).unwrap()),
+            ..Links::default()
+        };
+        world.add_linked("greeting", None, decided).await;
+
+        let built = given_issues(&world, "tawny", "hi", Verdict::Pass).await;
+        assert_eq!(built, found("First wording."));
+
+        world
+            .tracker
+            .set_issue(IssueRef::parse(ISSUE).unwrap(), tracked("Edited wording."));
+        world.checks_pass("greeting", "tawny").await;
+        let checked = given_issues(&world, "tawny", "", Verdict::Fail).await;
+        assert_eq!(checked, found("Edited wording."));
+
+        world
+            .tracker
+            .set_issue(IssueRef::parse(ISSUE).unwrap(), tracked("Reworded again."));
+        let reworked = given_issues(&world, "tawny", "hi there", Verdict::Pass).await;
+        assert_eq!(reworked, found("Reworded again."));
+
+        world
+            .tracker
+            .set_error(IssueRef::parse(ISSUE).unwrap(), TrackerError::NoAccess);
+        world.checks_pass("greeting-rework-1", "tawny").await;
+        let unread = given_issues(&world, "tawny", "", Verdict::Pass).await;
+        assert_eq!(
+            unread,
+            vec![LinkedIssue {
+                issue: IssueRef::parse(ISSUE).unwrap(),
+                reading: IssueReading::Unread(UnreadIssue::NoAccess),
+            }]
+        );
+    }
+
+    #[tokio::test]
+    async fn an_issue_the_tracker_does_not_know_is_reported_and_the_work_goes_on() {
+        let world = World::start();
+        let decided = Links {
+            decision: Some(Line::parse(ISSUE).unwrap()),
+            ..Links::default()
+        };
+        world.add_linked("greeting", None, decided).await;
+
+        let built = given_issues(&world, "tawny", "hi", Verdict::Pass).await;
+
+        assert_eq!(
+            built[0].reading,
+            IssueReading::Unread(UnreadIssue::NotFound)
+        );
     }
 
     #[tokio::test]

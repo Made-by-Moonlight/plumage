@@ -158,6 +158,7 @@ mod tests {
             by: PlumeName::parse("heron").unwrap(),
             at: UnixMillis::new(1),
             text: Prose::parse(text).unwrap(),
+            images: Vec::new(),
         }
     }
 

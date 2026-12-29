@@ -7,18 +7,20 @@ use plumage_client_app::{
     Questions, RunReport, Splitting, StatusSaid,
 };
 use plumage_client_domain::{
-    AfterMerge, AskedQuestion, Brief, Card, CardState, CheckRun, Checked, GaveUp, ItemDetail,
-    Links, Pausing, ProgressEntry, RepoWanted, RunCost, SharedDesign, ShownStatus, Split, Taking,
+    AfterMerge, AskedQuestion, AwaitedDesign, Brief, Card, CardState, CheckRun, Checked, GaveUp,
+    HeldBack, IssueReading, IssueText, ItemDetail, LinkedIssue, Links, Pausing, ProgressEntry,
+    RepoGap, RepoWanted, RunCost, SharedDesign, ShownStatus, Split, Taking, UnreadIssue,
     WorkResult,
 };
 use plumage_kernel::{
     AnswerText, BranchName, CheckCommand, CheckOutput, Choice, Choices, ChoicesError, CommitId,
-    CommitIdError, Craft, Decision, DecisionId, EntryName, FieldChange, IssueRef, IssueRefError,
-    ItemCost, ItemEdit, ItemField, ItemKind, ItemLevel, ItemName, Line, Micros, NameError, Opening,
-    Outcome, Phase, PlumeName, PlumePresence, PlumeRole, Prose, Question, QuestionId, QuestionText,
-    Recorded, ReleaseReason, Remark, RepoName, Ruling, SessionCost, Stage, Statement, StatusSource,
-    Step, Tag, TextError, Title, TitleError, TokenUsage, Turn, UnixMillis, Verdict,
-    VerifyAgainReason, VerifyWhen, Withdrawal, WorkId,
+    CommitIdError, Craft, Decision, DecisionId, DesignWait, EntryName, FieldChange, ImageError,
+    IssueRef, IssueRefError, ItemCost, ItemEdit, ItemField, ItemKind, ItemLevel, ItemName, Line,
+    MergeWait, Micros, NameError, Opening, Outcome, Phase, PlumeName, PlumePresence, PlumeRole,
+    ProjectId, Prose, Question, QuestionId, QuestionText, Recorded, ReleaseReason, Remark,
+    RepoName, ReworkReason, Ruling, SessionCost, Stage, Statement, StatusSource, Step, Tag,
+    TextError, Title, TitleError, TokenUsage, Turn, UnixMillis, Verdict, VerifyAgainReason,
+    VerifyWhen, Withdrawal, WorkId,
 };
 use plumage_protocol::board::v1 as pb;
 
@@ -42,6 +44,8 @@ pub enum WireError {
         #[source]
         source: TextError,
     },
+    #[error("a message holds an invalid picture")]
+    Image(#[source] ImageError),
     #[error("`{field}` holds an invalid commit id")]
     BadCommit {
         field: &'static str,
@@ -80,6 +84,12 @@ pub enum WireError {
     MissingProject,
     #[error("the response has no brief")]
     MissingBrief,
+    #[error("the response has no design")]
+    MissingDesign,
+    #[error("the response has no sign-off")]
+    MissingSignOff,
+    #[error("the response has no preview")]
+    MissingPreview,
     #[error("a piece of work is missing")]
     MissingWork,
     #[error("the response has no message")]
@@ -134,6 +144,44 @@ pub fn commit_id(field: &'static str, raw: &str) -> Result<CommitId, WireError> 
     CommitId::parse(raw).map_err(|source| WireError::BadCommit { field, source })
 }
 
+pub fn merge_wait(wait: &MergeWait) -> pb::MergeWait {
+    pb::MergeWait {
+        why: wait.why.to_string(),
+        pull_request: wait.pull_request.to_string(),
+    }
+}
+
+fn design_wait(wait: &pb::DesignWait) -> Result<DesignWait, WireError> {
+    Ok(DesignWait {
+        project: ProjectId::parse(&wait.project).map_err(|source| WireError::BadName {
+            field: "design.project",
+            source,
+        })?,
+        name: text("design.name", Line::parse)(&wait.name)?,
+    })
+}
+
+fn awaited_design(wait: &pb::DesignWait) -> Result<AwaitedDesign, WireError> {
+    Ok(AwaitedDesign {
+        wait: design_wait(wait)?,
+        signed_off: wait.signed_off,
+    })
+}
+
+fn merge_wait_of(wait: &pb::MergeWait) -> Result<MergeWait, WireError> {
+    Ok(MergeWait {
+        why: text("merge_wait.why", Line::parse)(&wait.why)?,
+        pull_request: text("merge_wait.pull_request", Line::parse)(&wait.pull_request)?,
+    })
+}
+
+pub fn rework_reason(reason: ReworkReason) -> pb::ReworkReason {
+    match reason {
+        ReworkReason::Conflict => pb::ReworkReason::Conflict,
+        ReworkReason::CiFailed => pb::ReworkReason::CiFailed,
+    }
+}
+
 pub fn verify_again_reason(reason: VerifyAgainReason) -> pb::VerifyAgainReason {
     match reason {
         VerifyAgainReason::DiffChanged => pb::VerifyAgainReason::DiffChanged,
@@ -180,6 +228,14 @@ pub fn item_level(level: ItemLevel) -> pb::ItemLevel {
         ItemLevel::Standard => pb::ItemLevel::Standard,
         ItemLevel::Deep => pb::ItemLevel::Deep,
     }
+}
+
+fn repo_gap(names_no_repo: bool, unserved: &[String]) -> Result<Option<RepoGap>, WireError> {
+    if names_no_repo {
+        return Ok(Some(RepoGap::NamesNone));
+    }
+    let unserved = each(unserved, text("unserved_repos", RepoName::parse))?;
+    Ok((!unserved.is_empty()).then_some(RepoGap::Unserved(unserved)))
 }
 
 pub fn repo(field: &'static str, raw: &str) -> Result<RepoName, WireError> {
@@ -321,6 +377,53 @@ pub(crate) fn craft_to_wire(craft: &Craft) -> pb::Craft {
     }
 }
 
+pub fn linked_issue(linked: pb::LinkedIssue) -> Result<LinkedIssue, WireError> {
+    let issue = IssueRef::parse(&linked.issue).map_err(|source| WireError::BadIssue {
+        field: "linked_issues.issue",
+        source,
+    })?;
+    let reading = match linked.reading {
+        Some(pb::linked_issue::Reading::Found(found)) => IssueReading::Found(IssueText {
+            title: found.title,
+            state: found.state,
+            body: found.body,
+        }),
+        Some(pb::linked_issue::Reading::Unread(note)) => IssueReading::Unread(
+            match pb::IssueUnread::try_from(note.reason).unwrap_or(pb::IssueUnread::Unspecified) {
+                pb::IssueUnread::NotFound => UnreadIssue::NotFound,
+                pb::IssueUnread::NoAccess => UnreadIssue::NoAccess,
+                pb::IssueUnread::Unavailable | pb::IssueUnread::Unspecified => {
+                    UnreadIssue::Unavailable
+                }
+            },
+        ),
+        None => IssueReading::Unread(UnreadIssue::Unavailable),
+    };
+    Ok(LinkedIssue { issue, reading })
+}
+
+fn claimed_state(claim: &pb::Claimed) -> Result<CardState, WireError> {
+    Ok(CardState::Claimed {
+        plume: plume("plume", &claim.plume)?,
+        renewed_at: UnixMillis::new(claim.renewed_at_ms),
+        paused: claim.paused_at_ms.map(|since| Pausing {
+            since: UnixMillis::new(since),
+            until: UnixMillis::new(claim.expires_at_ms),
+        }),
+        failed_tries: claim.failed_tries,
+        craft: claim.craft.as_ref().map(craft_of).transpose()?,
+    })
+}
+
+fn done_state(done: &pb::Done) -> Result<CardState, WireError> {
+    Ok(CardState::Done {
+        plume: plume("plume", &done.plume)?,
+        at: UnixMillis::new(done.done_at_ms),
+        verdict: verdict(done.verdict)?,
+        craft: done.craft.as_ref().map(craft_of).transpose()?,
+    })
+}
+
 pub fn card(item: pb::Item) -> Result<Card, WireError> {
     let open_question = item.question.as_ref().map(question).transpose()?;
     let open_question = open_question.map(Box::new);
@@ -331,22 +434,8 @@ pub fn card(item: pb::Item) -> Result<Card, WireError> {
     let state = match item.state {
         None => return Err(WireError::MissingState { item: item.name }),
         Some(pb::item::State::Open(_)) => awaited.map_or(CardState::Open, CardState::Waiting),
-        Some(pb::item::State::Claimed(claim)) => CardState::Claimed {
-            plume: plume("plume", &claim.plume)?,
-            renewed_at: UnixMillis::new(claim.renewed_at_ms),
-            paused: claim.paused_at_ms.map(|since| Pausing {
-                since: UnixMillis::new(since),
-                until: UnixMillis::new(claim.expires_at_ms),
-            }),
-            failed_tries: claim.failed_tries,
-            craft: claim.craft.as_ref().map(craft_of).transpose()?,
-        },
-        Some(pb::item::State::Done(done)) => CardState::Done {
-            plume: plume("plume", &done.plume)?,
-            at: UnixMillis::new(done.done_at_ms),
-            verdict: verdict(done.verdict)?,
-            craft: done.craft.as_ref().map(craft_of).transpose()?,
-        },
+        Some(pb::item::State::Claimed(claim)) => claimed_state(&claim)?,
+        Some(pb::item::State::Done(done)) => done_state(&done)?,
     };
     let verifies = if item.verifies.is_empty() {
         None
@@ -381,12 +470,20 @@ pub fn card(item: pb::Item) -> Result<Card, WireError> {
         waits_on_withdrawn: each(&item.waits_on_withdrawn, |raw| {
             name("waits_on_withdrawn", raw)
         })?,
+        repo_gap: repo_gap(item.names_no_repo, &item.unserved_repos)?,
         needs: each(&item.needs, |raw| name("needs", raw))?,
         reworks: given(&item.reworks, |raw| name("reworks", raw))?,
         decided_in: given(&item.decided_in, |raw| decision_id("decided_in", raw))?,
         decision: given(&item.decision, text("decision", Line::parse))?,
         claimed_before: item.claimed_before,
         picked_up_at: item.picked_up_at_ms.map(UnixMillis::new),
+        merge_wait: item.merge_wait.as_ref().map(merge_wait_of).transpose()?,
+        design: item
+            .waits_for_design
+            .as_ref()
+            .map(awaited_design)
+            .transpose()?
+            .map(Box::new),
         after_merge: given(
             &item.verify_after_merge,
             text("verify_after_merge", Line::parse),
@@ -402,6 +499,17 @@ pub fn card(item: pb::Item) -> Result<Card, WireError> {
                 Ok(GaveUp {
                     plume: plume("given_up.plume", &gave_up.plume)?,
                     until: UnixMillis::new(gave_up.until_ms),
+                })
+            })
+            .collect::<Result<_, WireError>>()?,
+        held_back: item
+            .held_back
+            .iter()
+            .map(|held| {
+                Ok(HeldBack {
+                    plume: plume("held_back.plume", &held.plume)?,
+                    until: UnixMillis::new(held.until_ms),
+                    behind: each(&held.behind, |raw| name("held_back.behind", raw))?,
                 })
             })
             .collect::<Result<_, WireError>>()?,
@@ -571,6 +679,7 @@ fn links(links: &pb::Links) -> Result<Links, WireError> {
         decision: given(&links.decision, text("decision", Line::parse))?,
         decided_in: given(&links.decided_in, |raw| decision_id("decided_in", raw))?,
         issues: issues("issues", &links.issues)?,
+        design: links.design.as_ref().map(design_wait).transpose()?,
     })
 }
 
@@ -997,6 +1106,11 @@ pub fn links_request(links: &Links) -> pb::Links {
         decision: sent(links.decision.as_ref()),
         decided_in: sent(links.decided_in.as_ref()),
         issues: links.issues.iter().map(ToString::to_string).collect(),
+        design: links.design.as_ref().map(|wait| pb::DesignWait {
+            project: wait.project.to_string(),
+            name: wait.name.to_string(),
+            signed_off: false,
+        }),
     }
 }
 
@@ -1025,7 +1139,7 @@ pub fn set_price_request(change: &PriceChange) -> pb::SetPriceRequest {
 mod tests {
     use std::collections::BTreeSet;
 
-    use plumage_client_domain::{Brief, CardState, Links, RepoWanted};
+    use plumage_client_domain::{Brief, CardState, Links, RepoGap, RepoWanted};
     use plumage_kernel::{
         Craft, ItemField, ItemKind, PlumePresence, PlumeRole, RepoName, Tag, UnixMillis,
     };
@@ -1047,6 +1161,8 @@ mod tests {
             question: None,
             withdrawn: None,
             waits_on_withdrawn: Vec::new(),
+            names_no_repo: false,
+            unserved_repos: Vec::new(),
             needs: Vec::new(),
             reworks: String::new(),
             decided_in: String::new(),
@@ -1056,9 +1172,54 @@ mod tests {
             verify_after_merge: String::new(),
             after_merge_verified: false,
             given_up: Vec::new(),
+            held_back: Vec::new(),
             level: pb::ItemLevel::Unspecified.into(),
             priority: false,
+            merge_wait: None,
+            waits_for_design: None,
         }
+    }
+
+    #[test]
+    fn reads_the_design_an_item_waits_for() {
+        let open = Some(pb::item::State::Open(pb::Open {}));
+        let mut waiting = item(open);
+        waiting.waits_for_design = Some(pb::DesignWait {
+            project: "shop".to_owned(),
+            name: "checkout".to_owned(),
+            signed_off: false,
+        });
+
+        let read = card(waiting).unwrap();
+        let design = read.design.as_ref().unwrap();
+
+        assert_eq!(design.wait.name.as_str(), "checkout");
+        assert!(!design.signed_off);
+        assert_eq!(
+            read.subtitle(),
+            "Waits for a person to sign off the design checkout"
+        );
+    }
+
+    #[test]
+    fn reads_why_no_plume_can_take_an_open_item_for_want_of_a_repo() {
+        let open = Some(pb::item::State::Open(pb::Open {}));
+        let nameless = card(pb::Item {
+            names_no_repo: true,
+            ..item(open.clone())
+        })
+        .unwrap();
+        assert_eq!(nameless.repo_gap, Some(RepoGap::NamesNone));
+        let unserved = card(pb::Item {
+            unserved_repos: vec!["docs".to_owned()],
+            ..item(open.clone())
+        })
+        .unwrap();
+        assert_eq!(
+            unserved.repo_gap,
+            Some(RepoGap::Unserved(vec![RepoName::parse("docs").unwrap()]))
+        );
+        assert_eq!(card(item(open)).unwrap().repo_gap, None);
     }
 
     #[test]
@@ -1120,6 +1281,33 @@ mod tests {
             item: "x".to_owned(),
             turns: turns.collect(),
         }
+    }
+
+    #[test]
+    fn reads_who_holds_an_item_back_and_for_which_work() {
+        let read = card(pb::Item {
+            held_back: vec![pb::HeldBack {
+                plume: "wren".to_owned(),
+                at_ms: 10,
+                until_ms: 300_010,
+                behind: vec!["other".to_owned()],
+            }],
+            ..item(Some(pb::item::State::Open(pb::Open {})))
+        })
+        .unwrap();
+        assert_eq!(read.held_back.len(), 1);
+        assert_eq!(read.held_back[0].plume.as_str(), "wren");
+        assert_eq!(read.held_back[0].until, UnixMillis::new(300_010));
+        assert_eq!(read.held_back[0].behind[0].as_str(), "other");
+
+        let unnamed = pb::Item {
+            held_back: vec![pb::HeldBack {
+                plume: "Not A Plume".to_owned(),
+                ..pb::HeldBack::default()
+            }],
+            ..item(Some(pb::item::State::Open(pb::Open {})))
+        };
+        assert!(card(unnamed).is_err());
     }
 
     #[test]

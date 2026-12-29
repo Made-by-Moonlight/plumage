@@ -20,12 +20,12 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use plumage_client_app::{
-    Changes, CheckoutError, CheckoutOrder, CleanError, DeleteBranchError, DiscardError, Freshness,
-    GitIdentity, Leftovers, Mergeability, MergeabilityError, Opening, Place, PrepareError,
-    Prepared, PublishError, Published, Reach, ReachError, ReadOrder, Reading, ReadingOrder,
-    RemoteAddress, ReplayError, ReplayOrder, Replayed, RepoSource, ResumeError, Resumed, Review,
-    ReviewError, ReviewOrder, SaveError, Saved, SharedCopy, StartFrom, Submitted, Trimmed,
-    UnsavedWork, WorkOrder, Workspaces,
+    Changes, CheckoutError, CheckoutOrder, CleanError, DeleteBranchError, DesignOrder,
+    DiscardError, Freshness, GitIdentity, Leftovers, Mergeability, MergeabilityError, Opening,
+    PICTURES_FOLDER, Picture, Place, PrepareError, Prepared, PublishError, Published, Reach,
+    ReachError, ReadOrder, Reading, ReadingOrder, RemoteAddress, ReplayError, ReplayOrder,
+    Replayed, RepoSource, ResumeError, Resumed, Review, ReviewError, ReviewOrder, SaveError, Saved,
+    SharedCopy, StartFrom, Submitted, Trimmed, UnsavedWork, WorkOrder, Workspaces,
 };
 use plumage_kernel::{BranchName, CommitId, Craft, ItemName, Line, PlumeName, RepoName};
 
@@ -90,6 +90,7 @@ const SCRATCH: &str = "scratch-";
 const CHECKS: &str = "checks";
 const KEPT: &str = "kept";
 const READS: &str = "reads";
+const DESIGN: &str = ".plumage-design";
 
 impl GitWorkspaces {
     pub fn new(root: &Path, identity: Identity, limits: Limits) -> io::Result<Self> {
@@ -744,7 +745,7 @@ impl GitWorkspaces {
         }
         Ok(Changes {
             files: mirror.changed_files(&tip, commit).await?,
-            rules: mirror.text_at(commit, "tools/rules.toml").await?,
+            rules: mirror.text_at(&tip, "tools/rules.toml").await?,
             subjects: mirror.subjects(&tip, commit).await?,
             on_default: mirror.is_ancestor(commit, &tip).await?,
         })
@@ -1060,7 +1061,21 @@ impl GitWorkspaces {
             keep_ignored: false,
         };
         let path = self.open_checkout(&checkout).await?;
+        Self::put_pictures(&path, &order.pictures)?;
         Ok(Reading { path, freshness })
+    }
+
+    fn put_pictures(tree: &Path, pictures: &[Picture]) -> Result<(), Trouble> {
+        if pictures.is_empty() {
+            return Ok(());
+        }
+        let folder = tree.join(PICTURES_FOLDER);
+        at(&folder, std::fs::create_dir_all(&folder))?;
+        for picture in pictures {
+            let file = folder.join(&picture.file);
+            at(&file, std::fs::write(&file, &picture.bytes))?;
+        }
+        Ok(())
     }
 
     async fn open_empty_reading(&self, order: &ReadingOrder) -> Result<PathBuf, Trouble> {
@@ -1068,6 +1083,7 @@ impl GitWorkspaces {
         self.remove_tree(&desk).await?;
         at(&desk.tree, std::fs::create_dir_all(&desk.tree))?;
         self.tidy(&desk).await?;
+        Self::put_pictures(&desk.tree, &order.pictures)?;
         Ok(desk.tree)
     }
 
@@ -1128,6 +1144,22 @@ impl GitWorkspaces {
             path: desk.tree,
             freshness,
         })
+    }
+
+    async fn put_design(&self, order: &DesignOrder) -> Result<PathBuf, Trouble> {
+        let desk = self.desk(&order.plume, &order.beside).await?;
+        let folder = desk.lock.folder().join(READS).join(DESIGN);
+        if disk::exists(&folder)? {
+            at(&folder, std::fs::remove_dir_all(&folder))?;
+        }
+        at(&folder, std::fs::create_dir_all(&folder))?;
+        let file = folder.join(format!(
+            "{}.html",
+            disk::folder_name(order.design.version.name.as_str())
+        ));
+        at(&file, std::fs::write(&file, order.design.html.as_bytes()))?;
+        self.tidy(&desk).await?;
+        Ok(file)
     }
 
     async fn close_reads(&self, place: &Place) -> Result<(), Trouble> {
@@ -1350,6 +1382,10 @@ impl Workspaces for GitWorkspaces {
         self.open_reading_beside(order)
             .await
             .map_err(trouble::checking_out)
+    }
+
+    async fn put_design(&self, order: &DesignOrder) -> Result<PathBuf, CheckoutError> {
+        self.put_design(order).await.map_err(trouble::checking_out)
     }
 
     async fn close_reads(&self, place: &Place) -> Result<(), CheckoutError> {

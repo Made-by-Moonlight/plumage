@@ -26,7 +26,9 @@ mod board {
         EditItemError, ItemChanges, Judgement, ProjectApi, ProjectApiError, Proposing, RunReport,
         ShowItemError, SplitMade, Splitting, Submission, WithdrawItemError,
     };
-    use plumage_client_domain::{Brief, CardState, CheckRun, Checked, ColumnKind, Links, Pausing};
+    use plumage_client_domain::{
+        Brief, CardState, CheckRun, Checked, ColumnKind, Links, Pausing, RepoGap,
+    };
     use plumage_kernel::{
         ChatMessage, CheckCommand, Choice, Choices, CommitId, Craft, DecisionId, DraftItem,
         EntryDraft, EntryKind, EntryName, Fault, IssueRef, ItemField, ItemName, Line, Micros,
@@ -181,6 +183,64 @@ mod board {
         ) -> Result<(), ChatWriteError> {
             self.store.file_message(project, message).await
         }
+        async fn file_designed_message(
+            &self,
+            project: &ProjectId,
+            message: &ChatMessage,
+            designs: &[plumage_kernel::Design],
+        ) -> Result<Vec<plumage_kernel::DesignVersion>, ChatWriteError> {
+            self.store
+                .file_designed_message(project, message, designs)
+                .await
+        }
+        async fn designs(
+            &self,
+            project: &ProjectId,
+        ) -> Result<Vec<plumage_kernel::DesignVersion>, ItemStoreError> {
+            self.store.designs(project).await
+        }
+        async fn design(
+            &self,
+            project: &ProjectId,
+            name: &plumage_kernel::Line,
+            version: Option<u32>,
+        ) -> Result<Option<plumage_kernel::KeptDesign>, ItemStoreError> {
+            self.store.design(project, name, version).await
+        }
+        async fn keep_preview(
+            &self,
+            project: &ProjectId,
+            preview: &plumage_kernel::DesignPreview,
+        ) -> Result<(), ChatWriteError> {
+            self.store.keep_preview(project, preview).await
+        }
+        async fn sign_off(
+            &self,
+            project: &ProjectId,
+            sign_off: &plumage_kernel::SignOff,
+        ) -> Result<(), ChatWriteError> {
+            self.store.sign_off(project, sign_off).await
+        }
+        async fn sign_offs(
+            &self,
+            project: &ProjectId,
+        ) -> Result<Vec<plumage_kernel::SignOff>, ItemStoreError> {
+            self.store.sign_offs(project).await
+        }
+        async fn previewed(
+            &self,
+            project: &ProjectId,
+        ) -> Result<Vec<plumage_kernel::Previewed>, ItemStoreError> {
+            self.store.previewed(project).await
+        }
+        async fn preview(
+            &self,
+            project: &ProjectId,
+            name: &plumage_kernel::Line,
+            version: u32,
+        ) -> Result<Option<plumage_kernel::DesignPreview>, ItemStoreError> {
+            self.store.preview(project, name, version).await
+        }
         async fn refile_work(
             &self,
             project: &ProjectId,
@@ -188,6 +248,14 @@ mod board {
             into: &Work,
         ) -> Result<(), ChatWriteError> {
             self.store.refile_work(project, from, into).await
+        }
+        async fn join_work(
+            &self,
+            project: &ProjectId,
+            from: &WorkId,
+            into: &WorkId,
+        ) -> Result<(), ChatWriteError> {
+            self.store.join_work(project, from, into).await
         }
         async fn set_archived(
             &self,
@@ -518,7 +586,7 @@ mod board {
                 .unwrap();
             let asked = prose("How long should a token live?");
             self.api
-                .say_in_project(&chat_project(), Some(&chat_work()), &person(), &asked)
+                .say_in_project(&chat_project(), Some(&chat_work()), &person(), &asked, &[])
                 .await
                 .unwrap();
             let repo = RepoName::parse("plumage").unwrap();
@@ -600,7 +668,7 @@ mod board {
                 tags: vec!["auth".parse().unwrap()],
             };
             let card = self.api.assign_item(&assignee).await.unwrap();
-            card.map(|card| card.name.to_string())
+            card.map(|card| card.card.name.to_string())
         }
 
         async fn submit(
@@ -745,7 +813,9 @@ mod board {
         assert_eq!(view.columns[0].kind, ColumnKind::InProgress);
         assert_eq!(view.columns[0].cards[0].name.as_str(), "token-rotation");
         assert_eq!(view.columns[0].cards[0].when(view.now), "started 20 s ago");
-        assert_eq!(view.columns[1].cards[0].subtitle(), "Checks token-rotation");
+        let check = &view.columns[1].cards[0];
+        assert_eq!(check.verifies.as_ref().unwrap().as_str(), "token-rotation");
+        assert_eq!(check.subtitle(), "Names no repo, so no plume can take it");
 
         world
             .act("token-rotation", "tawny", ClaimAction::Renew)
@@ -1022,7 +1092,7 @@ mod board {
     }
 
     #[tokio::test]
-    async fn a_builder_and_a_designer_are_listed_with_their_tags_and_craft() {
+    async fn only_a_builder_is_listed_with_its_tags_and_craft() {
         let world = World::start();
         world.assign("wren").await;
         world.clock.advance(Duration::from_secs(5));
@@ -1063,24 +1133,14 @@ mod board {
         let repo = BTreeSet::from([RepoName::parse("plumage").unwrap()]);
         assert_eq!(
             listed,
-            [
-                PlumePresence {
-                    craft: Some(Craft::parse("codex", Some("gpt-5"), None).unwrap()),
-                    plume: PlumeName::parse("kite").unwrap(),
-                    role: PlumeRole::Designer,
-                    repos: repo.clone(),
-                    tags: BTreeSet::from([Tag::parse("ui").unwrap()]),
-                    asked_at: UnixMillis::new(1_005_000),
-                },
-                PlumePresence {
-                    craft: None,
-                    plume: PlumeName::parse("wren").unwrap(),
-                    role: PlumeRole::Builder,
-                    repos: repo,
-                    tags: BTreeSet::from([Tag::parse("auth").unwrap()]),
-                    asked_at: UnixMillis::new(1_000_000),
-                },
-            ]
+            [PlumePresence {
+                craft: None,
+                plume: PlumeName::parse("wren").unwrap(),
+                role: PlumeRole::Builder,
+                repos: repo,
+                tags: BTreeSet::from([Tag::parse("auth").unwrap()]),
+                asked_at: UnixMillis::new(1_000_000),
+            },]
         );
     }
 
@@ -1116,6 +1176,7 @@ mod board {
                 ]
                 .map(|raw| raw.parse().unwrap())
                 .into(),
+                design: None,
             },
             ..draft("token-rotation", None)
         };
@@ -1247,6 +1308,41 @@ mod board {
 
             assert_eq!(world.assign("tawny").await, again, "{reason:?}");
         }
+    }
+
+    #[tokio::test]
+    async fn an_item_held_back_for_overlap_says_which_work_it_waits_for() {
+        let world = World::start();
+        world.add_here("a").await;
+        world.add_here("b").await;
+        let first = world.assign("tawny").await.unwrap();
+        let second = world.assign("snowy").await.unwrap();
+        let release = ClaimAction::Release(ReleaseReason::Overlapping);
+        world.act(&first, "tawny", release).await.unwrap();
+
+        let held = BoardActions { api: &world.api }
+            .load()
+            .await
+            .unwrap()
+            .columns
+            .iter()
+            .flat_map(|column| &column.cards)
+            .find(|card| card.name.as_str() == first)
+            .unwrap()
+            .held_back
+            .clone();
+        assert_eq!(held.len(), 1);
+        assert_eq!(held[0].plume.as_str(), "tawny");
+        assert_eq!(held[0].behind, [second.parse::<ItemName>().unwrap()]);
+        assert!(held[0].until > world.clock.now());
+
+        let detail = world.api.detail(&first.parse().unwrap()).await.unwrap();
+        assert_eq!(detail.card.held_back, held);
+        assert_eq!(detail.held_back().len(), 1);
+
+        world.clock.advance(Duration::from_mins(6));
+        let detail = world.api.detail(&first.parse().unwrap()).await.unwrap();
+        assert_eq!(detail.card.held_back, Vec::new());
     }
 
     #[tokio::test]
@@ -1503,6 +1599,43 @@ mod board {
         assert!(detail.waits_for_repos().unwrap().contains("docs (never)"));
     }
 
+    #[tokio::test]
+    async fn the_board_and_show_say_why_an_open_item_has_no_repo_a_plume_can_work_in() {
+        let world = World::start();
+        world.api.add(&draft("nameless", None)).await.unwrap();
+        let mut reading = draft("reading", None);
+        reading.brief.repo = Some(RepoName::parse("plumage").unwrap());
+        reading.brief.reads = vec![RepoName::parse("docs").unwrap()];
+        world.api.add(&reading).await.unwrap();
+        world.add_here("served").await;
+        assert_eq!(world.assign("wren").await.as_deref(), Some("served"));
+
+        let nameless = world.card("nameless").await;
+        assert_eq!(nameless.repo_gap, Some(RepoGap::NamesNone));
+        assert_eq!(
+            nameless.subtitle(),
+            "Names no repo, so no plume can take it"
+        );
+        let reading = world.card("reading").await;
+        assert_eq!(
+            reading.repo_gap,
+            Some(RepoGap::Unserved(vec![RepoName::parse("docs").unwrap()]))
+        );
+        assert_eq!(
+            reading.subtitle(),
+            "No roost has asked for work in docs lately, so no plume can take it"
+        );
+        assert_eq!(world.card("served").await.repo_gap, None);
+
+        let shown = world.api.detail(&item("nameless")).await.unwrap();
+        assert!(
+            shown
+                .waits_for_repos()
+                .unwrap()
+                .starts_with("it names no repo")
+        );
+    }
+
     async fn fail_until_a_person_is_needed(world: &World) -> String {
         let mut work = "work".to_owned();
         for (number, verifier) in [(1, "snowy"), (2, "barn")] {
@@ -1735,6 +1868,7 @@ mod board {
             work: "work".to_owned(),
             commit: "a".repeat(40),
             reason: pb::ReworkReason::CiFailed.into(),
+            why: "The checks failed.".to_owned(),
             by: "kite".to_owned(),
         };
         let refused = raw.open_rework(request).await.unwrap_err();
@@ -1751,6 +1885,7 @@ mod board {
         ReplyNotAwaited,
         DraftedTwice,
         NoRepo,
+        NotAPerson,
     }
 
     fn chat_project() -> ProjectId {
@@ -1781,6 +1916,7 @@ mod board {
             checks: Vec::new(),
             paths: Vec::new(),
             out_of_scope: Vec::new(),
+            judge: vec!["Images show in the chat".parse().unwrap()],
             reads: std::collections::BTreeSet::new(),
             needs: std::collections::BTreeSet::new(),
             issues: std::collections::BTreeSet::default(),
@@ -1851,6 +1987,15 @@ mod board {
                 world
                     .api
                     .answer_chat_reply(&project, &work, &barn, &text, None, &Proposing::default())
+                    .await
+                    .map(|_| ())
+            }
+            InChat::NotAPerson => {
+                let designer = PlumeName::parse("owl-for-sam").unwrap();
+                let name = plumage_kernel::Line::parse("login").unwrap();
+                world
+                    .api
+                    .sign_off_design(&project, &name, None, &designer)
                     .await
                     .map(|_| ())
             }
@@ -1971,6 +2116,7 @@ mod board {
             | ErrorReason::ItemNeeded
             | ErrorReason::TooLong
             | ErrorReason::NoRepo
+            | ErrorReason::NotAPerson
             | ErrorReason::ProjectNotFound
             | ErrorReason::WorkNotFound
             | ErrorReason::SplitRefused => None,
@@ -2050,6 +2196,7 @@ mod board {
             | ErrorReason::BrainEntryTooLong
             | ErrorReason::BrainNoRepo
             | ErrorReason::BrainBrokenPage
+            | ErrorReason::NotAPerson
             | ErrorReason::ProjectNotFound
             | ErrorReason::WorkNotFound
             | ErrorReason::SplitRefused => Err(BoardApiError::NotFound),
@@ -2070,6 +2217,7 @@ mod board {
             ErrorReason::ReplyNotAwaited => return in_chat(InChat::ReplyNotAwaited).await,
             ErrorReason::DraftedTwice => return in_chat(InChat::DraftedTwice).await,
             ErrorReason::NoRepo => return in_chat(InChat::NoRepo).await,
+            ErrorReason::NotAPerson => return in_chat(InChat::NotAPerson).await,
             ErrorReason::NotVerified => return Tried::Raw(rework_unverified_work(world).await),
             ErrorReason::VerifiedTooOften => verify_too_often(world).await,
             ErrorReason::SplitRefused => split_into_nothing(world).await,
@@ -2272,6 +2420,7 @@ mod board {
                 "ERROR_REASON_PROJECT_NOT_FOUND -> NotFound",
                 "ERROR_REASON_WORK_NOT_FOUND -> NotFound",
                 "ERROR_REASON_VERIFIED_TOO_OFTEN -> VerifiedTooOften",
+                "ERROR_REASON_NOT_A_PERSON -> Err(NotAPerson { by: PlumeName(\"owl-for-sam\") })",
             ]
         );
     }

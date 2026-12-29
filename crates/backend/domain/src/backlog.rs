@@ -2,8 +2,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::time::Duration;
 
 use plumage_kernel::{
-    CommitId, Craft, ItemName, PlumeName, Prose, RepoName, ReworkReason, Tag, Title, UnixMillis,
-    Verdict, VerifyAgainReason,
+    CommitId, Craft, DesignWait, ItemName, PlumeName, Prose, ROOST_SILENT, RepoName, ReworkReason,
+    Tag, Title, UnixMillis, Verdict, VerifyAgainReason,
 };
 
 use crate::{
@@ -15,7 +15,17 @@ pub const REWORKS_WITHOUT_NEWS: usize = 1;
 
 pub const MOST_VERIFICATIONS: usize = 3;
 
+pub const MOST_REWORKS_TO_LAND: usize = 2;
+
 pub const GIVING_UP_LASTS: Duration = Duration::from_hours(1);
+
+pub const HELD_BACK_LASTS: Duration = Duration::from_mins(5);
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RepoGap {
+    NamesNone,
+    Unserved(Vec<RepoName>),
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Assignee {
@@ -99,6 +109,7 @@ pub struct Offer {
 pub struct Backlog<'a> {
     items: BTreeMap<&'a ItemName, &'a Item>,
     now: UnixMillis,
+    signed_off: BTreeSet<DesignWait>,
 }
 
 impl<'a> Backlog<'a> {
@@ -106,7 +117,20 @@ impl<'a> Backlog<'a> {
         Self {
             items: items.into_iter().map(|item| (&item.name, item)).collect(),
             now,
+            signed_off: BTreeSet::new(),
         }
+    }
+
+    #[must_use]
+    pub fn with_signed_off(self, signed_off: BTreeSet<DesignWait>) -> Self {
+        Self { signed_off, ..self }
+    }
+
+    pub fn awaits_design(&self, item: &Item) -> bool {
+        item.links
+            .design
+            .as_ref()
+            .is_some_and(|design| !self.signed_off.contains(design))
     }
 
     pub fn held_by(&self, plume: &PlumeName) -> Option<&'a Item> {
@@ -136,6 +160,7 @@ impl<'a> Backlog<'a> {
         if item.state_at(self.now) != ItemState::Open
             || !in_reach
             || waiting
+            || self.awaits_design(item)
             || (item.to_explain.is_some() && !assignee.explains_questions)
             || self.skips_until(item, &assignee.plume).is_some()
         {
@@ -166,6 +191,12 @@ impl<'a> Backlog<'a> {
     }
 
     pub fn skips_until(&self, item: &Item, plume: &PlumeName) -> Option<UnixMillis> {
+        let gave_up = self.skip_after_giving_up(item, plume);
+        let held_back = self.skip_after_holding_back(item, plume);
+        gave_up.into_iter().chain(held_back).max()
+    }
+
+    fn skip_after_giving_up(&self, item: &Item, plume: &PlumeName) -> Option<UnixMillis> {
         let gave_up_at = *item.given_up_by.get(plume)?;
         let until = gave_up_at.plus(GIVING_UP_LASTS);
         let needs_moved = item
@@ -176,12 +207,34 @@ impl<'a> Backlog<'a> {
         (self.now < until && !needs_moved).then_some(until)
     }
 
+    fn skip_after_holding_back(&self, item: &Item, plume: &PlumeName) -> Option<UnixMillis> {
+        let held_at = *item.held_back_by.get(plume)?;
+        let until = held_at.plus(HELD_BACK_LASTS);
+        let work_ended = self
+            .items
+            .values()
+            .any(|other| matches!(&other.state, ItemState::Done(done) if done.at > held_at));
+        (self.now < until && !work_ended).then_some(until)
+    }
+
+    #[must_use]
+    pub fn in_progress(&self) -> Vec<ItemName> {
+        self.items
+            .values()
+            .filter(|item| matches!(item.state_at(self.now), ItemState::Claimed(_)))
+            .map(|item| item.name.clone())
+            .collect()
+    }
+
     #[must_use]
     pub fn as_skipping(&self, item: &Item) -> Item {
         let mut given_up_by = item.given_up_by.clone();
-        given_up_by.retain(|plume, _| self.skips_until(item, plume).is_some());
+        given_up_by.retain(|plume, _| self.skip_after_giving_up(item, plume).is_some());
+        let mut held_back_by = item.held_back_by.clone();
+        held_back_by.retain(|plume, _| self.skip_after_holding_back(item, plume).is_some());
         Item {
             given_up_by,
+            held_back_by,
             ..item.clone()
         }
     }
@@ -253,6 +306,9 @@ impl<'a> Backlog<'a> {
         let ItemState::Done(done) = &item.state else {
             return false;
         };
+        if item.withdrawn.is_some() {
+            return false;
+        }
         match &item.task {
             Task::Work => {
                 let mut reworks = self.reworks_of(name).peekable();
@@ -296,6 +352,43 @@ impl<'a> Backlog<'a> {
             pending.extend(self.reworks_of(&item.name));
         }
         found
+    }
+
+    pub fn repo_gap(
+        &self,
+        item: &'a Item,
+        asked: &BTreeMap<RepoName, UnixMillis>,
+    ) -> Option<RepoGap> {
+        if item.state_at(self.now) != ItemState::Open || item.withdrawn.is_some() {
+            return None;
+        }
+        let Some(needed) = self.repos_needed(item) else {
+            return Some(RepoGap::NamesNone);
+        };
+        let silent: Vec<RepoName> = needed
+            .into_iter()
+            .filter(|repo| {
+                asked
+                    .get(repo)
+                    .is_none_or(|at| self.now.since(*at) > ROOST_SILENT)
+            })
+            .collect();
+        (!silent.is_empty()).then_some(RepoGap::Unserved(silent))
+    }
+
+    pub fn withdrawn_behind(&self, need: &ItemName) -> Vec<&'a ItemName> {
+        if self.is_finished(need) {
+            return Vec::new();
+        }
+        let family = self.with_what_followed(need);
+        family
+            .into_iter()
+            .filter(|name| {
+                self.items
+                    .get(*name)
+                    .is_some_and(|item| item.withdrawn.is_some())
+            })
+            .collect()
     }
 
     pub fn has_passed_verification(&self, work: &ItemName) -> bool {
@@ -353,6 +446,7 @@ impl<'a> Backlog<'a> {
             added_at: self.now,
             state: ItemState::Open,
             given_up_by: BTreeMap::new(),
+            held_back_by: BTreeMap::new(),
             built_by: BTreeSet::new(),
             needs_person: false,
             to_explain: None,
@@ -361,6 +455,7 @@ impl<'a> Backlog<'a> {
             listing: Listing::Listed,
             first_claimed_at: None,
             worked: Some(Duration::ZERO),
+            merge_wait: None,
         }
     }
 
@@ -442,6 +537,7 @@ impl<'a> Backlog<'a> {
             added_at: self.now,
             state: ItemState::Open,
             given_up_by: BTreeMap::new(),
+            held_back_by: BTreeMap::new(),
             built_by: BTreeSet::new(),
             needs_person: false,
             to_explain: None,
@@ -450,6 +546,7 @@ impl<'a> Backlog<'a> {
             listing: Listing::Listed,
             first_claimed_at: None,
             worked: Some(Duration::ZERO),
+            merge_wait: None,
         };
         (rework, reworks_so_far)
     }
@@ -470,18 +567,26 @@ impl<'a> Backlog<'a> {
             })
     }
 
+    pub fn reworks_too_often(&self, work: &Item) -> bool {
+        self.next_rework(work, None).1 >= MOST_REWORKS_TO_LAND
+    }
+
     pub fn rework_after(
         &self,
         verified: &Item,
         commit: &CommitId,
         reason: ReworkReason,
+        why: &Prose,
         by: &PlumeName,
     ) -> (Item, ProgressEntry) {
         let (rework, _) = self.next_rework(verified, Some(commit.clone()));
         let entry = ProgressEntry {
             by: by.clone(),
             at: self.now,
-            note: Self::rework_note(commit, reason),
+            note: ProgressNote {
+                learned: Some(why.clone()),
+                ..Self::rework_note(commit, reason)
+            },
         };
         (rework, entry)
     }
@@ -560,11 +665,11 @@ mod tests {
     use std::time::Duration;
 
     use plumage_kernel::{
-        CommitId, ItemName, Outcome, PlumeName, Prose, ReleaseReason, RepoName, Settled, Stage,
-        Title, UnixMillis, Verdict,
+        CommitId, ItemName, Outcome, PlumeName, Prose, ReleaseReason, Remark, RepoName, Settled,
+        Stage, Title, UnixMillis, Verdict, Withdrawal,
     };
 
-    use super::{Assignee, Backlog, GIVING_UP_LASTS, REWORKS_WITHOUT_NEWS};
+    use super::{Assignee, Backlog, GIVING_UP_LASTS, HELD_BACK_LASTS, REWORKS_WITHOUT_NEWS};
     use crate::{
         Brief, Completion, FailedVerdict, Item, ItemState, Lease, Links, ProgressEntry, Task,
         WorkResult,
@@ -791,6 +896,29 @@ mod tests {
     }
 
     #[test]
+    fn an_item_awaiting_a_design_is_offered_only_once_it_is_signed_off() {
+        let wait = plumage_kernel::DesignWait {
+            project: plumage_kernel::ProjectId::parse("shop").unwrap(),
+            name: plumage_kernel::Line::parse("checkout").unwrap(),
+        };
+        let waiting = Item {
+            links: Links {
+                design: Some(wait.clone()),
+                ..Links::default()
+            },
+            ..work("waiting", 0)
+        };
+        let before = Backlog::new([&waiting], NOW);
+        let after =
+            Backlog::new([&waiting], NOW).with_signed_off(std::collections::BTreeSet::from([wait]));
+
+        assert!(before.awaits_design(&waiting));
+        assert_eq!(before.offer(&waiting, &assignee(&[]), LEASE), None);
+        assert!(!after.awaits_design(&waiting));
+        assert!(after.offer(&waiting, &assignee(&[]), LEASE).is_some());
+    }
+
+    #[test]
     fn an_offer_is_a_claim_on_a_fresh_lease() {
         let open = work("x", 0);
         let offer = Backlog::new([&open], NOW)
@@ -918,7 +1046,7 @@ mod tests {
 
     #[test]
     fn items_wait_until_everything_they_need_is_built_and_verified() {
-        let items = [
+        let items = vec![
             done(&work("finished", 0), "snowy"),
             judged("verify-finished", "finished", Verdict::Pass),
             done(&work("unseen", 0), "snowy"),
@@ -942,6 +1070,39 @@ mod tests {
         ];
 
         assert_eq!(offered(&items, &assignee(&[])), ["ready"]);
+    }
+
+    fn withdrawn(item: &Item) -> Item {
+        Item {
+            withdrawn: Some(Withdrawal {
+                by: plume("kit"),
+                at: NOW,
+                reason: Remark::parse("Not worth redoing.").unwrap(),
+            }),
+            ..item.clone()
+        }
+    }
+
+    #[test]
+    fn what_needs_work_whose_rework_was_withdrawn_says_which() {
+        let items = vec![
+            done(&work("x", 0), "snowy"),
+            judged("verify-x", "x", Verdict::Fail),
+            withdrawn(&rework("x-rework-1", "x")),
+            needing("on-x", &["x"]),
+        ];
+        let backlog = Backlog::new(&items, NOW);
+        assert_eq!(backlog.withdrawn_behind(&name("x")), [&name("x-rework-1")]);
+        assert_eq!(offered(&items, &assignee(&[])), Vec::<String>::new());
+
+        let finished = vec![
+            done(&work("x", 0), "snowy"),
+            judged("verify-x", "x", Verdict::Pass),
+        ];
+        assert_eq!(
+            Backlog::new(&finished, NOW).withdrawn_behind(&name("x")),
+            Vec::<&ItemName>::new()
+        );
     }
 
     #[test]
@@ -1200,6 +1361,58 @@ mod tests {
     }
 
     #[test]
+    fn holding_an_item_back_lapses_after_a_while_or_when_other_work_ends() {
+        let held_at = UnixMillis::new(NOW.get() - 1_000);
+        let held_back = held(&work("a", 0), "tawny", held_at.get())
+            .release(&plume("tawny"), held_at, ReleaseReason::Overlapping)
+            .unwrap();
+        let items = [held_back.clone()];
+        let until = held_at.plus(HELD_BACK_LASTS);
+        let backlog = Backlog::new(&items, NOW);
+        assert_eq!(
+            backlog.skips_until(&held_back, &plume("tawny")),
+            Some(until)
+        );
+        assert_eq!(backlog.skips_until(&held_back, &plume("snowy")), None);
+        assert_eq!(offered(&items, &assignee(&[])), Vec::<String>::new());
+        assert_eq!(
+            backlog.as_skipping(&held_back).held_back_by,
+            [(plume("tawny"), held_at)].into()
+        );
+        assert_eq!(
+            Backlog::new(&items, until).skips_until(&held_back, &plume("tawny")),
+            None
+        );
+        assert!(
+            Backlog::new(&items, until)
+                .as_skipping(&held_back)
+                .held_back_by
+                .is_empty()
+        );
+
+        let ended = Item {
+            state: ItemState::Done(Completion {
+                craft: None,
+                by: plume("snowy"),
+                at: UnixMillis::new(held_at.get() + 1),
+                verdict: None,
+            }),
+            ..work("other", 0)
+        };
+        let after = [held_back.clone(), ended];
+        assert!(
+            Backlog::new(&after, NOW)
+                .as_skipping(&held_back)
+                .held_back_by
+                .is_empty()
+        );
+        assert_eq!(
+            Backlog::new(&after, NOW).skips_until(&held_back, &plume("tawny")),
+            None
+        );
+    }
+
+    #[test]
     fn giving_an_item_back_lapses_when_what_it_needs_moves() {
         let gave_up = UnixMillis::new(NOW.get() - 1_000);
         let needs = Item {
@@ -1286,6 +1499,18 @@ mod tests {
             offered(&items, &assignee(&[])),
             ["b-by-snowy", "c-no-workspace", "d-split", "e-asked"]
         );
+    }
+
+    #[test]
+    fn a_lapsed_claim_is_not_work_in_progress() {
+        let lapsed = NOW.get() - 60_000;
+        let items = [
+            held(&work("live", 0), "snowy", lapsed + 1),
+            held(&work("lapsed", 1), "tawny", lapsed),
+            work("open", 2),
+        ];
+
+        assert_eq!(Backlog::new(&items, NOW).in_progress(), [name("live")]);
     }
 
     #[test]

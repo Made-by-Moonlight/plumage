@@ -2,22 +2,25 @@ use std::sync::Arc;
 
 use plumage_backend_app::{
     AcceptChatProposal, AnswerInChat, ArchiveWork, Archived, BrainStore, ChatStore, Clock,
-    DiscardChatProposal, ItemStore, KeepChatReply, ListProjects, OpenWork, OtherWork,
-    PresenceStore, ProjectOpen, ProjectView, ReadProject, ReadWorkBrief, RemoveProject, RemoveWork,
-    RestoreWork, SayInProject, StartProject, TakeWork, WorkBrief,
+    DiscardChatProposal, ItemStore, JoinWork, KeepChatReply, KeepPreview, ListDesigns,
+    ListPreviewed, ListProjects, ListSignOffs, OpenWork, OtherWork, PresenceStore, ProjectOpen,
+    ProjectView, ReadDesign, ReadPreview, ReadProject, ReadWorkBrief, RemoveProject, RemoveWork,
+    Reply, RestoreWork, SayInProject, SignOffDesign, StartProject, TakeWork, WorkBrief,
 };
 use plumage_backend_domain::{Assignee, ChatProposed, DefaultChecks, Lease};
 use plumage_kernel::{
-    ChatFiling, ChatMessage, ChatProposal, CheckCommand, DecisionId, DraftItem, IssueRef, ItemName,
-    Line, Outcome, PlumeName, Project, ProjectId, ProposalId, Prose, RepoName, SentItem, Tag,
-    Title, Work, WorkId, WorkIdeas, WorkState,
+    ChatFiling, ChatImage, ChatMessage, ChatProposal, CheckCommand, DecisionId, Design,
+    DesignError, DesignPreview, DesignVersion, DraftItem, IssueRef, ItemName, Line, Outcome,
+    PICTURES_ONLY, PlumeName, Preview, PreviewFailure, Project, ProjectId, ProposalId, Prose,
+    QuestionId, RepoName, SentItem, SignOff, Tag, TextError, Title, Work, WorkId, WorkIdeas,
+    WorkState,
 };
 use plumage_protocol::project::v1 as pb;
 use plumage_protocol::project::v1::project_service_server::ProjectService;
 use tonic::{Request, Response, Status};
 
 use crate::status;
-use crate::wire::{self, Reader};
+use crate::wire::{self, FieldViolation, Reader};
 
 pub struct ProjectHandler<S, C, B> {
     store: Arc<S>,
@@ -74,15 +77,134 @@ fn message(message: &ChatMessage) -> pb::ChatMessage {
         by: message.by.to_string(),
         at_ms: message.at.get(),
         text: message.text.to_string(),
+        images: message.images.iter().map(image).collect(),
+    }
+}
+
+fn image(image: &ChatImage) -> pb::ChatImage {
+    pb::ChatImage {
+        name: image.name.as_str().to_owned(),
+        media_type: image.kind.media_type().to_owned(),
+        data: image.bytes.clone(),
+    }
+}
+
+#[derive(Debug, thiserror::Error)]
+enum DesignRefused {
+    #[error("design {index} has no usable name: {source}")]
+    Name { index: usize, source: TextError },
+    #[error("design {name}: {source}")]
+    Page { name: String, source: DesignError },
+    #[error("{0}")]
+    Many(DesignError),
+}
+
+fn designs(raw: &[pb::Design]) -> Result<Vec<Design>, DesignRefused> {
+    let kept = raw
+        .iter()
+        .enumerate()
+        .map(|(index, page)| {
+            let name = Line::parse(&page.name).map_err(|source| DesignRefused::Name {
+                index: index + 1,
+                source,
+            })?;
+            Design::parse(&name, &page.html).map_err(|source| DesignRefused::Page {
+                name: name.to_string(),
+                source,
+            })
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    Design::all(kept).map_err(DesignRefused::Many)
+}
+
+fn missing(field: &'static str) -> FieldViolation {
+    FieldViolation {
+        field,
+        problem: "it is required".to_owned(),
+    }
+}
+
+fn design_preview(preview: &DesignPreview) -> pb::DesignPreview {
+    pb::DesignPreview {
+        name: preview.name.as_str().to_owned(),
+        version: preview.version,
+        preview: Some(match &preview.preview {
+            Preview::Picture(picture) => pb::design_preview::Preview::Picture(image(picture)),
+            Preview::Failed(failure) => {
+                pb::design_preview::Preview::Failure(pb::DesignPreviewFailure {
+                    reason: failure.reason.as_str().to_owned(),
+                    link: failure.link.as_str().to_owned(),
+                })
+            }
+        }),
+    }
+}
+
+fn read_preview(reader: &mut Reader, sent: Option<&pb::DesignPreview>) -> Option<DesignPreview> {
+    let Some(sent) = sent else {
+        reader.violations.push(missing("preview"));
+        return None;
+    };
+    let name = reader.one("preview.name", Line::parse(&sent.name));
+    let preview = match &sent.preview {
+        Some(pb::design_preview::Preview::Picture(picture)) => reader
+            .one(
+                "preview.picture",
+                ChatImage::parse(&picture.name, picture.data.clone()),
+            )
+            .map(Preview::Picture),
+        Some(pb::design_preview::Preview::Failure(failure)) => {
+            let reason = reader.one("preview.failure.reason", Prose::parse(&failure.reason));
+            let link = reader.one("preview.failure.link", Prose::parse(&failure.link));
+            Some(Preview::Failed(PreviewFailure {
+                reason: reason?,
+                link: link?,
+            }))
+        }
+        None => {
+            reader.violations.push(missing("preview.picture"));
+            None
+        }
+    };
+    Some(DesignPreview {
+        name: name?,
+        version: sent.version,
+        preview: preview?,
+    })
+}
+
+fn design_version(version: &DesignVersion) -> pb::DesignVersion {
+    pb::DesignVersion {
+        name: version.name.as_str().to_owned(),
+        version: version.version,
+        by: version.by.to_string(),
+        at_ms: version.at.get(),
+    }
+}
+
+fn design_sign_off(sign_off: &SignOff) -> pb::DesignSignOff {
+    pb::DesignSignOff {
+        name: sign_off.name.as_str().to_owned(),
+        version: sign_off.version,
+        by: sign_off.by.to_string(),
+        at_ms: sign_off.at.get(),
+    }
+}
+
+fn say(text: &str, pictures: usize) -> Result<Prose, TextError> {
+    match Prose::parse(text) {
+        Err(TextError::Blank) if pictures > 0 => Prose::parse(PICTURES_ONLY),
+        said => said,
     }
 }
 
 fn open_work(open: &OpenWork) -> pb::OpenWork {
     pb::OpenWork {
         work: Some(work(&open.work)),
-        asked: open.asked.as_ref().map(wire::asked),
+        questions: open.asked.iter().map(wire::asked).collect(),
         replies: open.replies,
         latest_reply: open.latest_reply.as_ref().map(message),
+        designer: wire::text(open.designer.as_ref()),
     }
 }
 
@@ -108,6 +230,7 @@ fn chat_draft(draft: &DraftItem) -> pb::ChatDraft {
         checks: wire::texts(&draft.checks),
         paths: wire::texts(&draft.paths),
         out_of_scope: wire::texts(&draft.out_of_scope),
+        judge: wire::texts(&draft.judge),
         needs: wire::texts(&draft.needs),
         reads: wire::texts(&draft.reads),
         issues: wire::texts(&draft.issues),
@@ -166,6 +289,7 @@ fn proposed_draft(
     let checks = reader.many("drafts.checks", &raw.checks, CheckCommand::parse);
     let paths = reader.many("drafts.paths", &raw.paths, Line::parse);
     let out_of_scope = reader.many("drafts.out_of_scope", &raw.out_of_scope, Line::parse);
+    let judge = reader.many("drafts.judge", &raw.judge, Line::parse);
     let needs = reader.many("drafts.needs", &raw.needs, ItemName::parse);
     let reads = reader.many("drafts.reads", &raw.reads, RepoName::parse);
     let issues = reader.many("drafts.issues", &raw.issues, IssueRef::parse);
@@ -180,6 +304,7 @@ fn proposed_draft(
         checks,
         paths,
         out_of_scope,
+        judge,
         reads,
         needs,
         issues,
@@ -298,8 +423,20 @@ where
         let id = reader.one("project", ProjectId::parse(&request.project));
         let on = reader.optional("work", &request.work, WorkId::parse);
         let by = reader.one("by", PlumeName::parse(&request.by));
-        let said = reader.one("text", Prose::parse(&request.text));
-        let (Some(id), Some(by), Some(said)) = (id, by, said) else {
+        let images: Vec<ChatImage> = request
+            .images
+            .iter()
+            .filter_map(|picture| {
+                reader.one(
+                    "images",
+                    ChatImage::parse(&picture.name, picture.data.clone()),
+                )
+            })
+            .collect();
+        let images = reader.one("images", ChatImage::all(images));
+        let said = reader.one("text", say(&request.text, request.images.len()));
+        let answering = reader.optional("question", &request.question, QuestionId::parse);
+        let (Some(id), Some(by), Some(said), Some(images)) = (id, by, said, images) else {
             return Err(invalid(&reader));
         };
         if !reader.violations.is_empty() {
@@ -309,9 +446,16 @@ where
             store: &*self.store,
             clock: &*self.clock,
         }
-        .run(&id, on.as_ref(), &by, &said)
+        .run_answering(&id, on.as_ref(), &by, &said, images, answering.as_ref())
         .await
         .map_err(|error| status::say_in_project(&error))?;
+        SignOffDesign {
+            store: &*self.store,
+            clock: &*self.clock,
+        }
+        .run_words(&id, &by, said.as_str())
+        .await
+        .map_err(|error| status::sign_off_design(&error))?;
         Ok(Response::new(pb::SayInProjectResponse {
             message: Some(message(&filed)),
         }))
@@ -346,6 +490,27 @@ where
             Archived::Waiting(waiting) => waiting.iter().map(ToString::to_string).collect(),
         };
         Ok(Response::new(pb::ArchiveWorkResponse { waiting }))
+    }
+
+    async fn join_work(
+        &self,
+        request: Request<pb::JoinWorkRequest>,
+    ) -> Result<Response<pb::JoinWorkResponse>, Status> {
+        let request = request.get_ref();
+        let mut reader = Reader::default();
+        let project = reader.one("project", ProjectId::parse(&request.project));
+        let from = reader.one("from", WorkId::parse(&request.from));
+        let into = reader.one("into", WorkId::parse(&request.into));
+        let (Some(project), Some(from), Some(into)) = (project, from, into) else {
+            return Err(invalid(&reader));
+        };
+        JoinWork {
+            store: &*self.store,
+        }
+        .run(&project, &from, &into)
+        .await
+        .map_err(|error| status::join_work(&error))?;
+        Ok(Response::new(pb::JoinWorkResponse {}))
     }
 
     async fn restore_work(
@@ -492,7 +657,10 @@ where
             .ruling
             .as_ref()
             .and_then(|raw| reader.ruling(Some(raw)));
-        let (Some(id), Some(on), Some(plume), Some(text)) = (id, on, plume, text) else {
+        let pages = reader.one("designs", designs(&request.designs));
+        let (Some(id), Some(on), Some(plume), Some(text), Some(pages)) =
+            (id, on, plume, text, pages)
+        else {
             return Err(invalid(&reader));
         };
         let has_ruling = request.ruling.is_some();
@@ -505,15 +673,181 @@ where
             return Err(invalid(&reader));
         }
         let proposed = ChatProposed { ruling, drafts };
-        let filed = AnswerInChat {
+        let reply = Reply {
+            text: &text,
+            filing: filing.as_ref(),
+            proposed: Some(&proposed),
+            designs: pages,
+        };
+        let answered = AnswerInChat {
             store: &*self.store,
             clock: &*self.clock,
         }
-        .run(&plume, &id, &on, &text, filing.as_ref(), Some(&proposed))
+        .run_reply(&plume, &id, &on, &reply)
         .await
         .map_err(|error| status::answer_chat_reply(&error))?;
         Ok(Response::new(pb::AnswerChatReplyResponse {
-            message: Some(message(&filed)),
+            message: Some(message(&answered.message)),
+            designs: answered.designs.iter().map(design_version).collect(),
+        }))
+    }
+
+    async fn list_designs(
+        &self,
+        request: Request<pb::ListDesignsRequest>,
+    ) -> Result<Response<pb::ListDesignsResponse>, Status> {
+        let mut reader = Reader::default();
+        let id = reader.one("project", ProjectId::parse(&request.get_ref().project));
+        let Some(id) = id else {
+            return Err(invalid(&reader));
+        };
+        let listed = ListDesigns {
+            store: &*self.store,
+        }
+        .run(&id)
+        .await
+        .map_err(|error| status::list_designs(&error))?;
+        Ok(Response::new(pb::ListDesignsResponse {
+            designs: listed.iter().map(design_version).collect(),
+        }))
+    }
+
+    async fn read_design(
+        &self,
+        request: Request<pb::ReadDesignRequest>,
+    ) -> Result<Response<pb::ReadDesignResponse>, Status> {
+        let request = request.get_ref();
+        let mut reader = Reader::default();
+        let id = reader.one("project", ProjectId::parse(&request.project));
+        let name = reader.one("name", Line::parse(&request.name));
+        let (Some(id), Some(name)) = (id, name) else {
+            return Err(invalid(&reader));
+        };
+        let version = (request.version != 0).then_some(request.version);
+        let kept = ReadDesign {
+            store: &*self.store,
+        }
+        .run(&id, &name, version)
+        .await
+        .map_err(|error| status::read_design(&error))?;
+        Ok(Response::new(pb::ReadDesignResponse {
+            design: Some(design_version(&kept.version)),
+            html: kept.html,
+        }))
+    }
+
+    async fn keep_design_preview(
+        &self,
+        request: Request<pb::KeepDesignPreviewRequest>,
+    ) -> Result<Response<pb::KeepDesignPreviewResponse>, Status> {
+        let request = request.get_ref();
+        let mut reader = Reader::default();
+        let id = reader.one("project", ProjectId::parse(&request.project));
+        let preview = read_preview(&mut reader, request.preview.as_ref());
+        let (Some(id), Some(preview)) = (id, preview) else {
+            return Err(invalid(&reader));
+        };
+        KeepPreview {
+            store: &*self.store,
+        }
+        .run(&id, &preview)
+        .await
+        .map_err(|error| status::keep_preview(&error))?;
+        Ok(Response::new(pb::KeepDesignPreviewResponse {}))
+    }
+
+    async fn list_previewed_designs(
+        &self,
+        request: Request<pb::ListPreviewedDesignsRequest>,
+    ) -> Result<Response<pb::ListPreviewedDesignsResponse>, Status> {
+        let mut reader = Reader::default();
+        let id = reader.one("project", ProjectId::parse(&request.get_ref().project));
+        let Some(id) = id else {
+            return Err(invalid(&reader));
+        };
+        let listed = ListPreviewed {
+            store: &*self.store,
+        }
+        .run(&id)
+        .await
+        .map_err(|error| status::list_previewed(&error))?;
+        Ok(Response::new(pb::ListPreviewedDesignsResponse {
+            designs: listed
+                .iter()
+                .map(|previewed| pb::DesignVersion {
+                    name: previewed.name.as_str().to_owned(),
+                    version: previewed.version,
+                    by: String::new(),
+                    at_ms: 0,
+                })
+                .collect(),
+        }))
+    }
+
+    async fn read_design_preview(
+        &self,
+        request: Request<pb::ReadDesignPreviewRequest>,
+    ) -> Result<Response<pb::ReadDesignPreviewResponse>, Status> {
+        let request = request.get_ref();
+        let mut reader = Reader::default();
+        let id = reader.one("project", ProjectId::parse(&request.project));
+        let name = reader.one("name", Line::parse(&request.name));
+        let (Some(id), Some(name)) = (id, name) else {
+            return Err(invalid(&reader));
+        };
+        let kept = ReadPreview {
+            store: &*self.store,
+        }
+        .run(&id, &name, request.version)
+        .await
+        .map_err(|error| status::read_preview(&error))?;
+        Ok(Response::new(pb::ReadDesignPreviewResponse {
+            preview: Some(design_preview(&kept)),
+        }))
+    }
+
+    async fn sign_off_design(
+        &self,
+        request: Request<pb::SignOffDesignRequest>,
+    ) -> Result<Response<pb::SignOffDesignResponse>, Status> {
+        let request = request.get_ref();
+        let mut reader = Reader::default();
+        let id = reader.one("project", ProjectId::parse(&request.project));
+        let name = reader.one("name", Line::parse(&request.name));
+        let by = reader.one("by", PlumeName::parse(&request.by));
+        let (Some(id), Some(name), Some(by)) = (id, name, by) else {
+            return Err(invalid(&reader));
+        };
+        let version = (request.version != 0).then_some(request.version);
+        let signed = SignOffDesign {
+            store: &*self.store,
+            clock: &*self.clock,
+        }
+        .run(&id, &name, version, &by)
+        .await
+        .map_err(|error| status::sign_off_design(&error))?;
+        Ok(Response::new(pb::SignOffDesignResponse {
+            sign_off: Some(design_sign_off(&signed)),
+        }))
+    }
+
+    async fn list_design_sign_offs(
+        &self,
+        request: Request<pb::ListDesignSignOffsRequest>,
+    ) -> Result<Response<pb::ListDesignSignOffsResponse>, Status> {
+        let mut reader = Reader::default();
+        let id = reader.one("project", ProjectId::parse(&request.get_ref().project));
+        let Some(id) = id else {
+            return Err(invalid(&reader));
+        };
+        let listed = ListSignOffs {
+            store: &*self.store,
+        }
+        .run(&id)
+        .await
+        .map_err(|error| status::list_sign_offs(&error))?;
+        Ok(Response::new(pb::ListDesignSignOffsResponse {
+            sign_offs: listed.iter().map(design_sign_off).collect(),
         }))
     }
 

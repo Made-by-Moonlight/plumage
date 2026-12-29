@@ -9,17 +9,18 @@ mod board_actions {
         Asking, AssignItemError, Assignee, BoardActions, BoardApiError, ClaimAction,
         ClaimItemError, DeleteItemsError, Draft, EditItemError, ItemChanges, JudgeItemError,
         Judgement, ListPlumesError, ListPricesError, ListQuestionsError, LoadBoardError,
-        OfferAgainError, PriceChange, PriceTextError, ProgressNote, ReportChecksError,
-        ReportStatusError, RequestContextError, SaveProgressError, SetPriceError, ShowItemError,
-        SplitItemError, Splitting, StatusSaid, Submission, SubmitItemError, VerifyAgainError,
-        WithdrawItemError, WithdrawQuestionError,
+        OfferAgainError, OpenReworkError, PriceChange, PriceTextError, ProgressNote,
+        ReportChecksError, ReportMergeError, ReportStatusError, RequestContextError,
+        SaveProgressError, SetPriceError, ShowItemError, SplitItemError, Splitting, StatusSaid,
+        Submission, SubmitItemError, VerifyAgainError, WithdrawItemError, WithdrawQuestionError,
     };
     use plumage_client_domain::{Brief, CardState, ColumnKind, Links};
     use plumage_client_testing::{FakeBoardApi, FakeClock, InjectedFault};
     use plumage_kernel::{
         CheckCommand, CheckOutput, Choices, CommitId, Fault, ItemName, Line, Micros, Outcome,
         Phase, PlumeName, PlumePresence, PlumeRole, Prose, QuestionId, ReleaseReason, Remark,
-        RepoName, Statement, StatusSource, Tag, Title, UnixMillis, Verdict, VerifyAgainReason,
+        RepoName, ReworkReason, Statement, StatusSource, Tag, Title, UnixMillis, Verdict,
+        VerifyAgainReason,
     };
 
     fn name(raw: &str) -> ItemName {
@@ -230,6 +231,81 @@ mod board_actions {
     }
 
     #[test]
+    fn opening_a_rework_maps_every_api_error() {
+        let api = FakeBoardApi::new(UnixMillis::new(0));
+        let actions = BoardActions { api: &api };
+        let at = CommitId::parse(&"c".repeat(40)).unwrap();
+        let why = Prose::parse("The checks failed.").unwrap();
+        let mut placed = Vec::new();
+        let reworking = [BoardApiError::NotVerified, BoardApiError::VerifiedTooOften];
+        for error in reworking.into_iter().chain(all_api_errors()) {
+            api.fail_next(error);
+            let reason = ReworkReason::CiFailed;
+            match block_on(actions.open_rework(&name("x"), &at, reason, &why, &kit())) {
+                Err(OpenReworkError::NotFound) => placed.push("not found"),
+                Err(OpenReworkError::NotVerified) => placed.push("not verified"),
+                Err(OpenReworkError::TooOften) => placed.push("too often"),
+                Err(OpenReworkError::Contended) => placed.push("contended"),
+                Err(OpenReworkError::InvalidFields(_)) => placed.push("invalid"),
+                Err(OpenReworkError::BoardUnavailable) => placed.push("unavailable"),
+                Err(OpenReworkError::ServerUnreachable(_)) => placed.push("unreachable"),
+                Err(OpenReworkError::ServerMisbehaved(Some(_))) => placed.push("bad response"),
+                Err(OpenReworkError::ServerMisbehaved(None)) => {}
+                Ok(_) => placed.push("ok"),
+            }
+        }
+        assert_eq!(
+            placed,
+            [
+                "not verified",
+                "too often",
+                "not found",
+                "contended",
+                "invalid",
+                "unavailable",
+                "unreachable",
+                "bad response"
+            ]
+        );
+    }
+
+    #[test]
+    fn reporting_a_merge_wait_maps_every_api_error() {
+        let api = FakeBoardApi::new(UnixMillis::new(0));
+        let actions = BoardActions { api: &api };
+        let mut placed = Vec::new();
+        for error in [BoardApiError::NotVerified]
+            .into_iter()
+            .chain(all_api_errors())
+        {
+            api.fail_next(error);
+            match block_on(actions.report_merge(&name("x"), None)) {
+                Err(ReportMergeError::NotFound) => placed.push("not found"),
+                Err(ReportMergeError::NotDoneWork) => placed.push("not done"),
+                Err(ReportMergeError::Contended) => placed.push("contended"),
+                Err(ReportMergeError::InvalidFields(_)) => placed.push("invalid"),
+                Err(ReportMergeError::BoardUnavailable) => placed.push("unavailable"),
+                Err(ReportMergeError::ServerUnreachable(_)) => placed.push("unreachable"),
+                Err(ReportMergeError::ServerMisbehaved(Some(_))) => placed.push("bad response"),
+                Err(ReportMergeError::ServerMisbehaved(None)) => {}
+                Ok(()) => placed.push("ok"),
+            }
+        }
+        assert_eq!(
+            placed,
+            [
+                "not done",
+                "not found",
+                "contended",
+                "invalid",
+                "unavailable",
+                "unreachable",
+                "bad response"
+            ]
+        );
+    }
+
+    #[test]
     fn withdrawing_an_item_maps_every_api_error() {
         let api = FakeBoardApi::new(UnixMillis::new(0));
         let actions = BoardActions { api: &api };
@@ -427,8 +503,8 @@ mod board_actions {
         block_on(actions.add(&here)).unwrap();
         let card = block_on(actions.assign_item(&assignee())).unwrap().unwrap();
 
-        assert_eq!(card.name, here.name);
-        assert_eq!(card.holder(), Some(&tawny()));
+        assert_eq!(card.card.name, here.name);
+        assert_eq!(card.card.holder(), Some(&tawny()));
         assert_eq!(
             block_on(actions.assign_item(&assignee())).unwrap(),
             Some(card)

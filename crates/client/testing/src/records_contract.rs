@@ -1,7 +1,9 @@
+use std::num::{NonZeroU32, NonZeroU64};
+
 use plumage_client_app::{
     Conversation, Duty, GitIdentity, KnownProcess, Offered, PlumeRecord, PlumeRecords, PlumeSetup,
-    RemoteAddress, Removal, RepoSource, Role, SessionId, SessionMarker, SessionTrace, Submission,
-    Tally, Toolchain, ToolchainVariable, UnsavedWork,
+    RemoteAddress, Removal, RepoSource, ResourceChoice, ResourceLimit, Role, SessionId,
+    SessionMarker, SessionTrace, Submission, Tally, Toolchain, ToolchainVariable, UnsavedWork,
 };
 use plumage_kernel::{ItemName, NameError, TextError, UnixMillis};
 use std::path::PathBuf;
@@ -78,6 +80,7 @@ fn full(name: &str) -> Result<PlumeRecord, Breach> {
             GitIdentity::parse("Plume Wren", "wren@example.com"),
             "a plume can have an identity of its own",
         )?),
+        paused: true,
     })
 }
 
@@ -142,6 +145,8 @@ pub fn run<R: PlumeRecords>(records: &R) -> Result<(), Breach> {
     ensure(paused.is_none(), "a pause ends", paused)?;
     toolchain(records)?;
     identity(records)?;
+    work_limit(records)?;
+    resource_limit(records)?;
     repos(records)
 }
 
@@ -191,7 +196,74 @@ fn identity<R: PlumeRecords>(records: &R) -> Result<(), Breach> {
     )?;
     must(records.set_identity(None), "an identity is cleared")?;
     let read = must(records.identity(), "a cleared identity can be read")?;
-    ensure(read.is_none(), "a cleared identity is gone", &read)
+    ensure(read.is_none(), "a cleared identity is gone", read)
+}
+
+fn work_limit<R: PlumeRecords>(records: &R) -> Result<(), Breach> {
+    let none = must(records.work_limit(), "a new roost knows its work limit")?;
+    ensure(none.is_none(), "a new roost has no limit", none)?;
+    let two = NonZeroU32::new(2);
+    must(records.set_work_limit(two), "a limit is written")?;
+    let read = must(records.work_limit(), "a limit can be read")?;
+    ensure(read == two, "a limit comes back", read)?;
+    let found = must(records.load(), "records can be read beside a limit")?;
+    ensure(
+        found
+            .iter()
+            .all(|record| record.setup.plume.as_str() != "_work_limit"),
+        "a limit is not a plume",
+        &found,
+    )?;
+    must(records.set_work_limit(None), "a limit is cleared")?;
+    let read = must(records.work_limit(), "a cleared limit can be read")?;
+    ensure(read.is_none(), "a cleared limit is no limit", read)
+}
+
+fn resource_limit<R: PlumeRecords>(records: &R) -> Result<(), Breach> {
+    let none = must(
+        records.resource_limit(),
+        "a new roost knows its resource limit",
+    )?;
+    ensure(
+        none == ResourceChoice::Unchosen,
+        "a new roost has no resource limit",
+        none,
+    )?;
+    let limit = ResourceLimit {
+        cores: NonZeroU32::new(4).unwrap_or(NonZeroU32::MIN),
+        memory_mib: NonZeroU64::new(8192).unwrap_or(NonZeroU64::MIN),
+    };
+    must(
+        records.set_resource_limit(Some(limit)),
+        "a resource limit is written",
+    )?;
+    let read = must(records.resource_limit(), "a resource limit can be read")?;
+    ensure(
+        read == ResourceChoice::Limited(limit),
+        "a resource limit comes back",
+        read,
+    )?;
+    must(
+        records.set_resource_limit(None),
+        "no resource limit is written",
+    )?;
+    let read = must(records.resource_limit(), "no limit can be read")?;
+    ensure(
+        read == ResourceChoice::Unlimited,
+        "no limit is not the same as never said",
+        read,
+    )?;
+    let found = must(
+        records.load(),
+        "records can be read beside a resource limit",
+    )?;
+    ensure(
+        found
+            .iter()
+            .all(|record| !record.setup.plume.as_str().starts_with("_resource")),
+        "a resource limit is not a plume",
+        &found,
+    )
 }
 
 fn toolchain<R: PlumeRecords>(records: &R) -> Result<(), Breach> {

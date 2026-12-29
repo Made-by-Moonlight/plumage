@@ -5,8 +5,8 @@ use plumage_client_app::{
 };
 
 use crate::{
-    FakeBoardApi, FakeChecks, FakeClock, FakeDoor, FakeForge, FakeHarnesses, FakeProjectApi,
-    FakeRecords, FakeWorkspaces,
+    FakeBoardApi, FakeChecks, FakeClock, FakeDoor, FakeForge, FakeGovernor, FakeHarnesses,
+    FakePictures, FakeProjectApi, FakeRecords, FakeWorkspaces,
 };
 
 pub const LEASE: Duration = Duration::from_secs(60);
@@ -21,7 +21,9 @@ pub struct FakeRoostPorts {
     pub harnesses: FakeHarnesses,
     pub checks: FakeChecks,
     pub forge: FakeForge,
+    pub pictures: FakePictures,
     pub records: FakeRecords,
+    pub governor: FakeGovernor,
     pub definitions: Vec<HarnessDefinition>,
     pub pace: Pace,
     pub command: Option<PlumageCommand>,
@@ -42,7 +44,9 @@ impl Default for FakeRoostPorts {
             checks: FakeChecks::looking_at(&clock, &workspaces, &harnesses),
             harnesses,
             forge: FakeForge::following(&workspaces),
+            pictures: FakePictures::default(),
             records: FakeRecords::new(),
+            governor: FakeGovernor::default(),
             definitions: ["fake", "claude", "antigravity", "codex"]
                 .map(harness_named)
                 .to_vec(),
@@ -80,7 +84,9 @@ impl RoostPorts for FakeRoostPorts {
     type Checks = FakeChecks;
     type Records = FakeRecords;
     type Forge = FakeForge;
+    type Pictures = FakePictures;
     type Door = FakeDoor;
+    type Governor = FakeGovernor;
     type Clock = FakeClock;
 
     fn board(&self) -> &FakeBoardApi {
@@ -107,12 +113,20 @@ impl RoostPorts for FakeRoostPorts {
         &self.forge
     }
 
+    fn pictures(&self) -> &FakePictures {
+        &self.pictures
+    }
+
     fn records(&self) -> &FakeRecords {
         &self.records
     }
 
     fn door(&self) -> &FakeDoor {
         &self.door
+    }
+
+    fn governor(&self) -> &FakeGovernor {
+        &self.governor
     }
 
     fn clock(&self) -> &FakeClock {

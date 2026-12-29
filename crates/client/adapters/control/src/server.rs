@@ -1,3 +1,4 @@
+use std::num::NonZeroU32;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -48,10 +49,6 @@ async fn act(request: Request, roost: &impl RoostControl) -> Result<Reply, Roost
             let (setup, bringing) = wire::setup(spawning, Role::Builder).map_err(misread)?;
             roost.spawn(&setup, bringing.as_ref()).await?;
         }
-        Request::SpawnDesigner(spawning) => {
-            let (setup, bringing) = wire::setup(spawning, Role::Designer).map_err(misread)?;
-            roost.spawn(&setup, bringing.as_ref()).await?;
-        }
         Request::RepoAdd(repo) => {
             let repo = repo.parse().map_err(misread)?;
             roost.add_repo(&repo).await?;
@@ -70,10 +67,14 @@ async fn act(request: Request, roost: &impl RoostControl) -> Result<Reply, Roost
             return Ok(Reply::Plumes {
                 paused: status.paused.map(UnixMillis::get),
                 plumes: status.plumes.into_iter().map(Plume::of).collect(),
+                designer: status.designer.map(|one| Box::new(Plume::of(one))),
                 advice: status.advice,
-                toolchain: wire::StoredToolchain::of(&status.toolchain),
+                toolchain: Box::new(wire::StoredToolchain::of(&status.toolchain)),
                 identity: status.identity.as_ref().map(wire::WireIdentity::of),
                 repos: status.repos.iter().map(wire::WireRepo::of).collect(),
+                work_limit: status.work_limit.map(NonZeroU32::get),
+                resource_limit: status.resource_limit.map(wire::WireResources::of),
+                enforcement: status.enforcement.as_ref().map(wire::WireEnforcement::of),
             });
         }
         Request::Watch { plume } => {
@@ -81,10 +82,19 @@ async fn act(request: Request, roost: &impl RoostControl) -> Result<Reply, Roost
             return Ok(Reply::watching(&roost.watch(&plume).await?));
         }
         Request::Pause => roost.pause().await?,
-        Request::PauseDesign => roost.pause_design().await?,
         Request::Resume => roost.resume().await?,
+        Request::PausePlume { plume } => {
+            let plume = wire::parse("plume", &plume).map_err(misread)?;
+            roost.pause_plume(&plume).await?;
+        }
+        Request::ResumePlume { plume } => {
+            let plume = wire::parse("plume", &plume).map_err(misread)?;
+            roost.resume_plume(&plume).await?;
+        }
         Request::CloseIntake => roost.set_intake_closed(true).await?,
         Request::OpenIntake => roost.set_intake_closed(false).await?,
+        Request::CloseDesign => roost.set_design_closed(true).await?,
+        Request::OpenDesign => roost.set_design_closed(false).await?,
         Request::Retry { plume } => {
             let plume = wire::parse("plume", &plume).map_err(misread)?;
             roost.retry(&plume).await?;
@@ -109,6 +119,18 @@ async fn act(request: Request, roost: &impl RoostControl) -> Result<Reply, Roost
             roost
                 .set_identity(plume.as_ref(), identity.as_ref())
                 .await?;
+        }
+        Request::WorkLimit { limit } => {
+            let limit = wire::work_limit(limit).map_err(misread)?;
+            roost.set_work_limit(limit).await?;
+        }
+        Request::ResourceLimit { limit } => {
+            let limit = limit
+                .map(wire::WireResources::parse)
+                .transpose()
+                .map_err(misread)?;
+            let held = roost.set_resource_limit(limit).await?;
+            return Ok(Reply::Enforcement(wire::WireEnforcement::of(&held)));
         }
         Request::Toolchain(stored) => {
             let toolchain = stored.parse().map_err(misread)?;

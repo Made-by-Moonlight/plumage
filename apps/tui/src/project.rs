@@ -2,11 +2,11 @@ use std::process::ExitCode;
 
 use plumage_client_app::{
     Accepted, Archival, AskedQuestion, OpenWork, ProjectApi, ProjectApiError, ProjectList,
-    ProjectView, RoostControl, age_label, chat_notice,
+    ProjectView, RoostControl, ShownDesign, age_label, chat_notice, show_designs,
 };
 use plumage_kernel::{
-    ChatMessage, ChatProposal, PlumeName, ProjectId, ProposalId, SentItem, Title, UnixMillis,
-    WorkId, WorkIdeas, WorkState,
+    ChatMessage, ChatProposal, Line, PlumeName, Preview, ProjectId, ProposalId, SentItem, Title,
+    UnixMillis, WorkId, WorkIdeas, WorkState,
 };
 
 use crate::ProjectCommand;
@@ -53,7 +53,7 @@ fn open_text(open: &OpenWork, now: UnixMillis, more: bool) -> String {
         open.work.id.as_str(),
         open.work.label.as_str()
     );
-    if let Some(asked) = &open.asked {
+    for asked in &open.asked {
         text.push_str(&asked_text(asked, now, more));
     }
     text
@@ -73,6 +73,52 @@ fn message_text(message: &ChatMessage, label: &str, now: UnixMillis) -> String {
         text.push('\n');
     }
     text
+}
+
+async fn sign_off<A: ProjectApi>(
+    api: &A,
+    project: &ProjectId,
+    name: &str,
+    version: Option<u32>,
+    person: Option<PlumeName>,
+) -> ExitCode {
+    let name = match Line::parse(name) {
+        Ok(name) => name,
+        Err(error) => {
+            eprintln!("plumage: name: {error}");
+            return ExitCode::FAILURE;
+        }
+    };
+    let signed = api
+        .sign_off_design(project, &name, version, &named(person))
+        .await;
+    say(signed.map(|signed| {
+        format!(
+            "{} signed off {} version {} in {project}",
+            signed.by,
+            signed.name.as_str(),
+            signed.version
+        )
+    }))
+}
+
+fn design_text(shown: &ShownDesign, project: &ProjectId) -> String {
+    let version = &shown.version;
+    let state = match &shown.preview {
+        Some(Preview::Picture(_)) => "picture in the app".to_owned(),
+        Some(Preview::Failed(failure)) => format!("no picture: {}", failure.reason.as_str()),
+        None => "no picture yet: no roost has drawn it".to_owned(),
+    };
+    let signed = shown.sign_off.as_ref().map_or_else(String::new, |signed| {
+        format!("      signed off by {}\n", signed.by)
+    });
+    format!(
+        "    design {} version {} ({state})\n{signed}      open it: plumage design {project} {:?} --version {} > design.html\n",
+        version.name.as_str(),
+        version.version,
+        version.name.as_str(),
+        version.version,
+    )
 }
 
 fn accepted_text(accepted: &Accepted) -> String {
@@ -104,10 +150,19 @@ fn proposal_text(proposal: &ChatProposal, project: &ProjectId) -> String {
             .chain(considered)
             .collect::<Vec<_>>()
     });
-    let drafts = proposal
-        .drafts
-        .iter()
-        .map(|draft| format!("      draft {}: {}\n", draft.name, draft.title.as_str()));
+    let drafts = proposal.drafts.iter().flat_map(|draft| {
+        let judge = draft
+            .judge
+            .iter()
+            .map(|point| format!("        judge: {point}\n"));
+        std::iter::once(format!(
+            "      draft {}: {}\n",
+            draft.name,
+            draft.title.as_str()
+        ))
+        .chain(judge)
+        .collect::<Vec<_>>()
+    });
     let id = &proposal.id;
     std::iter::once(format!("    {} proposes ({id})\n", proposal.by))
         .chain(ruling)
@@ -169,7 +224,12 @@ fn label_of(view: &ProjectView, message: &ChatMessage) -> String {
         )
 }
 
-fn view_text(view: &ProjectView, notice: Option<&str>, more: bool) -> String {
+fn view_text(
+    view: &ProjectView,
+    designs: &[ShownDesign],
+    notice: Option<&str>,
+    more: bool,
+) -> String {
     let mut text = format!("{} ({})\n", view.project.title.as_str(), view.project.id);
     text.push_str("\nopen work\n");
     if view.open.is_empty() {
@@ -190,6 +250,9 @@ fn view_text(view: &ProjectView, notice: Option<&str>, more: bool) -> String {
     for (index, message) in view.messages.iter().enumerate() {
         let label = label_of(view, message);
         text.push_str(&message_text(message, &label, view.now));
+        for shown in designs.iter().filter(|shown| shown.made_in(message)) {
+            text.push_str(&design_text(shown, &view.project.id));
+        }
         text.push_str(&answer_text(view, index, message));
     }
     text
@@ -227,6 +290,69 @@ async fn discard<A: ProjectApi>(
     say(discarded.map(|()| format!("put aside {proposal} in {project}")))
 }
 
+async fn archive<A: ProjectApi>(
+    api: &A,
+    project: &ProjectId,
+    work: &[WorkId],
+    anyway: bool,
+) -> ExitCode {
+    match api.archive_work(project, work, anyway).await {
+        Ok(Archival::Done) => {
+            say::<ProjectApiError>(Ok(format!("archived {} in {project}", names(work))))
+        }
+        Ok(Archival::Waiting(waiting)) => {
+            eprintln!(
+                "plumage: a plume waits on you for {}; nothing was archived. Answer it, or \
+                 archive again with --anyway.",
+                names(&waiting)
+            );
+            ExitCode::FAILURE
+        }
+        Err(error) => say(Err::<String, _>(error)),
+    }
+}
+
+async fn show<A: ProjectApi, R: RoostControl>(
+    api: &A,
+    roost: Option<&R>,
+    project: &ProjectId,
+    work: Option<&WorkId>,
+    archived: bool,
+    more: bool,
+) -> ExitCode {
+    let read = api.read_project(project, work, archived).await;
+    let seen = match read {
+        Ok(view) => show_designs(api, project)
+            .await
+            .map(|designs| (view, designs)),
+        Err(failed) => Err(failed),
+    };
+    let notice = match &seen {
+        Ok(_) => chat_notice(roost).await,
+        Err(_failed) => None,
+    };
+    print(seen.map(|(view, designs)| view_text(&view, &designs, notice, more)))
+}
+
+async fn page<A: ProjectApi>(
+    api: &A,
+    project: &ProjectId,
+    name: &str,
+    version: Option<u32>,
+) -> ExitCode {
+    match Line::parse(name) {
+        Ok(name) => print(
+            api.read_design(project, &name, version.unwrap_or(0))
+                .await
+                .map(|kept| kept.html),
+        ),
+        Err(error) => {
+            eprintln!("plumage: name: {error}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
 pub async fn run<A: ProjectApi, R: RoostControl>(
     api: &A,
     roost: Option<&R>,
@@ -253,14 +379,18 @@ pub async fn run<A: ProjectApi, R: RoostControl>(
             work,
             more,
             archived,
-        } => {
-            let view = api.read_project(&project, work.as_ref(), archived).await;
-            let notice = match &view {
-                Ok(_) => chat_notice(roost).await,
-                Err(_failed) => None,
-            };
-            print(view.map(|view| view_text(&view, notice, more)))
-        }
+        } => show(api, roost, &project, work.as_ref(), archived, more).await,
+        ProjectCommand::Design {
+            project,
+            name,
+            version,
+        } => page(api, &project, &name, version).await,
+        ProjectCommand::SignOff {
+            project,
+            name,
+            version,
+            person,
+        } => sign_off(api, &project, &name, version, person).await,
         ProjectCommand::SayInProject {
             project,
             work,
@@ -268,7 +398,7 @@ pub async fn run<A: ProjectApi, R: RoostControl>(
             person,
         } => {
             let said = api
-                .say_in_project(&project, Some(&work), &named(person), &text)
+                .say_in_project(&project, Some(&work), &named(person), &text, &[])
                 .await;
             say(said.map(|_| format!("said in {project} under {work}")))
         }
@@ -278,7 +408,7 @@ pub async fn run<A: ProjectApi, R: RoostControl>(
             person,
         } => {
             let said = api
-                .say_in_project(&project, None, &named(person), &text)
+                .say_in_project(&project, None, &named(person), &text, &[])
                 .await;
             say(said
                 .map(|_| format!("said in {project}, in a new thread; the designer answers there")))
@@ -302,23 +432,18 @@ pub async fn run<A: ProjectApi, R: RoostControl>(
             project,
             work,
             anyway,
-        } => match api.archive_work(&project, &work, anyway).await {
-            Ok(Archival::Done) => {
-                say::<ProjectApiError>(Ok(format!("archived {} in {project}", names(&work))))
-            }
-            Ok(Archival::Waiting(waiting)) => {
-                eprintln!(
-                    "plumage: a plume waits on you for {}; nothing was archived. Answer it, or \
-                     archive again with --anyway.",
-                    names(&waiting)
-                );
-                ExitCode::FAILURE
-            }
-            Err(error) => say(Err::<String, _>(error)),
-        },
+        } => archive(api, &project, &work, anyway).await,
         ProjectCommand::RestoreWork { project, work } => {
             let restored = api.restore_work(&project, &work).await;
             say(restored.map(|()| format!("brought back {} in {project}", names(&work))))
+        }
+        ProjectCommand::JoinWork {
+            project,
+            from,
+            into,
+        } => {
+            let joined = api.join_work(&project, &from, &into).await;
+            say(joined.map(|()| format!("joined {from} into {into} in {project}")))
         }
         ProjectCommand::RemoveWork { project, work } => {
             let removed = api.remove_work(&project, &work).await;
@@ -336,34 +461,42 @@ mod tests {
     use plumage_client_app::{AskedQuestion, OpenWork, ProjectView};
     use std::collections::BTreeSet;
 
+    use plumage_client_app::ShownDesign;
     use plumage_kernel::{
-        ChatMessage, ChatProposal, DraftItem, Handled, Outcome, Project, Ruling, SentItem, Title,
-        UnixMillis, Work, WorkIdeas, WorkState,
+        ChatImage, ChatMessage, ChatProposal, DesignVersion, DraftItem, Handled, Line, Outcome,
+        Preview, PreviewFailure, Project, Ruling, SentItem, SignOff, Title, UnixMillis, Work,
+        WorkIdeas, WorkState,
     };
 
     use super::view_text;
+
+    const PNG: [u8; 8] = [0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A];
     use crate::questions::tests::question;
 
     fn work(id: &str, label: &str, waiting: bool) -> OpenWork {
-        let asked = waiting.then(|| AskedQuestion {
-            question: question("token-rotation", 1),
-            title: Title::parse("Rotate tokens").unwrap(),
-            outcome: None,
-            explainer: None,
-        });
+        let asked: Vec<AskedQuestion> = waiting
+            .then(|| AskedQuestion {
+                question: question("token-rotation", 1),
+                title: Title::parse("Rotate tokens").unwrap(),
+                outcome: None,
+                explainer: None,
+            })
+            .into_iter()
+            .collect();
         OpenWork {
             work: Work {
                 id: id.parse().unwrap(),
                 project: "plumage".parse().unwrap(),
                 label: Title::parse(label).unwrap(),
                 state: WorkState::Open,
-                waiting: asked.as_ref().map(|asked| asked.question.id.clone()),
+                waiting: asked.first().map(|asked| asked.question.id.clone()),
                 archived: false,
                 awaited: None,
             },
             asked,
             replies: 0,
             latest_reply: None,
+            designer: None,
         }
     }
 
@@ -373,6 +506,7 @@ mod tests {
             by: by.parse().unwrap(),
             at: UnixMillis::new(90_000),
             text: text.parse().unwrap(),
+            images: Vec::new(),
         }
     }
 
@@ -398,7 +532,7 @@ mod tests {
 
     #[test]
     fn labels_each_message_with_its_work_and_shows_a_question_in_one_line() {
-        let text = view_text(&view(), None, false);
+        let text = view_text(&view(), &[], None, false);
         assert!(text.contains("heron on Token rotation, "));
         assert!(text.contains("heron on Side rail"));
         assert!(text.contains(
@@ -420,6 +554,7 @@ mod tests {
             checks: Vec::new(),
             paths: Vec::new(),
             out_of_scope: Vec::new(),
+            judge: vec!["Tokens rotate at midnight".parse().unwrap()],
             reads: BTreeSet::new(),
             needs: BTreeSet::new(),
             issues: BTreeSet::new(),
@@ -445,10 +580,11 @@ mod tests {
         });
         let mut view = view();
         view.ideas = vec![ideas];
-        let text = view_text(&view, None, false);
+        let text = view_text(&view, &[], None, false);
         assert!(text.contains("decision: Rotate at midnight"));
         assert!(text.contains("not taken: A day after"));
         assert!(text.contains("draft rotate-tokens: Rotate at midnight"));
+        assert!(text.contains("judge: Tokens rotate at midnight"));
         assert!(text.contains("plumage accept-proposal plumage tokens-p1"));
         assert!(text.contains("plumage discard-proposal plumage tokens-p1"));
         assert!(text.contains("sent earlier-item: Rotate at midnight"));
@@ -474,7 +610,7 @@ mod tests {
             said("tokens", "ana", "Thanks, and the rail?"),
         ];
         view.ideas = vec![ideas];
-        let text = view_text(&view, None, false);
+        let text = view_text(&view, &[], None, false);
         let proposal = text.find("tokens-p1").unwrap();
         assert!(text.find("Rotating at midnight.").unwrap() < proposal);
         assert!(proposal < text.find("Thanks, and the rail?").unwrap());
@@ -497,12 +633,12 @@ mod tests {
         });
         let mut view = view();
         view.ideas = vec![ideas];
-        assert!(!view_text(&view, None, false).contains("tokens-p1"));
+        assert!(!view_text(&view, &[], None, false).contains("tokens-p1"));
     }
 
     #[test]
     fn shows_the_details_of_a_question_on_request() {
-        let text = view_text(&view(), None, true);
+        let text = view_text(&view(), &[], None, true);
         assert!(text.contains("choices"));
         assert!(text.contains("At midnight, which leads to: everyone is signed out at once"));
     }
@@ -511,11 +647,90 @@ mod tests {
     fn the_chat_says_when_github_cannot_be_reached() {
         let text = view_text(
             &view(),
+            &[],
             Some("GitHub can't be reached; unlock your keys."),
             false,
         );
         let (_, chat) = text.split_once("\nchat\n").unwrap();
         assert!(chat.starts_with("  GitHub can't be reached"), "{chat}");
-        assert!(!view_text(&view(), None, false).contains("GitHub"));
+        assert!(!view_text(&view(), &[], None, false).contains("GitHub"));
+    }
+
+    fn drawn(version: u32, preview: Option<Preview>) -> ShownDesign {
+        ShownDesign {
+            version: DesignVersion {
+                name: Line::parse("board").unwrap(),
+                version,
+                by: "heron".parse().unwrap(),
+                at: UnixMillis::new(90_000),
+            },
+            preview,
+            sign_off: None,
+        }
+    }
+
+    #[test]
+    fn shows_who_signed_a_version_off() {
+        let mut view = view();
+        view.messages = vec![said("tokens", "heron", "here is the board")];
+        let mut signed = drawn(1, None);
+        signed.sign_off = Some(SignOff {
+            name: Line::parse("board").unwrap(),
+            version: 1,
+            by: "tawny".parse().unwrap(),
+            at: UnixMillis::new(95_000),
+        });
+        let text = view_text(&view, &[signed, drawn(2, None)], None, false);
+        assert!(text.contains("signed off by tawny"), "{text}");
+        assert_eq!(text.matches("signed off by").count(), 1, "{text}");
+    }
+
+    #[test]
+    fn lists_each_design_version_under_its_reply_with_how_to_open_it() {
+        let mut view = view();
+        view.messages = vec![said("tokens", "heron", "here is the board")];
+        let picture = ChatImage::parse("board.png", PNG.to_vec()).unwrap();
+        let designs = [
+            drawn(1, Some(Preview::Picture(picture))),
+            drawn(
+                2,
+                Some(Preview::Failed(PreviewFailure::new(
+                    &view.project.id,
+                    &Line::parse("board").unwrap(),
+                    2,
+                    "no browser",
+                ))),
+            ),
+            drawn(3, None),
+        ];
+
+        let text = view_text(&view, &designs, None, false);
+
+        assert!(
+            text.contains("design board version 1 (picture in the app)"),
+            "{text}"
+        );
+        assert!(
+            text.contains("design board version 2 (no picture: no browser)"),
+            "{text}"
+        );
+        assert!(
+            text.contains("design board version 3 (no picture yet"),
+            "{text}"
+        );
+        assert!(
+            text.contains("open it: plumage design plumage \"board\" --version 2 > design.html"),
+            "{text}"
+        );
+    }
+
+    #[test]
+    fn leaves_a_design_out_of_a_reply_it_did_not_come_from() {
+        let mut view = view();
+        view.messages = vec![said("tokens", "ana", "no design here")];
+
+        let text = view_text(&view, &[drawn(1, None)], None, false);
+
+        assert!(!text.contains("design board"), "{text}");
     }
 }

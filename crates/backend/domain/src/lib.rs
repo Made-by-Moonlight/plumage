@@ -17,10 +17,12 @@ mod ideas;
 mod item;
 mod links;
 mod question;
+mod sign_off_words;
 mod taking;
 
 pub use backlog::{
-    Assignee, Backlog, GIVING_UP_LASTS, MOST_VERIFICATIONS, Offer, REWORKS_WITHOUT_NEWS, Rank,
+    Assignee, Backlog, GIVING_UP_LASTS, HELD_BACK_LASTS, MOST_REWORKS_TO_LAND, MOST_VERIFICATIONS,
+    Offer, REWORKS_WITHOUT_NEWS, Rank, RepoGap,
 };
 pub use brain::{
     ENTRY_LIMIT, Entry, EntryDraft, EntryError, EntryKind, Merge, mark_stale, paths_overlap,
@@ -39,7 +41,9 @@ pub use cost::{
     item_cost, plume_costs,
 };
 pub use curation::{CurateError, DeleteError, ItemChanges, TakenError, deletable};
-pub use designer_wait::{AnswerError, answered_wait, ask_designer, kept_wait, own_hold, take_work};
+pub use designer_wait::{
+    AnswerError, answered_wait, ask_designer, kept_wait, own_hold, take_work, writing_designer,
+};
 pub use filing::{FilingError, filed_under};
 pub use finishing::{CheckError, JudgeError, Judgement, Reviewed, SubmitError, Tested};
 pub use history::{
@@ -53,11 +57,12 @@ pub use ideas::{
 };
 pub use item::{
     Claim, ClaimError, ClaimLimits, Completion, HoldError, Item, ItemState, Lease, Listing,
-    NewItemError, PauseLimit, Task, Term,
+    MergeWaitError, NewItemError, PauseLimit, Task, Term,
 };
 pub use links::{
     LinkError, MAX_SPLIT_DEPTH, MAX_SPLIT_WIDTH, check_links, flag_splits, split_depth, split_width,
 };
 pub use plumage_kernel::{Opening, Question, Settled, Stage, Statement, Step, Turn};
 pub use question::{Asking, Noted, WantMoreError, WithdrawError};
+pub use sign_off_words::{SignOffWords, sign_off_words};
 pub use taking::{Split, Taking, taking};

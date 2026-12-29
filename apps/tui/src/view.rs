@@ -247,7 +247,9 @@ mod tests {
     fn card(name: &str, kind: ItemKind, state: CardState) -> Card {
         Card {
             given_up: Vec::new(),
+            held_back: Vec::new(),
             after_merge: None,
+            merge_wait: None,
             name: ItemName::parse(name).unwrap(),
             title: Title::parse("Rotate plume tokens daily").unwrap(),
             kind,
@@ -263,6 +265,7 @@ mod tests {
             to_explain: None,
             withdrawn: None,
             waits_on_withdrawn: Vec::new(),
+            repo_gap: None,
             needs: Vec::new(),
             reworks: None,
             decided_in: None,
@@ -270,6 +273,7 @@ mod tests {
             claimed_before: false,
             picked_up_at: None,
             priority: false,
+            design: None,
         }
     }
 
@@ -389,7 +393,7 @@ mod tests {
 
     #[test]
     fn prints_what_each_card_waits_on_and_holds_up() {
-        let text = crate::commands::board_text(&linked_board());
+        let text = crate::commands::board_text(&linked_board(), false);
 
         assert!(text.contains("      holds up budget\n"), "{text}");
         assert!(text.contains("      waits on adapter\n"), "{text}");
@@ -427,10 +431,67 @@ mod tests {
     }
 
     #[test]
-    fn prints_withdrawn_items_under_their_own_heading() {
-        let text = crate::commands::board_text(&withdrawn_board());
+    fn lists_withdrawn_items_only_when_asked() {
+        let gone = Card {
+            withdrawn: Some(plumage_kernel::Withdrawal {
+                by: plumage_kernel::PlumeName::parse("kit").unwrap(),
+                at: UnixMillis::new(60_000),
+                reason: plumage_kernel::Remark::parse("Not needed.").unwrap(),
+            }),
+            ..card("gone", ItemKind::Work, CardState::Open)
+        };
+        let board = BoardView::arrange(UnixMillis::new(120_000), vec![gone]);
 
-        assert!(text.contains("Withdrawn (1)\n  Gone feature\n"), "{text}");
+        let without = crate::commands::board_text(&board, false);
+        assert!(!without.contains("Withdrawn"), "{without}");
+        let with = crate::commands::board_text(&board, true);
+        assert!(with.contains("Withdrawn (1)\n"), "{with}");
+        assert!(with.contains("Withdrawn: Not needed."), "{with}");
+    }
+
+    #[test]
+    fn shows_which_work_a_held_back_card_waits_for() {
+        let mut held = card("x", ItemKind::Work, CardState::Open);
+        held.held_back = vec![plumage_client_app::HeldBack {
+            plume: PlumeName::parse("ethan-tawny").unwrap(),
+            until: UnixMillis::new(600_000),
+            behind: vec![ItemName::parse("other").unwrap()],
+        }];
+        let board = BoardView::arrange(UnixMillis::new(120_000), vec![held]);
+
+        let text = crate::commands::board_text(&board, false);
+
+        assert!(text.contains("waits for other to end"), "{text}");
+    }
+
+    #[test]
+    fn prints_work_that_waits_for_a_person_to_merge_it_with_why_and_its_link() {
+        let done = CardState::Done {
+            plume: plumage_kernel::PlumeName::parse("tawny").unwrap(),
+            at: UnixMillis::new(60_000),
+            verdict: Some(plumage_kernel::Verdict::Pass),
+            craft: None,
+        };
+        let unmerged = Card {
+            merge_wait: Some(plumage_kernel::MergeWait {
+                why: plumage_kernel::Line::parse("it changes guarded files: Cargo.toml").unwrap(),
+                pull_request: plumage_kernel::Line::parse("https://forge.test/pull/7").unwrap(),
+            }),
+            ..card("budget", ItemKind::Work, done)
+        };
+        let text = crate::commands::board_text(
+            &BoardView::arrange(UnixMillis::new(120_000), vec![unmerged]),
+            false,
+        );
+
+        assert!(text.starts_with("Waiting for a person (1)\n"), "{text}");
+        assert!(
+            text.contains(
+                "      Needs a person to merge it: it changes guarded files: Cargo.toml \
+                 (https://forge.test/pull/7)\n"
+            ),
+            "{text}"
+        );
     }
 
     #[test]

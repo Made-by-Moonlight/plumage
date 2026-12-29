@@ -1,11 +1,14 @@
+use std::collections::BTreeMap;
+
 use plumage_backend_domain::{
-    Backlog, DesignShare, DesignUsage, Item, SessionUsage, Taking, Task, design_cost, design_share,
-    item_cost, taking,
+    Backlog, DesignShare, DesignUsage, Item, RepoGap, SessionUsage, Taking, Task, design_cost,
+    design_share, item_cost, taking,
 };
 use plumage_kernel::{
     Decision, DecisionId, Fault, ItemCost, ItemName, RepoName, SessionCost, UnixMillis, WorkId,
 };
 
+use crate::signed_designs::signed_off_designs;
 use crate::{ChatStore, Clock, Detail, ItemStore, ItemStoreError, Stored, UsageStore, work_ideas};
 
 /// Everything known about one item, with its state as of `now`: a lapsed claim reads as open, and
@@ -18,11 +21,17 @@ pub struct ItemView {
     pub decision: Option<Decision>,
     /// The items it needs that were withdrawn, so that it waits for good.
     pub waits_on_withdrawn: Vec<ItemName>,
+    /// Whether it waits for a design that has no signed-off version yet.
+    pub awaiting_design: bool,
     /// Every repo a roost needs to take the item: its own, or that of the work it verifies, and
     /// those it reads.
     pub repos: Vec<RepoWanted>,
+    /// What keeps an open item from being offered to any plume for want of a repo, if anything.
+    pub repo_gap: Option<RepoGap>,
     /// True once a verification of this item has passed.
     pub verified: bool,
+    /// The work being done now, which a held-back item waits to end.
+    pub in_progress: Vec<ItemName>,
     /// Every run of a session that worked on the item, oldest first, each priced from the price
     /// table as it stands now.
     pub sessions: Vec<PricedSession>,
@@ -96,13 +105,6 @@ impl<S: ItemStore + UsageStore + ChatStore, C: Clock> GetItem<'_, S, C> {
             Some(id) => self.decision(id, name).await?,
             None => None,
         };
-        let mut waits_on_withdrawn = Vec::new();
-        for need in &detail.item.links.needs {
-            let found = self.store.get(need).await.map_err(unavailable)?;
-            if found.is_some_and(|stored| stored.item.withdrawn.is_some()) {
-                waits_on_withdrawn.push(need.clone());
-            }
-        }
         let own = match (&detail.item.brief.repo, &detail.item.task) {
             (Some(repo), _) => Some(repo.clone()),
             (None, Task::Work) => None,
@@ -129,8 +131,28 @@ impl<S: ItemStore + UsageStore + ChatStore, C: Clock> GetItem<'_, S, C> {
             })
             .collect();
         let listed = self.store.list().await.map_err(unavailable)?;
-        let backlog = Backlog::new(listed.iter().map(|stored| &stored.item), now);
+        let signed_off = signed_off_designs(self.store, listed.iter().map(|stored| &stored.item))
+            .await
+            .map_err(unavailable)?;
+        let backlog =
+            Backlog::new(listed.iter().map(|stored| &stored.item), now).with_signed_off(signed_off);
+        let awaiting_design = backlog.awaits_design(&detail.item);
         let verified = backlog.has_passed_verification(&detail.item.name);
+        let seen: BTreeMap<RepoName, UnixMillis> = asked
+            .iter()
+            .map(|seen| (seen.repo.clone(), seen.at))
+            .collect();
+        let repo_gap = backlog.repo_gap(&detail.item, &seen);
+        let mut waits_on_withdrawn: Vec<ItemName> = detail
+            .item
+            .links
+            .needs
+            .iter()
+            .flat_map(|need| backlog.withdrawn_behind(need))
+            .cloned()
+            .collect();
+        waits_on_withdrawn.sort();
+        waits_on_withdrawn.dedup();
         let skipping = backlog.as_skipping(&detail.item);
         let costs = self.costs(name, &backlog, &listed).await?;
         let family = backlog.with_what_followed(name);
@@ -149,8 +171,11 @@ impl<S: ItemStore + UsageStore + ChatStore, C: Clock> GetItem<'_, S, C> {
             taking,
             decision,
             waits_on_withdrawn,
+            awaiting_design,
             repos,
+            repo_gap,
             verified,
+            in_progress: backlog.in_progress(),
             detail: Detail {
                 item: Item {
                     state: detail.item.state_at(now),
