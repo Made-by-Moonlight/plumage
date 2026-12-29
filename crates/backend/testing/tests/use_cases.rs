@@ -2848,4 +2848,305 @@ mod board {
         world.report_merge("x", None).unwrap();
         assert_eq!(merged_marks(&world, "x"), 1);
     }
+
+    fn spec_world() -> World {
+        let world = World::new();
+        let id = plumage_kernel::ProjectId::parse("plumage").unwrap();
+        let work = plumage_kernel::WorkId::parse("tokens").unwrap();
+        block_on(plumage_backend_app::ChatStore::add_project(
+            &world.store,
+            &plumage_kernel::Project {
+                id: id.clone(),
+                title: Title::parse("Plumage").unwrap(),
+                created_at: UnixMillis::new(1),
+            },
+        ))
+        .unwrap();
+        block_on(plumage_backend_app::ChatStore::add_work(
+            &world.store,
+            &plumage_kernel::Work {
+                id: work,
+                project: id,
+                label: Title::parse("Tokens").unwrap(),
+                state: plumage_kernel::WorkState::Open,
+                waiting: None,
+                archived: false,
+                awaited: None,
+            },
+        ))
+        .unwrap();
+        world
+    }
+
+    fn agreed() -> plumage_kernel::SpecCause {
+        plumage_kernel::SpecCause::Agreed(DecisionId::of(&work_id(), 1))
+    }
+
+    fn work_id() -> plumage_kernel::WorkId {
+        plumage_kernel::WorkId::parse("tokens").unwrap()
+    }
+
+    fn spec_project() -> plumage_kernel::ProjectId {
+        plumage_kernel::ProjectId::parse("plumage").unwrap()
+    }
+
+    fn decide_tokens(world: &World) {
+        use plumage_kernel::{ChatProposal, Decision, Handled, ProposalId, Recorded, Ruling};
+        let ruling = Ruling {
+            decided: Line::parse("Tokens live a day").unwrap(),
+            why: Prose::parse("It limits a leak.").unwrap(),
+            considered: Vec::new(),
+        };
+        let at = UnixMillis::new(5);
+        let proposal = ProposalId::of(&work_id(), 1);
+        block_on(plumage_backend_app::ChatStore::write_ideas(
+            &world.store,
+            &spec_project(),
+            &work_id(),
+            &plumage_backend_app::IdeasWrite::Propose(ChatProposal {
+                id: proposal.clone(),
+                by: plume("aerie"),
+                at,
+                ruling: Some(ruling.clone()),
+                drafts: Vec::new(),
+                handled: None,
+            }),
+            &[],
+        ))
+        .unwrap();
+        block_on(plumage_backend_app::ChatStore::write_ideas(
+            &world.store,
+            &spec_project(),
+            &work_id(),
+            &plumage_backend_app::IdeasWrite::Accept {
+                proposal,
+                decision: Some(Decision {
+                    id: DecisionId::of(&work_id(), 1),
+                    answers: None,
+                    first: Recorded {
+                        by: plume("tawny"),
+                        at,
+                        ruling,
+                    },
+                    edits: Vec::new(),
+                }),
+                sent: Vec::new(),
+                handled: Handled {
+                    by: plume("tawny"),
+                    at,
+                    accepted: true,
+                },
+            },
+            &[],
+        ))
+        .unwrap();
+    }
+
+    fn write_line(
+        world: &World,
+        text: &str,
+        cause: &plumage_kernel::SpecCause,
+    ) -> Result<plumage_kernel::SpecLine, plumage_backend_app::WriteSpecLineError> {
+        block_on(
+            plumage_backend_app::WriteSpecLine {
+                store: &world.store,
+                clock: &world.clock,
+            }
+            .run(
+                &spec_project(),
+                &work_id(),
+                &plume("aerie"),
+                &Line::parse(text).unwrap(),
+                cause,
+            ),
+        )
+    }
+
+    fn rewrite_line(
+        world: &World,
+        number: u32,
+        text: &str,
+        cause: &plumage_kernel::SpecCause,
+    ) -> Result<plumage_kernel::SpecLine, plumage_backend_app::RewriteSpecLineError> {
+        block_on(
+            plumage_backend_app::RewriteSpecLine {
+                store: &world.store,
+                clock: &world.clock,
+            }
+            .run(
+                &spec_project(),
+                &plumage_kernel::SpecLineId::of(&work_id(), number),
+                &plume("aerie"),
+                &Line::parse(text).unwrap(),
+                cause,
+            ),
+        )
+    }
+
+    fn read_spec(
+        world: &World,
+    ) -> Result<plumage_backend_app::SpecView, plumage_backend_app::ReadSpecError> {
+        block_on(
+            plumage_backend_app::ReadSpec {
+                store: &world.store,
+            }
+            .run(&spec_project(), &work_id()),
+        )
+    }
+
+    #[test]
+    fn a_spec_is_separate_lines_each_with_its_cause() {
+        use plumage_backend_app::{SpecCauseError, WriteSpecLineError};
+        let world = spec_world();
+        decide_tokens(&world);
+        let first = write_line(&world, "Tokens live a day", &agreed()).unwrap();
+        let second = write_line(&world, "Tokens rotate at midnight", &agreed()).unwrap();
+        assert_eq!((first.id.number(), second.id.number()), (1, 2));
+        let view = read_spec(&world).unwrap();
+        assert_eq!(view.lines, vec![first, second]);
+        assert_eq!(view.answers.len(), 0);
+
+        let unknown = plumage_kernel::SpecCause::Agreed(DecisionId::of(&work_id(), 9));
+        assert!(matches!(
+            write_line(&world, "Nope", &unknown),
+            Err(WriteSpecLineError::Cause(SpecCauseError::NoSuchDecision(_)))
+        ));
+        let other = plumage_kernel::WorkId::parse("other").unwrap();
+        let elsewhere = block_on(
+            plumage_backend_app::WriteSpecLine {
+                store: &world.store,
+                clock: &world.clock,
+            }
+            .run(
+                &spec_project(),
+                &other,
+                &plume("aerie"),
+                &Line::parse("Nope").unwrap(),
+                &agreed(),
+            ),
+        );
+        assert!(matches!(elsewhere, Err(WriteSpecLineError::UnknownWork(_))));
+        world.store.set_unavailable(true);
+        assert!(matches!(
+            write_line(&world, "Nope", &agreed()),
+            Err(WriteSpecLineError::Unavailable(_))
+        ));
+        assert!(matches!(
+            rewrite_line(&world, 1, "Nope", &agreed()),
+            Err(plumage_backend_app::RewriteSpecLineError::Unavailable(_))
+        ));
+        assert!(matches!(
+            read_spec(&world),
+            Err(plumage_backend_app::ReadSpecError::Unavailable(_))
+        ));
+        world.store.set_unavailable(false);
+        let nowhere = block_on(
+            plumage_backend_app::ReadSpec {
+                store: &world.store,
+            }
+            .run(
+                &spec_project(),
+                &plumage_kernel::WorkId::parse("other").unwrap(),
+            ),
+        );
+        assert!(matches!(
+            nowhere,
+            Err(plumage_backend_app::ReadSpecError::UnknownWork(_))
+        ));
+    }
+
+    #[test]
+    fn an_answer_rewrites_a_line_and_the_old_wording_and_the_giver_stay() {
+        use plumage_backend_app::{RewriteSpecLineError, SpecCauseError};
+        use plumage_kernel::{Giver, SpecCause};
+        let world = spec_world();
+        decide_tokens(&world);
+        write_line(&world, "Tokens live a day", &agreed()).unwrap();
+        world.add_here("x", Task::Work);
+        world.claim("x", "tawny").unwrap();
+        let asked = world.ask("x", "tawny", "How long?").unwrap();
+        let cause = SpecCause::Answered(asked.id.clone());
+        assert!(matches!(
+            rewrite_line(&world, 1, "Tokens live an hour", &cause),
+            Err(RewriteSpecLineError::Cause(SpecCauseError::NoSuchAnswer(_)))
+        ));
+        world
+            .answer(asked.id.as_str(), "kite-for-ethan", "An hour.")
+            .unwrap();
+
+        let line = rewrite_line(&world, 1, "Tokens live an hour", &cause).unwrap();
+        assert_eq!(line.latest().text.as_str(), "Tokens live an hour");
+        assert_eq!(line.first.text.as_str(), "Tokens live a day");
+        assert_eq!(line.latest().cause, cause);
+        assert!(matches!(
+            rewrite_line(&world, 1, "Tokens live an hour", &cause),
+            Err(RewriteSpecLineError::Unchanged(_))
+        ));
+        assert!(matches!(
+            rewrite_line(&world, 7, "Anything", &cause),
+            Err(RewriteSpecLineError::UnknownLine(_))
+        ));
+
+        let view = read_spec(&world).unwrap();
+        assert_eq!(view.lines, vec![line]);
+        let [given] = view.answers.as_slice() else {
+            panic!("one answer behind the rewrite");
+        };
+        assert_eq!(given.question, asked.id);
+        assert_eq!(
+            given.giver,
+            Giver::Agent {
+                plume: plume("kite"),
+                for_person: plume("ethan"),
+            }
+        );
+    }
+
+    #[test]
+    fn a_failed_check_rewrites_a_line_and_links_the_failing_item() {
+        use plumage_backend_app::{RewriteSpecLineError, SpecCauseError};
+        use plumage_kernel::SpecCause;
+        let world = spec_world();
+        decide_tokens(&world);
+        write_line(&world, "Tokens live a day", &agreed()).unwrap();
+        world.add_here("x", Task::Work);
+        let verification = world.build("x", "tawny");
+        let cause = SpecCause::FailedCheck(verification.clone());
+        assert!(matches!(
+            rewrite_line(&world, 1, "Tokens live an hour", &cause),
+            Err(RewriteSpecLineError::Cause(SpecCauseError::NoFailedCheck(
+                _
+            )))
+        ));
+        world.claim(verification.as_str(), "snowy").unwrap();
+        world
+            .judge(verification.as_str(), "snowy", Verdict::Fail)
+            .unwrap();
+        let line = rewrite_line(&world, 1, "Tokens live an hour", &cause).unwrap();
+        assert_eq!(line.latest().cause, cause);
+        assert_eq!(line.wordings().count(), 2);
+    }
+
+    #[test]
+    fn rewriting_retries_a_lost_race_and_reports_a_busy_spec() {
+        use plumage_backend_app::{RewriteSpecLineError, WriteSpecLineError};
+        let world = spec_world();
+        decide_tokens(&world);
+        world.store.lose_next_updates(2);
+        let line = write_line(&world, "Tokens live a day", &agreed()).unwrap();
+        world.store.lose_next_updates(2);
+        let cause = agreed();
+        assert!(rewrite_line(&world, 1, "Tokens live an hour", &cause).is_ok());
+        world.store.lose_next_updates(3);
+        assert!(matches!(
+            rewrite_line(&world, 1, "Tokens live a minute", &cause),
+            Err(RewriteSpecLineError::Contended)
+        ));
+        world.store.lose_next_updates(3);
+        assert!(matches!(
+            write_line(&world, "More", &cause),
+            Err(WriteSpecLineError::Contended)
+        ));
+        assert_eq!(line.id.number(), 1);
+    }
 }

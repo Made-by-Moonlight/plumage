@@ -8,8 +8,8 @@ use plumage_kernel::ItemEdit;
 use plumage_kernel::{
     Awaited, ChatMessage, ChatProposal, Decision, Design, DesignPreview, DesignVersion, Fault,
     Handled, IssueRef, ItemName, KeptDesign, Line, PlumeName, PlumePresence, Previewed, Project,
-    ProjectId, ProposalId, QuestionId, RepoName, SentItem, SignOff, StepKind, UnixMillis, Work,
-    WorkId, WorkIdeas,
+    ProjectId, ProposalId, QuestionId, RepoName, SentItem, SignOff, SpecLine, SpecLineId,
+    SpecWording, StepKind, UnixMillis, Work, WorkId, WorkIdeas,
 };
 
 /// The time now. Comes in through a port so tests and simulations control it.
@@ -462,6 +462,32 @@ pub trait PresenceStore: Send + Sync {
 
     /// Every plume noted, ordered by name.
     fn plumes(&self) -> impl Future<Output = Result<Vec<PlumePresence>, ItemStoreError>> + Send;
+}
+
+/// The spec of each piece of work: separate lines, each kept with every wording it had and what
+/// caused each.
+pub trait SpecStore: Send + Sync {
+    /// The lines of the work's spec in the order they were written, each with all its wordings.
+    fn spec(
+        &self,
+        work: &WorkId,
+    ) -> impl Future<Output = Result<Vec<SpecLine>, ItemStoreError>> + Send;
+
+    /// Keeps a new line with its first wording. It is stale if the work already has a line with
+    /// this id.
+    fn add_spec_line(
+        &self,
+        line: &SpecLine,
+    ) -> impl Future<Output = Result<(), UpdateError>> + Send;
+
+    /// Keeps a rewrite after the `held` wordings the line had when it was read. It is stale if
+    /// the line has another number of wordings by now, or none.
+    fn add_spec_rewrite(
+        &self,
+        line: &SpecLineId,
+        held: usize,
+        wording: &SpecWording,
+    ) -> impl Future<Output = Result<(), UpdateError>> + Send;
 }
 
 /// What the harnesses reported spending, and what a token of each model costs.

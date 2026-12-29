@@ -6,7 +6,7 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use plumage_backend_app::{
     Change, ChatStore, ChatWriteError, Detail, IdeasWrite, InsertError, ItemStore, ItemStoreError,
-    PresenceStore, Revision, Stored, TakeError, UpdateError, UsageStore, WorkAsked,
+    PresenceStore, Revision, SpecStore, Stored, TakeError, UpdateError, UsageStore, WorkAsked,
 };
 use plumage_backend_domain::{
     DesignUsage, Item, ItemState, MarkedStep, ModelPrice, ProgressEntry, Question, SessionUsage,
@@ -15,7 +15,7 @@ use plumage_backend_domain::{
 use plumage_kernel::{
     Awaited, ChatMessage, DecisionId, Design, DesignPreview, DesignVersion, Fault, ItemName,
     KeptDesign, Line, PlumeName, PlumePresence, Previewed, Project, ProjectId, QuestionId,
-    RepoName, SignOff, UnixMillis, Work, WorkId, WorkIdeas,
+    RepoName, SignOff, SpecLine, SpecLineId, SpecWording, UnixMillis, Work, WorkId, WorkIdeas,
 };
 use plumage_kernel::{ItemEdit, StepKind};
 
@@ -82,6 +82,7 @@ pub struct InMemoryItemStore {
     usages: Mutex<Vec<SessionUsage>>,
     design_usages: Mutex<Vec<DesignUsage>>,
     steps: Mutex<Vec<(ItemName, MarkedStep)>>,
+    specs: Mutex<Vec<SpecLine>>,
     prices: Mutex<BTreeMap<String, ModelPrice>>,
     unavailable: AtomicBool,
     stale_updates: AtomicUsize,
@@ -898,6 +899,64 @@ impl PresenceStore for InMemoryItemStore {
             plumes.values().cloned().collect()
         });
         ready(noted)
+    }
+}
+
+impl SpecStore for InMemoryItemStore {
+    fn spec(&self, work: &WorkId) -> impl Future<Output = Result<Vec<SpecLine>, ItemStoreError>> {
+        let read = self.available().map(|()| {
+            let specs = self.specs.lock().unwrap_or_else(PoisonError::into_inner);
+            let mut own: Vec<SpecLine> = specs
+                .iter()
+                .filter(|line| line.id.work() == work)
+                .cloned()
+                .collect();
+            own.sort_by_key(|line| line.id.number());
+            own
+        });
+        ready(read)
+    }
+
+    fn add_spec_line(&self, line: &SpecLine) -> impl Future<Output = Result<(), UpdateError>> {
+        let written = match self.available() {
+            Err(ItemStoreError::Unavailable(fault)) => Err(UpdateError::Unavailable(fault)),
+            Ok(()) => {
+                let mut specs = self.specs.lock().unwrap_or_else(PoisonError::into_inner);
+                if self.take_stale() || specs.iter().any(|held| held.id == line.id) {
+                    Err(UpdateError::Stale)
+                } else {
+                    specs.push(line.clone());
+                    Ok(())
+                }
+            }
+        };
+        ready(written)
+    }
+
+    fn add_spec_rewrite(
+        &self,
+        line: &SpecLineId,
+        held: usize,
+        wording: &SpecWording,
+    ) -> impl Future<Output = Result<(), UpdateError>> {
+        let written = match self.available() {
+            Err(ItemStoreError::Unavailable(fault)) => Err(UpdateError::Unavailable(fault)),
+            Ok(()) if self.take_stale() => Err(UpdateError::Stale),
+            Ok(()) => {
+                let mut specs = self.specs.lock().unwrap_or_else(PoisonError::into_inner);
+                match specs
+                    .iter_mut()
+                    .find(|known| &known.id == line && known.rewrites.len() == held)
+                {
+                    Some(known) => {
+                        known.rewrites.push(wording.clone());
+                        Ok(())
+                    }
+                    None => Err(UpdateError::Stale),
+                }
+            }
+        };
+        ready(written)
     }
 }
 

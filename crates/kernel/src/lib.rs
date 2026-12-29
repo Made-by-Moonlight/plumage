@@ -16,6 +16,7 @@ mod project;
 mod question;
 mod release_reason;
 mod rework_reason;
+mod spec;
 mod step_kind;
 mod text;
 mod time;
@@ -43,8 +44,8 @@ pub use item_kind::ItemKind;
 pub use item_level::ItemLevel;
 pub use merge_wait::MergeWait;
 pub use name::{
-    DecisionId, EntryName, ItemName, NameError, PlumeName, ProjectId, ProposalId, QuestionId, Tag,
-    WorkId,
+    DecisionId, EntryName, ItemName, NameError, PlumeName, ProjectId, ProposalId, QuestionId,
+    SpecLineId, Tag, WorkId,
 };
 pub use phase::{Phase, StatusSource};
 pub use presence::{PlumePresence, PlumeRole};
@@ -55,6 +56,7 @@ pub use project::{
 pub use question::{Opening, Question, Settled, Stage, Statement, Step, Turn};
 pub use release_reason::ReleaseReason;
 pub use rework_reason::ReworkReason;
+pub use spec::{CauseParts, Given, Giver, SpecCause, SpecLine, SpecWording, Unchanged};
 pub use step_kind::StepKind;
 pub use text::{
     AnswerText, BranchName, CheckCommand, CheckOutput, Choice, Choices, ChoicesError, EffortLevel,

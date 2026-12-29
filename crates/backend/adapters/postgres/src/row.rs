@@ -128,6 +128,12 @@ pub enum CorruptRow {
     Phase { row: String, phase: String },
     #[error("stored step {row:?} is of unknown kind {kind:?}")]
     StepKind { row: String, kind: String },
+    #[error("stored spec line {row:?} has a cause that cannot be read")]
+    SpecCause {
+        row: String,
+        #[source]
+        source: plumage_kernel::CauseParts,
+    },
     #[error("stored item {row:?} has unknown verdict {verdict:?}")]
     Verdict { row: String, verdict: String },
     #[error("stored item {row:?} has unknown level {level:?}")]

@@ -44,6 +44,7 @@ mod say_in_project;
 mod search_brain;
 mod sign_off_design;
 mod signed_designs;
+mod spec;
 mod split_item;
 mod start_project;
 mod submit_item;
@@ -96,7 +97,7 @@ pub use open_rework::{OpenRework, OpenReworkError};
 pub use plume_costs::{ListPlumeCosts, ListPlumeCostsError};
 pub use ports::{
     Change, ChatStore, ChatWriteError, Clock, Detail, IdeasWrite, InsertError, ItemStore,
-    ItemStoreError, PresenceStore, Revision, Stored, TakeError, TrackedIssue, Tracker,
+    ItemStoreError, PresenceStore, Revision, SpecStore, Stored, TakeError, TrackedIssue, Tracker,
     TrackerError, UpdateError, UsageStore, WorkAsked,
 };
 pub use prices::{ListPrices, ListPricesError, NewPrice, SetPrice, SetPriceError};
@@ -115,6 +116,10 @@ pub use search_brain::{
     SearchBrainError, VectorCache, VectorCacheError,
 };
 pub use sign_off_design::{ListSignOffs, ListSignOffsError, SignOffDesign, SignOffDesignError};
+pub use spec::{
+    AnswerOnSpec, ReadSpec, ReadSpecError, RewriteSpecLine, RewriteSpecLineError, SpecCauseError,
+    SpecView, WriteSpecLine, WriteSpecLineError,
+};
 pub use split_item::{Split, SplitItem, SplitItemError};
 pub use start_project::{StartProject, StartProjectError};
 pub use submit_item::{Submission, SubmitItem, SubmitItemError};

@@ -8,6 +8,7 @@ pub mod moved_design_contract;
 pub mod presence_store_contract;
 mod search;
 pub mod search_corpus;
+pub mod spec_store_contract;
 mod tracker;
 pub mod usage_store_contract;
 
