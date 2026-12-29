@@ -5,6 +5,7 @@ mod curation;
 mod decision;
 mod design;
 mod fault;
+mod gate;
 mod issue_ref;
 mod item_kind;
 mod item_level;
@@ -38,6 +39,7 @@ pub use design::{
     PreviewFailure, Previewed, SignOff,
 };
 pub use fault::Fault;
+pub use gate::{GateChange, GateError, GateKind, GateRecord, MergeGates};
 pub use issue_ref::{IssueRef, IssueRefError, Tracker};
 pub use item_kind::ItemKind;
 pub use item_level::ItemLevel;
@@ -54,7 +56,7 @@ pub use project::{
 };
 pub use question::{Opening, Question, Settled, Stage, Statement, Step, Turn};
 pub use release_reason::ReleaseReason;
-pub use rework_reason::ReworkReason;
+pub use rework_reason::{ReworkReason, ReworkStuck};
 pub use step_kind::StepKind;
 pub use text::{
     AnswerText, BranchName, CheckCommand, CheckOutput, Choice, Choices, ChoicesError, EffortLevel,

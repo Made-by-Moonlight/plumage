@@ -3,7 +3,7 @@ use std::fmt::Display;
 use plumage_client_app::{
     Card, CardState, CheckRun, ItemDetail, ProgressEntry, Taking, WorkResult, age_label, total_text,
 };
-use plumage_kernel::{Decision, ItemEdit, UnixMillis};
+use plumage_kernel::{Decision, GateKind, ItemEdit, UnixMillis};
 
 use crate::commands::field_word;
 
@@ -220,9 +220,12 @@ fn links_text(item: &ItemDetail) -> String {
 fn design_row(card: &Card) -> Option<String> {
     let design = card.design.as_ref()?;
     let state = if design.signed_off {
-        "signed off"
+        "it no longer holds the work".to_owned()
     } else {
-        "not signed off yet"
+        format!(
+            "held at the gate {} until a person signs it off",
+            GateKind::DesignSignOff.title()
+        )
     };
     Some(format!(
         "  waits for design: {} in {}, {state}\n",
@@ -515,6 +518,28 @@ mod tests {
         assert!(text.contains("\nCost\n"));
         assert!(text.contains("design, shared with 3 items (not in the total): $0.12 + 1 not reported, on work plume-identity"));
         assert!(text.contains("total: $0.00"));
+    }
+
+    #[test]
+    fn says_a_design_that_holds_the_work_is_held_at_its_gate() {
+        let mut item = bare();
+        let wait = plumage_kernel::DesignWait {
+            project: "shop".parse().unwrap(),
+            name: "checkout".parse().unwrap(),
+        };
+        item.card.design = Some(Box::new(plumage_client_app::AwaitedDesign {
+            wait: wait.clone(),
+            signed_off: false,
+        }));
+        assert!(item_text(&item).contains(
+            "waits for design: checkout in shop, held at the gate Design sign-off until a person signs it off"
+        ));
+
+        item.card.design = Some(Box::new(plumage_client_app::AwaitedDesign {
+            wait,
+            signed_off: true,
+        }));
+        assert!(item_text(&item).contains("checkout in shop, it no longer holds the work"));
     }
 
     #[test]

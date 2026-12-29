@@ -23,3 +23,14 @@ impl fmt::Display for ReworkReason {
         f.write_str(self.as_str())
     }
 }
+
+/// Why a rework whose verification failed waits for a person instead of being fixed again.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum ReworkStuck {
+    /// The verdict names a fault the verdict before it named too.
+    SameFault,
+    /// The verdict names nothing to fix.
+    NothingToFix,
+    /// Reworks have failed three times.
+    ThirdFailed,
+}

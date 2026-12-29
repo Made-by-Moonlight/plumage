@@ -284,8 +284,11 @@ impl ItemDetail {
                 Some("No plume may take this item until a person allows it.".to_owned())
             }
             CardState::Done { .. } => self.card.merge_wait.as_ref().map(|wait| {
+                let gate = wait
+                    .gate
+                    .map_or_else(String::new, |gate| format!(" at the gate {}", gate.title()));
                 format!(
-                    "waits for a person to merge its pull request, {}: {}",
+                    "waits{gate} for a person to merge its pull request, {}: {}",
                     wait.pull_request, wait.why
                 )
             }),
@@ -502,12 +505,25 @@ mod tests {
         unmerged.card.merge_wait = Some(plumage_kernel::MergeWait {
             why: Line::parse("it changes guarded files: Cargo.toml").unwrap(),
             pull_request: Line::parse("https://forge.test/pull/7").unwrap(),
+            gate: None,
         });
         assert_eq!(
             unmerged.needs_person_reason().as_deref(),
             Some(
                 "waits for a person to merge its pull request, https://forge.test/pull/7: it \
                  changes guarded files: Cargo.toml"
+            )
+        );
+        unmerged.card.merge_wait = Some(plumage_kernel::MergeWait {
+            why: Line::parse("it changes guarded files: Cargo.toml").unwrap(),
+            pull_request: Line::parse("https://forge.test/pull/7").unwrap(),
+            gate: Some(plumage_kernel::GateKind::YourApproval),
+        });
+        assert_eq!(
+            unmerged.needs_person_reason().as_deref(),
+            Some(
+                "waits at the gate Your approval for a person to merge its pull request, \
+                 https://forge.test/pull/7: it changes guarded files: Cargo.toml"
             )
         );
         assert_eq!(

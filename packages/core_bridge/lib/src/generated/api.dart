@@ -319,6 +319,7 @@ class CardDto {
   final List<String> tags;
   final String? questionId;
   final String? mergeWhy;
+  final String? mergeGate;
   final String? mergePullRequest;
   final bool withdrawn;
   final List<String> linkLines;
@@ -339,6 +340,7 @@ class CardDto {
     required this.tags,
     this.questionId,
     this.mergeWhy,
+    this.mergeGate,
     this.mergePullRequest,
     required this.withdrawn,
     required this.linkLines,
@@ -361,6 +363,7 @@ class CardDto {
       tags.hashCode ^
       questionId.hashCode ^
       mergeWhy.hashCode ^
+      mergeGate.hashCode ^
       mergePullRequest.hashCode ^
       withdrawn.hashCode ^
       linkLines.hashCode ^
@@ -385,6 +388,7 @@ class CardDto {
           tags == other.tags &&
           questionId == other.questionId &&
           mergeWhy == other.mergeWhy &&
+          mergeGate == other.mergeGate &&
           mergePullRequest == other.mergePullRequest &&
           withdrawn == other.withdrawn &&
           linkLines == other.linkLines &&

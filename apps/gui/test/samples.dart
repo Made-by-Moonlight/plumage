@@ -46,6 +46,7 @@ const mergeCard = CardDto(
   when: 'verified 1 min ago',
   tags: [],
   mergeWhy: 'It changes tools/rules.toml.',
+  mergeGate: 'Your approval',
   mergePullRequest: 'https://forge.test/pull/1',
   withdrawn: false,
   linkLines: [],

@@ -69,9 +69,9 @@ pub use machine::{
 };
 pub use pictures::{DesignPictures, DrawError};
 pub use plumage_client_domain::{
-    Area, AreaGraph, AreaLink, AskedQuestion, Attention, BoardView, BrainEntry, BrainView, Brief,
-    BrokenPage, Card, CardLinks, CardState, CheckRun, Checked, ClusterBy, Column, ColumnKind,
-    DEFAULT_HOPS, DecisionGroup, DecisionNode, EntryKind, FOCUS_REACH, Feature,
+    Area, AreaGraph, AreaLink, AskedQuestion, Attention, AwaitedDesign, BoardView, BrainEntry,
+    BrainView, Brief, BrokenPage, Card, CardLinks, CardState, CheckRun, Checked, ClusterBy, Column,
+    ColumnKind, DEFAULT_HOPS, DecisionGroup, DecisionNode, EntryKind, FOCUS_REACH, Feature,
     Filter as BrainFilter, Focus, Footprint, Found as BrainFound, Freshness as BrainFreshness,
     GaveUp, Graph as BrainGraph, HeldBack, How as BrainHow, IssueReading, IssueText, ItemDetail,
     Layout as BrainLayout, LineageGraph, LinkedIssue, Links, MOST_HOPS, MoneyError, Neighbour,
@@ -88,8 +88,8 @@ pub use port::{
     Questions, Reply, RunReport, Snapshot, SplitMade, Splitting, StatusSaid, Submission,
 };
 pub use project::{
-    Accepted, Archival, OpenWork, OtherWork, ProjectApi, ProjectApiError, ProjectList, ProjectOpen,
-    ProjectView, Proposing, WorkBrief,
+    Accepted, Archival, OpenWork, OtherWork, ProjectApi, ProjectApiError, ProjectGates,
+    ProjectList, ProjectOpen, ProjectView, Proposing, WorkBrief,
 };
 pub use reason::full_reason;
 pub use roost::{

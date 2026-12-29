@@ -2,9 +2,10 @@ use std::collections::HashMap;
 
 use plumage_backend_app::{Change, ChatStore, ChatWriteError, IdeasWrite, ItemStoreError};
 use plumage_kernel::{
-    Awaited, ChatImage, ChatMessage, Design, DesignPreview, DesignVersion, Fault, KeptDesign, Line,
-    PlumeName, Preview, PreviewFailure, Previewed, Project, ProjectId, Prose, QuestionId,
-    ReplyHold, SignOff, TextError, Title, UnixMillis, Work, WorkId, WorkIdeas, WorkState,
+    Awaited, ChatImage, ChatMessage, Design, DesignPreview, DesignVersion, Fault, GateKind,
+    GateRecord, ItemName, KeptDesign, Line, MergeGates, PlumeName, Preview, PreviewFailure,
+    Previewed, Project, ProjectId, Prose, QuestionId, ReplyHold, SignOff, TextError, Title,
+    UnixMillis, Work, WorkId, WorkIdeas, WorkState,
 };
 use sqlx::PgConnection;
 
@@ -38,6 +39,27 @@ struct ImageRow {
     number: i64,
     name: String,
     data: Vec<u8>,
+}
+
+#[derive(Debug, sqlx::FromRow)]
+struct GateRecordRow {
+    by_name: String,
+    at: i64,
+    what: String,
+}
+
+fn gates_of(project: &ProjectId, kept: &[String]) -> Result<MergeGates, CorruptRow> {
+    let row = format!("{project}/gates");
+    let kinds = kept
+        .iter()
+        .map(|slug| {
+            GateKind::from_slug(slug).ok_or_else(|| CorruptRow::Gate {
+                row: row.clone(),
+                value: slug.clone(),
+            })
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    MergeGates::parse(kinds).map_err(|source| CorruptRow::Gates { row, source })
 }
 
 #[derive(Debug, sqlx::FromRow)]
@@ -758,6 +780,119 @@ impl ChatStore for PgItemStore {
             .map_err(corrupt)
     }
 
+    async fn merge_gates(&self, project: &ProjectId) -> Result<Option<MergeGates>, ItemStoreError> {
+        let known: Option<String> = sqlx::query_scalar("SELECT id FROM projects WHERE id = $1")
+            .bind(project.as_str())
+            .fetch_optional(&self.pool)
+            .await
+            .map_err(unreadable)?;
+        if known.is_none() {
+            return Ok(None);
+        }
+        let kept: Vec<String> =
+            sqlx::query_scalar("SELECT gate FROM project_gates WHERE project = $1 ORDER BY place")
+                .bind(project.as_str())
+                .fetch_all(&self.pool)
+                .await
+                .map_err(unreadable)?;
+        if kept.is_empty() {
+            return Ok(Some(MergeGates::standard()));
+        }
+        gates_of(project, &kept).map(Some).map_err(corrupt)
+    }
+
+    async fn change_merge_gates(
+        &self,
+        project: &ProjectId,
+        expected: &MergeGates,
+        gates: &MergeGates,
+        record: &GateRecord,
+    ) -> Result<(), ChatWriteError> {
+        let mut transaction = self.pool.begin().await.map_err(unwritable_chat)?;
+        if !has_project(&mut transaction, project).await? {
+            return Err(ChatWriteError::UnknownProject);
+        }
+        let kept: Vec<String> =
+            sqlx::query_scalar("SELECT gate FROM project_gates WHERE project = $1 ORDER BY place")
+                .bind(project.as_str())
+                .fetch_all(&mut *transaction)
+                .await
+                .map_err(unwritable_chat)?;
+        let now = if kept.is_empty() {
+            MergeGates::standard()
+        } else {
+            gates_of(project, &kept).map_err(corrupt_chat)?
+        };
+        if &now != expected {
+            return Err(ChatWriteError::Changed);
+        }
+        sqlx::query("DELETE FROM project_gates WHERE project = $1")
+            .bind(project.as_str())
+            .execute(&mut *transaction)
+            .await
+            .map_err(unwritable_chat)?;
+        for (index, gate) in gates.in_order().iter().enumerate() {
+            sqlx::query("INSERT INTO project_gates (project, place, gate) VALUES ($1, $2, $3)")
+                .bind(project.as_str())
+                .bind(i64::try_from(index).unwrap_or(i64::MAX))
+                .bind(gate.slug())
+                .execute(&mut *transaction)
+                .await
+                .map_err(unwritable_chat)?;
+        }
+        sqlx::query(
+            "INSERT INTO project_gate_changes (project, number, by_name, at, what) \
+             SELECT $1, COALESCE(MAX(number), 0) + 1, $2, $3::bigint, $4 \
+             FROM project_gate_changes WHERE project = $1",
+        )
+        .bind(project.as_str())
+        .bind(record.by.as_str())
+        .bind(record.at.get())
+        .bind(record.what.as_str())
+        .execute(&mut *transaction)
+        .await
+        .map_err(unwritable_chat)?;
+        transaction.commit().await.map_err(unwritable_chat)
+    }
+
+    async fn merge_gate_changes(
+        &self,
+        project: &ProjectId,
+    ) -> Result<Vec<GateRecord>, ItemStoreError> {
+        let rows: Vec<GateRecordRow> = sqlx::query_as(
+            "SELECT by_name, at, what FROM project_gate_changes WHERE project = $1 ORDER BY number",
+        )
+        .bind(project.as_str())
+        .fetch_all(&self.pool)
+        .await
+        .map_err(unreadable)?;
+        rows.into_iter()
+            .map(|row| {
+                let at = format!("{project}/gates");
+                Ok(GateRecord {
+                    by: PlumeName::parse(&row.by_name).map_err(bad_name(&at, "by_name"))?,
+                    at: UnixMillis::new(row.at),
+                    what: Line::parse(&row.what).map_err(bad_text(&at, "what"))?,
+                })
+            })
+            .collect::<Result<_, CorruptRow>>()
+            .map_err(corrupt)
+    }
+
+    async fn project_of_item(&self, item: &ItemName) -> Result<Option<ProjectId>, ItemStoreError> {
+        let found: Option<String> = sqlx::query_scalar(
+            "SELECT project FROM chat_drafts WHERE name = $1 AND sent_at IS NOT NULL LIMIT 1",
+        )
+        .bind(item.as_str())
+        .fetch_optional(&self.pool)
+        .await
+        .map_err(unreadable)?;
+        found
+            .map(|project| ProjectId::parse(&project).map_err(bad_name(item.as_str(), "project")))
+            .transpose()
+            .map_err(corrupt)
+    }
+
     async fn refile_work(
         &self,
         project: &ProjectId,
@@ -941,6 +1076,16 @@ impl ChatStore for PgItemStore {
             .await
             .map_err(unwritable_chat)?;
         sqlx::query("DELETE FROM chat_work WHERE project = $1")
+            .bind(project.as_str())
+            .execute(&mut *transaction)
+            .await
+            .map_err(unwritable_chat)?;
+        sqlx::query("DELETE FROM project_gates WHERE project = $1")
+            .bind(project.as_str())
+            .execute(&mut *transaction)
+            .await
+            .map_err(unwritable_chat)?;
+        sqlx::query("DELETE FROM project_gate_changes WHERE project = $1")
             .bind(project.as_str())
             .execute(&mut *transaction)
             .await
