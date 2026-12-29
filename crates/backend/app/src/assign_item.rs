@@ -1,9 +1,11 @@
 use plumage_backend_domain::{Assignee, Backlog, Item, Lease};
 use plumage_kernel::{Fault, PlumePresence, PlumeRole};
 
+use crate::following::follow;
 use crate::signed_designs::signed_off_designs;
 use crate::{
-    ChatStore, Clock, ItemStore, ItemStoreError, MAX_ATTEMPTS, PresenceStore, TakeError, WorkAsked,
+    ChatStore, Clock, ItemStore, ItemStoreError, MAX_ATTEMPTS, PresenceStore, TakeError,
+    UsageStore, WorkAsked,
 };
 
 #[derive(Debug, thiserror::Error)]
@@ -27,7 +29,7 @@ pub struct AssignItem<'a, S, C> {
     pub lease: Lease,
 }
 
-impl<S: ItemStore + PresenceStore + ChatStore, C: Clock> AssignItem<'_, S, C> {
+impl<S: ItemStore + PresenceStore + ChatStore + UsageStore, C: Clock> AssignItem<'_, S, C> {
     pub async fn run(&self, assignee: &Assignee) -> Result<Option<Item>, AssignItemError> {
         let at = self.clock.now();
         let asked: Vec<WorkAsked> = assignee
@@ -85,7 +87,15 @@ impl<S: ItemStore + PresenceStore + ChatStore, C: Clock> AssignItem<'_, S, C> {
             for (offer, revision) in offers {
                 let item = offer.claimed;
                 match self.store.take(&item, &assignee.plume, now, revision).await {
-                    Ok(()) => return Ok(Some(item)),
+                    Ok(()) => {
+                        let before = stored.iter().find(|stored| stored.item.name == item.name);
+                        follow(self.store, now, before.map(|stored| &stored.item), &item)
+                            .await
+                            .map_err(|ItemStoreError::Unavailable(fault)| {
+                                AssignItemError::Unavailable(fault)
+                            })?;
+                        return Ok(Some(item));
+                    }
                     Err(TakeError::Stale) => {}
                     Err(TakeError::AlreadyHolding) => break,
                     Err(TakeError::Unavailable(fault)) => {

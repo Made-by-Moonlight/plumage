@@ -174,7 +174,9 @@ impl<P: RoostPorts> Keeper<P> {
         let following = self.follow(&running, &admitted, PROMPT);
         let ending = ledger.asks.unless_halted(following).await;
         self.chatting = None;
-        self.note_design_run(&brief.work.id, run_report(&running, &launch, started_at));
+        let ended_at = self.ports.clock().now();
+        let run = run_report(&running, &launch, started_at, ended_at);
+        self.note_design_run(&brief.work.id, run);
         let stopped = if ending.is_none() {
             running.stop_now().await
         } else {

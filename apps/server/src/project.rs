@@ -5,7 +5,7 @@ use plumage_backend_app::{
     DiscardChatProposal, ItemStore, JoinWork, KeepChatReply, KeepPreview, ListDesigns,
     ListPreviewed, ListProjects, ListSignOffs, OpenWork, OtherWork, PresenceStore, ProjectOpen,
     ProjectView, ReadDesign, ReadPreview, ReadProject, ReadWorkBrief, RemoveProject, RemoveWork,
-    Reply, RestoreWork, SayInProject, SignOffDesign, StartProject, TakeWork, WorkBrief,
+    Reply, RestoreWork, SayInProject, SignOffDesign, StartProject, TakeWork, UsageStore, WorkBrief,
 };
 use plumage_backend_domain::{Assignee, ChatProposed, DefaultChecks, Lease};
 use plumage_kernel::{
@@ -346,7 +346,7 @@ fn invalid(reader: &Reader) -> Status {
 #[tonic::async_trait]
 impl<S, C, B> ProjectService for ProjectHandler<S, C, B>
 where
-    S: ChatStore + ItemStore + PresenceStore + 'static,
+    S: ChatStore + ItemStore + PresenceStore + UsageStore + 'static,
     C: Clock + 'static,
     B: BrainStore + 'static,
 {

@@ -468,6 +468,41 @@ message GetItemResponse {
   // How long the item took with its reworks and verifications. Not set until one was picked up
   // with its time kept.
   Taking taking = 16;
+  // Every step the item went through, with its reworks and verifications, oldest first. Work from
+  // before steps were kept shows only what was known: older runs have no end, and waits that were
+  // not noted are left out.
+  repeated WorkStep steps = 17;
+}
+
+enum StepKind {
+  STEP_KIND_UNSPECIFIED = 0;
+  STEP_KIND_WORKED_OUT = 1;
+  STEP_KIND_WAITING = 2;
+  STEP_KIND_BUILT = 3;
+  STEP_KIND_CHECKED = 4;
+  STEP_KIND_FIXED = 5;
+  STEP_KIND_WAITING_FOR_PERSON = 6;
+  STEP_KIND_MERGED = 7;
+}
+
+// One step of an item: what it was, when it began and ended, who did it, on which harness and
+// model, and what it cost. Waits and merges have no plume, harness, model or cost.
+message WorkStep {
+  StepKind kind = 1;
+  int64 started_at_ms = 2;
+  // Not set while the step goes on, and for runs from before ends were kept.
+  optional int64 ended_at_ms = 3;
+  optional string plume = 4;
+  optional string harness = 5;
+  optional string model = 6;
+  // Not set for a step that costs nothing, and for a designer's run in work that sent several
+  // items, whose cost is in shared_design.
+  oneof price {
+    // Millionths of a dollar.
+    uint64 priced_micros = 7;
+    Unpriced unpriced = 8;
+    NotReported not_reported = 9;
+  }
 }
 
 // Where the time of an item went, from the first pickup of it or what followed it.
@@ -1064,6 +1099,8 @@ message ReportUsageRequest {
   optional string model = 6;
   // Not set if the harness reported no tokens.
   optional TokenUsage tokens = 7;
+  // When this run ended. Not set for a report from before runs were told to end.
+  optional int64 ended_at_ms = 8;
 }
 
 message ReportUsageResponse {}
@@ -1082,6 +1119,8 @@ message ReportDesignUsageRequest {
   optional string model = 6;
   // Not set if the harness reported no tokens.
   optional TokenUsage tokens = 7;
+  // When this run ended. Not set for a report from before runs were told to end.
+  optional int64 ended_at_ms = 9;
 }
 
 message ReportDesignUsageResponse {}
