@@ -112,7 +112,7 @@ fn count(number: usize) -> u32 {
     u32::try_from(number).unwrap_or(u32::MAX)
 }
 
-fn kind_dto(kind: StepKind) -> StepKindDto {
+pub(crate) fn kind_dto(kind: StepKind) -> StepKindDto {
     match kind {
         StepKind::WorkedOut => StepKindDto::WorkedOut,
         StepKind::Waiting => StepKindDto::Waiting,

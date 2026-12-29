@@ -286,6 +286,44 @@ fn feature(
     }
 }
 
+pub fn family_names(cards: &[Card], root: &ItemName) -> Vec<ItemName> {
+    family_of(cards, root)
+        .into_iter()
+        .map(|card| card.name.clone())
+        .collect()
+}
+
+pub(crate) fn family_of<'a>(cards: &'a [Card], root: &ItemName) -> Vec<&'a Card> {
+    let by_name: BTreeMap<&ItemName, &Card> = cards.iter().map(|card| (&card.name, card)).collect();
+    cards
+        .iter()
+        .filter(|card| root_of(card, &by_name) == root)
+        .collect()
+}
+
+pub(crate) fn stretches_between(
+    steps: &[ItemStep],
+    began: UnixMillis,
+    end: UnixMillis,
+) -> Vec<Stretch> {
+    let span = (end.get() - began.get()).max(1);
+    let place = |at: i64| {
+        let basis = (at - began.get()).saturating_mul(WHOLE) / span;
+        u32::try_from(basis.clamp(0, WHOLE)).unwrap_or(WHOLE_POINTS)
+    };
+    steps
+        .iter()
+        .map(|step| {
+            let to = step.ended_at.map_or(end.get(), UnixMillis::get);
+            Stretch {
+                kind: step.kind,
+                from: place(step.started_at.get()),
+                to: place(to.max(step.started_at.get())),
+            }
+        })
+        .collect()
+}
+
 fn stretches(steps: &[ItemStep], now: UnixMillis) -> Vec<Stretch> {
     let start = now.get() - WEEK_MS;
     let place = |at: i64| {

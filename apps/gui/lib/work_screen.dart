@@ -6,6 +6,7 @@ import 'package:material_ui/material_ui.dart';
 
 import 'board_screen.dart';
 import 'failures.dart';
+import 'feature_page.dart';
 import 'gates_panel.dart';
 import 'item_sheet.dart';
 import 'project_screen.dart';
@@ -444,7 +445,7 @@ class _UnderWayViewState extends State<UnderWayView> {
           onChangeGates: (operation, gate, place) =>
               unawaited(changeGates(key, operation, gate, place)),
           onOpen: (name) => unawaited(
-            showItem(context, widget.desk, name, isPaused: widget.isPaused),
+            showFeature(context, () => widget.desk.openFeature(name)),
           ),
         ),
       );

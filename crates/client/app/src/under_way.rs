@@ -63,7 +63,7 @@ impl<B: BoardApi, P: ProjectApi> UnderWayActions<'_, B, P> {
         gates
     }
 
-    async fn homes(&self) -> (BTreeMap<WorkId, Home>, BTreeMap<DesignWait, u32>) {
+    pub(crate) async fn homes(&self) -> (BTreeMap<WorkId, Home>, BTreeMap<DesignWait, u32>) {
         let mut homes = BTreeMap::new();
         let mut unsigned = BTreeMap::new();
         if let Ok(listed) = self.projects.list_projects(true).await {
