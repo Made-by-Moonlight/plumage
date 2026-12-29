@@ -9,9 +9,8 @@ use crate::{
     WriteBrainError, work_ideas,
 };
 
-/// Where and as whom what a removal keeps is written to the brain. With no repo or no merged
-/// commit on the board, the decisions are still kept, unconfirmed; with no repo, which every brain
-/// entry needs, nothing is kept and the removal goes ahead.
+/// Where and as whom what a removal keeps is written to the brain. With no merged commit on the
+/// board, the decisions are kept unconfirmed; with no repo, they are kept belonging to no repo.
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Keeping {
     repo: Option<RepoName>,
@@ -203,20 +202,17 @@ async fn keep<B: BrainStore>(
     kind: EntryKind,
     text: &str,
 ) -> Result<(), RemoveProjectError> {
-    let Some(repo) = &keeping.repo else {
-        return Ok(());
-    };
     let draft = EntryDraft {
         kind,
         text: Prose::parse(text).map_err(RemoveProjectError::Unwordable)?,
-        repos: vec![repo.clone()],
+        repos: keeping.repo.iter().cloned().collect(),
         paths: Vec::new(),
         tags: Vec::new(),
         links: Vec::new(),
         confirmed_by: keeping.commit.clone(),
     };
     writer
-        .write(&name, draft, None, keeping.author.clone())
+        .write_kept(&name, draft, keeping.author.clone())
         .await
         .map(|_| ())
         .map_err(RemoveProjectError::Brain)

@@ -670,7 +670,7 @@ mod project_chat {
     }
 
     #[test]
-    fn a_removal_with_no_repo_on_the_board_still_removes_and_keeps_nothing() {
+    fn a_removal_with_no_repo_on_the_board_still_removes_and_keeps_what_it_keeps_with_no_repo() {
         let store = InMemoryItemStore::new();
         let id = project("plumage");
         block_on(store.add_project(&Project {
@@ -679,6 +679,8 @@ mod project_chat {
             created_at: UnixMillis::new(1),
         }))
         .unwrap();
+        block_on(store.add_work(&work(&id, "store", WorkState::Open))).unwrap();
+        decide(&store, "store", "One chat is easier to follow.");
         let brain = brain();
 
         block_on(
@@ -690,7 +692,13 @@ mod project_chat {
         )
         .unwrap();
 
-        assert_eq!(kept_names(&brain).len(), 0);
+        let kept = block_on(brain.brain()).unwrap();
+        assert_eq!(kept.entries.len(), 2);
+        for kept in &kept.entries {
+            let entry = kept.entry.as_ref().unwrap();
+            assert_eq!(entry.repos, Vec::new());
+            assert_eq!(entry.confirmed_by, None);
+        }
         assert_eq!(block_on(store.projects()).unwrap().len(), 0);
     }
 
