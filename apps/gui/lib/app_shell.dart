@@ -374,7 +374,6 @@ class _AppShellState extends State<AppShell> {
                       board: widget.board,
                       boardFailure: widget.boardFailure,
                       offer: widget.offer,
-                      onOpenQuestion: openQuestion,
                       desk: widget.boardDesk,
                       onSignOff: widget.projectDesk.signOffDesign,
                       onChangeGates: widget.projectDesk.changeMergeGates,

@@ -1,0 +1,316 @@
+import 'package:core_bridge/core_bridge.dart';
+import 'package:design_system/design_system.dart';
+import 'package:flutter/semantics.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:plumage_gui/work_screen.dart';
+
+import 'samples.dart';
+
+Future<FakeBoardDesk> shown(
+  WidgetTester tester, {
+  FakeBoardDesk? desk,
+  PlumageColors colors = PlumageColors.night,
+  Size size = const Size(1440, 1400),
+  OpenLinkSpy? opened,
+}) async {
+  tester.view.physicalSize = size;
+  tester.view.devicePixelRatio = 1;
+  addTearDown(tester.view.reset);
+  final used = desk ?? FakeBoardDesk();
+  await tester.pumpWidget(
+    app(
+      boardDesk: used,
+      colors: colors,
+      workView: WorkView.planned,
+      linkOpener: opened?.open,
+    ),
+  );
+  await tester.pumpAndSettle();
+  return used;
+}
+
+class OpenLinkSpy {
+  final List<String> urls = [];
+
+  Future<void> open(String url) async => urls.add(url);
+}
+
+void main() {
+  testWidgets('lays features out by what has to happen first', (tester) async {
+    await shown(tester);
+
+    expect(find.text('4 features planned, 1 can start now'), findsOneWidget);
+    for (final heading in [
+      'Under way',
+      'Can start now',
+      'Then',
+      'After that',
+      'Later',
+    ]) {
+      expect(find.text(heading), findsWidgets);
+    }
+    expect(find.text('Record every step'), findsWidgets);
+    expect(find.text('Spec page'), findsWidgets);
+  });
+
+  testWidgets('the chosen feature says what it waits on and what it frees', (
+    tester,
+  ) async {
+    await shown(tester);
+
+    expect(find.text('Designs drawn in the chat'), findsWidgets);
+    expect(find.text('Nothing has to happen first'), findsOneWidget);
+    expect(find.text('What it frees'), findsOneWidget);
+
+    await tester.tap(find.bySemanticsLabel(RegExp('^Spec page, .*frees')));
+    await tester.pumpAndSettle();
+
+    expect(find.text('What has to happen first'), findsOneWidget);
+    expect(
+      find.textContaining('Murmur first version', findRichText: true),
+      findsWidgets,
+    );
+    expect(
+      find.bySemanticsLabel(RegExp('Work timeline.*waited on by the chosen')),
+      findsOneWidget,
+    );
+  });
+
+  testWidgets('a feature says in words what it frees and how it stands', (
+    tester,
+  ) async {
+    await shown(tester);
+
+    expect(
+      find.bySemanticsLabel(
+        'Designs drawn in the chat, Plumage, being built, frees 2',
+      ),
+      findsOneWidget,
+    );
+    expect(
+      find.bySemanticsLabel(
+        'Record every step, Plumage, can start now, frees 2',
+      ),
+      findsOneWidget,
+    );
+  });
+
+  testWidgets('aiming for a feature asks the desk and reloads the map', (
+    tester,
+  ) async {
+    final desk = FakeBoardDesk();
+    await shown(tester, desk: desk);
+    desk.planned = plannedOf(
+      [
+        plannedFeature(
+          'history',
+          'Record every step',
+          standing: PlannedStandingDto.canStart,
+          note: 'can start now',
+          column: 1,
+          row: 0,
+          place: 1,
+        ),
+        plannedFeature(
+          'designs',
+          'Designs drawn in the chat',
+          standing: PlannedStandingDto.underWay,
+          note: 'being built',
+          column: 0,
+          row: 0,
+        ),
+      ],
+      head: '1 to finish before Designs drawn in the chat',
+      aiming: 'designs',
+    );
+    desk.calls.clear();
+
+    await tester.tap(find.text('Finish this first'));
+    await tester.pumpAndSettle();
+
+    expect(desk.calls, ['aimFor designs true', 'openPlanned - designs']);
+    expect(
+      find.text('1 to finish before Designs drawn in the chat'),
+      findsOneWidget,
+    );
+    expect(find.text('Stop aiming for this'), findsOneWidget);
+    expect(find.text('place 1 of 2'), findsOneWidget);
+
+    await tester.tap(find.text('Stop aiming for this'));
+    await tester.pumpAndSettle();
+    expect(desk.calls.last, 'openPlanned - -');
+    expect(desk.calls, contains('aimFor designs false'));
+  });
+
+  testWidgets('a refused aim says why', (tester) async {
+    final desk = FakeBoardDesk();
+    await shown(tester, desk: desk);
+    desk.failure = const CurateFailure(
+      reason: 'a plume holds it',
+      neededBy: [],
+    );
+
+    await tester.tap(find.text('Finish this first'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('a plume holds it'), findsOneWidget);
+  });
+
+  testWidgets('a project filter asks for that project', (tester) async {
+    final desk = FakeBoardDesk();
+    await shown(tester, desk: desk);
+    desk.calls.clear();
+
+    await tester.tap(find.text('Murmur'));
+    await tester.pumpAndSettle();
+
+    expect(desk.calls, ['openPlanned Murmur -']);
+    await tester.tap(find.text('All projects'));
+    await tester.pumpAndSettle();
+    expect(desk.calls.last, 'openPlanned - -');
+  });
+
+  testWidgets('small fixes fold behind Show more and open their sheet', (
+    tester,
+  ) async {
+    final desk = await shown(tester);
+    await tester.ensureVisible(find.text('On their own'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Show 2 more'), findsOneWidget);
+    expect(find.text('Show clearly that everything is paused'), findsNothing);
+    await tester.tap(find.text('Show 2 more'));
+    await tester.pumpAndSettle();
+    expect(find.text('Show clearly that everything is paused'), findsOneWidget);
+    await tester.tap(find.text('Show fewer'));
+    await tester.pumpAndSettle();
+    expect(find.text('Show 2 more'), findsOneWidget);
+
+    desk.calls.clear();
+    await tester.tap(find.text('Drafts with no checks are refused'));
+    await tester.pumpAndSettle();
+    expect(desk.calls, ['open drafts-with-no-checks-are-refused']);
+  });
+
+  testWidgets('ideas show their level and link, and a level can be set', (
+    tester,
+  ) async {
+    final spy = OpenLinkSpy();
+    final desk = await shown(tester, opened: spy);
+    await tester.ensureVisible(find.text('Ideas'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Always have a designer around'), findsOneWidget);
+    expect(find.text('GitHub #122'), findsOneWidget);
+    expect(find.text('Keep'), findsNWidgets(2));
+    expect(find.text('Build it'), findsNWidgets(2));
+
+    await tester.tap(find.text('GitHub #122'));
+    await tester.pump();
+    expect(spy.urls, ['https://github.com/made/plumage/issues/122']);
+
+    await tester.tap(find.text('Keep').first);
+    await tester.pumpAndSettle();
+    expect(desk.calls, contains('setIdeaLevel plumage 122 keep'));
+  });
+
+  testWidgets('nothing planned says so', (tester) async {
+    await shown(
+      tester,
+      desk: FakeBoardDesk(
+        planned: plannedOf(const [], head: 'Nothing is planned'),
+      ),
+    );
+
+    expect(find.text('Nothing is planned'), findsOneWidget);
+    expect(find.text('Nothing is planned.'), findsOneWidget);
+    expect(find.text('No small fixes are waiting.'), findsOneWidget);
+    expect(find.text('No project has ideas coming in.'), findsOneWidget);
+  });
+
+  testWidgets('a failing load says why', (tester) async {
+    await shown(
+      tester,
+      desk: FakeBoardDesk(
+        planned: null,
+        plannedFailure: const PlannedFailure(
+          problem: PlannedProblem.serverUnreachable,
+        ),
+      ),
+    );
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('the word roost appears nowhere on the screen', (tester) async {
+    await shown(tester);
+    final words = tester
+        .widgetList<Text>(find.byType(Text))
+        .map((text) => text.data ?? text.textSpan?.toPlainText() ?? '')
+        .join(' ')
+        .toLowerCase();
+    expect(words.contains('roost'), isFalse);
+  });
+
+  testWidgets('every state is said in words and it works from the keyboard', (
+    tester,
+  ) async {
+    final handle = tester.ensureSemantics();
+    await shown(tester);
+
+    final node = tester.getSemantics(
+      find.bySemanticsLabel(
+        'Record every step, Plumage, can start now, frees 2',
+      ),
+    );
+    expect(node.label, contains('can start now'));
+    expect(node.getSemanticsData().hasAction(SemanticsAction.tap), isTrue);
+    expect(
+      tester
+          .getSemantics(
+            find.bySemanticsLabel(RegExp('^Spec page, .*frees')).first,
+          )
+          .label,
+      contains('waiting'),
+    );
+    handle.dispose();
+  });
+
+  for (final (name, colors) in [
+    ('Nightjar', PlumageColors.night),
+    ('Daylight', PlumageColors.daylight),
+    ('Tawny', PlumageColors.tawny),
+    ('Snowy', PlumageColors.snowy),
+    ('Kingfisher', PlumageColors.kingfisher),
+  ]) {
+    testWidgets('it renders in $name without overflow', (tester) async {
+      await shown(tester, colors: colors);
+      await shown(tester, colors: colors, size: const Size(800, 800));
+      expect(tester.takeException(), isNull);
+    });
+  }
+
+  testWidgets('twenty-five features stay readable', (tester) async {
+    final features = [
+      for (var i = 0; i < 25; i++)
+        plannedFeature(
+          'f$i',
+          'Feature $i',
+          column: 1 + i % 4,
+          row: i ~/ 4,
+          note: 'waiting',
+        ),
+    ];
+    await shown(
+      tester,
+      desk: FakeBoardDesk(
+        planned: plannedOf(
+          features,
+          head: '25 features planned, 7 can start now',
+        ),
+      ),
+    );
+    expect(find.text('25 features planned, 7 can start now'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+}

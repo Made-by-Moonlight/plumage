@@ -1,0 +1,988 @@
+use std::collections::{BTreeMap, BTreeSet};
+
+use plumage_kernel::{
+    DecisionId, IdeaLevel, ItemKind, ItemLevel, ItemName, ProjectId, WorkId, WorkRef, WorkWait,
+};
+
+use crate::under_way::{family_of, finished, is_under_way, root_of};
+use crate::{Card, CardState, Home};
+
+const LAST_COLUMN: usize = 4;
+const FIRST_WAITING_COLUMN: usize = 2;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PlannedIdea {
+    pub project: String,
+    pub project_id: ProjectId,
+    pub number: u64,
+    pub title: String,
+    pub level: IdeaLevel,
+    pub url: String,
+    pub source: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PlannedStanding {
+    UnderWay,
+    NeedsYou,
+    CanStart,
+    Waiting,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Related {
+    pub name: ItemName,
+    pub title: String,
+    pub project: Option<String>,
+    pub standing: PlannedStanding,
+    pub note: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PlannedFeature {
+    pub name: ItemName,
+    pub title: String,
+    pub project: Option<String>,
+    pub what: String,
+    pub standing: PlannedStanding,
+    pub note: String,
+    pub column: u32,
+    pub row: u32,
+    pub needs: Vec<ItemName>,
+    pub first: Vec<Related>,
+    pub frees: Vec<Related>,
+    pub frees_count: u32,
+    pub place: Option<u32>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Alone {
+    pub name: ItemName,
+    pub title: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Planned {
+    pub features: Vec<PlannedFeature>,
+    pub on_their_own: Vec<Alone>,
+    pub ideas: Vec<PlannedIdea>,
+    pub projects: Vec<String>,
+    pub only: Option<String>,
+    pub aiming: Option<ItemName>,
+    pub head: String,
+    pub rows: u32,
+}
+
+pub struct PlannedInput<'a> {
+    pub cards: &'a [Card],
+    pub outcomes: &'a BTreeMap<ItemName, String>,
+    pub homes: &'a BTreeMap<WorkId, Home>,
+    pub work_waits: &'a [WorkWait],
+    pub ideas: Vec<PlannedIdea>,
+    pub only: Option<&'a str>,
+    pub aim: Option<&'a ItemName>,
+}
+
+struct Facts<'a> {
+    card: &'a Card,
+    project: Option<String>,
+    under_way: bool,
+    needs_you: bool,
+    claimed: bool,
+}
+
+impl Planned {
+    pub fn of(input: &PlannedInput<'_>) -> Self {
+        let facts = facts_of(input);
+        let needs = needs_of(input, &facts);
+        let up = reach(&needs);
+        let down = reverse(&up);
+        let mut depths = BTreeMap::new();
+        for name in facts.keys() {
+            depth_of(name, &facts, &needs, &mut depths, &mut BTreeSet::new());
+        }
+        let alone: BTreeSet<&ItemName> = facts
+            .iter()
+            .filter(|(name, fact)| {
+                !fact.under_way
+                    && fact.card.level == ItemLevel::Light
+                    && needs.get(*name).is_none_or(BTreeSet::is_empty)
+                    && down.get(*name).is_none_or(BTreeSet::is_empty)
+            })
+            .map(|(name, _fact)| name)
+            .collect();
+        let graph: Vec<&ItemName> = facts.keys().filter(|name| !alone.contains(*name)).collect();
+        let projects = project_titles(&facts);
+        let only = input
+            .only
+            .filter(|title| projects.iter().any(|one| one == title));
+        let aim = input.aim.filter(|name| facts.contains_key(*name));
+        let shown = shown_of(&graph, &facts, &up, only, aim);
+        let sorter = Sorter {
+            depths: &depths,
+            down: &down,
+        };
+        let order = aim.map_or_else(Vec::new, |aim| {
+            let mut path: Vec<&ItemName> = up.get(aim).into_iter().flatten().collect();
+            sorter.sort(&mut path);
+            path.push(aim);
+            path
+        });
+        let placed = place(&shown, &depths, &needs, &sorter);
+        let by_name = |name: &ItemName| facts.get(name);
+        let mut features: Vec<PlannedFeature> = shown
+            .iter()
+            .filter_map(|name| {
+                let fact = by_name(name)?;
+                let (column, row) = placed.get(name).copied()?;
+                Some(feature_of(
+                    name,
+                    fact,
+                    column,
+                    row,
+                    &Context {
+                        input,
+                        facts: &facts,
+                        needs: &needs,
+                        up: &up,
+                        down: &down,
+                        depths: &depths,
+                        shown: &shown,
+                        order: &order,
+                        sorter: &sorter,
+                    },
+                ))
+            })
+            .collect();
+        features.sort_by_key(|feature| (feature.column, feature.row));
+        let rows = features
+            .iter()
+            .map(|feature| feature.row + 1)
+            .max()
+            .unwrap_or(0);
+        let head = head_of(input, &facts, &graph, &depths, &order, only);
+        let mut on_their_own: Vec<Alone> = alone
+            .iter()
+            .filter(|name| {
+                only.is_none()
+                    || facts
+                        .get(**name)
+                        .is_some_and(|fact| fact.project.as_deref() == only)
+            })
+            .filter_map(|name| {
+                let fact = facts.get(*name)?;
+                Some(Alone {
+                    name: (*name).clone(),
+                    title: fact.card.title.as_str().to_owned(),
+                })
+            })
+            .collect();
+        on_their_own.sort_by(|a, b| a.title.cmp(&b.title).then_with(|| a.name.cmp(&b.name)));
+        let mut ideas = input.ideas.clone();
+        ideas.sort_by(|a, b| (&a.project, a.number).cmp(&(&b.project, b.number)));
+        Self {
+            features,
+            on_their_own,
+            ideas,
+            projects,
+            only: only.map(str::to_owned),
+            aiming: aim.cloned(),
+            head,
+            rows,
+        }
+    }
+
+    pub fn to_start_for(&self, name: &ItemName) -> Vec<ItemName> {
+        let Some(feature) = self.features.iter().find(|feature| &feature.name == name) else {
+            return Vec::new();
+        };
+        let not_started = |standing: PlannedStanding| match standing {
+            PlannedStanding::CanStart | PlannedStanding::Waiting => true,
+            PlannedStanding::UnderWay | PlannedStanding::NeedsYou => false,
+        };
+        feature
+            .first
+            .iter()
+            .filter(|related| not_started(related.standing))
+            .map(|related| related.name.clone())
+            .chain(not_started(feature.standing).then(|| name.clone()))
+            .collect()
+    }
+}
+
+struct Context<'a> {
+    input: &'a PlannedInput<'a>,
+    facts: &'a BTreeMap<ItemName, Facts<'a>>,
+    needs: &'a BTreeMap<ItemName, BTreeSet<ItemName>>,
+    up: &'a BTreeMap<ItemName, BTreeSet<ItemName>>,
+    down: &'a BTreeMap<ItemName, BTreeSet<ItemName>>,
+    depths: &'a BTreeMap<ItemName, usize>,
+    shown: &'a [&'a ItemName],
+    order: &'a [&'a ItemName],
+    sorter: &'a Sorter<'a>,
+}
+
+struct Sorter<'a> {
+    depths: &'a BTreeMap<ItemName, usize>,
+    down: &'a BTreeMap<ItemName, BTreeSet<ItemName>>,
+}
+
+impl Sorter<'_> {
+    fn freed(&self, name: &ItemName) -> usize {
+        self.down.get(name).map_or(0, BTreeSet::len)
+    }
+
+    fn depth(&self, name: &ItemName) -> usize {
+        self.depths.get(name).copied().unwrap_or(1)
+    }
+
+    fn sort(&self, names: &mut [&ItemName]) {
+        names.sort_by(|a, b| {
+            self.depth(a)
+                .cmp(&self.depth(b))
+                .then_with(|| self.freed(b).cmp(&self.freed(a)))
+                .then_with(|| a.cmp(b))
+        });
+    }
+}
+
+fn facts_of<'a>(input: &PlannedInput<'a>) -> BTreeMap<ItemName, Facts<'a>> {
+    let by_name: BTreeMap<&ItemName, &Card> =
+        input.cards.iter().map(|card| (&card.name, card)).collect();
+    let mut facts = BTreeMap::new();
+    for card in input.cards {
+        if card.kind != ItemKind::Work || card.reworks.is_some() || card.verifies.is_some() {
+            continue;
+        }
+        if root_of(card, &by_name) != &card.name {
+            continue;
+        }
+        let family = family_of(input.cards, &card.name);
+        if !is_under_way(card, &family) {
+            continue;
+        }
+        let live: Vec<&&Card> = family
+            .iter()
+            .filter(|member| member.withdrawn.is_none() && !finished(member))
+            .collect();
+        let started = card.claimed_before
+            || live
+                .iter()
+                .any(|member| !matches!(member.state, CardState::Open));
+        let project = card
+            .decided_in
+            .as_ref()
+            .and_then(|decision| input.homes.get(decision.work()))
+            .map(|home| home.title.clone());
+        facts.insert(
+            card.name.clone(),
+            Facts {
+                card,
+                project,
+                under_way: started,
+                needs_you: live
+                    .iter()
+                    .any(|member| member.reason_for_person().is_some()),
+                claimed: live
+                    .iter()
+                    .any(|member| matches!(member.state, CardState::Claimed { .. })),
+            },
+        );
+    }
+    facts
+}
+
+fn needs_of(
+    input: &PlannedInput<'_>,
+    facts: &BTreeMap<ItemName, Facts<'_>>,
+) -> BTreeMap<ItemName, BTreeSet<ItemName>> {
+    let by_name: BTreeMap<&ItemName, &Card> =
+        input.cards.iter().map(|card| (&card.name, card)).collect();
+    let mut needs: BTreeMap<ItemName, BTreeSet<ItemName>> = BTreeMap::new();
+    for card in input.cards {
+        let root = root_of(card, &by_name);
+        if !facts.contains_key(root) {
+            continue;
+        }
+        for need in &card.needs {
+            let Some(wanted) = by_name.get(need) else {
+                continue;
+            };
+            let wanted = root_of(wanted, &by_name);
+            if wanted != root && facts.contains_key(wanted) {
+                needs
+                    .entry(root.clone())
+                    .or_default()
+                    .insert(wanted.clone());
+            }
+        }
+    }
+    let features = features_by_work(input, facts);
+    for wait in input.work_waits {
+        let (Some(work), Some(needed)) = (features.get(&wait.work), features.get(&wait.needs))
+        else {
+            continue;
+        };
+        if work != needed {
+            needs
+                .entry((*work).clone())
+                .or_default()
+                .insert((*needed).clone());
+        }
+    }
+    needs
+}
+
+fn features_by_work<'a>(
+    input: &PlannedInput<'_>,
+    facts: &'a BTreeMap<ItemName, Facts<'_>>,
+) -> BTreeMap<WorkRef, &'a ItemName> {
+    let mut found = BTreeMap::new();
+    for (name, fact) in facts {
+        let Some(work) = fact.card.decided_in.as_ref().map(DecisionId::work) else {
+            continue;
+        };
+        if let Some(home) = input.homes.get(work) {
+            found.insert(WorkRef::new(&home.id, work), name);
+        }
+    }
+    found
+}
+
+fn reach(needs: &BTreeMap<ItemName, BTreeSet<ItemName>>) -> BTreeMap<ItemName, BTreeSet<ItemName>> {
+    let mut reached = BTreeMap::new();
+    for start in needs.keys() {
+        let mut seen: BTreeSet<ItemName> = BTreeSet::new();
+        let mut pending: Vec<&ItemName> = needs.get(start).into_iter().flatten().collect();
+        while let Some(next) = pending.pop() {
+            if next == start || !seen.insert(next.clone()) {
+                continue;
+            }
+            pending.extend(needs.get(next).into_iter().flatten());
+        }
+        reached.insert(start.clone(), seen);
+    }
+    reached
+}
+
+fn reverse(up: &BTreeMap<ItemName, BTreeSet<ItemName>>) -> BTreeMap<ItemName, BTreeSet<ItemName>> {
+    let mut down: BTreeMap<ItemName, BTreeSet<ItemName>> = BTreeMap::new();
+    for (name, before) in up {
+        for one in before {
+            down.entry(one.clone()).or_default().insert(name.clone());
+        }
+    }
+    down
+}
+
+fn depth_of(
+    name: &ItemName,
+    facts: &BTreeMap<ItemName, Facts<'_>>,
+    needs: &BTreeMap<ItemName, BTreeSet<ItemName>>,
+    depths: &mut BTreeMap<ItemName, usize>,
+    visiting: &mut BTreeSet<ItemName>,
+) -> usize {
+    if let Some(known) = depths.get(name) {
+        return *known;
+    }
+    if facts.get(name).is_some_and(|fact| fact.under_way) {
+        depths.insert(name.clone(), 0);
+        return 0;
+    }
+    if !visiting.insert(name.clone()) {
+        return 1;
+    }
+    let before: Vec<&ItemName> = needs.get(name).into_iter().flatten().collect();
+    let depth = if before.is_empty() {
+        1
+    } else {
+        let deepest = before
+            .iter()
+            .map(|need| depth_of(need, facts, needs, depths, visiting))
+            .max()
+            .unwrap_or(0);
+        (deepest + 1).max(FIRST_WAITING_COLUMN)
+    };
+    visiting.remove(name);
+    depths.insert(name.clone(), depth);
+    depth
+}
+
+fn project_titles(facts: &BTreeMap<ItemName, Facts<'_>>) -> Vec<String> {
+    let titles: BTreeSet<&String> = facts
+        .values()
+        .filter_map(|fact| fact.project.as_ref())
+        .collect();
+    titles.into_iter().cloned().collect()
+}
+
+fn shown_of<'a>(
+    graph: &[&'a ItemName],
+    facts: &BTreeMap<ItemName, Facts<'_>>,
+    up: &BTreeMap<ItemName, BTreeSet<ItemName>>,
+    only: Option<&str>,
+    aim: Option<&ItemName>,
+) -> Vec<&'a ItemName> {
+    let of_project = |name: &ItemName| {
+        facts
+            .get(name)
+            .is_some_and(|fact| fact.project.as_deref() == only)
+    };
+    graph
+        .iter()
+        .copied()
+        .filter(|name| match (aim, only) {
+            (Some(aim), _) => {
+                *name == aim || up.get(aim).is_some_and(|before| before.contains(*name))
+            }
+            (None, None) => true,
+            (None, Some(_)) => {
+                of_project(name)
+                    || graph.iter().any(|other| {
+                        of_project(other)
+                            && up.get(*other).is_some_and(|before| before.contains(*name))
+                    })
+            }
+        })
+        .collect()
+}
+
+fn place(
+    shown: &[&ItemName],
+    depths: &BTreeMap<ItemName, usize>,
+    needs: &BTreeMap<ItemName, BTreeSet<ItemName>>,
+    sorter: &Sorter<'_>,
+) -> BTreeMap<ItemName, (u32, u32)> {
+    let mut placed: BTreeMap<ItemName, (u32, u32)> = BTreeMap::new();
+    for column in 0..=LAST_COLUMN {
+        let mut names: Vec<&ItemName> = shown
+            .iter()
+            .copied()
+            .filter(|name| depths.get(*name).copied().unwrap_or(1).min(LAST_COLUMN) == column)
+            .collect();
+        if column < FIRST_WAITING_COLUMN {
+            names.sort_by(|a, b| sorter.freed(b).cmp(&sorter.freed(a)).then_with(|| a.cmp(b)));
+        } else {
+            let middle = |name: &ItemName| {
+                let rows: Vec<u32> = needs
+                    .get(name)
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|need| placed.get(need).map(|(_column, row)| *row))
+                    .collect();
+                if rows.is_empty() {
+                    0.0
+                } else {
+                    f64::from(rows.iter().sum::<u32>())
+                        / f64::from(u32::try_from(rows.len()).unwrap_or(1))
+                }
+            };
+            names.sort_by(|a, b| middle(a).total_cmp(&middle(b)).then_with(|| a.cmp(b)));
+        }
+        for (row, name) in names.into_iter().enumerate() {
+            placed.insert(
+                name.clone(),
+                (
+                    u32::try_from(column).unwrap_or(0),
+                    u32::try_from(row).unwrap_or(0),
+                ),
+            );
+        }
+    }
+    placed
+}
+
+fn related(name: &ItemName, context: &Context<'_>) -> Option<Related> {
+    let fact = context.facts.get(name)?;
+    let depth = context.depths.get(name).copied().unwrap_or(1);
+    let (standing, note) = standing_of(fact, depth);
+    Some(Related {
+        name: name.clone(),
+        title: fact.card.title.as_str().to_owned(),
+        project: fact.project.clone(),
+        standing,
+        note,
+    })
+}
+
+fn standing_of(fact: &Facts<'_>, depth: usize) -> (PlannedStanding, String) {
+    if fact.needs_you {
+        (PlannedStanding::NeedsYou, "needs you".to_owned())
+    } else if fact.under_way {
+        let note = if fact.claimed {
+            "being built"
+        } else {
+            "under way"
+        };
+        (PlannedStanding::UnderWay, note.to_owned())
+    } else if depth <= 1 {
+        (PlannedStanding::CanStart, "can start now".to_owned())
+    } else {
+        (PlannedStanding::Waiting, "waiting".to_owned())
+    }
+}
+
+fn feature_of(
+    name: &ItemName,
+    fact: &Facts<'_>,
+    column: u32,
+    row: u32,
+    context: &Context<'_>,
+) -> PlannedFeature {
+    let depth = context.depths.get(name).copied().unwrap_or(1);
+    let (standing, note) = standing_of(fact, depth);
+    let mut before: Vec<&ItemName> = context.up.get(name).into_iter().flatten().collect();
+    context.sorter.sort(&mut before);
+    let mut after: Vec<&ItemName> = context.down.get(name).into_iter().flatten().collect();
+    after.sort_by(|a, b| {
+        context
+            .sorter
+            .depth(a)
+            .cmp(&context.sorter.depth(b))
+            .then_with(|| a.cmp(b))
+    });
+    let direct: Vec<ItemName> = context
+        .needs
+        .get(name)
+        .into_iter()
+        .flatten()
+        .filter(|need| context.shown.contains(need))
+        .cloned()
+        .collect();
+    let place = context
+        .order
+        .iter()
+        .position(|one| *one == name)
+        .map(|at| u32::try_from(at + 1).unwrap_or(u32::MAX));
+    PlannedFeature {
+        name: name.clone(),
+        title: fact.card.title.as_str().to_owned(),
+        project: fact.project.clone(),
+        what: context
+            .input
+            .outcomes
+            .get(name)
+            .cloned()
+            .unwrap_or_default(),
+        standing,
+        note,
+        column,
+        row,
+        needs: direct,
+        first: before
+            .iter()
+            .filter_map(|one| related(one, context))
+            .collect(),
+        frees: after
+            .iter()
+            .filter_map(|one| related(one, context))
+            .collect(),
+        frees_count: u32::try_from(after.len()).unwrap_or(u32::MAX),
+        place,
+    }
+}
+
+fn head_of(
+    input: &PlannedInput<'_>,
+    facts: &BTreeMap<ItemName, Facts<'_>>,
+    graph: &[&ItemName],
+    depths: &BTreeMap<ItemName, usize>,
+    order: &[&ItemName],
+    only: Option<&str>,
+) -> String {
+    if let Some(aim) = input.aim.filter(|aim| facts.contains_key(*aim)) {
+        let title = facts
+            .get(aim)
+            .map_or_else(String::new, |fact| fact.card.title.as_str().to_owned());
+        return format!("{} to finish before {title}", order.len().saturating_sub(1));
+    }
+    let mine: Vec<&&ItemName> = graph
+        .iter()
+        .filter(|name| {
+            only.is_none()
+                || facts
+                    .get(**name)
+                    .is_some_and(|fact| fact.project.as_deref() == only)
+        })
+        .collect();
+    let planned = mine
+        .iter()
+        .filter(|name| depths.get(***name).copied().unwrap_or(1) > 0)
+        .count();
+    let ready = mine
+        .iter()
+        .filter(|name| depths.get(***name).copied().unwrap_or(1) == 1)
+        .count();
+    let ready = if ready == 0 {
+        "none".to_owned()
+    } else {
+        ready.to_string()
+    };
+    match planned {
+        0 => "Nothing is planned".to_owned(),
+        1 => format!("1 feature planned, {ready} can start now"),
+        many => format!("{many} features planned, {ready} can start now"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::BTreeMap;
+
+    use plumage_kernel::{
+        DecisionId, ItemKind, ItemLevel, ItemName, PlumeName, ProjectId, Title, UnixMillis, WorkId,
+        WorkRef, WorkWait,
+    };
+
+    use super::{Planned, PlannedInput, PlannedStanding};
+    use crate::{Card, CardState, Home};
+
+    fn card(name: &str, needs: &[&str]) -> Card {
+        Card {
+            name: ItemName::parse(name).unwrap(),
+            title: Title::parse(&format!("Title of {name}")).unwrap(),
+            kind: ItemKind::Work,
+            level: ItemLevel::Standard,
+            priority: false,
+            verifies: None,
+            tags: Vec::new(),
+            added_at: UnixMillis::new(1),
+            state: CardState::Open,
+            needs_person: false,
+            to_explain: None,
+            withdrawn: None,
+            waits_on_withdrawn: Vec::new(),
+            repo_gap: None,
+            needs: needs.iter().map(|n| ItemName::parse(n).unwrap()).collect(),
+            reworks: None,
+            decided_in: None,
+            decision: None,
+            claimed_before: false,
+            picked_up_at: None,
+            given_up: Vec::new(),
+            held_back: Vec::new(),
+            after_merge: None,
+            merge_wait: None,
+            design: None,
+        }
+    }
+
+    fn claimed(name: &str) -> Card {
+        let mut one = card(name, &[]);
+        one.state = CardState::Claimed {
+            plume: PlumeName::parse("wren").unwrap(),
+            renewed_at: UnixMillis::new(1),
+            paused: None,
+            failed_tries: 0,
+            craft: None,
+        };
+        one
+    }
+
+    fn plan(cards: &[Card], only: Option<&str>, aim: Option<&str>) -> Planned {
+        plan_with(cards, &BTreeMap::new(), &[], only, aim)
+    }
+
+    fn plan_with(
+        cards: &[Card],
+        homes: &BTreeMap<WorkId, Home>,
+        waits: &[WorkWait],
+        only: Option<&str>,
+        aim: Option<&str>,
+    ) -> Planned {
+        let aim = aim.map(|name| ItemName::parse(name).unwrap());
+        Planned::of(&PlannedInput {
+            cards,
+            outcomes: &BTreeMap::new(),
+            homes,
+            work_waits: waits,
+            ideas: Vec::new(),
+            only,
+            aim: aim.as_ref(),
+        })
+    }
+
+    fn column_of(planned: &Planned, name: &str) -> u32 {
+        planned
+            .features
+            .iter()
+            .find(|feature| feature.name.as_str() == name)
+            .unwrap()
+            .column
+    }
+
+    fn names(planned: &Planned) -> Vec<&str> {
+        planned
+            .features
+            .iter()
+            .map(|feature| feature.name.as_str())
+            .collect()
+    }
+
+    fn chain() -> Vec<Card> {
+        vec![
+            claimed("base"),
+            card("free", &[]),
+            card("then", &["base"]),
+            card("after", &["then", "free"]),
+            card("later", &["after"]),
+            card("last", &["later"]),
+        ]
+    }
+
+    #[test]
+    fn features_sit_in_columns_by_what_has_to_happen_first() {
+        let planned = plan(&chain(), None, None);
+        let columns: Vec<u32> = ["base", "free", "then", "after", "later", "last"]
+            .iter()
+            .map(|name| column_of(&planned, name))
+            .collect();
+        assert_eq!(columns, vec![0, 1, 2, 3, 4, 4]);
+    }
+
+    #[test]
+    fn a_feature_says_what_it_waits_on_and_what_it_frees() {
+        let planned = plan(&chain(), None, None);
+        let after = planned
+            .features
+            .iter()
+            .find(|feature| feature.name.as_str() == "after")
+            .unwrap();
+        let first: Vec<&str> = after.first.iter().map(|one| one.name.as_str()).collect();
+        let frees: Vec<&str> = after.frees.iter().map(|one| one.name.as_str()).collect();
+        assert_eq!(first, vec!["base", "free", "then"]);
+        assert_eq!(frees, vec!["later", "last"]);
+        assert_eq!(after.frees_count, 2);
+    }
+
+    #[test]
+    fn what_frees_the_most_comes_first_in_its_column() {
+        let cards = vec![
+            card("small", &[]),
+            card("big", &[]),
+            card("one", &["big"]),
+            card("two", &["big"]),
+        ];
+        let planned = plan(&cards, None, None);
+        assert_eq!(names(&planned)[..2], ["big", "small"]);
+    }
+
+    #[test]
+    fn standing_is_said_in_words() {
+        let planned = plan(&chain(), None, None);
+        let note = |name: &str| {
+            let feature = planned
+                .features
+                .iter()
+                .find(|feature| feature.name.as_str() == name)
+                .unwrap();
+            (feature.standing, feature.note.clone())
+        };
+        assert_eq!(
+            note("base"),
+            (PlannedStanding::UnderWay, "being built".to_owned())
+        );
+        assert_eq!(
+            note("free"),
+            (PlannedStanding::CanStart, "can start now".to_owned())
+        );
+        assert_eq!(
+            note("then"),
+            (PlannedStanding::Waiting, "waiting".to_owned())
+        );
+    }
+
+    #[test]
+    fn a_feature_that_needs_a_person_is_said_to() {
+        let mut asking = claimed("asks");
+        asking.needs_person = true;
+        let planned = plan(&[asking], None, None);
+        assert_eq!(planned.features[0].standing, PlannedStanding::NeedsYou);
+        assert_eq!(planned.features[0].note, "needs you");
+    }
+
+    #[test]
+    fn aiming_keeps_only_the_work_leading_to_a_feature_numbered_in_order() {
+        let planned = plan(&chain(), None, Some("after"));
+        assert_eq!(planned.features.len(), 4);
+        let places: Vec<(&str, Option<u32>)> = ["base", "free", "then", "after"]
+            .iter()
+            .map(|name| {
+                let feature = planned
+                    .features
+                    .iter()
+                    .find(|feature| feature.name.as_str() == *name)
+                    .unwrap();
+                (*name, feature.place)
+            })
+            .collect();
+        assert_eq!(
+            places,
+            vec![
+                ("base", Some(1)),
+                ("free", Some(2)),
+                ("then", Some(3)),
+                ("after", Some(4))
+            ]
+        );
+        assert_eq!(planned.head, "3 to finish before Title of after");
+        assert_eq!(planned.aiming, Some(ItemName::parse("after").unwrap()));
+    }
+
+    #[test]
+    fn the_work_to_start_for_a_feature_leaves_out_what_is_under_way() {
+        let planned = plan(&chain(), None, None);
+        let work = |name: &str| -> Vec<String> {
+            planned
+                .to_start_for(&ItemName::parse(name).unwrap())
+                .iter()
+                .map(ToString::to_string)
+                .collect()
+        };
+        assert_eq!(work("then"), vec!["then"]);
+        assert_eq!(work("after"), vec!["free", "then", "after"]);
+        assert_eq!(work("base"), Vec::<String>::new());
+        assert_eq!(work("nope"), Vec::<String>::new());
+    }
+
+    #[test]
+    fn aiming_at_an_unknown_feature_aims_at_nothing() {
+        let planned = plan(&chain(), None, Some("nope"));
+        assert_eq!(planned.aiming, None);
+        assert_eq!(planned.features.len(), 6);
+    }
+
+    fn home(project: &str, title: &str) -> Home {
+        Home {
+            id: ProjectId::parse(project).unwrap(),
+            title: title.to_owned(),
+        }
+    }
+
+    fn at(card: &mut Card, work: &str) {
+        let work = WorkId::parse(work).unwrap();
+        card.decided_in = Some(DecisionId::of(&work, 1));
+    }
+
+    fn homes_of(pairs: &[(&str, &str, &str)]) -> BTreeMap<WorkId, Home> {
+        pairs
+            .iter()
+            .map(|(work, project, title)| (WorkId::parse(work).unwrap(), home(project, title)))
+            .collect()
+    }
+
+    #[test]
+    fn a_project_filter_keeps_what_the_project_waits_on_in_others() {
+        let mut a = card("plumage-one", &[]);
+        let mut b = card("murmur-one", &["plumage-one"]);
+        let mut c = card("plumage-two", &[]);
+        at(&mut a, "wa");
+        at(&mut b, "wb");
+        at(&mut c, "wc");
+        let homes = homes_of(&[
+            ("wa", "plumage", "Plumage"),
+            ("wb", "murmur", "Murmur"),
+            ("wc", "plumage", "Plumage"),
+        ]);
+        let cards = [a, b, c];
+        let planned = plan_with(&cards, &homes, &[], Some("Murmur"), None);
+        let mut kept = names(&planned);
+        kept.sort_unstable();
+        assert_eq!(kept, vec!["murmur-one", "plumage-one"]);
+        assert_eq!(planned.projects, vec!["Murmur", "Plumage"]);
+        assert_eq!(planned.only.as_deref(), Some("Murmur"));
+    }
+
+    #[test]
+    fn an_unknown_project_filter_filters_nothing() {
+        let planned = plan(&chain(), Some("Nowhere"), None);
+        assert_eq!(planned.only, None);
+        assert_eq!(planned.features.len(), 6);
+    }
+
+    #[test]
+    fn links_between_features_of_different_projects_make_one_wait_on_the_other() {
+        let mut a = card("first", &[]);
+        let mut b = card("second", &[]);
+        at(&mut a, "wa");
+        at(&mut b, "wb");
+        let homes = homes_of(&[("wa", "accounts", "Accounts"), ("wb", "shop", "Shop")]);
+        let wait = WorkWait {
+            work: WorkRef::new(
+                &ProjectId::parse("shop").unwrap(),
+                &WorkId::parse("wb").unwrap(),
+            ),
+            needs: WorkRef::new(
+                &ProjectId::parse("accounts").unwrap(),
+                &WorkId::parse("wa").unwrap(),
+            ),
+        };
+        let cards = [a, b];
+        let planned = plan_with(&cards, &homes, &[wait], None, None);
+        assert_eq!(column_of(&planned, "first"), 1);
+        assert_eq!(column_of(&planned, "second"), 2);
+    }
+
+    #[test]
+    fn small_fixes_nothing_waits_on_are_listed_on_their_own() {
+        let mut fix = card("fix", &[]);
+        fix.level = ItemLevel::Light;
+        let mut linked = card("linked", &["fix"]);
+        linked.level = ItemLevel::Light;
+        let mut tiny = card("tiny", &[]);
+        tiny.level = ItemLevel::Light;
+        let planned = plan(&[fix, linked, tiny], None, None);
+        let alone: Vec<&str> = planned
+            .on_their_own
+            .iter()
+            .map(|one| one.name.as_str())
+            .collect();
+        assert_eq!(alone, vec!["tiny"]);
+        assert_eq!(planned.features.len(), 2);
+    }
+
+    #[test]
+    fn the_head_counts_what_is_planned_and_what_can_start() {
+        assert_eq!(
+            plan(&chain(), None, None).head,
+            "5 features planned, 1 can start now"
+        );
+        assert_eq!(plan(&[], None, None).head, "Nothing is planned");
+        assert_eq!(
+            plan(&[claimed("only")], None, None).head,
+            "Nothing is planned"
+        );
+        assert_eq!(
+            plan(&[card("one", &["gone"])], None, None).head,
+            "1 feature planned, 1 can start now"
+        );
+        assert_eq!(
+            plan(&[card("a", &[]), card("b", &["a"])], None, None).head,
+            "2 features planned, 1 can start now"
+        );
+        assert_eq!(
+            plan(&[claimed("a"), card("b", &["a"])], None, None).head,
+            "1 feature planned, none can start now"
+        );
+    }
+
+    #[test]
+    fn a_loop_among_needs_does_not_hang() {
+        let planned = plan(&[card("a", &["b"]), card("b", &["a"])], None, None);
+        assert_eq!(planned.features.len(), 2);
+    }
+
+    #[test]
+    fn finished_and_withdrawn_work_is_left_out() {
+        let mut done = card("done", &[]);
+        done.state = CardState::Done {
+            plume: PlumeName::parse("wren").unwrap(),
+            at: UnixMillis::new(2),
+            verdict: None,
+            craft: None,
+        };
+        let planned = plan(&[done, card("waits", &["done"])], None, None);
+        assert_eq!(names(&planned), vec!["waits"]);
+        assert_eq!(column_of(&planned, "waits"), 1);
+    }
+}

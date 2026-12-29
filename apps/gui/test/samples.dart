@@ -848,10 +848,196 @@ final sampleFeaturePage = FeaturePageDto(
   hasSpec: true,
 );
 
+RelatedDto related(
+  String name,
+  String title, {
+  String? project = 'Plumage',
+  PlannedStandingDto standing = PlannedStandingDto.waiting,
+  String note = 'waiting',
+}) => RelatedDto(
+  name: name,
+  title: title,
+  project: project,
+  standing: standing,
+  note: note,
+);
+
+PlannedFeatureDto plannedFeature(
+  String name,
+  String title, {
+  String? project = 'Plumage',
+  String what = '',
+  PlannedStandingDto standing = PlannedStandingDto.waiting,
+  String note = 'waiting',
+  required int column,
+  required int row,
+  List<String> needs = const [],
+  List<RelatedDto> first = const [],
+  List<RelatedDto> frees = const [],
+  int? place,
+}) => PlannedFeatureDto(
+  name: name,
+  title: title,
+  project: project,
+  what: what,
+  standing: standing,
+  note: note,
+  column: column,
+  row: row,
+  needs: needs,
+  first: first,
+  frees: frees,
+  freesCount: frees.length,
+  place: place,
+);
+
+PlannedDto plannedOf(
+  List<PlannedFeatureDto> features, {
+  String head = '4 features planned, 1 can start now',
+  String? aiming,
+  List<AloneDto> onTheirOwn = const [],
+  List<PlannedIdeaDto> ideas = const [],
+  List<String> projects = const ['Murmur', 'Plumage'],
+  String? only,
+}) => PlannedDto(
+  features: features,
+  onTheirOwn: onTheirOwn,
+  ideas: ideas,
+  projects: projects,
+  only: only,
+  aiming: aiming,
+  head: head,
+  rows: features.fold(
+    0,
+    (rows, one) => one.row + 1 > rows ? one.row + 1 : rows,
+  ),
+);
+
+final samplePlanned = plannedOf(
+  [
+    plannedFeature(
+      'designs',
+      'Designs drawn in the chat',
+      standing: PlannedStandingDto.underWay,
+      note: 'being built',
+      column: 0,
+      row: 0,
+      frees: [
+        related('timeline', 'Work timeline'),
+        related('page', 'Spec page'),
+      ],
+    ),
+    plannedFeature(
+      'history',
+      'Record every step',
+      what: 'Keeps when each step began and ended.',
+      standing: PlannedStandingDto.canStart,
+      note: 'can start now',
+      column: 1,
+      row: 0,
+      frees: [
+        related('timeline', 'Work timeline'),
+        related('page', 'Spec page'),
+      ],
+    ),
+    plannedFeature(
+      'timeline',
+      'Work timeline',
+      what: 'One row per feature.',
+      column: 2,
+      row: 0,
+      needs: ['designs', 'history'],
+      first: [
+        related(
+          'designs',
+          'Designs drawn in the chat',
+          standing: PlannedStandingDto.underWay,
+          note: 'being built',
+        ),
+        related(
+          'history',
+          'Record every step',
+          standing: PlannedStandingDto.canStart,
+          note: 'can start now',
+        ),
+      ],
+      frees: [related('page', 'Spec page')],
+    ),
+    plannedFeature(
+      'page',
+      'Spec page',
+      what: 'What a feature is, how that changed, and what changed it.',
+      column: 3,
+      row: 0,
+      needs: ['timeline'],
+      first: [
+        related(
+          'designs',
+          'Designs drawn in the chat',
+          standing: PlannedStandingDto.underWay,
+          note: 'being built',
+        ),
+        related(
+          'history',
+          'Record every step',
+          standing: PlannedStandingDto.canStart,
+          note: 'can start now',
+        ),
+        related('timeline', 'Work timeline'),
+      ],
+      frees: [related('first', 'Murmur first version', project: 'Murmur')],
+    ),
+  ],
+  onTheirOwn: [
+    for (final title in [
+      'Checks token-rotation',
+      'Tests leave temp folders behind',
+      'Drafts with no checks are refused',
+      'Codex sessions end without handing in',
+      'Change a repo address in place',
+      'Show clearly that everything is paused',
+    ])
+      AloneDto(
+        name: title == 'Checks token-rotation'
+            ? 'verify-token-rotation'
+            : title.toLowerCase().replaceAll(' ', '-'),
+        title: title,
+      ),
+  ],
+  ideas: [
+    PlannedIdeaDto(
+      project: 'Plumage',
+      projectId: 'plumage',
+      number: 122,
+      title: 'Always have a designer around',
+      level: IdeaLevelDto.workItOut,
+      url: 'https://github.com/made/plumage/issues/122',
+      source: 'GitHub #122',
+    ),
+    PlannedIdeaDto(
+      project: 'Plumage',
+      projectId: 'plumage',
+      number: 162,
+      title: 'Build output is cleaned up',
+      level: IdeaLevelDto.buildIt,
+      url: 'https://github.com/made/plumage/issues/162',
+      source: 'GitHub #162',
+    ),
+  ],
+);
+
 class FakeBoardDesk implements BoardDesk {
-  FakeBoardDesk({this.item = sampleItem, this.failure, this.featurePage});
+  FakeBoardDesk({
+    this.item = sampleItem,
+    this.failure,
+    this.featurePage,
+    this.planned,
+    this.plannedFailure,
+  });
 
   FeaturePageDto? featurePage;
+  PlannedDto? planned;
+  PlannedFailure? plannedFailure;
   ItemDto item;
   CurateFailure? failure;
   final List<String> calls = [];
@@ -874,6 +1060,26 @@ class FakeBoardDesk implements BoardDesk {
   Future<FeatureOpened> openFeature(String name) async {
     calls.add('openFeature $name');
     return (page: featurePage ?? sampleFeaturePage, failure: null);
+  }
+
+  @override
+  Future<PlannedOpened> openPlanned(String? only, String? aim) async {
+    calls.add('openPlanned ${only ?? '-'} ${aim ?? '-'}');
+    return (planned: planned ?? samplePlanned, failure: plannedFailure);
+  }
+
+  @override
+  Future<CurateFailure?> aimFor(String name, bool on) =>
+      did('aimFor $name $on');
+
+  @override
+  Future<ProjectFailure?> setIdeaLevel(
+    String project,
+    int number,
+    IdeaLevelDto level,
+  ) async {
+    calls.add('setIdeaLevel $project $number ${level.name}');
+    return null;
   }
 
   @override

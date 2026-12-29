@@ -5,11 +5,11 @@ import 'package:core_bridge/core_bridge.dart';
 import 'package:design_system/design_system.dart';
 import 'package:material_ui/material_ui.dart';
 
-import 'board_screen.dart';
 import 'failures.dart';
 import 'feature_page.dart';
 import 'gates_panel.dart';
 import 'item_sheet.dart';
+import 'planned_screen.dart';
 import 'project_screen.dart';
 
 enum WorkView { planned, underWay }
@@ -123,7 +123,6 @@ class WorkScreen extends StatefulWidget {
     required this.board,
     required this.boardFailure,
     required this.offer,
-    required this.onOpenQuestion,
     required this.desk,
     required this.onSignOff,
     required this.onChangeGates,
@@ -137,7 +136,6 @@ class WorkScreen extends StatefulWidget {
   final BoardDto? board;
   final BoardFailure? boardFailure;
   final StartOffer offer;
-  final ValueChanged<String> onOpenQuestion;
   final BoardDesk desk;
   final SignOffDesign onSignOff;
   final ChangeGates onChangeGates;
@@ -206,12 +204,9 @@ class _WorkScreenState extends State<WorkScreen> {
         ),
         Expanded(
           child: switch (view) {
-            WorkView.planned => BoardScreen(
-              board: widget.board,
-              failure: widget.boardFailure,
-              offer: widget.offer,
-              onOpenQuestion: widget.onOpenQuestion,
+            WorkView.planned => PlannedView(
               desk: widget.desk,
+              refresh: widget.board,
               isPaused: widget.isPaused,
             ),
             WorkView.underWay => UnderWayView(
