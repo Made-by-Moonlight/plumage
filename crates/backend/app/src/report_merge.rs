@@ -1,6 +1,8 @@
-use plumage_kernel::{Fault, ItemName, MergeWait, StepKind};
+use plumage_backend_domain::{ItemState, Task};
+use plumage_kernel::{Fault, ItemName, MergeWait};
 
-use crate::{Clock, ItemStore, ItemStoreError, MAX_ATTEMPTS, UpdateError, UsageStore};
+use crate::following::{follow, merged};
+use crate::{ChatStore, Clock, ItemStore, ItemStoreError, MAX_ATTEMPTS, UpdateError, UsageStore};
 use plumage_backend_domain::MergeWaitError;
 
 #[derive(Debug, thiserror::Error)]
@@ -23,20 +25,21 @@ pub struct ReportMerge<'a, S, C> {
     pub clock: &'a C,
 }
 
-impl<S: ItemStore + UsageStore, C: Clock> ReportMerge<'_, S, C> {
+impl<S: ItemStore + UsageStore + ChatStore, C: Clock> ReportMerge<'_, S, C> {
     pub async fn run(
         &self,
         name: &ItemName,
         wait: Option<MergeWait>,
     ) -> Result<(), ReportMergeError> {
+        let unavailable = |error| match error {
+            ItemStoreError::Unavailable(fault) => ReportMergeError::Unavailable(fault),
+        };
         for _ in 0..MAX_ATTEMPTS {
             let stored = self
                 .store
                 .get(name)
                 .await
-                .map_err(|error| match error {
-                    ItemStoreError::Unavailable(fault) => ReportMergeError::Unavailable(fault),
-                })?
+                .map_err(unavailable)?
                 .ok_or(ReportMergeError::NotFound)?;
             let changed = match &wait {
                 Some(wait) => stored
@@ -45,11 +48,25 @@ impl<S: ItemStore + UsageStore, C: Clock> ReportMerge<'_, S, C> {
                     .map_err(|MergeWaitError::NotDoneWork| ReportMergeError::NotDoneWork)?,
                 None => stored.item.merge_settled(),
             };
+            let now = self.clock.now();
             if changed == stored.item {
+                let landed = wait.is_none()
+                    && matches!(
+                        (&stored.item.task, &stored.item.state),
+                        (Task::Work, ItemState::Done(_))
+                    );
+                if landed {
+                    merged(self.store, name, now).await.map_err(unavailable)?;
+                }
                 return Ok(());
             }
             match self.store.update(&changed, stored.revision).await {
-                Ok(()) => return self.record(name, wait.is_some()).await,
+                Ok(()) => {
+                    follow(self.store, now, Some(&stored.item), &changed)
+                        .await
+                        .map_err(unavailable)?;
+                    return Ok(());
+                }
                 Err(UpdateError::Stale) => {}
                 Err(UpdateError::Unavailable(fault)) => {
                     return Err(ReportMergeError::Unavailable(fault));
@@ -57,34 +74,5 @@ impl<S: ItemStore + UsageStore, C: Clock> ReportMerge<'_, S, C> {
             }
         }
         Err(ReportMergeError::Contended)
-    }
-}
-
-impl<S: ItemStore + UsageStore, C: Clock> ReportMerge<'_, S, C> {
-    async fn record(&self, name: &ItemName, waits: bool) -> Result<(), ReportMergeError> {
-        let unavailable = |error| match error {
-            ItemStoreError::Unavailable(fault) => ReportMergeError::Unavailable(fault),
-        };
-        let now = self.clock.now();
-        let person = StepKind::WaitingForPerson;
-        if waits {
-            return self
-                .store
-                .begin_step(name, person, now)
-                .await
-                .map_err(unavailable);
-        }
-        self.store
-            .end_steps(name, person, now)
-            .await
-            .map_err(unavailable)?;
-        self.store
-            .begin_step(name, StepKind::Merged, now)
-            .await
-            .map_err(unavailable)?;
-        self.store
-            .end_steps(name, StepKind::Merged, now)
-            .await
-            .map_err(unavailable)
     }
 }

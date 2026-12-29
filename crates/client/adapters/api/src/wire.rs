@@ -1386,6 +1386,7 @@ mod tests {
             sessions: Vec::new(),
             cost: None,
             taking: None,
+            steps: Vec::new(),
             shared_design: Vec::new(),
         })
         .unwrap();
@@ -1537,6 +1538,7 @@ mod tests {
             sessions: Vec::new(),
             cost: None,
             taking: None,
+            steps: Vec::new(),
             shared_design: Vec::new(),
         };
         let mut bad = full();

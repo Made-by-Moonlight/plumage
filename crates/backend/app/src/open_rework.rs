@@ -1,7 +1,10 @@
 use plumage_backend_domain::Backlog;
-use plumage_kernel::{CommitId, Fault, ItemName, PlumeName, Prose, ReworkReason, StepKind};
+use plumage_kernel::{CommitId, Fault, ItemName, PlumeName, Prose, ReworkReason};
 
-use crate::{Change, Clock, ItemStore, ItemStoreError, MAX_ATTEMPTS, UpdateError, UsageStore};
+use crate::following::{follow_changes, held};
+use crate::{
+    Change, ChatStore, Clock, ItemStore, ItemStoreError, MAX_ATTEMPTS, UpdateError, UsageStore,
+};
 
 #[derive(Debug, thiserror::Error)]
 pub enum OpenReworkError {
@@ -32,7 +35,7 @@ pub struct OpenRework<'a, S, C> {
     pub clock: &'a C,
 }
 
-impl<S: ItemStore + UsageStore, C: Clock> OpenRework<'_, S, C> {
+impl<S: ItemStore + UsageStore + ChatStore, C: Clock> OpenRework<'_, S, C> {
     pub async fn run(
         &self,
         work: &ItemName,
@@ -72,19 +75,19 @@ impl<S: ItemStore + UsageStore, C: Clock> OpenRework<'_, S, C> {
             let (item, entry) = backlog.rework_after(&verified.item, commit, reason, why, by);
             let name = item.name.clone();
             let question = item.open_question().cloned();
-            let waits_for_person = question.is_some();
             let change = Change {
                 progress: Some(entry),
                 question,
                 ..Change::to(item, None)
             };
-            match self.store.apply(&[change]).await {
+            let changes = [change];
+            let before = held(self.store, &changes).await.map_err(unavailable)?;
+            match self.store.apply(&changes).await {
                 Ok(()) => {
-                    if waits_for_person {
-                        let at = self.clock.now();
-                        let begun = self.store.begin_step(&name, StepKind::WaitingForPerson, at);
-                        begun.await.map_err(unavailable)?;
-                    }
+                    let at = self.clock.now();
+                    follow_changes(self.store, at, &before, &changes)
+                        .await
+                        .map_err(unavailable)?;
                     return Ok(name);
                 }
                 Err(UpdateError::Stale) => {}

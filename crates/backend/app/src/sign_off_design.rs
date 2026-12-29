@@ -1,7 +1,10 @@
 use plumage_backend_domain::sign_off_words;
-use plumage_kernel::{Fault, Line, PlumeName, ProjectId, SignOff};
+use plumage_kernel::{DesignWait, Fault, Line, PlumeName, ProjectId, SignOff};
 
-use crate::{ChatStore, ChatWriteError, Clock, ItemStoreError, PresenceStore};
+use crate::following::design_signed;
+use crate::{
+    ChatStore, ChatWriteError, Clock, ItemStore, ItemStoreError, PresenceStore, UsageStore,
+};
 
 #[derive(Debug, thiserror::Error)]
 pub enum SignOffDesignError {
@@ -23,7 +26,7 @@ pub struct SignOffDesign<'a, S, C> {
     pub clock: &'a C,
 }
 
-impl<S: ChatStore + PresenceStore, C: Clock> SignOffDesign<'_, S, C> {
+impl<S: ChatStore + PresenceStore + ItemStore + UsageStore, C: Clock> SignOffDesign<'_, S, C> {
     pub async fn run(
         &self,
         project: &ProjectId,
@@ -58,6 +61,13 @@ impl<S: ChatStore + PresenceStore, C: Clock> SignOffDesign<'_, S, C> {
                 | ChatWriteError::Changed => SignOffDesignError::UnknownDesign,
                 ChatWriteError::Unavailable(fault) => SignOffDesignError::Unavailable(fault),
             })?;
+        let signed = DesignWait {
+            project: project.clone(),
+            name: sign_off.name.clone(),
+        };
+        design_signed(self.store, sign_off.at, &signed)
+            .await
+            .map_err(unavailable)?;
         Ok(sign_off)
     }
 

@@ -3,7 +3,8 @@ use std::collections::BTreeSet;
 use plumage_backend_domain::{Brief, DefaultChecks, Item, Links, NewItemError, Task};
 use plumage_kernel::{Fault, ItemLevel, ItemName, Tag, Title};
 
-use crate::{Clock, InsertError, ItemStore, ItemStoreError};
+use crate::following::follow;
+use crate::{ChatStore, Clock, InsertError, ItemStore, ItemStoreError, UsageStore};
 
 /// What a person or plume asks to put on the board.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -44,10 +45,13 @@ pub struct AddItem<'a, S, C> {
     pub default_checks: &'a DefaultChecks,
 }
 
-impl<S: ItemStore, C: Clock> AddItem<'_, S, C> {
+impl<S: ItemStore + UsageStore + ChatStore, C: Clock> AddItem<'_, S, C> {
     pub async fn run(&self, new: NewItem) -> Result<Item, AddItemError> {
         let item = self.prepare(new).await?;
         self.store.insert(&item).await.map_err(insert_failed)?;
+        follow(self.store, item.added_at, None, &item)
+            .await
+            .map_err(unavailable)?;
         Ok(item)
     }
 
@@ -93,7 +97,7 @@ pub(crate) fn insert_failed(error: InsertError) -> AddItemError {
     }
 }
 
-fn unavailable(error: ItemStoreError) -> AddItemError {
+pub(crate) fn unavailable(error: ItemStoreError) -> AddItemError {
     match error {
         ItemStoreError::Unavailable(fault) => AddItemError::Unavailable(fault),
     }

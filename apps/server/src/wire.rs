@@ -9,14 +9,14 @@ use plumage_backend_app::{
 use plumage_backend_domain::{
     Brief, CheckRun, CheckRuns, DesignUsage, GIVING_UP_LASTS, HELD_BACK_LASTS, Item, ItemChanges,
     ItemState, Links, ModelPrice, Opening, ProgressEntry, Question, RepoGap, SessionUsage,
-    Statement, StatusReport, Step, Taking, Task, Term, WorkResult,
+    Statement, StatusReport, Step, Taking, Task, Term, WorkResult, WorkStep,
 };
 use plumage_kernel::{
     CheckCommand, CheckOutput, Choice, Choices, CommitId, Craft, Decision, DesignWait, EffortLevel,
     HarnessName, IssueRef, ItemCost, ItemLevel, ItemName, Line, Micros, ModelName, Outcome, Phase,
     PlumeName, PlumePresence, PlumeRole, ProjectId, Prose, QuestionText, ReleaseReason, RepoName,
-    ReworkReason, Ruling, SessionCost, StatusSource, Tag, TokenUsage, UnixMillis, Verdict,
-    VerifyAgainReason, VerifyWhen, WorkId,
+    ReworkReason, Ruling, SessionCost, StatusSource, StepKind, Tag, TokenUsage, UnixMillis,
+    Verdict, VerifyAgainReason, VerifyWhen, WorkId,
 };
 use plumage_kernel::{ItemEdit, ItemField, MergeWait, Withdrawal};
 use plumage_protocol::board::v1 as pb;
@@ -445,6 +445,35 @@ pub fn item_view(view: &ItemView) -> pb::GetItemResponse {
         cost: Some(item_cost(&view.cost)),
         shared_design: view.shared_design.iter().map(shared_design).collect(),
         taking: view.taking.as_ref().map(taking),
+        steps: view.steps.iter().map(step).collect(),
+    }
+}
+
+fn step(step: &WorkStep) -> pb::WorkStep {
+    pb::WorkStep {
+        kind: step_kind(step.kind).into(),
+        started_at_ms: step.started_at.get(),
+        ended_at_ms: step.ended_at.map(UnixMillis::get),
+        plume: step.by.as_ref().map(ToString::to_string),
+        harness: step.harness.clone(),
+        model: step.model.clone(),
+        price: step.cost.map(|cost| match cost {
+            SessionCost::Priced(cost) => pb::work_step::Price::PricedMicros(cost.0),
+            SessionCost::Unpriced => pb::work_step::Price::Unpriced(pb::Unpriced {}),
+            SessionCost::NotReported => pb::work_step::Price::NotReported(pb::NotReported {}),
+        }),
+    }
+}
+
+fn step_kind(kind: StepKind) -> pb::StepKind {
+    match kind {
+        StepKind::WorkedOut => pb::StepKind::WorkedOut,
+        StepKind::Waiting => pb::StepKind::Waiting,
+        StepKind::Built => pb::StepKind::Built,
+        StepKind::Checked => pb::StepKind::Checked,
+        StepKind::Fixed => pb::StepKind::Fixed,
+        StepKind::WaitingForPerson => pb::StepKind::WaitingForPerson,
+        StepKind::Merged => pb::StepKind::Merged,
     }
 }
 

@@ -277,7 +277,8 @@ impl<S: ItemStore + UsageStore + ChatStore, C: Clock> GetItem<'_, S, C> {
         let cost = item_cost(&runs, &designs, &prices);
         let mut marks = Vec::new();
         for worked in &family {
-            marks.extend(self.store.marked_steps(worked).await.map_err(unavailable)?);
+            let kept = self.store.marked_steps(worked).await.map_err(unavailable)?;
+            marks.extend(kept.into_iter().map(|mark| ((*worked).clone(), mark)));
         }
         let members: Vec<&Item> = all
             .iter()
