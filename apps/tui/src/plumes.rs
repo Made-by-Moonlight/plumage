@@ -819,6 +819,7 @@ mod tests {
             after_merge: None,
             merge_wait: None,
             priority: false,
+            design: None,
         };
         let board = BoardView::arrange(now, vec![card("a"), card("b")]);
         let idle = |name: &str| PlumeStatus {

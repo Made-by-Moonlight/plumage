@@ -8,6 +8,7 @@ use plumage_kernel::{
     Decision, DecisionId, Fault, ItemCost, ItemName, RepoName, SessionCost, UnixMillis, WorkId,
 };
 
+use crate::signed_designs::signed_off_designs;
 use crate::{ChatStore, Clock, Detail, ItemStore, ItemStoreError, Stored, UsageStore, work_ideas};
 
 /// Everything known about one item, with its state as of `now`: a lapsed claim reads as open, and
@@ -20,6 +21,8 @@ pub struct ItemView {
     pub decision: Option<Decision>,
     /// The items it needs that were withdrawn, so that it waits for good.
     pub waits_on_withdrawn: Vec<ItemName>,
+    /// Whether it waits for a design that has no signed-off version yet.
+    pub awaiting_design: bool,
     /// Every repo a roost needs to take the item: its own, or that of the work it verifies, and
     /// those it reads.
     pub repos: Vec<RepoWanted>,
@@ -128,7 +131,12 @@ impl<S: ItemStore + UsageStore + ChatStore, C: Clock> GetItem<'_, S, C> {
             })
             .collect();
         let listed = self.store.list().await.map_err(unavailable)?;
-        let backlog = Backlog::new(listed.iter().map(|stored| &stored.item), now);
+        let signed_off = signed_off_designs(self.store, listed.iter().map(|stored| &stored.item))
+            .await
+            .map_err(unavailable)?;
+        let backlog =
+            Backlog::new(listed.iter().map(|stored| &stored.item), now).with_signed_off(signed_off);
+        let awaiting_design = backlog.awaits_design(&detail.item);
         let verified = backlog.has_passed_verification(&detail.item.name);
         let seen: BTreeMap<RepoName, UnixMillis> = asked
             .iter()
@@ -163,6 +171,7 @@ impl<S: ItemStore + UsageStore + ChatStore, C: Clock> GetItem<'_, S, C> {
             taking,
             decision,
             waits_on_withdrawn,
+            awaiting_design,
             repos,
             repo_gap,
             verified,

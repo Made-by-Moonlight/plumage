@@ -430,6 +430,7 @@ where
                         board.verified.contains(&item.name),
                         board.repo_gaps.get(&item.name),
                         &board.in_progress,
+                        board.awaiting_design.contains(&item.name),
                     )
                 })
                 .collect(),

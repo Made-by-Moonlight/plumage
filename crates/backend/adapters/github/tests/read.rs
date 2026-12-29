@@ -47,7 +47,7 @@ mod github {
         body: &'static str,
     ) -> Result<TrackedIssue, TrackerError> {
         let server = fake(status, headers, body).await;
-        GitHubTracker::new(server.url, "secret")
+        GitHubTracker::new(server.url, Some("secret".into()), "gh")
             .read(&issue())
             .await
     }
@@ -60,7 +60,7 @@ mod github {
             r#"{"title":"Crash","body":"It fell over","state":"open"}"#,
         )
         .await;
-        let read = GitHubTracker::new(server.url.clone(), "secret")
+        let read = GitHubTracker::new(server.url.clone(), Some("secret".into()), "gh")
             .read(&issue())
             .await;
         assert_eq!(
@@ -148,7 +148,9 @@ mod github {
         let url = format!("http://{}", gone.local_addr().unwrap());
         drop(gone);
         assert!(matches!(
-            GitHubTracker::new(url, "secret").read(&issue()).await,
+            GitHubTracker::new(url, Some("secret".into()), "gh")
+                .read(&issue())
+                .await,
             Err(TrackerError::Unavailable)
         ));
     }
@@ -157,10 +159,90 @@ mod github {
     async fn an_issue_of_another_tracker_is_no_access() {
         let other = IssueRef::parse("https://gitlab.com/acme/widgets/-/issues/3").unwrap();
         assert!(matches!(
-            GitHubTracker::new("http://127.0.0.1:1", "secret")
+            GitHubTracker::new("http://127.0.0.1:1", Some("secret".into()), "gh")
                 .read(&other)
                 .await,
             Err(TrackerError::NoAccess)
         ));
+    }
+
+    fn fake_gh(name: &str, script: &str) -> std::path::PathBuf {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = std::env::temp_dir().join(format!("plumage-gh-{name}-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("gh");
+        std::fs::write(&path, format!("#!/bin/sh\n{script}\n")).unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        path
+    }
+
+    const OPEN: &str = r#"{"title":"T","body":"b","state":"open"}"#;
+
+    async fn request_seen(tracker: GitHubTracker, server: &Fake) -> (bool, String) {
+        let read = tracker.read(&issue()).await;
+        let seen = server
+            .seen
+            .lock()
+            .map_or_else(|_| Vec::new(), |s| s.clone());
+        (read.is_ok(), seen.join("").to_lowercase())
+    }
+
+    #[tokio::test]
+    async fn the_token_wins_over_the_gh_login() {
+        let server = fake("200 OK", "", OPEN).await;
+        let gh = fake_gh("wins", "echo from-gh");
+        let tracker = GitHubTracker::new(server.url.clone(), Some("env-token".into()), gh);
+        let (ok, request) = request_seen(tracker, &server).await;
+        assert!(ok);
+        assert!(request.contains("authorization: bearer env-token"));
+        assert!(!request.contains("from-gh"));
+    }
+
+    #[tokio::test]
+    async fn the_gh_login_is_used_when_there_is_no_token() {
+        let server = fake("200 OK", "", OPEN).await;
+        let gh = fake_gh("login", "echo from-gh");
+        let tracker = GitHubTracker::new(server.url.clone(), None, gh);
+        let (ok, request) = request_seen(tracker, &server).await;
+        assert!(ok);
+        assert!(request.contains("authorization: bearer from-gh"));
+    }
+
+    #[tokio::test]
+    async fn a_public_issue_is_read_without_a_login() {
+        let server = fake("200 OK", "", OPEN).await;
+        let gh = fake_gh("none", "exit 1");
+        let tracker = GitHubTracker::new(server.url.clone(), None, gh);
+        let (ok, request) = request_seen(tracker, &server).await;
+        assert!(ok);
+        assert!(!request.contains("authorization"));
+    }
+
+    #[tokio::test]
+    async fn no_gh_program_reads_without_a_login() {
+        let server = fake("200 OK", "", OPEN).await;
+        let tracker = GitHubTracker::new(server.url.clone(), None, "/nonexistent/gh");
+        let (ok, request) = request_seen(tracker, &server).await;
+        assert!(ok);
+        assert!(!request.contains("authorization"));
+    }
+
+    #[tokio::test]
+    async fn no_way_in_is_no_access_not_missing() {
+        let gh = fake_gh("noway", "exit 1");
+        for status in ["404 Not Found", "401 Unauthorized", "403 Forbidden"] {
+            let server = fake(status, "", "{}").await;
+            let tracker = GitHubTracker::new(server.url.clone(), None, gh.clone());
+            assert!(matches!(
+                tracker.read(&issue()).await,
+                Err(TrackerError::NoAccess)
+            ));
+        }
+    }
+
+    #[test]
+    fn the_token_is_not_in_debug_output() {
+        let tracker = GitHubTracker::new("http://x", Some("hush-hush".into()), "gh");
+        assert!(!format!("{tracker:?}").contains("hush-hush"));
     }
 }

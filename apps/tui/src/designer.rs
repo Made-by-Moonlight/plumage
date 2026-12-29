@@ -84,10 +84,12 @@ impl Designer {
                     Err(Refusal::ChatThroughReply)
                 }
                 ProjectCommand::AcceptProposal { person, .. }
-                | ProjectCommand::DiscardProposal { person, .. } => fill(person),
+                | ProjectCommand::DiscardProposal { person, .. }
+                | ProjectCommand::SignOff { person, .. } => fill(person),
                 ProjectCommand::Projects { .. }
                 | ProjectCommand::StartProject { .. }
                 | ProjectCommand::Project { .. }
+                | ProjectCommand::Design { .. }
                 | ProjectCommand::ArchiveWork { .. }
                 | ProjectCommand::RestoreWork { .. }
                 | ProjectCommand::JoinWork { .. }

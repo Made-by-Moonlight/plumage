@@ -7,8 +7,8 @@ use plumage_backend_postgres::PgItemStore;
 use plumage_backend_sqlite::SqliteItemStore;
 use plumage_kernel::{
     Awaited, ChatMessage, Design, DesignPreview, DesignVersion, ItemName, KeptDesign, Line,
-    PlumeName, PlumePresence, Previewed, Project, ProjectId, QuestionId, UnixMillis, Work, WorkId,
-    WorkIdeas,
+    PlumeName, PlumePresence, Previewed, Project, ProjectId, QuestionId, SignOff, UnixMillis, Work,
+    WorkId, WorkIdeas,
 };
 
 pub enum AnyStore {
@@ -376,6 +376,24 @@ impl ChatStore for AnyStore {
         match self {
             AnyStore::Sqlite(store) => store.preview(project, name, version).await,
             AnyStore::Postgres(store) => store.preview(project, name, version).await,
+        }
+    }
+
+    async fn sign_off(
+        &self,
+        project: &ProjectId,
+        sign_off: &SignOff,
+    ) -> Result<(), ChatWriteError> {
+        match self {
+            AnyStore::Sqlite(store) => store.sign_off(project, sign_off).await,
+            AnyStore::Postgres(store) => store.sign_off(project, sign_off).await,
+        }
+    }
+
+    async fn sign_offs(&self, project: &ProjectId) -> Result<Vec<SignOff>, ItemStoreError> {
+        match self {
+            AnyStore::Sqlite(store) => store.sign_offs(project).await,
+            AnyStore::Postgres(store) => store.sign_offs(project).await,
         }
     }
 

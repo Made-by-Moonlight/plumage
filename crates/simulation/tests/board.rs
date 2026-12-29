@@ -214,6 +214,19 @@ mod board {
         ) -> Result<(), ChatWriteError> {
             self.store.keep_preview(project, preview).await
         }
+        async fn sign_off(
+            &self,
+            project: &ProjectId,
+            sign_off: &plumage_kernel::SignOff,
+        ) -> Result<(), ChatWriteError> {
+            self.store.sign_off(project, sign_off).await
+        }
+        async fn sign_offs(
+            &self,
+            project: &ProjectId,
+        ) -> Result<Vec<plumage_kernel::SignOff>, ItemStoreError> {
+            self.store.sign_offs(project).await
+        }
         async fn previewed(
             &self,
             project: &ProjectId,
@@ -1163,6 +1176,7 @@ mod board {
                 ]
                 .map(|raw| raw.parse().unwrap())
                 .into(),
+                design: None,
             },
             ..draft("token-rotation", None)
         };
@@ -1871,6 +1885,7 @@ mod board {
         ReplyNotAwaited,
         DraftedTwice,
         NoRepo,
+        NotAPerson,
     }
 
     fn chat_project() -> ProjectId {
@@ -1972,6 +1987,15 @@ mod board {
                 world
                     .api
                     .answer_chat_reply(&project, &work, &barn, &text, None, &Proposing::default())
+                    .await
+                    .map(|_| ())
+            }
+            InChat::NotAPerson => {
+                let designer = PlumeName::parse("owl-for-sam").unwrap();
+                let name = plumage_kernel::Line::parse("login").unwrap();
+                world
+                    .api
+                    .sign_off_design(&project, &name, None, &designer)
                     .await
                     .map(|_| ())
             }
@@ -2092,6 +2116,7 @@ mod board {
             | ErrorReason::ItemNeeded
             | ErrorReason::TooLong
             | ErrorReason::NoRepo
+            | ErrorReason::NotAPerson
             | ErrorReason::ProjectNotFound
             | ErrorReason::WorkNotFound
             | ErrorReason::SplitRefused => None,
@@ -2171,6 +2196,7 @@ mod board {
             | ErrorReason::BrainEntryTooLong
             | ErrorReason::BrainNoRepo
             | ErrorReason::BrainBrokenPage
+            | ErrorReason::NotAPerson
             | ErrorReason::ProjectNotFound
             | ErrorReason::WorkNotFound
             | ErrorReason::SplitRefused => Err(BoardApiError::NotFound),
@@ -2191,6 +2217,7 @@ mod board {
             ErrorReason::ReplyNotAwaited => return in_chat(InChat::ReplyNotAwaited).await,
             ErrorReason::DraftedTwice => return in_chat(InChat::DraftedTwice).await,
             ErrorReason::NoRepo => return in_chat(InChat::NoRepo).await,
+            ErrorReason::NotAPerson => return in_chat(InChat::NotAPerson).await,
             ErrorReason::NotVerified => return Tried::Raw(rework_unverified_work(world).await),
             ErrorReason::VerifiedTooOften => verify_too_often(world).await,
             ErrorReason::SplitRefused => split_into_nothing(world).await,
@@ -2393,6 +2420,7 @@ mod board {
                 "ERROR_REASON_PROJECT_NOT_FOUND -> NotFound",
                 "ERROR_REASON_WORK_NOT_FOUND -> NotFound",
                 "ERROR_REASON_VERIFIED_TOO_OFTEN -> VerifiedTooOften",
+                "ERROR_REASON_NOT_A_PERSON -> Err(NotAPerson { by: PlumeName(\"owl-for-sam\") })",
             ]
         );
     }

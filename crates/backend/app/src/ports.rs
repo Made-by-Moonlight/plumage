@@ -8,7 +8,8 @@ use plumage_kernel::ItemEdit;
 use plumage_kernel::{
     Awaited, ChatMessage, ChatProposal, Decision, Design, DesignPreview, DesignVersion, Fault,
     Handled, IssueRef, ItemName, KeptDesign, Line, PlumeName, PlumePresence, Previewed, Project,
-    ProjectId, ProposalId, QuestionId, RepoName, SentItem, UnixMillis, Work, WorkId, WorkIdeas,
+    ProjectId, ProposalId, QuestionId, RepoName, SentItem, SignOff, UnixMillis, Work, WorkId,
+    WorkIdeas,
 };
 
 /// The time now. Comes in through a port so tests and simulations control it.
@@ -379,6 +380,21 @@ pub trait ChatStore: Send + Sync {
         name: &Line,
         version: u32,
     ) -> impl Future<Output = Result<Option<DesignPreview>, ItemStoreError>> + Send;
+
+    /// Keeps `sign_off` as the sign-off of its design, replacing the one it had. `UnknownWork` if
+    /// the project has no such version.
+    fn sign_off(
+        &self,
+        project: &ProjectId,
+        sign_off: &SignOff,
+    ) -> impl Future<Output = Result<(), ChatWriteError>> + Send;
+
+    /// The sign-off of each design of the project that has one, ordered by name; none for a
+    /// project the store lacks.
+    fn sign_offs(
+        &self,
+        project: &ProjectId,
+    ) -> impl Future<Output = Result<Vec<SignOff>, ItemStoreError>> + Send;
 
     /// Files every message of the work `from` under the new work `into` and deletes `from`, in
     /// one transaction. Fails with `Changed` and stores nothing if the project already has work

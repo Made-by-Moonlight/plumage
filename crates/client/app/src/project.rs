@@ -6,7 +6,7 @@ use crate::Assignee;
 use plumage_kernel::{
     ChatFiling, ChatImage, ChatMessage, Decision, DesignPreview, DesignVersion, DraftItem, Fault,
     FeatureItem, ItemName, KeptDesign, Line, PlumeName, Previewed, Project, ProjectId, ProposalId,
-    Prose, Question, QuestionId, Ruling, Title, UnixMillis, Work, WorkId, WorkIdeas,
+    Prose, Question, QuestionId, Ruling, SignOff, Title, UnixMillis, Work, WorkId, WorkIdeas,
 };
 
 /// A piece of work that is not done, with the question of a plume that waits on a person for it.
@@ -117,6 +117,8 @@ pub enum ProjectApiError {
     /// Something in the proposal has to change: a name on the board, an unknown need, no repo.
     #[error("the proposal was refused: {0}")]
     ProposalRefused(String),
+    #[error("{by} is a designer or a plume; only a person signs off a design")]
+    NotAPerson { by: PlumeName },
     #[error("others kept writing in the chat; try again")]
     Contended,
     #[error("the work is not held by this designer: {}", .by.as_ref().map_or_else(|| "nobody holds it".to_owned(), |by| format!("{by} answers in it")))]
@@ -301,6 +303,14 @@ pub trait ProjectApi: Send + Sync {
         project: &ProjectId,
     ) -> impl Future<Output = Result<Vec<Previewed>, ProjectApiError>> + Send;
 
+    /// What was made of one version of a design: its picture, or why there is none.
+    fn read_design_preview(
+        &self,
+        project: &ProjectId,
+        name: &Line,
+        version: u32,
+    ) -> impl Future<Output = Result<DesignPreview, ProjectApiError>> + Send;
+
     /// Keeps what was made of one version of a design: its picture, or why there is none. Keeping
     /// another for the same version replaces it.
     fn keep_design_preview(
@@ -308,4 +318,20 @@ pub trait ProjectApi: Send + Sync {
         project: &ProjectId,
         preview: &DesignPreview,
     ) -> impl Future<Output = Result<(), ProjectApiError>> + Send;
+
+    /// `by` signs off one version of a design, or its latest if `version` is not given, in place of
+    /// the version signed off before. Refused with `NotAPerson` unless `by` is a person.
+    fn sign_off_design(
+        &self,
+        project: &ProjectId,
+        name: &Line,
+        version: Option<u32>,
+        by: &PlumeName,
+    ) -> impl Future<Output = Result<SignOff, ProjectApiError>> + Send;
+
+    /// The sign-off of each design of the project that has one.
+    fn list_sign_offs(
+        &self,
+        project: &ProjectId,
+    ) -> impl Future<Output = Result<Vec<SignOff>, ProjectApiError>> + Send;
 }

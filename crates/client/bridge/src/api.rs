@@ -1004,6 +1004,17 @@ fn links_section(detail: &ItemDetail) -> Option<SectionDto> {
                 links.reworks.as_ref().map(|one| row("reworks", one)),
                 links.decision.as_ref().map(|one| row("decision", one)),
                 links.decided_in.as_ref().map(|one| row("decided in", one)),
+                card.design.as_ref().map(|design| {
+                    let state = if design.signed_off {
+                        "signed off"
+                    } else {
+                        "not signed off yet"
+                    };
+                    row(
+                        "waits for design",
+                        format!("{} in {}, {state}", design.wait.name, design.wait.project),
+                    )
+                }),
             ],
         ]
         .concat(),
@@ -2013,6 +2024,7 @@ mod tests {
                 held_back: Vec::new(),
                 after_merge: None,
                 merge_wait: None,
+                design: None,
                 level: plumage_kernel::ItemLevel::Standard,
                 priority: false,
             },

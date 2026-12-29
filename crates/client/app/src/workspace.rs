@@ -333,7 +333,7 @@ pub enum Mergeability {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Changes {
     pub files: Vec<PathBuf>,
-    /// The text of `tools/rules.toml` at that commit. `None` for a repo without one.
+    /// The text of `tools/rules.toml` on the latest default branch, never the commit's own. `None` for a repo without one.
     pub rules: Option<String>,
     /// The first line of each commit it adds, newest first, without merge commits.
     pub subjects: Vec<String>,
