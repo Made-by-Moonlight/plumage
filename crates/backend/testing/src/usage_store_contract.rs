@@ -249,12 +249,43 @@ async fn keeps_the_steps_of_an_item<S: UsageStore>(store: &S) -> Result<(), Brea
     ensure(found == expected, check, &found)
 }
 
+async fn keeps_steps_of_one_kind_that_begin_in_the_same_millisecond<S: UsageStore>(
+    store: &S,
+) -> Result<(), Breach> {
+    let check = "keeps every step of a kind, also when they begin in the same millisecond";
+    let item = valid(ItemName::parse("same-millisecond-item"))?;
+    let at = UnixMillis::new;
+    for _ in 0..2 {
+        must(
+            store.begin_step(&item, StepKind::Waiting, at(5)).await,
+            check,
+        )?;
+        must(
+            store.end_steps(&item, StepKind::Waiting, at(5)).await,
+            check,
+        )?;
+    }
+    must(
+        store.begin_step(&item, StepKind::Waiting, at(5)).await,
+        check,
+    )?;
+    let found = must(store.marked_steps(&item).await, check)?;
+    let step = |ended_at| MarkedStep {
+        kind: StepKind::Waiting,
+        started_at: at(5),
+        ended_at,
+    };
+    let expected = [step(Some(at(5))), step(Some(at(5))), step(None)];
+    ensure(found == expected, check, &found)
+}
+
 pub async fn run<S: UsageStore>(store: &S) -> Result<(), Breach> {
     keeps_the_last_report_of_each_run(store).await?;
     knows_no_runs_of_an_item_nobody_reported(store).await?;
     keeps_the_last_design_report_of_each_run(store).await?;
     keeps_when_a_run_ended(store).await?;
     keeps_the_steps_of_an_item(store).await?;
+    keeps_steps_of_one_kind_that_begin_in_the_same_millisecond(store).await?;
     lists_only_the_runs_that_started_since_a_time(store).await?;
     orders_prices_by_model(store).await?;
     replaces_the_price_of_a_model(store).await

@@ -1,4 +1,4 @@
-use plumage_backend_domain::{Item, waiting_of};
+use plumage_backend_domain::{Item, lapsed_wait, waiting_of};
 use std::collections::BTreeSet;
 
 use plumage_kernel::{DesignWait, ItemName, StepKind, UnixMillis};
@@ -16,9 +16,13 @@ pub(crate) async fn follow<S: UsageStore + ChatStore>(
     before: Option<&Item>,
     after: &Item,
 ) -> Result<(), ItemStoreError> {
+    let at = if before.is_none() { after.added_at } else { at };
     let signed = signed_off_designs(store, before.into_iter().chain([after])).await?;
-    let was = before.and_then(|item| waiting_of(item, &signed));
-    let is = waiting_of(after, &signed);
+    if let Some((kind, since)) = before.and_then(|item| lapsed_wait(item, &signed, at)) {
+        store.begin_step(&after.name, kind, since).await?;
+    }
+    let was = before.and_then(|item| waiting_of(item, &signed, at));
+    let is = waiting_of(after, &signed, at);
     if was != is {
         if let Some(kind) = was {
             store.end_steps(&after.name, kind, at).await?;
@@ -28,7 +32,7 @@ pub(crate) async fn follow<S: UsageStore + ChatStore>(
         }
     }
     let merge_settled = before.is_some_and(|item| item.merge_wait.is_some());
-    if merge_settled && after.merge_wait.is_none() {
+    if merge_settled && after.merge_wait.is_none() && after.withdrawn.is_none() {
         merged(store, &after.name, at).await?;
     }
     Ok(())
@@ -48,8 +52,8 @@ pub(crate) async fn design_signed<S: ItemStore + UsageStore + ChatStore>(
         if item.links.design.as_ref() != Some(design) {
             continue;
         }
-        let was = waiting_of(item, &unsigned);
-        let is = waiting_of(item, &signed);
+        let was = waiting_of(item, &unsigned, at);
+        let is = waiting_of(item, &signed, at);
         if was != is {
             if let Some(kind) = was {
                 store.end_steps(&item.name, kind, at).await?;

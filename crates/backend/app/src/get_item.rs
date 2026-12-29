@@ -1,8 +1,8 @@
 use std::collections::BTreeMap;
 
 use plumage_backend_domain::{
-    Backlog, DesignShare, DesignUsage, Item, RepoGap, SessionUsage, Taking, Task, WorkStep,
-    design_cost, design_share, item_cost, steps_of, taking,
+    Backlog, DesignShare, DesignUsage, Item, Reading, RepoGap, SessionUsage, Taking, Task,
+    WorkStep, design_cost, design_share, item_cost, steps_of, taking,
 };
 use plumage_kernel::{
     Decision, DecisionId, Fault, ItemCost, ItemName, RepoName, SessionCost, UnixMillis, WorkId,
@@ -285,7 +285,21 @@ impl<S: ItemStore + UsageStore + ChatStore, C: Clock> GetItem<'_, S, C> {
             .copied()
             .filter(|item| family.contains(&item.name))
             .collect();
-        let steps = steps_of(&members, &runs, &designs, &shared_runs, &marks, &prices);
+        let signed = signed_off_designs(self.store, members.iter().copied())
+            .await
+            .map_err(unavailable)?;
+        let steps = steps_of(
+            &members,
+            &runs,
+            &designs,
+            &shared_runs,
+            &marks,
+            &prices,
+            &Reading {
+                signed: &signed,
+                now: self.clock.now(),
+            },
+        );
         Ok(Costs {
             steps,
             sessions: runs

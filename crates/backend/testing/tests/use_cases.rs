@@ -24,7 +24,7 @@ mod board {
     use plumage_backend_testing::{FixedClock, InMemoryItemStore, item_store_contract};
     use plumage_kernel::{
         CheckCommand, Choices, CommitId, DecisionId, ItemName, Line, MergeWait, Outcome, Phase,
-        PlumeName, Prose, QuestionId, QuestionText, ReleaseReason, RepoName, ReworkReason,
+        PlumeName, Prose, QuestionId, QuestionText, ReleaseReason, Remark, RepoName, ReworkReason,
         StatusSource, StepKind, Title, UnixMillis, Verdict, VerifyAgainReason, VerifyWhen, WorkId,
     };
 
@@ -2704,5 +2704,148 @@ mod board {
                 mark(StepKind::Waiting, 5, None),
             ]
         );
+    }
+
+    fn withdraw_item(world: &World, raw: &str) {
+        let withdraw = WithdrawItem {
+            store: &world.store,
+            clock: &world.clock,
+        };
+        block_on(withdraw.run(&name(raw), &plume("kite"), &Remark::pull_request_closed())).unwrap();
+    }
+
+    fn merged_marks(world: &World, raw: &str) -> usize {
+        marks(world, raw)
+            .iter()
+            .filter(|step| step.kind == StepKind::Merged)
+            .count()
+    }
+
+    #[test]
+    fn work_withdrawn_with_its_pull_request_closed_is_not_merged() {
+        let world = World::new();
+        world.add("x", Task::Work).unwrap();
+        world.build("x", "tawny");
+        world.report_merge("x", Some(merge_wait())).unwrap();
+        world.clock.advance(Duration::from_millis(10));
+        withdraw_item(&world, "x");
+        world.report_merge("x", None).unwrap();
+        assert_eq!(merged_marks(&world, "x"), 0);
+        assert!(
+            marks(&world, "x")
+                .iter()
+                .all(|step| step.ended_at.is_some() || step.kind == StepKind::Waiting)
+        );
+
+        world.clock.advance(Duration::from_millis(10));
+        world.report_merge("x", Some(merge_wait())).unwrap();
+        world.clock.advance(Duration::from_millis(10));
+        world.report_merge("x", None).unwrap();
+        assert_eq!(merged_marks(&world, "x"), 1);
+    }
+
+    #[test]
+    fn two_steps_of_one_kind_that_begin_in_the_same_millisecond_are_both_kept() {
+        let world = World::new();
+        world.add_here("y", Task::Work);
+        world.claim("y", "tawny").unwrap();
+        world
+            .act("y", "tawny", ClaimAction::Release(ReleaseReason::GaveUp))
+            .unwrap();
+        world.claim("y", "snowy").unwrap();
+        world
+            .act("y", "snowy", ClaimAction::Release(ReleaseReason::GaveUp))
+            .unwrap();
+        let waits = marks(&world, "y")
+            .iter()
+            .filter(|step| step.kind == StepKind::Waiting)
+            .count();
+        assert_eq!(waits, 2);
+    }
+
+    struct Drifting(std::sync::atomic::AtomicI64);
+
+    impl plumage_backend_app::Clock for Drifting {
+        fn now(&self) -> UnixMillis {
+            UnixMillis::new(self.0.fetch_add(1, std::sync::atomic::Ordering::SeqCst))
+        }
+    }
+
+    #[test]
+    fn a_new_item_and_its_first_step_share_one_timestamp_on_a_clock_that_moves() {
+        let world = World::new();
+        world.add_here("x", Task::Work);
+        world.verified("x");
+        let drifting = Drifting(std::sync::atomic::AtomicI64::new(500));
+        let again = VerifyAgain {
+            store: &world.store,
+            clock: &drifting,
+        };
+        let reason = VerifyAgainReason::DiffChanged;
+        let opened = block_on(again.run(&name("x"), &commit("c"), reason, &plume("kite"))).unwrap();
+        let added = world.get(opened.as_str()).unwrap().added_at;
+        assert_eq!(
+            marks(&world, opened.as_str()),
+            [mark(StepKind::Waiting, added.get(), None)]
+        );
+        let view = block_on(
+            GetItem {
+                store: &world.store,
+                clock: &drifting,
+            }
+            .run(&opened),
+        )
+        .unwrap();
+        let waits = view
+            .steps
+            .iter()
+            .filter(|step| step.kind == StepKind::Waiting && step.ended_at.is_none())
+            .count();
+        assert_eq!(waits, 1);
+    }
+
+    #[test]
+    fn a_lapsed_claim_starts_the_wait_when_it_lapsed_when_shown_and_when_kept() {
+        let world = World::new();
+        world.add("x", Task::Work).unwrap();
+        world.claim("x", "tawny").unwrap();
+        world.clock.advance(Duration::from_secs(100));
+        let lapsed = UnixMillis::new(60_000);
+        let shown = |world: &World| {
+            let view = block_on(
+                GetItem {
+                    store: &world.store,
+                    clock: &world.clock,
+                }
+                .run(&name("x")),
+            )
+            .unwrap();
+            view.steps
+                .iter()
+                .filter(|step| step.kind == StepKind::Waiting && step.started_at == lapsed)
+                .count()
+        };
+        assert_eq!(shown(&world), 1);
+
+        world.clock.advance(Duration::from_secs(10));
+        world.claim("x", "snowy").unwrap();
+        assert_eq!(
+            marks(&world, "x"),
+            [
+                mark(StepKind::Waiting, 0, Some(0)),
+                mark(StepKind::Waiting, 60_000, Some(110_000)),
+            ]
+        );
+        assert_eq!(shown(&world), 1);
+    }
+
+    #[test]
+    fn work_already_on_main_when_it_is_checked_is_recorded_as_merged_once() {
+        let world = World::new();
+        world.add("x", Task::Work).unwrap();
+        world.build("x", "tawny");
+        world.report_merge("x", None).unwrap();
+        world.report_merge("x", None).unwrap();
+        assert_eq!(merged_marks(&world, "x"), 1);
     }
 }
