@@ -2265,6 +2265,21 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  AwaitingDesignDto dco_decode_awaiting_design_dto(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 5)
+      throw Exception('unexpected arr length: expect 5 but see ${arr.length}');
+    return AwaitingDesignDto(
+      name: dco_decode_String(arr[0]),
+      version: dco_decode_u_32(arr[1]),
+      by: dco_decode_String(arr[2]),
+      clock: dco_decode_String(arr[3]),
+      atMillis: dco_decode_i_64(arr[4]),
+    );
+  }
+
+  @protected
   BoardDto dco_decode_board_dto(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
@@ -2987,6 +3002,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   List<AreaLinkDto> dco_decode_list_area_link_dto(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return (raw as List<dynamic>).map(dco_decode_area_link_dto).toList();
+  }
+
+  @protected
+  List<AwaitingDesignDto> dco_decode_list_awaiting_design_dto(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return (raw as List<dynamic>).map(dco_decode_awaiting_design_dto).toList();
   }
 
   @protected
@@ -3728,8 +3749,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   WorkDto dco_decode_work_dto(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 7)
-      throw Exception('unexpected arr length: expect 7 but see ${arr.length}');
+    if (arr.length != 8)
+      throw Exception('unexpected arr length: expect 8 but see ${arr.length}');
     return WorkDto(
       id: dco_decode_String(arr[0]),
       label: dco_decode_String(arr[1]),
@@ -3738,6 +3759,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       replies: dco_decode_u_32(arr[4]),
       latestReply: dco_decode_opt_box_autoadd_latest_reply_dto(arr[5]),
       designer: dco_decode_opt_String(arr[6]),
+      awaitingSignOff: dco_decode_list_awaiting_design_dto(arr[7]),
     );
   }
 
@@ -3858,6 +3880,25 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     // Codec=Sse (Serialization based), see doc to use other codecs
     var inner = sse_decode_i_32(deserializer);
     return AtlasProblem.values[inner];
+  }
+
+  @protected
+  AwaitingDesignDto sse_decode_awaiting_design_dto(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_name = sse_decode_String(deserializer);
+    var var_version = sse_decode_u_32(deserializer);
+    var var_by = sse_decode_String(deserializer);
+    var var_clock = sse_decode_String(deserializer);
+    var var_atMillis = sse_decode_i_64(deserializer);
+    return AwaitingDesignDto(
+      name: var_name,
+      version: var_version,
+      by: var_by,
+      clock: var_clock,
+      atMillis: var_atMillis,
+    );
   }
 
   @protected
@@ -4651,6 +4692,20 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var ans_ = <AreaLinkDto>[];
     for (var idx_ = 0; idx_ < len_; ++idx_) {
       ans_.add(sse_decode_area_link_dto(deserializer));
+    }
+    return ans_;
+  }
+
+  @protected
+  List<AwaitingDesignDto> sse_decode_list_awaiting_design_dto(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    var len_ = sse_decode_i_32(deserializer);
+    var ans_ = <AwaitingDesignDto>[];
+    for (var idx_ = 0; idx_ < len_; ++idx_) {
+      ans_.add(sse_decode_awaiting_design_dto(deserializer));
     }
     return ans_;
   }
@@ -5738,6 +5793,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       deserializer,
     );
     var var_designer = sse_decode_opt_String(deserializer);
+    var var_awaitingSignOff = sse_decode_list_awaiting_design_dto(deserializer);
     return WorkDto(
       id: var_id,
       label: var_label,
@@ -5746,6 +5802,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       replies: var_replies,
       latestReply: var_latestReply,
       designer: var_designer,
+      awaitingSignOff: var_awaitingSignOff,
     );
   }
 
@@ -5862,6 +5919,19 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   void sse_encode_atlas_problem(AtlasProblem self, SseSerializer serializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_i_32(self.index, serializer);
+  }
+
+  @protected
+  void sse_encode_awaiting_design_dto(
+    AwaitingDesignDto self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_String(self.name, serializer);
+    sse_encode_u_32(self.version, serializer);
+    sse_encode_String(self.by, serializer);
+    sse_encode_String(self.clock, serializer);
+    sse_encode_i_64(self.atMillis, serializer);
   }
 
   @protected
@@ -6491,6 +6561,18 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_i_32(self.length, serializer);
     for (final item in self) {
       sse_encode_area_link_dto(item, serializer);
+    }
+  }
+
+  @protected
+  void sse_encode_list_awaiting_design_dto(
+    List<AwaitingDesignDto> self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_i_32(self.length, serializer);
+    for (final item in self) {
+      sse_encode_awaiting_design_dto(item, serializer);
     }
   }
 
@@ -7430,6 +7512,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_u_32(self.replies, serializer);
     sse_encode_opt_box_autoadd_latest_reply_dto(self.latestReply, serializer);
     sse_encode_opt_String(self.designer, serializer);
+    sse_encode_list_awaiting_design_dto(self.awaitingSignOff, serializer);
   }
 }
 

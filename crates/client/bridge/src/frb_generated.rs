@@ -2664,6 +2664,24 @@ impl SseDecode for crate::api::AtlasProblem {
     }
 }
 
+impl SseDecode for crate::api::project::AwaitingDesignDto {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut var_name = <String>::sse_decode(deserializer);
+        let mut var_version = <u32>::sse_decode(deserializer);
+        let mut var_by = <String>::sse_decode(deserializer);
+        let mut var_clock = <String>::sse_decode(deserializer);
+        let mut var_atMillis = <i64>::sse_decode(deserializer);
+        return crate::api::project::AwaitingDesignDto {
+            name: var_name,
+            version: var_version,
+            by: var_by,
+            clock: var_clock,
+            at_millis: var_atMillis,
+        };
+    }
+}
+
 impl SseDecode for crate::api::BoardDto {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
@@ -3533,6 +3551,20 @@ impl SseDecode for Vec<crate::api::AreaLinkDto> {
         let mut ans_ = Vec::with_capacity(len_ as usize);
         for idx_ in 0..len_ {
             ans_.push(<crate::api::AreaLinkDto>::sse_decode(deserializer));
+        }
+        return ans_;
+    }
+}
+
+impl SseDecode for Vec<crate::api::project::AwaitingDesignDto> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut len_ = <i32>::sse_decode(deserializer);
+        let mut ans_ = Vec::with_capacity(len_ as usize);
+        for idx_ in 0..len_ {
+            ans_.push(<crate::api::project::AwaitingDesignDto>::sse_decode(
+                deserializer,
+            ));
         }
         return ans_;
     }
@@ -4715,6 +4747,8 @@ impl SseDecode for crate::api::project::WorkDto {
         let mut var_latestReply =
             <Option<crate::api::project::LatestReplyDto>>::sse_decode(deserializer);
         let mut var_designer = <Option<String>>::sse_decode(deserializer);
+        let mut var_awaitingSignOff =
+            <Vec<crate::api::project::AwaitingDesignDto>>::sse_decode(deserializer);
         return crate::api::project::WorkDto {
             id: var_id,
             label: var_label,
@@ -4723,6 +4757,7 @@ impl SseDecode for crate::api::project::WorkDto {
             replies: var_replies,
             latest_reply: var_latestReply,
             designer: var_designer,
+            awaiting_sign_off: var_awaitingSignOff,
         };
     }
 }
@@ -4947,6 +4982,30 @@ impl flutter_rust_bridge::IntoDart for crate::api::AtlasProblem {
 impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive for crate::api::AtlasProblem {}
 impl flutter_rust_bridge::IntoIntoDart<crate::api::AtlasProblem> for crate::api::AtlasProblem {
     fn into_into_dart(self) -> crate::api::AtlasProblem {
+        self
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::api::project::AwaitingDesignDto {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        [
+            self.name.into_into_dart().into_dart(),
+            self.version.into_into_dart().into_dart(),
+            self.by.into_into_dart().into_dart(),
+            self.clock.into_into_dart().into_dart(),
+            self.at_millis.into_into_dart().into_dart(),
+        ]
+        .into_dart()
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive
+    for crate::api::project::AwaitingDesignDto
+{
+}
+impl flutter_rust_bridge::IntoIntoDart<crate::api::project::AwaitingDesignDto>
+    for crate::api::project::AwaitingDesignDto
+{
+    fn into_into_dart(self) -> crate::api::project::AwaitingDesignDto {
         self
     }
 }
@@ -6656,6 +6715,7 @@ impl flutter_rust_bridge::IntoDart for crate::api::project::WorkDto {
             self.replies.into_into_dart().into_dart(),
             self.latest_reply.into_into_dart().into_dart(),
             self.designer.into_into_dart().into_dart(),
+            self.awaiting_sign_off.into_into_dart().into_dart(),
         ]
         .into_dart()
     }
@@ -6788,6 +6848,17 @@ impl SseEncode for crate::api::AtlasProblem {
             },
             serializer,
         );
+    }
+}
+
+impl SseEncode for crate::api::project::AwaitingDesignDto {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <String>::sse_encode(self.name, serializer);
+        <u32>::sse_encode(self.version, serializer);
+        <String>::sse_encode(self.by, serializer);
+        <String>::sse_encode(self.clock, serializer);
+        <i64>::sse_encode(self.at_millis, serializer);
     }
 }
 
@@ -7448,6 +7519,16 @@ impl SseEncode for Vec<crate::api::AreaLinkDto> {
         <i32>::sse_encode(self.len() as _, serializer);
         for item in self {
             <crate::api::AreaLinkDto>::sse_encode(item, serializer);
+        }
+    }
+}
+
+impl SseEncode for Vec<crate::api::project::AwaitingDesignDto> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <i32>::sse_encode(self.len() as _, serializer);
+        for item in self {
+            <crate::api::project::AwaitingDesignDto>::sse_encode(item, serializer);
         }
     }
 }
@@ -8422,6 +8503,10 @@ impl SseEncode for crate::api::project::WorkDto {
         <u32>::sse_encode(self.replies, serializer);
         <Option<crate::api::project::LatestReplyDto>>::sse_encode(self.latest_reply, serializer);
         <Option<String>>::sse_encode(self.designer, serializer);
+        <Vec<crate::api::project::AwaitingDesignDto>>::sse_encode(
+            self.awaiting_sign_off,
+            serializer,
+        );
     }
 }
 

@@ -27,6 +27,7 @@ class AppShell extends StatefulWidget {
     required this.board,
     required this.boardFailure,
     required this.questions,
+    this.designSignOffs = 0,
     required this.designFailure,
     required this.clusters,
     required this.atlasFailure,
@@ -54,6 +55,7 @@ class AppShell extends StatefulWidget {
   final BoardDto? board;
   final BoardFailure? boardFailure;
   final QuestionsDto? questions;
+  final int designSignOffs;
   final BoardFailure? designFailure;
   final ClustersDto? clusters;
   final BoardFailure? atlasFailure;
@@ -241,10 +243,12 @@ class _AppShellState extends State<AppShell> {
         children: [
           Rail(
             selected: section,
-            designQuestions: switch (widget.questions) {
-              final questions? => waitingQuestionIds(questions).length,
-              null => 0,
-            },
+            designQuestions:
+                switch (widget.questions) {
+                  final questions? => waitingQuestionIds(questions).length,
+                  null => 0,
+                } +
+                widget.designSignOffs,
             onSelect: (chosen) => setState(() {
               section = chosen;
               showsPlumes = false;
