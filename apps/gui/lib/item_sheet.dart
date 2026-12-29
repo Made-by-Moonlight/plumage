@@ -4,6 +4,7 @@ import 'package:core_bridge/core_bridge.dart';
 import 'package:design_system/design_system.dart';
 import 'package:material_ui/material_ui.dart';
 
+import 'feature_page.dart';
 import 'form_dialog.dart';
 import 'labels.dart';
 import 'markdown_text.dart';
@@ -12,6 +13,8 @@ typedef Opened = ({ItemDto? item, CurateFailure? failure});
 
 abstract interface class BoardDesk {
   Future<Opened> open(String name);
+
+  Future<FeatureOpened> openFeature(String name);
 
   Future<CurateFailure?> withdraw(String name, String reason);
 
