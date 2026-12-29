@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:typed_data';
 
 import 'package:core_bridge/core_bridge.dart';
 import 'package:design_system/design_system.dart';
