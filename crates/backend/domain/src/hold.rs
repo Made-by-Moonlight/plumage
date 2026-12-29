@@ -33,7 +33,16 @@ const WORDS_OF_A_POINT_THAT_HOLDS: [&str; 12] = [
     "confirmed",
 ];
 const DEEPEST_HEADING: usize = 7;
-const SECTIONS_THAT_HOLD: [&str; 3] = ["what holds", "what already works", "checks"];
+const FEWEST_WORDS_IN_A_HEADING: usize = 6;
+const SECTIONS_THAT_HOLD: [&str; 5] = [
+    "what holds",
+    "what works",
+    "what already works",
+    "checks",
+    "check",
+];
+const PASS_MARKS: [&str; 3] = ["PASS", "PASSED", "PASSES"];
+const FAIL_MARKS: [&str; 3] = ["FAIL", "FAILED", "FAILS"];
 const WORDS_OF_A_POINT_THAT_FAILS: [&str; 22] = [
     "not", "never", "fail", "fails", "failed", "failing", "missing", "without", "doesn", "don",
     "isn", "didn", "wasn", "aren", "cannot", "wrong", "broken", "still", "but", "however",
@@ -68,32 +77,88 @@ struct Marker {
     holds: bool,
 }
 
+fn raw_words(line: &str) -> Vec<&str> {
+    line.split(|c: char| !c.is_alphanumeric())
+        .filter(|word| !word.is_empty())
+        .collect()
+}
+
+fn label_of(trimmed: &str) -> &str {
+    let label = trimmed.trim_start_matches(['#', '*', '_', '-', '>', '[', '(', ' ', '\t']);
+    let digits = label.chars().take_while(char::is_ascii_digit).count();
+    let after_number = &label[digits..];
+    let label = if digits > 0 && after_number.starts_with(['.', ')']) {
+        &after_number[1..]
+    } else {
+        label
+    };
+    label.trim_start_matches(['*', '_', '[', '(', ' ', '\t'])
+}
+
+fn status_words(label: &str) -> Vec<&str> {
+    let (head, after) = label.split_once(':').unwrap_or((label, ""));
+    let mut words = raw_words(head);
+    words.extend(raw_words(after).into_iter().take(1));
+    words
+}
+
+fn holds_by_status(status: &[&str]) -> bool {
+    let marked = |list: &[&str]| status.iter().any(|word| list.contains(word));
+    let passes = marked(&PASS_MARKS);
+    let fails = marked(&FAIL_MARKS);
+    if passes || fails {
+        return passes && !fails;
+    }
+    let lowered: Vec<String> = status.iter().map(|word| word.to_lowercase()).collect();
+    is_point_that_holds(&lowered)
+}
+
+fn is_a_section_that_holds(words: &[String]) -> bool {
+    let starts = |phrase: &[&str]| {
+        words.len() >= phrase.len() && words.iter().zip(phrase).all(|(word, want)| word == want)
+    };
+    let names_one = SECTIONS_THAT_HOLD.iter().any(|phrase| {
+        let phrase: Vec<&str> = phrase.split(' ').collect();
+        starts(&phrase)
+    });
+    names_one
+        && !words
+            .iter()
+            .any(|word| WORDS_OF_A_POINT_THAT_FAILS.contains(&word.as_str()))
+}
+
+fn looks_like_a_heading(trimmed: &str, label: &str) -> bool {
+    let line = trimmed.trim_end();
+    let bold = line.starts_with("**") && line.ends_with("**");
+    (line.ends_with(':') || bold) && raw_words(label).len() <= FEWEST_WORDS_IN_A_HEADING
+}
+
 fn marker_of(raw: &str) -> Option<Marker> {
     let trimmed = raw.trim_start();
     let indent = raw.len() - trimmed.len();
     let hashes = trimmed.chars().take_while(|c| *c == '#').count();
-    let label = trimmed
-        .trim_start_matches(['#', '*', '_', '-', '>', ' ', '\t'])
-        .trim_end_matches([':', '*', '_', ' ', '\t'])
-        .to_lowercase();
-    let words = words_of(&label);
-    let names_a_section = SECTIONS_THAT_HOLD.contains(&label.as_str());
+    let label = label_of(trimmed);
+    let words = words_of(label);
+    let status = status_words(label);
+    let explicit = status
+        .iter()
+        .any(|word| PASS_MARKS.contains(word) || FAIL_MARKS.contains(word));
     let is_a_point = words.first().is_some_and(|word| word == "point");
-    let holds = names_a_section || is_point_that_holds(&words);
+    let section = is_a_section_that_holds(&words);
     if hashes > 0 {
         Some(Marker {
             level: hashes,
-            holds,
+            holds: section || holds_by_status(&status),
         })
-    } else if is_a_point {
+    } else if is_a_point || explicit {
         Some(Marker {
-            level: 1 + indent,
-            holds,
+            level: DEEPEST_HEADING + 1 + indent,
+            holds: holds_by_status(&status),
         })
-    } else if names_a_section {
+    } else if looks_like_a_heading(trimmed, label) {
         Some(Marker {
             level: DEEPEST_HEADING + indent,
-            holds,
+            holds: section,
         })
     } else {
         None
@@ -329,12 +394,82 @@ mod tests {
         );
     }
 
+    fn names_only(now: &str, fault: &str) {
+        assert_eq!(first_fault(&verdict(now)), Some(fault.to_owned()), "{now}");
+    }
+
+    const PASSING: &str = "Read the rotation job and its schedule tests carefully.";
+    const FAULT: &str = "The expiry check ignores the clock.";
+
     #[test]
-    fn pass_after_the_point_works_like_pass_before_it() {
-        let now = "Point 1: PASS\nRead the rotation job and its schedule tests carefully.\nPoint 2: FAIL\nThe expiry check ignores the clock.";
+    fn pass_written_before_or_after_the_point_is_left_out() {
+        for opening in [
+            "Point 1: PASS",
+            "PASS — Point 1:",
+            "PASS: Point 1",
+            "[PASS] Point 1:",
+            "1. Point 1 — PASS:",
+            "1. PASS: Rotation job",
+            "- PASS: Rotation job",
+            "- Rotation job — PASS:",
+            "**Point 1 — PASS**",
+            "Point 1 — PASS: Passing lines are never compared.",
+        ] {
+            let now = format!("{opening}\n{PASSING}\nPoint 2 — FAIL:\n{FAULT}");
+            names_only(&now, FAULT);
+        }
+    }
+
+    #[test]
+    fn a_pass_with_negative_wording_still_passes() {
+        for opening in [
+            "## Point 2 — PASS: Old tokens do not work",
+            "Point 2 — PASS: Old tokens do not work",
+        ] {
+            let now = format!("{opening}\n{PASSING}\n## Faults\n{FAULT}");
+            names_only(&now, FAULT);
+        }
+    }
+
+    #[test]
+    fn a_passing_point_ends_at_a_heading_however_the_point_is_written() {
+        let now = format!("Point 1 — PASS:\n{PASSING}\n## Faults\n{FAULT}");
+        names_only(&now, FAULT);
+        let now = format!("Point 1 — PASS:\n{PASSING}\n### Point 2 — FAIL\n{FAULT}");
+        names_only(&now, FAULT);
+    }
+
+    #[test]
+    fn a_point_inside_what_holds_stays_inside_it() {
+        let now = format!("## What holds\nPoint 1: {PASSING}\n{PASSING} again\n## Faults\n{FAULT}");
+        names_only(&now, FAULT);
+    }
+
+    #[test]
+    fn a_bold_or_colon_fault_heading_ends_a_passing_section() {
+        for (passing, faults) in [
+            ("**Checks**", "**Faults**"),
+            ("Checks:", "Faults:"),
+            ("**What holds**", "**What failed**"),
+            ("What already works:", "What fails:"),
+            ("## Checks run", "## Issues"),
+            ("## Checks Plumage ran", "## Faults"),
+            ("## What works", "## Issues"),
+        ] {
+            let now = format!("{passing}\n{PASSING}\n{faults}\n{FAULT}");
+            names_only(&now, FAULT);
+        }
+    }
+
+    #[test]
+    fn the_verdict_in_the_issue_does_not_ask_while_a_returning_fault_does() {
+        let earlier = "Point 1 — FAIL:\nThe tokens never rotate at all.\nPoint 2 — PASS:\nChecked the rotation job and the schedule tests.";
+        let different = "Point 1 — FAIL:\nThe expiry check ignores the clock.\nPoint 2 — PASS:\nChecked the rotation job and the schedule tests again.";
+        assert_eq!(stuck_on(earlier, different), None);
+        let same = "Point 1 — FAIL:\nThe tokens never rotate at all.\nPoint 2 — PASS:\nChecked the rotation job and the schedule tests again.";
         assert_eq!(
-            first_fault(&verdict(now)),
-            Some("The expiry check ignores the clock.".to_owned())
+            stuck_on(earlier, same).and_then(|stuck| stuck.keeps_failing),
+            Some("The tokens never rotate at all.".to_owned())
         );
     }
 
