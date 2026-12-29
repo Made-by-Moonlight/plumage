@@ -2238,6 +2238,55 @@ mod agent_session {
         }
     }
 
+    fn said_now(session: &mut Session) -> AgentAnswer {
+        say(
+            session,
+            AgentCall::Status(said(Phase::Building, "Building.", None)),
+        )
+    }
+
+    #[test]
+    fn a_builder_is_told_when_its_design_is_drawn_again_and_when_it_is_signed_off_again() {
+        let world = World::new();
+        signed_off(&world);
+        world.add("a", None, waiting_for_design());
+        let mut session = world.open("tawny");
+        assigned(&mut session);
+        assert!(!said_now(&mut session).text.contains("design login"));
+
+        world.board.draw_again_unsigned(&awaited());
+        let waiting = said_now(&mut session);
+        assert!(!waiting.failed);
+        assert!(
+            waiting
+                .text
+                .contains("A newer version of the design login was drawn and no person has signed"),
+            "{}",
+            waiting.text
+        );
+
+        world.board.sign_off_design(
+            awaited(),
+            KeptDesign {
+                version: DesignVersion {
+                    name: awaited().name,
+                    version: 3,
+                    by: plume("drawer"),
+                    at: UnixMillis::new(2),
+                },
+                html: "<p>new</p>".to_owned(),
+            },
+        );
+        let signed = said_now(&mut session);
+        assert!(
+            signed
+                .text
+                .contains("The design login was signed off again as version 3"),
+            "{}",
+            signed.text
+        );
+    }
+
     #[test]
     fn a_verifier_gets_the_design_the_verified_work_waited_for_and_judges_against_it() {
         let world = World::new();

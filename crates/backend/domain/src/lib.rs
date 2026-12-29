@@ -1,4 +1,3 @@
-mod awaiting_sign_off;
 mod backlog;
 mod brain;
 mod brain_merge;
@@ -22,7 +21,6 @@ mod sign_off_words;
 mod step;
 mod taking;
 
-pub use awaiting_sign_off::awaiting_sign_off;
 pub use backlog::{
     Assignee, Backlog, GIVING_UP_LASTS, HELD_BACK_LASTS, MOST_REWORKS_TO_LAND, MOST_VERIFICATIONS,
     Offer, REWORKS_WITHOUT_ASKING, Rank, RepoGap,

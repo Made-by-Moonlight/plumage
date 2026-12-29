@@ -7,9 +7,9 @@ use plumage_client_domain::{
     age_label,
 };
 use plumage_kernel::{
-    BrainEntry, BrainField, BrainFreshness, CheckCommand, CommitId, Decision, EntryKind, EntryName,
-    FeatureItemState, ItemName, Line, PlumeName, Prose, Question, Remark, RepoName, Statement,
-    Step, Tag, Turn, Verdict,
+    BrainEntry, BrainField, BrainFreshness, CheckCommand, CommitId, Decision, DesignWait,
+    EntryKind, EntryName, FeatureItemState, ItemName, Line, PlumeName, Prose, Question, Remark,
+    RepoName, Statement, Step, Tag, Turn, Verdict,
 };
 
 use super::assignment::{Assignment, Beginning, Job, ReadCheckout};
@@ -139,8 +139,41 @@ impl<B: BoardApi + BrainApi, W: Workspaces> AgentSession<B, W> {
         if self.chatting.is_some() {
             return self.answer_chatting(call).await;
         }
-        let answer = self.answer_item_call(call).await;
+        let says_status = matches!(call, AgentCall::Status(_));
+        let mut answer = self.answer_item_call(call).await;
+        if says_status
+            && !answer.failed
+            && let Some(told) = self.design_redrawn().await
+        {
+            answer.text = format!("{}\n\n{told}", answer.text);
+        }
         self.reminded(answer)
+    }
+
+    async fn design_redrawn(&self) -> Option<String> {
+        let super::session::Stage::Working { assignment, .. } = &self.stage else {
+            return None;
+        };
+        let held = assignment.design.as_ref()?;
+        let wait = DesignWait {
+            project: held.project.clone(),
+            name: held.name.clone(),
+        };
+        match self.board.signed_design(&wait).await {
+            Ok(Some(now)) if now.version.version == held.version => None,
+            Ok(Some(now)) => Some(format!(
+                "The design {} was signed off again as version {}. You work from version {}: \
+                 read the new one beside your workspace's reads and match it.",
+                held.name, now.version.version, held.version
+            )),
+            Ok(None) => Some(format!(
+                "A newer version of the design {} was drawn and no person has signed it off yet. \
+                 Your work follows version {}, which stays the signed-off one for what you have \
+                 built, but do not build further on it as final until it is signed off.",
+                held.name, held.version
+            )),
+            Err(_unreadable) => None,
+        }
     }
 
     fn reminded(&mut self, mut answer: AgentAnswer) -> AgentAnswer {

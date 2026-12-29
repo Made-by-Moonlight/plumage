@@ -1719,6 +1719,10 @@ impl FakeBoardApi {
         self.state().signed_designs.insert(wait, kept);
     }
 
+    pub fn draw_again_unsigned(&self, wait: &DesignWait) {
+        self.state().signed_designs.remove(wait);
+    }
+
     pub fn put_brain_entry(&self, entry: BrainEntry) {
         self.state().brain.insert(entry.name.clone(), entry);
     }
