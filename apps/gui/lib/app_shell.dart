@@ -8,7 +8,6 @@ import 'package:material_ui/material_ui.dart';
 
 import 'arrivals.dart';
 import 'atlas_screen.dart';
-import 'board_screen.dart';
 import 'brain_desk.dart';
 import 'brain_screen.dart';
 import 'failures.dart';
@@ -19,6 +18,7 @@ import 'project_screen.dart';
 import 'rail.dart';
 import 'settings_screen.dart';
 import 'updates.dart';
+import 'work_screen.dart';
 
 class AppShell extends StatefulWidget {
   const AppShell({
@@ -26,6 +26,9 @@ class AppShell extends StatefulWidget {
     required this.server,
     required this.board,
     required this.boardFailure,
+    this.underWay,
+    this.underWayFailure,
+    this.workView = WorkView.underWay,
     required this.questions,
     this.designSignOffs = 0,
     required this.designFailure,
@@ -54,6 +57,9 @@ class AppShell extends StatefulWidget {
   final String server;
   final BoardDto? board;
   final BoardFailure? boardFailure;
+  final UnderWayDto? underWay;
+  final BoardFailure? underWayFailure;
+  final WorkView workView;
   final QuestionsDto? questions;
   final int designSignOffs;
   final BoardFailure? designFailure;
@@ -83,7 +89,7 @@ class AppShell extends StatefulWidget {
 }
 
 class _AppShellState extends State<AppShell> {
-  Section section = Section.board;
+  Section section = Section.work;
   bool showsPlumes = false;
   String? watching;
   AtlasView atlasView = AtlasView.clusters;
@@ -270,7 +276,7 @@ class _AppShellState extends State<AppShell> {
                     Section.settings => showsPlumes ? 'Plumes' : 'Settings',
                     Section.atlas ||
                     Section.design ||
-                    Section.board ||
+                    Section.work ||
                     Section.brain => section.label,
                   },
                   plumesPresent: presentPlumeCount(
@@ -302,8 +308,7 @@ class _AppShellState extends State<AppShell> {
                       onSelectArea: (tag) => setState(() => focusedArea = tag),
                       board: widget.board,
                       onDiscuss: discuss,
-                      onShowItems: () =>
-                          setState(() => section = Section.board),
+                      onShowItems: () => setState(() => section = Section.work),
                       desk: widget.atlasDesk,
                       onOpenDesign: openDesign,
                       onOpenQuestion: openQuestion,
@@ -358,9 +363,16 @@ class _AppShellState extends State<AppShell> {
                       desk: widget.brainDesk,
                       refresh: widget.brainRefresh,
                     ),
-                    Section.board => BoardScreen(
+                    Section.work => WorkScreen(
+                      initialView: widget.workView,
+                      underWay: widget.underWay,
+                      underWayFailure: widget.underWayFailure,
+                      onWorking: () => setState(() {
+                        section = Section.settings;
+                        showsPlumes = true;
+                      }),
                       board: widget.board,
-                      failure: widget.boardFailure,
+                      boardFailure: widget.boardFailure,
                       offer: widget.offer,
                       onOpenQuestion: openQuestion,
                       desk: widget.boardDesk,

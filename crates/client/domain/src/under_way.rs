@@ -1,0 +1,504 @@
+use std::collections::BTreeMap;
+
+use plumage_kernel::{ItemKind, ItemName, ProjectId, StepKind, Title, UnixMillis, WorkId};
+
+use crate::{Card, CardState, ItemDetail, ItemStep};
+
+const WEEK_MS: i64 = 7 * 24 * 3_600_000;
+const BUCKET_MS: i64 = 2 * 3_600_000;
+pub const BUCKETS: usize = 84;
+const WHOLE: i64 = 10_000;
+pub const WHOLE_POINTS: u32 = 10_000;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Attention {
+    NeedsYou(String),
+    Waiting,
+    Moving,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Stretch {
+    pub kind: StepKind,
+    pub from: u32,
+    pub to: u32,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Feature {
+    pub name: ItemName,
+    pub title: Title,
+    pub priority: bool,
+    pub attention: Attention,
+    pub since: UnixMillis,
+    pub stretches: Vec<Stretch>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Home {
+    pub id: ProjectId,
+    pub title: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProjectFeatures {
+    pub home: Option<Home>,
+    pub features: Vec<Feature>,
+    pub activity: Vec<[u32; 7]>,
+}
+
+impl ProjectFeatures {
+    pub fn needing_you(&self) -> usize {
+        self.features
+            .iter()
+            .filter(|feature| matches!(feature.attention, Attention::NeedsYou(_)))
+            .count()
+    }
+
+    pub fn waiting(&self) -> usize {
+        self.features
+            .iter()
+            .filter(|feature| feature.attention == Attention::Waiting)
+            .count()
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UnderWay {
+    pub now: UnixMillis,
+    pub projects: Vec<ProjectFeatures>,
+    pub working_now: usize,
+}
+
+impl UnderWay {
+    pub fn of(
+        cards: &[Card],
+        details: &[ItemDetail],
+        homes: &BTreeMap<WorkId, Home>,
+        now: UnixMillis,
+    ) -> Self {
+        let by_name: BTreeMap<&ItemName, &Card> =
+            cards.iter().map(|card| (&card.name, card)).collect();
+        let steps: BTreeMap<&ItemName, &[ItemStep]> = details
+            .iter()
+            .map(|detail| (&detail.card.name, detail.steps.as_slice()))
+            .collect();
+        let mut families: BTreeMap<&ItemName, Vec<&Card>> = BTreeMap::new();
+        for card in cards {
+            families
+                .entry(root_of(card, &by_name))
+                .or_default()
+                .push(card);
+        }
+        let mut grouped: BTreeMap<Option<&Home>, Vec<Feature>> = BTreeMap::new();
+        let mut all_steps: BTreeMap<Option<&Home>, Vec<&[ItemStep]>> = BTreeMap::new();
+        for (root, members) in &families {
+            let Some(card) = by_name.get(root) else {
+                continue;
+            };
+            if !is_under_way(card, members) {
+                continue;
+            }
+            let own = steps.get(root).copied().unwrap_or_default();
+            let home = card
+                .decided_in
+                .as_ref()
+                .and_then(|decision| homes.get(decision.work()));
+            all_steps.entry(home).or_default().push(own);
+            grouped
+                .entry(home)
+                .or_default()
+                .push(feature(card, members, own, now));
+        }
+        let mut projects: Vec<ProjectFeatures> = grouped
+            .into_iter()
+            .map(|(home, mut features)| {
+                features.sort_by(|a, b| order(a).cmp(&order(b)));
+                let seen = all_steps.remove(&home).unwrap_or_default();
+                ProjectFeatures {
+                    home: home.cloned(),
+                    features,
+                    activity: activity(&seen, now),
+                }
+            })
+            .collect();
+        projects.sort_by(|a, b| {
+            let rank = |project: &ProjectFeatures| {
+                (
+                    project.home.is_none(),
+                    std::cmp::Reverse(project.needing_you()),
+                    project.home.as_ref().map(|home| home.title.clone()),
+                )
+            };
+            rank(a).cmp(&rank(b))
+        });
+        let working_now = cards
+            .iter()
+            .filter(|card| matches!(card.state, CardState::Claimed { .. }))
+            .count();
+        Self {
+            now,
+            projects,
+            working_now,
+        }
+    }
+
+    pub fn features(&self) -> usize {
+        self.projects
+            .iter()
+            .map(|project| project.features.len())
+            .sum()
+    }
+
+    pub fn needing_you(&self) -> usize {
+        self.projects.iter().map(ProjectFeatures::needing_you).sum()
+    }
+}
+
+fn order(feature: &Feature) -> (u8, bool, UnixMillis, &ItemName) {
+    let rank = match feature.attention {
+        Attention::NeedsYou(_) => 0,
+        Attention::Waiting | Attention::Moving => 1,
+    };
+    (rank, !feature.priority, feature.since, &feature.name)
+}
+
+fn root_of<'a>(card: &'a Card, by_name: &BTreeMap<&'a ItemName, &'a Card>) -> &'a ItemName {
+    let mut current = card;
+    for _hop in 0..by_name.len() {
+        let Some(parent) = current.reworks.as_ref().or(current.verifies.as_ref()) else {
+            return &current.name;
+        };
+        match by_name.get(parent) {
+            Some(next) => current = next,
+            None => return &current.name,
+        }
+    }
+    &current.name
+}
+
+fn is_under_way(root: &Card, family: &[&Card]) -> bool {
+    root.kind == ItemKind::Work
+        && root.withdrawn.is_none()
+        && family
+            .iter()
+            .any(|card| card.withdrawn.is_none() && !finished(card))
+}
+
+fn finished(card: &Card) -> bool {
+    matches!(card.state, CardState::Done { .. })
+        && card.merge_wait.is_none()
+        && card.merged_and_verifying().is_none()
+}
+
+fn asks_you(card: &Card) -> Option<String> {
+    let awaited = card
+        .design
+        .as_deref()
+        .is_some_and(|design| !design.signed_off)
+        && matches!(card.state, CardState::Open);
+    let needs = card.question().is_some()
+        || card.merge_wait.is_some()
+        || awaited
+        || card.needs_person
+        || card.to_explain.is_some()
+        || !card.waits_on_withdrawn.is_empty();
+    needs.then(|| card.subtitle())
+}
+
+fn feature(root: &Card, members: &[&Card], steps: &[ItemStep], now: UnixMillis) -> Feature {
+    let live: Vec<&&Card> = members
+        .iter()
+        .filter(|card| card.withdrawn.is_none() && !finished(card))
+        .collect();
+    let attention = match live.iter().find_map(|card| asks_you(card)) {
+        Some(reason) => Attention::NeedsYou(reason),
+        None if live
+            .iter()
+            .all(|card| matches!(card.state, CardState::Open)) =>
+        {
+            Attention::Waiting
+        }
+        None => Attention::Moving,
+    };
+    let since = steps.last().map_or(root.added_at, |step| step.started_at);
+    Feature {
+        name: root.name.clone(),
+        title: root.title.clone(),
+        priority: members.iter().any(|card| card.priority),
+        attention,
+        since,
+        stretches: stretches(steps, now),
+    }
+}
+
+fn stretches(steps: &[ItemStep], now: UnixMillis) -> Vec<Stretch> {
+    let start = now.get() - WEEK_MS;
+    let place = |at: i64| {
+        let basis = (at - start).saturating_mul(WHOLE) / WEEK_MS;
+        u32::try_from(basis.clamp(0, WHOLE)).unwrap_or(WHOLE_POINTS)
+    };
+    steps
+        .iter()
+        .filter_map(|step| {
+            let end = step.ended_at.map_or(now.get(), UnixMillis::get);
+            (end > start).then(|| Stretch {
+                kind: step.kind,
+                from: place(step.started_at.get()),
+                to: place(end.max(step.started_at.get())),
+            })
+        })
+        .collect()
+}
+
+fn activity(seen: &[&[ItemStep]], now: UnixMillis) -> Vec<[u32; 7]> {
+    let start = now.get() - WEEK_MS;
+    let mut buckets = vec![[0u32; 7]; BUCKETS];
+    for step in seen.iter().flat_map(|steps| steps.iter()) {
+        let end = step.ended_at.map_or(now.get(), UnixMillis::get);
+        if end <= start {
+            continue;
+        }
+        let from = (step.started_at.get().max(start) - start) / BUCKET_MS;
+        let to = (end - start - 1).max(0) / BUCKET_MS;
+        let Some(slot) = StepKind::ALL.iter().position(|kind| *kind == step.kind) else {
+            continue;
+        };
+        for (index, bucket) in buckets.iter_mut().enumerate() {
+            let at = i64::try_from(index).unwrap_or(i64::MAX);
+            if (from..=to).contains(&at)
+                && let Some(count) = bucket.get_mut(slot)
+            {
+                *count += 1;
+            }
+        }
+    }
+    buckets
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::BTreeMap;
+
+    use plumage_kernel::{ItemKind, ItemLevel, ItemName, PlumeName, StepKind, Title, UnixMillis};
+
+    use super::{Attention, BUCKETS, Home, UnderWay, WHOLE_POINTS};
+    use crate::{Card, CardState, ItemDetail, ItemStep};
+
+    const HOUR: i64 = 3_600_000;
+    const NOW: i64 = 400 * HOUR;
+
+    fn card(name: &str, state: CardState) -> Card {
+        Card {
+            name: ItemName::parse(name).unwrap(),
+            title: Title::parse(&format!("Title of {name}")).unwrap(),
+            kind: ItemKind::Work,
+            level: ItemLevel::Standard,
+            priority: false,
+            verifies: None,
+            tags: Vec::new(),
+            added_at: UnixMillis::new(HOUR),
+            state,
+            needs_person: false,
+            to_explain: None,
+            withdrawn: None,
+            waits_on_withdrawn: Vec::new(),
+            repo_gap: None,
+            needs: Vec::new(),
+            reworks: None,
+            decided_in: None,
+            decision: None,
+            claimed_before: false,
+            picked_up_at: None,
+            given_up: Vec::new(),
+            held_back: Vec::new(),
+            after_merge: None,
+            merge_wait: None,
+            design: None,
+        }
+    }
+
+    fn claimed(name: &str) -> Card {
+        card(
+            name,
+            CardState::Claimed {
+                plume: PlumeName::parse("wren").unwrap(),
+                renewed_at: UnixMillis::new(NOW),
+                paused: None,
+                failed_tries: 0,
+                craft: None,
+            },
+        )
+    }
+
+    fn detail_of(card: &Card, steps: Vec<ItemStep>) -> ItemDetail {
+        ItemDetail {
+            now: UnixMillis::new(NOW),
+            card: card.clone(),
+            brief: crate::Brief::default(),
+            links: crate::Links::default(),
+            progress: Vec::new(),
+            reported: None,
+            observed: None,
+            result: None,
+            questions: Vec::new(),
+            decision: None,
+            edits: Vec::new(),
+            repos: Vec::new(),
+            sessions: Vec::new(),
+            cost: plumage_kernel::ItemCost::default(),
+            shared_design: Vec::new(),
+            taking: None,
+            steps,
+        }
+    }
+
+    fn step(kind: StepKind, from: i64, to: Option<i64>) -> ItemStep {
+        ItemStep {
+            kind,
+            started_at: UnixMillis::new(from),
+            ended_at: to.map(UnixMillis::new),
+        }
+    }
+
+    fn under_way(cards: &[Card], details: &[ItemDetail]) -> UnderWay {
+        UnderWay::of(cards, details, &BTreeMap::new(), UnixMillis::new(NOW))
+    }
+
+    #[test]
+    fn a_feature_that_needs_you_comes_before_one_that_is_moving() {
+        let mut asking = card("asking", CardState::Open);
+        asking.needs_person = true;
+        let moving = claimed("moving");
+        let cards = [moving, asking];
+        let shown = under_way(&cards, &[]);
+        let names: Vec<&str> = shown.projects[0]
+            .features
+            .iter()
+            .map(|feature| feature.name.as_str())
+            .collect();
+        assert_eq!(names, ["asking", "moving"]);
+        assert!(matches!(
+            shown.projects[0].features[0].attention,
+            Attention::NeedsYou(_)
+        ));
+        assert_eq!(shown.needing_you(), 1);
+    }
+
+    #[test]
+    fn priority_work_comes_before_work_that_has_waited_longer() {
+        let mut later = card("later", CardState::Open);
+        later.added_at = UnixMillis::new(10 * HOUR);
+        later.priority = true;
+        let mut earlier = card("earlier", CardState::Open);
+        earlier.added_at = UnixMillis::new(2 * HOUR);
+        let shown = under_way(&[earlier, later], &[]);
+        let names: Vec<&str> = shown.projects[0]
+            .features
+            .iter()
+            .map(|feature| feature.name.as_str())
+            .collect();
+        assert_eq!(names, ["later", "earlier"]);
+    }
+
+    #[test]
+    fn of_equal_standing_the_one_that_waited_longest_comes_first() {
+        let mut older = card("older", CardState::Open);
+        older.added_at = UnixMillis::new(2 * HOUR);
+        let mut newer = card("newer", CardState::Open);
+        newer.added_at = UnixMillis::new(9 * HOUR);
+        let shown = under_way(&[newer, older], &[]);
+        assert_eq!(shown.projects[0].features[0].name.as_str(), "older");
+        assert_eq!(shown.projects[0].waiting(), 2);
+    }
+
+    #[test]
+    fn a_verification_and_a_rework_belong_to_the_feature_they_follow() {
+        let work = claimed("work");
+        let mut check = card("work-check", CardState::Open);
+        check.kind = ItemKind::Verification;
+        check.verifies = Some(work.name.clone());
+        check.needs_person = true;
+        let shown = under_way(&[work, check], &[]);
+        assert_eq!(shown.features(), 1);
+        assert!(matches!(
+            shown.projects[0].features[0].attention,
+            Attention::NeedsYou(_)
+        ));
+    }
+
+    #[test]
+    fn finished_and_withdrawn_work_is_not_under_way() {
+        let done = card(
+            "done",
+            CardState::Done {
+                plume: PlumeName::parse("wren").unwrap(),
+                at: UnixMillis::new(NOW),
+                verdict: None,
+                craft: None,
+            },
+        );
+        let mut gone = card("gone", CardState::Open);
+        gone.withdrawn = Some(plumage_kernel::Withdrawal {
+            reason: plumage_kernel::Remark::parse("not wanted").unwrap(),
+            by: PlumeName::parse("wren").unwrap(),
+            at: UnixMillis::new(NOW),
+        });
+        assert_eq!(under_way(&[done, gone], &[]).features(), 0);
+    }
+
+    #[test]
+    fn steps_are_placed_across_the_last_week_and_clipped_to_it() {
+        let work = claimed("work");
+        let detail = detail_of(
+            &work,
+            vec![
+                step(StepKind::Built, NOW - 400 * HOUR, Some(NOW - 200 * HOUR)),
+                step(StepKind::Checked, NOW - 24 * HOUR, Some(NOW - 12 * HOUR)),
+                step(StepKind::WaitingForPerson, NOW - 12 * HOUR, None),
+            ],
+        );
+        let shown = under_way(&[work], &[detail]);
+        let stretches = &shown.projects[0].features[0].stretches;
+        assert_eq!(stretches.len(), 2);
+        assert_eq!(stretches[0].kind, StepKind::Checked);
+        assert_eq!(stretches[1].to, WHOLE_POINTS);
+        assert!(stretches[0].from > 8_000 && stretches[0].to < stretches[1].to);
+    }
+
+    #[test]
+    fn activity_counts_each_step_in_the_buckets_it_covers() {
+        let work = claimed("work");
+        let detail = detail_of(
+            &work,
+            vec![step(StepKind::Built, NOW - 5 * HOUR, Some(NOW - HOUR))],
+        );
+        let shown = under_way(&[work], &[detail]);
+        let activity = &shown.projects[0].activity;
+        assert_eq!(activity.len(), BUCKETS);
+        let built = 2;
+        let total: u32 = activity.iter().map(|bucket| bucket[built]).sum();
+        assert!(total >= 2);
+        assert_eq!(activity[0][built], 0);
+    }
+
+    #[test]
+    fn features_are_grouped_under_the_project_their_decision_came_from() {
+        let mut one = claimed("one");
+        one.decided_in = Some(plumage_kernel::DecisionId::parse("plan-d1").unwrap());
+        let two = claimed("two");
+        let mut homes = BTreeMap::new();
+        homes.insert(
+            plumage_kernel::WorkId::parse("plan").unwrap(),
+            Home {
+                id: plumage_kernel::ProjectId::parse("plumage").unwrap(),
+                title: "Plumage".to_owned(),
+            },
+        );
+        let shown = UnderWay::of(&[one, two], &[], &homes, UnixMillis::new(NOW));
+        assert_eq!(shown.projects.len(), 2);
+        assert_eq!(shown.projects[0].home.as_ref().unwrap().title, "Plumage");
+        assert!(shown.projects[1].home.is_none());
+        assert_eq!(shown.working_now, 2);
+    }
+}

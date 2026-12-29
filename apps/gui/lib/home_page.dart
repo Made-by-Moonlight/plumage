@@ -36,6 +36,8 @@ class _HomePageState extends State<HomePage> {
   BoardClient? client;
   BoardDto? board;
   BoardFailure? boardFailure;
+  UnderWayDto? underWay;
+  BoardFailure? underWayFailure;
   QuestionsDto? questions;
   int designSignOffs = 0;
   BoardFailure? designFailure;
@@ -120,6 +122,7 @@ class _HomePageState extends State<HomePage> {
         isStale = false;
         await Future.wait([
           loadBoard(current),
+          loadUnderWay(current),
           loadQuestions(current),
           loadSignOffs(current),
           loadAtlas(current),
@@ -152,6 +155,24 @@ class _HomePageState extends State<HomePage> {
           boardFailure = failure;
           serverHere = here;
         });
+      }
+    }
+  }
+
+  Future<void> loadUnderWay(BoardClient current) async {
+    try {
+      final loaded = await current.underWay();
+      if (mounted) {
+        setState(() {
+          underWay = loaded;
+          underWayFailure = null;
+        });
+      }
+    } on UnderWayFailure catch (failure) {
+      if (mounted) {
+        setState(
+          () => underWayFailure = boardFailureOfUnderWay(failure.problem),
+        );
       }
     }
   }
@@ -251,6 +272,8 @@ class _HomePageState extends State<HomePage> {
       server: widget.server,
       board: board,
       boardFailure: boardFailure,
+      underWay: underWay,
+      underWayFailure: underWayFailure,
       questions: questions,
       designSignOffs: designSignOffs,
       designFailure: designFailure,

@@ -55,13 +55,13 @@ pub enum LoadLineageError {
     ServerMisbehaved(#[source] Option<Fault>),
 }
 
-enum Trouble {
+pub(crate) enum Trouble {
     Unreachable(Fault),
     Unavailable,
     Misbehaved(Option<Fault>),
 }
 
-fn board_trouble(error: BoardApiError) -> Trouble {
+pub(crate) fn board_trouble(error: BoardApiError) -> Trouble {
     match error {
         BoardApiError::Unreachable(fault) => Trouble::Unreachable(fault),
         BoardApiError::BoardUnavailable => Trouble::Unavailable,

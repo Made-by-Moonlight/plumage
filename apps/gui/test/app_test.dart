@@ -749,7 +749,7 @@ void main() {
     await show(isStarting: true);
     expect(find.text('Starting Plumage…'), findsOneWidget);
     expect(start, findsNothing);
-    await tester.tap(rail(Section.board));
+    await tester.tap(rail(Section.work));
     await tester.pump();
     await show(failure: null, startFailure: 'the roost did not start');
     expect(find.textContaining('the roost did not start'), findsOneWidget);
@@ -2386,13 +2386,19 @@ void main() {
       expect(desk.calls, ['focus auth', 'lineage', 'lineage']);
       expect(find.text('From decisions to verified work'), findsOneWidget);
       expect(find.text('Decisions'), findsOneWidget);
-      expect(find.text('Work'), findsOneWidget);
+      expect(
+        find.descendant(
+          of: find.byType(AtlasScreen),
+          matching: find.text('Work'),
+        ),
+        findsOneWidget,
+      );
       expect(find.text('Verification'), findsOneWidget);
       expect(find.text('Rotate plume tokens daily'), findsOneWidget);
       expect(find.text('token-rotation'), findsNWidgets(2));
       expect(find.text('verify-token-rotation'), findsNWidgets(2));
 
-      await tester.tap(rail(Section.board));
+      await tester.tap(rail(Section.work));
       await tester.pump();
       await openAtlas(tester);
       expect(find.text('From decisions to verified work'), findsOneWidget);

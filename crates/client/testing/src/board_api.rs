@@ -182,6 +182,7 @@ impl State {
             cost: plumage_kernel::ItemCost::default(),
             shared_design: Vec::new(),
             taking: None,
+            steps: Vec::new(),
             now,
             card: card.clone(),
             brief: draft.brief.clone(),

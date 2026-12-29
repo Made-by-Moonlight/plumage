@@ -1,0 +1,824 @@
+import 'dart:async';
+
+import 'package:core_bridge/core_bridge.dart';
+import 'package:design_system/design_system.dart';
+import 'package:material_ui/material_ui.dart';
+
+import 'board_screen.dart';
+import 'failures.dart';
+import 'item_sheet.dart';
+
+enum WorkView { planned, underWay }
+
+enum WorkFilter {
+  all('All work'),
+  needsYou('Needs you'),
+  waiting('Waiting');
+
+  const WorkFilter(this.label);
+
+  final String label;
+}
+
+const shownFirst = 10;
+const otherWork = 'Other work';
+const activityBuckets = 84;
+const wholeWeek = 10000;
+const stackOrder = [1, 0, 5, 4, 3, 2, 6];
+
+Color stepColor(PlumageColors colors, StepKindDto kind) => switch (kind) {
+  StepKindDto.workedOut => colors.areas[6],
+  StepKindDto.waiting => colors.edge,
+  StepKindDto.built => colors.work,
+  StepKindDto.checked => colors.decision,
+  StepKindDto.fixed => colors.areas[3],
+  StepKindDto.waitingForPerson => colors.attention,
+  StepKindDto.merged => colors.done,
+};
+
+String stepWords(StepKindDto kind) => switch (kind) {
+  StepKindDto.workedOut => 'worked out',
+  StepKindDto.waiting => 'waiting',
+  StepKindDto.built => 'built',
+  StepKindDto.checked => 'checked',
+  StepKindDto.fixed => 'fixed again',
+  StepKindDto.waitingForPerson => 'waiting for you',
+  StepKindDto.merged => 'merged',
+};
+
+String doingWords(StepKindDto kind) => switch (kind) {
+  StepKindDto.workedOut => 'being worked out',
+  StepKindDto.waiting => 'waiting',
+  StepKindDto.built => 'being built',
+  StepKindDto.checked => 'being checked',
+  StepKindDto.fixed => 'being fixed',
+  StepKindDto.waitingForPerson => 'waiting for you',
+  StepKindDto.merged => 'just merged',
+};
+
+String featuresWords(int count) => count == 1 ? '1 feature' : '$count features';
+
+String headline(UnderWayDto shown) {
+  if (shown.features == 0) {
+    return 'Nothing is under way';
+  }
+  final need = shown.needingYou;
+  final needs = need == 1 ? '1 needs you' : '$need need you';
+  return '${featuresWords(shown.features)} under way, $needs';
+}
+
+String stateWords(FeatureDto feature) {
+  if (feature.attention == AttentionDto.needsYou) {
+    return 'needs you, ${feature.waited}';
+  }
+  final last = feature.stretches.lastOrNull;
+  if (last == null) {
+    return feature.attention == AttentionDto.waiting
+        ? 'waiting ${feature.waited}'
+        : 'moving';
+  }
+  final words = doingWords(last.kind);
+  return last.kind == StepKindDto.waiting ? '$words ${feature.waited}' : words;
+}
+
+bool keeps(WorkFilter filter, FeatureDto feature) => switch (filter) {
+  WorkFilter.all => true,
+  WorkFilter.needsYou => feature.attention == AttentionDto.needsYou,
+  WorkFilter.waiting => feature.attention == AttentionDto.waiting,
+};
+
+String projectKey(ProjectFeaturesDto project) => project.id ?? '';
+
+String projectName(ProjectFeaturesDto project) => project.title ?? otherWork;
+
+String projectNote(ProjectFeaturesDto project) {
+  final need = project.needingYou;
+  if (need > 0) {
+    return need == 1 ? '1 needs you' : '$need need you';
+  }
+  return '${project.waiting} waiting';
+}
+
+class WorkScreen extends StatefulWidget {
+  const WorkScreen({
+    super.key,
+    required this.underWay,
+    required this.underWayFailure,
+    required this.board,
+    required this.boardFailure,
+    required this.offer,
+    required this.onOpenQuestion,
+    required this.desk,
+    required this.onWorking,
+    this.isPaused = false,
+    this.initialView = WorkView.underWay,
+  });
+
+  final UnderWayDto? underWay;
+  final BoardFailure? underWayFailure;
+  final BoardDto? board;
+  final BoardFailure? boardFailure;
+  final StartOffer offer;
+  final ValueChanged<String> onOpenQuestion;
+  final BoardDesk desk;
+  final VoidCallback onWorking;
+  final bool isPaused;
+  final WorkView initialView;
+
+  @override
+  State<WorkScreen> createState() => _WorkScreenState();
+}
+
+class _WorkScreenState extends State<WorkScreen> {
+  late WorkView view = widget.initialView;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = PlumageTheme.of(context);
+    final working = widget.underWay?.workingNow ?? 0;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Container(
+          padding: const EdgeInsets.symmetric(horizontal: 28, vertical: 6),
+          decoration: BoxDecoration(
+            border: Border(bottom: BorderSide(color: colors.line)),
+          ),
+          child: Wrap(
+            alignment: WrapAlignment.end,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            spacing: 4,
+            children: [
+              if (working > 0)
+                TextButton(
+                  onPressed: widget.onWorking,
+                  child: Text('$working working now'),
+                ),
+              for (final choice in WorkView.values)
+                _ViewTab(
+                  label: choice == WorkView.planned ? 'Planned' : 'Under way',
+                  isSelected: choice == view,
+                  onTap: () => setState(() => view = choice),
+                ),
+            ],
+          ),
+        ),
+        Expanded(
+          child: switch (view) {
+            WorkView.planned => BoardScreen(
+              board: widget.board,
+              failure: widget.boardFailure,
+              offer: widget.offer,
+              onOpenQuestion: widget.onOpenQuestion,
+              desk: widget.desk,
+              isPaused: widget.isPaused,
+            ),
+            WorkView.underWay => UnderWayView(
+              shown: widget.underWay,
+              failure: widget.underWayFailure,
+              offer: widget.offer,
+              desk: widget.desk,
+              isPaused: widget.isPaused,
+            ),
+          },
+        ),
+      ],
+    );
+  }
+}
+
+class _ViewTab extends StatelessWidget {
+  const _ViewTab({
+    required this.label,
+    required this.isSelected,
+    required this.onTap,
+  });
+
+  final String label;
+  final bool isSelected;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = PlumageTheme.of(context);
+    return Semantics(
+      button: true,
+      selected: isSelected,
+      label: label,
+      excludeSemantics: true,
+      onTap: onTap,
+      child: Material(
+        color: isSelected ? colors.raised : Colors.transparent,
+        borderRadius: BorderRadius.circular(10),
+        child: InkWell(
+          borderRadius: BorderRadius.circular(10),
+          onTap: onTap,
+          child: Container(
+            constraints: const BoxConstraints(minHeight: 44),
+            padding: const EdgeInsets.symmetric(horizontal: 16),
+            alignment: Alignment.center,
+            child: Text(
+              label,
+              style: TextStyle(
+                color: colors.text,
+                fontSize: 14,
+                fontWeight: FontWeight.w500,
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class UnderWayView extends StatefulWidget {
+  const UnderWayView({
+    super.key,
+    required this.shown,
+    required this.failure,
+    required this.offer,
+    required this.desk,
+    this.isPaused = false,
+  });
+
+  final UnderWayDto? shown;
+  final BoardFailure? failure;
+  final StartOffer offer;
+  final BoardDesk desk;
+  final bool isPaused;
+
+  @override
+  State<UnderWayView> createState() => _UnderWayViewState();
+}
+
+class _UnderWayViewState extends State<UnderWayView> {
+  WorkFilter filter = WorkFilter.all;
+  final Set<String> opened = {};
+  final Set<String> closed = {};
+  final Set<String> everything = {};
+
+  bool isOpen(String key, int index, int matching) {
+    if (filter != WorkFilter.all) {
+      return matching > 0;
+    }
+    return opened.contains(key) || (index == 0 && !closed.contains(key));
+  }
+
+  void toggle(String key, bool wasOpen) => setState(() {
+    if (wasOpen) {
+      opened.remove(key);
+      closed.add(key);
+    } else {
+      closed.remove(key);
+      opened.add(key);
+    }
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = PlumageTheme.of(context);
+    final shown = widget.shown;
+    final problem = widget.failure;
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(28, 22, 28, 0),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          if (BoardNotice.isNeeded(problem, widget.offer)) ...[
+            BoardNotice(failure: problem, offer: widget.offer),
+            const SizedBox(height: 16),
+          ],
+          if (shown == null)
+            Expanded(
+              child: Center(
+                child: Text(
+                  problem == null ? 'Loading what is under way…' : '',
+                  style: TextStyle(color: colors.textMuted),
+                ),
+              ),
+            )
+          else ...[
+            Wrap(
+              alignment: WrapAlignment.spaceBetween,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              runSpacing: 12,
+              children: [
+                Semantics(
+                  header: true,
+                  child: Text(
+                    headline(shown),
+                    style: TextStyle(
+                      color: colors.text,
+                      fontSize: 24,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                ),
+                Wrap(
+                  spacing: 4,
+                  children: [
+                    for (final choice in WorkFilter.values)
+                      _ViewTab(
+                        label: choice.label,
+                        isSelected: choice == filter,
+                        onTap: () => setState(() => filter = choice),
+                      ),
+                  ],
+                ),
+              ],
+            ),
+            const SizedBox(height: 16),
+            const KindLegend(),
+            const SizedBox(height: 16),
+            Expanded(
+              child: LayoutBuilder(
+                builder: (context, box) {
+                  final compact = box.maxWidth < 900;
+                  final width = compact ? 900.0 : box.maxWidth;
+                  return SingleChildScrollView(
+                    scrollDirection: Axis.horizontal,
+                    child: SizedBox(
+                      width: width,
+                      child: _projects(shown, compact),
+                    ),
+                  );
+                },
+              ),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+
+  Widget _projects(UnderWayDto shown, bool compact) {
+    final sections = <Widget>[];
+    for (var index = 0; index < shown.projects.length; index++) {
+      final project = shown.projects[index];
+      final key = projectKey(project);
+      final matching = [
+        for (final feature in project.features)
+          if (keeps(filter, feature)) feature,
+      ];
+      if (filter != WorkFilter.all && matching.isEmpty) {
+        continue;
+      }
+      final open = isOpen(key, index, matching.length);
+      sections.add(
+        ProjectSection(
+          project: project,
+          rows: matching,
+          isOpen: open,
+          showsAll: filter != WorkFilter.all || everything.contains(key),
+          onToggle: () => toggle(key, open),
+          onShowAll: () => setState(() => everything.add(key)),
+          onOpen: (name) => unawaited(
+            showItem(context, widget.desk, name, isPaused: widget.isPaused),
+          ),
+        ),
+      );
+    }
+    return ListView(
+      children: [const DayAxis(), ...sections, const SizedBox(height: 24)],
+    );
+  }
+}
+
+class KindLegend extends StatelessWidget {
+  const KindLegend({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = PlumageTheme.of(context);
+    Widget key(String words, Color color, {double height = 10}) => Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Container(
+          width: 18,
+          height: height,
+          decoration: BoxDecoration(
+            color: color,
+            borderRadius: BorderRadius.circular(2),
+          ),
+        ),
+        const SizedBox(width: 7),
+        Text(words, style: TextStyle(color: colors.text2, fontSize: 13)),
+      ],
+    );
+    return Wrap(
+      spacing: 18,
+      runSpacing: 6,
+      children: [
+        for (final kind in StepKindDto.values)
+          key(
+            stepWords(kind)[0].toUpperCase() + stepWords(kind).substring(1),
+            stepColor(colors, kind),
+            height: kind == StepKindDto.waiting ? 3 : 10,
+          ),
+      ],
+    );
+  }
+}
+
+class DayAxis extends StatelessWidget {
+  const DayAxis({super.key});
+
+  static const weekdays = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = PlumageTheme.of(context);
+    final now = DateTime.now();
+    final start = now.subtract(const Duration(days: 7));
+    final labels = <(double, String)>[];
+    for (var back = 6; back >= 0; back--) {
+      final day = DateTime(now.year, now.month, now.day - back);
+      final place = day.difference(start).inMinutes / (7 * 24 * 60);
+      if (place < 0) {
+        continue;
+      }
+      labels.add((place, back == 0 ? 'Today' : weekdays[day.weekday - 1]));
+    }
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 6),
+      child: Row(
+        children: [
+          const SizedBox(width: 270 + 16),
+          Expanded(
+            child: SizedBox(
+              height: 18,
+              child: LayoutBuilder(
+                builder: (context, box) => Stack(
+                  children: [
+                    for (final (place, label) in labels)
+                      Positioned(
+                        left: place * box.maxWidth,
+                        child: Container(
+                          padding: const EdgeInsets.only(left: 6),
+                          decoration: BoxDecoration(
+                            border: Border(
+                              left: BorderSide(color: colors.edge),
+                            ),
+                          ),
+                          child: Text(
+                            label,
+                            style: TextStyle(
+                              color: colors.textMuted,
+                              fontSize: 12.5,
+                            ),
+                          ),
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+          const SizedBox(width: 16),
+          SizedBox(
+            width: 236,
+            child: Text(
+              'Now',
+              style: TextStyle(color: colors.textMuted, fontSize: 12.5),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class ProjectSection extends StatelessWidget {
+  const ProjectSection({
+    super.key,
+    required this.project,
+    required this.rows,
+    required this.isOpen,
+    required this.showsAll,
+    required this.onToggle,
+    required this.onShowAll,
+    required this.onOpen,
+  });
+
+  final ProjectFeaturesDto project;
+  final List<FeatureDto> rows;
+  final bool isOpen;
+  final bool showsAll;
+  final VoidCallback onToggle;
+  final VoidCallback onShowAll;
+  final ValueChanged<String> onOpen;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = PlumageTheme.of(context);
+    final cap = showsAll ? rows.length : shownFirst;
+    final listed = rows.take(cap).toList();
+    final hidden = rows.length - listed.length;
+    final name = projectName(project);
+    final needs = project.needingYou > 0;
+    return Container(
+      decoration: BoxDecoration(
+        border: Border(top: BorderSide(color: colors.line)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Semantics(
+            button: true,
+            focusable: true,
+            expanded: isOpen,
+            label:
+                '$name, ${featuresWords(project.features.length)}, '
+                '${projectNote(project)}',
+            excludeSemantics: true,
+            onTap: onToggle,
+            child: InkWell(
+              onTap: onToggle,
+              focusColor: colors.accent.withValues(alpha: 0.3),
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(minHeight: 52),
+                child: Row(
+                  children: [
+                    SizedBox(
+                      width: 270,
+                      child: Row(
+                        children: [
+                          SizedBox(
+                            width: 20,
+                            child: Text(
+                              isOpen ? '▾' : '▸',
+                              style: TextStyle(color: colors.textMuted),
+                            ),
+                          ),
+                          Flexible(
+                            child: Text(
+                              name,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                color: colors.text,
+                                fontSize: 17,
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                          ),
+                          const SizedBox(width: 10),
+                          Text(
+                            featuresWords(project.features.length),
+                            style: TextStyle(
+                              color: colors.textMuted,
+                              fontSize: 13,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(width: 16),
+                    Expanded(
+                      child: ActivityBars(
+                        activity: project.activity,
+                        features: project.features.length,
+                      ),
+                    ),
+                    const SizedBox(width: 16),
+                    SizedBox(
+                      width: 236,
+                      child: Text(
+                        projectNote(project),
+                        style: TextStyle(
+                          color: needs ? colors.attention : colors.textMuted,
+                          fontSize: 13,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+          if (isOpen) ...[
+            for (final feature in listed)
+              FeatureRow(feature: feature, onOpen: () => onOpen(feature.name)),
+            if (hidden > 0)
+              Align(
+                alignment: Alignment.centerLeft,
+                child: TextButton(
+                  onPressed: onShowAll,
+                  child: Text('Show $hidden more'),
+                ),
+              ),
+            const SizedBox(height: 10),
+          ],
+        ],
+      ),
+    );
+  }
+}
+
+class ActivityBars extends StatelessWidget {
+  const ActivityBars({
+    super.key,
+    required this.activity,
+    required this.features,
+  });
+
+  final List<int> activity;
+  final int features;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = PlumageTheme.of(context);
+    return ExcludeSemantics(
+      child: SizedBox(
+        height: 36,
+        child: CustomPaint(
+          painter: _ActivityPainter(
+            activity: activity,
+            features: features,
+            colors: [
+              for (final kind in StepKindDto.values) stepColor(colors, kind),
+            ],
+          ),
+          size: Size.infinite,
+        ),
+      ),
+    );
+  }
+}
+
+class _ActivityPainter extends CustomPainter {
+  const _ActivityPainter({
+    required this.activity,
+    required this.features,
+    required this.colors,
+  });
+
+  final List<int> activity;
+  final int features;
+  final List<Color> colors;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    if (features == 0 || activity.length < activityBuckets * 7) {
+      return;
+    }
+    final slot = size.width / activityBuckets;
+    for (var bucket = 0; bucket < activityBuckets; bucket++) {
+      var floor = size.height;
+      for (final kind in stackOrder) {
+        final count = activity[bucket * 7 + kind];
+        if (count == 0) {
+          continue;
+        }
+        final height = (count / features).clamp(0.0, 1.0) * size.height;
+        canvas.drawRect(
+          Rect.fromLTWH(bucket * slot, floor - height, slot - 1, height),
+          Paint()..color = colors[kind],
+        );
+        floor -= height;
+      }
+    }
+  }
+
+  @override
+  bool shouldRepaint(_ActivityPainter old) =>
+      old.activity != activity ||
+      old.features != features ||
+      old.colors != colors;
+}
+
+class FeatureRow extends StatelessWidget {
+  const FeatureRow({super.key, required this.feature, required this.onOpen});
+
+  final FeatureDto feature;
+  final VoidCallback onOpen;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = PlumageTheme.of(context);
+    final needs = feature.attention == AttentionDto.needsYou;
+    final reason = feature.reason;
+    final state = stateWords(feature);
+    return Semantics(
+      button: true,
+      label:
+          '${feature.title}, $state'
+          '${feature.priority ? ', priority' : ''}'
+          '${reason == null ? '' : '. $reason'}',
+      excludeSemantics: true,
+      onTap: onOpen,
+      child: InkWell(
+        onTap: onOpen,
+        focusColor: colors.accent.withValues(alpha: 0.3),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            ConstrainedBox(
+              constraints: const BoxConstraints(minHeight: 26),
+              child: Row(
+                children: [
+                  SizedBox(
+                    width: 270,
+                    child: Padding(
+                      padding: const EdgeInsets.only(left: 20),
+                      child: Text.rich(
+                        TextSpan(
+                          children: [
+                            TextSpan(text: feature.title),
+                            if (feature.priority)
+                              TextSpan(
+                                text: ' priority',
+                                style: TextStyle(
+                                  color: colors.accent,
+                                  fontSize: 12,
+                                ),
+                              ),
+                          ],
+                        ),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          color: needs ? colors.attention : colors.text,
+                          fontSize: 13.5,
+                        ),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 16),
+                  Expanded(
+                    child: ExcludeSemantics(
+                      child: SizedBox(
+                        height: 26,
+                        child: CustomPaint(
+                          painter: _TimelinePainter(
+                            stretches: feature.stretches,
+                            colors: [
+                              for (final kind in StepKindDto.values)
+                                stepColor(colors, kind),
+                            ],
+                          ),
+                          size: Size.infinite,
+                        ),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 16),
+                  SizedBox(
+                    width: 236,
+                    child: Text(
+                      state,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        color: needs ? colors.attention : colors.textMuted,
+                        fontSize: 12.5,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            if (reason != null)
+              Padding(
+                padding: const EdgeInsets.fromLTRB(20, 0, 0, 8),
+                child: Text(
+                  reason,
+                  style: TextStyle(color: colors.text, fontSize: 14),
+                ),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _TimelinePainter extends CustomPainter {
+  const _TimelinePainter({required this.stretches, required this.colors});
+
+  final List<StretchDto> stretches;
+  final List<Color> colors;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    for (final stretch in stretches) {
+      final waits = stretch.kind == StepKindDto.waiting;
+      final left = stretch.from / wholeWeek * size.width;
+      final width = ((stretch.to - stretch.from) / wholeWeek * size.width)
+          .clamp(2.0, size.width);
+      final top = waits ? 12.0 : 6.0;
+      final height = waits ? 3.0 : 14.0;
+      canvas.drawRRect(
+        RRect.fromRectAndRadius(
+          Rect.fromLTWH(left, top, width, height),
+          const Radius.circular(2),
+        ),
+        Paint()..color = colors[stretch.kind.index],
+      );
+    }
+  }
+
+  @override
+  bool shouldRepaint(_TimelinePainter old) =>
+      old.stretches != stretches || old.colors != colors;
+}

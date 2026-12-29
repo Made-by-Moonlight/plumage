@@ -395,6 +395,7 @@ mod tests {
             cost: plumage_kernel::ItemCost::default(),
             shared_design: Vec::new(),
             taking: None,
+            steps: Vec::new(),
             now: UnixMillis::new(100),
             card,
             brief: Brief::default(),

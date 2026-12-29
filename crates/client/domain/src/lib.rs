@@ -14,6 +14,7 @@ mod lineage;
 mod overlap;
 mod question;
 mod semantic;
+mod under_way;
 
 pub use age::{age_label, span_label};
 pub use atlas::{Area, AreaGraph, AreaLink, FOCUS_REACH, Focus, Neighbour, PLUME_PRESENT};
@@ -32,8 +33,8 @@ pub use cost::{
     MoneyError, date_label, dollars, parse_dollars, price_dollars, tokens_label, total_text,
 };
 pub use detail::{
-    Brief, CheckRun, Checked, ItemDetail, Links, ProgressEntry, ROOST_SILENT, RepoWanted, RunCost,
-    SharedDesign, ShownStatus, Split, StatusRow, Taking, WorkResult,
+    Brief, CheckRun, Checked, ItemDetail, ItemStep, Links, ProgressEntry, ROOST_SILENT, RepoWanted,
+    RunCost, SharedDesign, ShownStatus, Split, StatusRow, Taking, WorkResult,
 };
 pub use guarded::Guarded;
 pub use issue::{IssueReading, IssueText, LinkedIssue, UnreadIssue};
@@ -43,3 +44,4 @@ pub use lineage::{
 pub use overlap::{Footprint, Overlap, Weight, overlap};
 pub use question::{AskedQuestion, QuestionsView};
 pub use semantic::{is_semantic, pull_title};
+pub use under_way::{Attention, BUCKETS, Feature, Home, ProjectFeatures, Stretch, UnderWay};
