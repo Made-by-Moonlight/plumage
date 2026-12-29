@@ -5,6 +5,8 @@ import 'package:design_system/design_system.dart';
 import 'package:flutter/gestures.dart';
 import 'package:material_ui/material_ui.dart';
 
+import 'atlas_lineage.dart';
+
 sealed class ClustersSelection {
   const ClustersSelection();
 }
@@ -1211,7 +1213,7 @@ class _ClustersLegend extends StatelessWidget {
       crossAxisAlignment: WrapCrossAlignment.center,
       children: [
         _LegendSwatch(
-          label: 'plume present',
+          label: PausedRoost.of(context) ? 'plume paused' : 'plume present',
           style: style,
           mark: Container(
             width: 8,
@@ -1386,7 +1388,10 @@ class ClustersInspector extends StatelessWidget {
           ],
         ),
         const SizedBox(height: 10),
-        _InspectorMetric(value: plumeValue, label: 'plumes present'),
+        _InspectorMetric(
+          value: plumeValue,
+          label: isPaused ? 'plumes paused' : 'plumes present',
+        ),
         const SizedBox(height: AtlasSpacing.inspectorGap),
         _SectionHeading('Areas by size'),
         const SizedBox(height: AtlasSpacing.sectionGap),
@@ -1480,10 +1485,10 @@ class ClustersInspector extends StatelessWidget {
         const SizedBox(height: 10),
         _InspectorMetric(
           value: plumes == null ? 'Not available' : '${plumes.length}',
-          label: 'plumes present',
+          label: isPaused ? 'plumes paused' : 'plumes present',
         ),
         const SizedBox(height: AtlasSpacing.inspectorGap),
-        _SectionHeading('Plumes present'),
+        _SectionHeading(isPaused ? 'Plumes paused' : 'Plumes present'),
         const SizedBox(height: AtlasSpacing.sectionGap),
         if (plumes == null)
           Text(
@@ -1492,7 +1497,9 @@ class ClustersInspector extends StatelessWidget {
           )
         else if (plumes.isEmpty)
           Text(
-            'No plumes present in this area.',
+            isPaused
+                ? 'No plumes paused in this area.'
+                : 'No plumes present in this area.',
             style: TextStyle(color: colors.textMuted, fontSize: 13),
           )
         else
@@ -1566,7 +1573,8 @@ class ClustersInspector extends StatelessWidget {
           badgeColor: primaryColor,
           dotColor: primaryColor,
           title: plume.name,
-          subtitle: 'Present in ${_counted(hubs.length, 'area', 'areas')}',
+          subtitle:
+              '${isPaused ? 'Paused in' : 'Present in'} ${_counted(hubs.length, 'area', 'areas')}',
         ),
         const SizedBox(height: AtlasSpacing.inspectorGap),
         if (building[name] case final card?) ...[

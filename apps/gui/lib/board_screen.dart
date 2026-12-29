@@ -116,8 +116,14 @@ class _BoardScreenState extends State<BoardScreen> {
                       chain: marked,
                       selected: selected,
                       onSelect: select,
-                      onOpen: (name) =>
-                          unawaited(showItem(context, desk, name)),
+                      onOpen: (name) => unawaited(
+                        showItem(
+                          context,
+                          desk,
+                          name,
+                          isPaused: widget.isPaused,
+                        ),
+                      ),
                     ),
                   )
                 else ...[
@@ -130,8 +136,14 @@ class _BoardScreenState extends State<BoardScreen> {
                         waiting: shown.waiting,
                         chain: marked,
                         onOpenQuestion: widget.onOpenQuestion,
-                        onOpen: (name) =>
-                            unawaited(showItem(context, desk, name)),
+                        onOpen: (name) => unawaited(
+                          showItem(
+                            context,
+                            desk,
+                            name,
+                            isPaused: widget.isPaused,
+                          ),
+                        ),
                       ),
                     ),
                     const SizedBox(height: 20),
@@ -144,8 +156,14 @@ class _BoardScreenState extends State<BoardScreen> {
                       chain: marked,
                       selected: selected,
                       onSelect: select,
-                      onOpen: (name) =>
-                          unawaited(showItem(context, desk, name)),
+                      onOpen: (name) => unawaited(
+                        showItem(
+                          context,
+                          desk,
+                          name,
+                          isPaused: widget.isPaused,
+                        ),
+                      ),
                     ),
                   ),
                 ],
@@ -475,10 +493,16 @@ class PullRequestLink extends StatelessWidget {
 }
 
 class ColumnHeading extends StatelessWidget {
-  const ColumnHeading({super.key, required this.column, required this.color});
+  const ColumnHeading({
+    super.key,
+    required this.column,
+    required this.color,
+    this.isPaused = false,
+  });
 
   final ColumnDto column;
   final Color color;
+  final bool isPaused;
 
   @override
   Widget build(BuildContext context) {
@@ -487,7 +511,9 @@ class ColumnHeading extends StatelessWidget {
       spacing: 8,
       children: [
         Text(
-          column.heading,
+          isPaused && column.id == ColumnId.inProgress
+              ? 'Paused'
+              : column.heading,
           style: TextStyle(
             color: color,
             fontSize: 14,
@@ -574,7 +600,7 @@ class BoardColumn extends StatelessWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        ColumnHeading(column: column, color: colors.text),
+        ColumnHeading(column: column, color: colors.text, isPaused: isPaused),
         const SizedBox(height: 12),
         Expanded(
           child: ListView.separated(

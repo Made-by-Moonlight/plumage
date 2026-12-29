@@ -2805,6 +2805,22 @@ void main() {
     );
     const running = PlumesDto(plumes: [], here: true);
 
+    int workingColoured(WidgetTester tester) {
+      final working = PlumageTheme.of(
+        tester.element(find.byType(Scaffold).first),
+      ).working;
+      final texts = tester
+          .widgetList<Text>(find.byType(Text))
+          .where((text) => text.style?.color == working);
+      final boxes = tester
+          .widgetList<DecoratedBox>(find.byType(DecoratedBox))
+          .where((box) {
+            final decoration = box.decoration;
+            return decoration is BoxDecoration && decoration.color == working;
+          });
+      return texts.length + boxes.length;
+    }
+
     testWidgets('the header says so, and the kept card is paused', (
       tester,
     ) async {
@@ -2818,7 +2834,12 @@ void main() {
       );
       expect(find.byKey(const Key('resume-all')), findsOneWidget);
       expect(find.text('paused'), findsOneWidget);
-      expect(find.text('in progress'), findsNothing);
+      expect(find.text('Paused'), findsOneWidget);
+      expect(find.text('0 plumes paused'), findsOneWidget);
+      expect(find.text('in progress', skipOffstage: false), findsNothing);
+      expect(find.text('In progress', skipOffstage: false), findsNothing);
+      expect(find.textContaining('present'), findsNothing);
+      expect(workingColoured(tester), 0);
     });
 
     testWidgets('the header and card go back once resumed', (tester) async {
@@ -2829,6 +2850,9 @@ void main() {
       expect(find.byKey(const Key('paused-header')), findsNothing);
       expect(find.byKey(const Key('resume-all')), findsNothing);
       expect(find.text('in progress'), findsOneWidget);
+      expect(find.text('In progress'), findsOneWidget);
+      expect(find.text('0 plumes present'), findsOneWidget);
+      expect(workingColoured(tester), greaterThan(0));
     });
 
     testWidgets('resume asks to resume everything', (tester) async {
