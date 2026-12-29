@@ -1,5 +1,6 @@
 use plumage_backend_domain::{
-    Backlog, FailedVerdict, HoldError, JudgeError, Judgement, Reviewed, SubmitError, Task,
+    Backlog, FailedVerdict, HoldError, ItemState, JudgeError, Judgement, Reviewed, SubmitError,
+    Task,
 };
 use plumage_kernel::{
     CommitId, Fault, ItemName, PlumeName, Prose, QuestionId, UnixMillis, Verdict,
@@ -162,6 +163,10 @@ impl<S: ItemStore + UsageStore + ChatStore, C: Clock> SubmitItem<'_, S, C> {
                     .detail(before)
                     .await
                     .map_err(unavailable)?
+                    .filter(|detail| match &detail.item.state {
+                        ItemState::Done(completion) => completion.verdict == Some(Verdict::Fail),
+                        ItemState::Open | ItemState::Waiting(_) | ItemState::Claimed(_) => false,
+                    })
                     .and_then(|detail| detail.result)
                     .map(|result| (before.clone(), result.summary)),
                 None => None,

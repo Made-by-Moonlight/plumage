@@ -56,7 +56,7 @@ pub use project::{
 };
 pub use question::{Opening, Question, Settled, Stage, Statement, Step, Turn};
 pub use release_reason::ReleaseReason;
-pub use rework_reason::ReworkReason;
+pub use rework_reason::{ReworkReason, ReworkStuck};
 pub use step_kind::StepKind;
 pub use text::{
     AnswerText, BranchName, CheckCommand, CheckOutput, Choice, Choices, ChoicesError, EffortLevel,

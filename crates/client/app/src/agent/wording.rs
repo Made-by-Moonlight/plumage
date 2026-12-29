@@ -1425,8 +1425,9 @@ fn build_steps(
         }
         Beginning::Reworking(commit) => format!(
             "The files are commit {commit}: work that a verifier turned down. Read in the notes \
-             below what was wrong and run `git log`, then put that right. Do not start over, and \
-             leave what was right as it is."
+             below what was wrong and run `git log`, then put that right. Go through each point of \
+             the verdict against the code before you submit, and say in what you submit how \
+             each is met. Do not start over, and leave what was right as it is."
         ),
         Beginning::WithoutSavedWork(missing) => format!(
             "Earlier work on this item was saved on the branch {missing}, but this machine does \

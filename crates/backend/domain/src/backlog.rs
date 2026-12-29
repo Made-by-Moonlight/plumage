@@ -3,15 +3,16 @@ use std::time::Duration;
 
 use plumage_kernel::{
     CommitId, Craft, DesignWait, ItemName, PlumeName, Prose, ROOST_SILENT, RepoName, ReworkReason,
-    Tag, Title, UnixMillis, Verdict, VerifyAgainReason,
+    ReworkStuck, Tag, Title, UnixMillis, Verdict, VerifyAgainReason,
 };
 
+use crate::hold::{Stuck, first_fault, why_not_fixed_again};
 use crate::{
     Brief, ClaimError, FailedVerdict, Item, ItemState, Lease, Links, ProgressEntry, ProgressNote,
     Task, WorkResult,
 };
 
-pub const REWORKS_WITHOUT_NEWS: usize = 1;
+pub const REWORKS_WITHOUT_ASKING: usize = 3;
 
 pub const MOST_VERIFICATIONS: usize = 3;
 
@@ -517,9 +518,19 @@ impl<'a> Backlog<'a> {
             return (under_way.clone(), entry);
         }
         let (rework, reworks_so_far) = self.next_rework(failed, judged.final_commit.clone());
-        if reworks_so_far < REWORKS_WITHOUT_NEWS {
+        let stuck = if reworks_so_far >= REWORKS_WITHOUT_ASKING {
+            Some(Stuck {
+                why: ReworkStuck::ThirdFailed,
+                keeps_failing: first_fault(&judged.summary),
+            })
+        } else if reworks_so_far == 0 {
+            None
+        } else {
+            why_not_fixed_again(earlier.map(|earlier| earlier.reasons), &judged.summary)
+        };
+        let Some(stuck) = stuck else {
             return (rework, entry);
-        }
+        };
         let verdicts = match earlier {
             Some(earlier) => Prose::side_by_side(
                 (earlier.verification, earlier.reasons),
@@ -527,7 +538,7 @@ impl<'a> Backlog<'a> {
             ),
             None => judged.summary.clone(),
         };
-        let waiting = rework.waiting_for_news(by, self.now, verdicts);
+        let waiting = rework.waiting_for_news(by, self.now, &stuck, verdicts);
         (waiting, entry)
     }
 
@@ -685,11 +696,12 @@ mod tests {
     use std::time::Duration;
 
     use plumage_kernel::{
-        CommitId, GateKind, ItemName, Line, MergeWait, Outcome, PlumeName, Prose, ReleaseReason,
-        Remark, RepoName, Settled, Stage, Title, UnixMillis, Verdict, Withdrawal,
+        CommitId, GateKind, ItemName, Line, MergeWait, Outcome, PlumeName, Prose, QuestionText,
+        ReleaseReason, Remark, RepoName, ReworkStuck, Settled, Stage, Title, UnixMillis, Verdict,
+        Withdrawal,
     };
 
-    use super::{Assignee, Backlog, GIVING_UP_LASTS, HELD_BACK_LASTS, REWORKS_WITHOUT_NEWS};
+    use super::{Assignee, Backlog, GIVING_UP_LASTS, HELD_BACK_LASTS, REWORKS_WITHOUT_ASKING};
     use crate::{
         Brief, Completion, FailedVerdict, Item, ItemState, Lease, Links, ProgressEntry, Task,
         WorkResult,
@@ -1308,19 +1320,91 @@ mod tests {
         assert_eq!(failing(&items, "x").0.name, name("x-rework-3"));
     }
 
-    #[test]
-    fn a_rework_whose_own_verification_failed_waits_for_something_new() {
-        let mut items = vec![done(&work("x", 0), "snowy")];
-        let (first, _) = failing(&items, "x");
-        assert!(!first.needs_person);
-        assert_eq!(first.state, ItemState::Open);
-        items.push(done(&first, "snowy"));
+    fn failing_with(items: &[Item], failed: &str, earlier: &str, now: &str) -> Item {
+        let failed = items.iter().find(|item| item.name == name(failed)).unwrap();
+        let judged = WorkResult {
+            by: Some(plume("barn")),
+            summary: Prose::parse(now).unwrap(),
+            final_commit: Some(commit()),
+            checked: None,
+        };
+        let earlier = Prose::parse(earlier).unwrap();
+        let earlier = FailedVerdict {
+            verification: &name("verify-before"),
+            reasons: &earlier,
+        };
+        Backlog::new(items, NOW)
+            .rework_for(
+                failed,
+                &name("verify-it"),
+                Some(earlier),
+                &judged,
+                &plume("barn"),
+            )
+            .0
+    }
 
-        let (second, _) = failing(&items, "x-rework-1");
+    fn reworked_times(times: u32) -> Vec<Item> {
+        let mut items = vec![done(&work("x", 0), "snowy")];
+        for number in 1..=times {
+            let raw = format!("x-rework-{number}");
+            let failed = if number == 1 {
+                "x".to_owned()
+            } else {
+                format!("x-rework-{}", number - 1)
+            };
+            items.push(done(&rework(&raw, &failed), "snowy"));
+        }
+        items
+    }
+
+    #[test]
+    fn a_second_failure_with_new_faults_is_reworked_without_asking() {
+        assert_eq!(REWORKS_WITHOUT_ASKING, 3);
+        let items = reworked_times(1);
+        let next = failing_with(
+            &items,
+            "x-rework-1",
+            "The tokens never rotate.\nThe rotation job is missing a test.",
+            "The expiry check ignores the clock.\nThe docs still name the old limit.",
+        );
+        assert_eq!(next.name, name("x-rework-2"));
+        assert!(!next.needs_person);
+        assert_eq!(next.state, ItemState::Open);
+        assert_eq!(offered(&[next], &assignee(&[])).len(), 1);
+    }
+
+    #[test]
+    fn the_same_fault_twice_waits_for_a_person() {
+        let items = reworked_times(1);
+        let second = failing_with(
+            &items,
+            "x-rework-1",
+            "The tokens never rotate.\nThe docs still name the old limit.",
+            "The expiry check ignores the clock.\nThe tokens never rotate at all.",
+        );
         assert_eq!(second.name, name("x-rework-2"));
-        assert_eq!(REWORKS_WITHOUT_NEWS, 1);
         assert!(second.is_waiting_for_news());
         let question = second.open_question().unwrap();
+        assert_eq!(
+            question.opening.statement.question,
+            QuestionText::failed_again(ReworkStuck::SameFault)
+        );
+        assert_eq!(
+            question.opening.statement.why_it_matters,
+            Prose::rework_stuck(
+                ReworkStuck::SameFault,
+                Some("The tokens never rotate at all.")
+            )
+        );
+        assert!(
+            question
+                .opening
+                .statement
+                .why_it_matters
+                .as_str()
+                .contains("The tokens never rotate at all.")
+        );
         assert_eq!(
             (&question.opening.by, question.opening.at),
             (&plume("barn"), NOW)
@@ -1328,7 +1412,7 @@ mod tests {
         assert_eq!(question.item, name("x-rework-2"));
         let facts = question.opening.statement.facts.as_str();
         assert!(facts.contains("verify-before said:\nThe tokens never rotate."));
-        assert!(facts.contains("verify-it said:\nOld tokens still work."));
+        assert!(facts.contains("verify-it said:\nThe expiry check ignores the clock."));
         assert_eq!(
             offered(std::slice::from_ref(&second), &assignee(&[])),
             Vec::<String>::new()
@@ -1346,12 +1430,98 @@ mod tests {
     }
 
     #[test]
+    fn passing_points_and_headings_do_not_count_as_the_same_fault() {
+        let items = reworked_times(1);
+        let next = failing_with(
+            &items,
+            "x-rework-1",
+            "## Points\nThe outcome holds for rotation of tokens.\nJust check passed on the commit.\nThe tokens never rotate at all.",
+            "## Points\nThe outcome holds for rotation of tokens.\nJust check passed on the commit.\nThe expiry check ignores the clock.",
+        );
+        assert!(!next.needs_person);
+        assert_eq!(next.state, ItemState::Open);
+    }
+
+    #[test]
+    fn a_rework_keeps_the_whole_verdict_for_its_builder() {
+        let failed = done(&work("x", 0), "snowy");
+        let long = format!(
+            "{}\nThe expiry check ignores the clock.",
+            "Fine. ".repeat(200)
+        );
+        let judged = WorkResult {
+            by: Some(plume("barn")),
+            summary: Prose::parse(&long).unwrap(),
+            final_commit: Some(commit()),
+            checked: None,
+        };
+        let items = [failed.clone()];
+        let (_, entry) = Backlog::new(&items, NOW).rework_for(
+            &failed,
+            &name("verify-it"),
+            None,
+            &judged,
+            &plume("barn"),
+        );
+        assert_eq!(entry.note.learned, Some(judged.summary));
+    }
+
+    #[test]
+    fn a_verdict_naming_nothing_to_fix_waits_for_a_person() {
+        let items = reworked_times(1);
+        let second = failing_with(&items, "x-rework-1", "The tokens never rotate.", "No.");
+        assert!(second.is_waiting_for_news());
+        assert_eq!(
+            second.open_question().unwrap().opening.statement.question,
+            QuestionText::failed_again(ReworkStuck::NothingToFix)
+        );
+    }
+
+    #[test]
+    fn the_third_failed_rework_waits_for_a_person_whatever_it_says() {
+        let items = reworked_times(3);
+        let third = failing_with(
+            &items,
+            "x-rework-3",
+            "The tokens never rotate.",
+            "The expiry check ignores the clock.",
+        );
+        assert_eq!(third.name, name("x-rework-4"));
+        assert!(third.is_waiting_for_news());
+        let asked = third.open_question().unwrap();
+        assert_eq!(
+            asked.opening.statement.question,
+            QuestionText::failed_again(ReworkStuck::ThirdFailed)
+        );
+        assert!(
+            asked
+                .opening
+                .statement
+                .why_it_matters
+                .as_str()
+                .contains("The expiry check ignores the clock.")
+        );
+        let fresh = failing_with(
+            &reworked_times(2),
+            "x-rework-2",
+            "The tokens never rotate.",
+            "The expiry check ignores the clock.",
+        );
+        assert!(!fresh.needs_person);
+    }
+
+    #[test]
     fn a_waiting_rework_is_offered_again_once_something_new_is_known() {
         let items = [
             done(&work("x", 0), "snowy"),
             done(&rework("x-rework-1", "x"), "snowy"),
         ];
-        let (waiting, _) = failing(&items, "x-rework-1");
+        let waiting = failing_with(
+            &items,
+            "x-rework-1",
+            "The tokens never rotate.",
+            "The tokens never rotate.",
+        );
         let edited = "The item was edited.".parse().unwrap();
         let learned = waiting.learned(&plume("ethan"), NOW, &edited).unwrap();
         assert_eq!(learned.item.state, ItemState::Open);
