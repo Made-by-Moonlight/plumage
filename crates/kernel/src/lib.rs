@@ -5,6 +5,7 @@ mod curation;
 mod decision;
 mod design;
 mod fault;
+mod gate;
 mod issue_ref;
 mod item_kind;
 mod item_level;
@@ -37,6 +38,7 @@ pub use design::{
     PreviewFailure, Previewed, SignOff,
 };
 pub use fault::Fault;
+pub use gate::{GateChange, GateError, GateKind, GateRecord, MergeGates};
 pub use issue_ref::{IssueRef, IssueRefError, Tracker};
 pub use item_kind::ItemKind;
 pub use item_level::ItemLevel;

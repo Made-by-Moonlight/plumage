@@ -1,6 +1,6 @@
 use plumage_kernel::{Line, PlumeName, TextError};
 
-use crate::{BoardCommand, Command, CurateCommand, ProjectCommand};
+use crate::{BoardCommand, Command, CurateCommand, GatesCommand, ProjectCommand};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Designer {
@@ -86,6 +86,12 @@ impl Designer {
                 ProjectCommand::AcceptProposal { person, .. }
                 | ProjectCommand::DiscardProposal { person, .. }
                 | ProjectCommand::SignOff { person, .. } => fill(person),
+                ProjectCommand::Gates(gates) => match gates {
+                    GatesCommand::Add { person, .. }
+                    | GatesCommand::Remove { person, .. }
+                    | GatesCommand::Move { person, .. } => fill(person),
+                    GatesCommand::List { .. } => Ok(()),
+                },
                 ProjectCommand::Projects { .. }
                 | ProjectCommand::StartProject { .. }
                 | ProjectCommand::Project { .. }

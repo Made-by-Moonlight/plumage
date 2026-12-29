@@ -934,6 +934,7 @@ async fn keeps_merge_waits<S: ItemStore>(store: &S) -> Result<(), Breach> {
         merge_wait: Some(Box::new(MergeWait {
             why: text(Line::parse("it changes guarded files: Cargo.toml"))?,
             pull_request: text(Line::parse("https://example.test/pull/7"))?,
+            gate: Some(plumage_kernel::GateKind::YourApproval),
         })),
         ..plain
     };

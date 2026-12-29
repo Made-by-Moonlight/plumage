@@ -1153,6 +1153,7 @@ mod board {
         MergeWait {
             why: Line::parse("it changes guarded files: Cargo.toml").unwrap(),
             pull_request: Line::parse("https://example.test/pull/7").unwrap(),
+            gate: None,
         }
     }
 

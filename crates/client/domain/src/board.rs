@@ -187,8 +187,11 @@ impl Card {
             return format!("Paused on: {}", in_one_line(question));
         }
         if let Some(wait) = &self.merge_wait {
+            let gate = wait
+                .gate
+                .map_or_else(String::new, |gate| format!(" at the gate {}", gate.title()));
             return format!(
-                "Needs a person to merge it: {} ({})",
+                "Needs a person to merge it{gate}: {} ({})",
                 one_line(wait.why.as_str()),
                 wait.pull_request
             );
@@ -782,6 +785,7 @@ mod tests {
             merge_wait: Some(plumage_kernel::MergeWait {
                 why: Line::parse("it changes guarded files: Cargo.toml").unwrap(),
                 pull_request: Line::parse("https://forge.test/pull/7").unwrap(),
+                gate: None,
             }),
             ..card("a", 0, done.clone())
         };

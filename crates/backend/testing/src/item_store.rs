@@ -14,9 +14,9 @@ use plumage_backend_domain::{
 };
 use plumage_kernel::ItemEdit;
 use plumage_kernel::{
-    Awaited, ChatMessage, DecisionId, Design, DesignPreview, DesignVersion, Fault, ItemName,
-    KeptDesign, Line, PlumeName, PlumePresence, Previewed, Project, ProjectId, QuestionId,
-    RepoName, SignOff, UnixMillis, Work, WorkId, WorkIdeas,
+    Awaited, ChatMessage, DecisionId, Design, DesignPreview, DesignVersion, Fault, GateRecord,
+    ItemName, KeptDesign, Line, MergeGates, PlumeName, PlumePresence, Previewed, Project,
+    ProjectId, QuestionId, RepoName, SignOff, UnixMillis, Work, WorkId, WorkIdeas,
 };
 
 use crate::InjectedFault;
@@ -62,6 +62,8 @@ struct Chats {
     designs: Vec<(ProjectId, KeptDesign)>,
     previews: Vec<(ProjectId, DesignPreview)>,
     sign_offs: Vec<(ProjectId, SignOff)>,
+    gates: BTreeMap<ProjectId, MergeGates>,
+    gate_changes: Vec<(ProjectId, GateRecord)>,
     ideas: BTreeMap<(ProjectId, WorkId), WorkIdeas>,
 }
 
@@ -726,6 +728,73 @@ impl ChatStore for InMemoryItemStore {
         }))
     }
 
+    fn merge_gates(
+        &self,
+        project: &ProjectId,
+    ) -> impl Future<Output = Result<Option<MergeGates>, ItemStoreError>> {
+        ready(self.chat_read(|chats| {
+            chats.projects.contains_key(project).then(|| {
+                chats
+                    .gates
+                    .get(project)
+                    .cloned()
+                    .unwrap_or_else(MergeGates::standard)
+            })
+        }))
+    }
+
+    fn change_merge_gates(
+        &self,
+        project: &ProjectId,
+        expected: &MergeGates,
+        gates: &MergeGates,
+        record: &GateRecord,
+    ) -> impl Future<Output = Result<(), ChatWriteError>> {
+        ready(self.chat_write(|chats| {
+            if !chats.projects.contains_key(project) {
+                return Err(ChatWriteError::UnknownProject);
+            }
+            let now = chats
+                .gates
+                .get(project)
+                .cloned()
+                .unwrap_or_else(MergeGates::standard);
+            if &now != expected {
+                return Err(ChatWriteError::Changed);
+            }
+            chats.gates.insert(project.clone(), gates.clone());
+            chats.gate_changes.push((project.clone(), record.clone()));
+            Ok(())
+        }))
+    }
+
+    fn merge_gate_changes(
+        &self,
+        project: &ProjectId,
+    ) -> impl Future<Output = Result<Vec<GateRecord>, ItemStoreError>> {
+        ready(self.chat_read(|chats| {
+            chats
+                .gate_changes
+                .iter()
+                .filter(|(of, _)| of == project)
+                .map(|(_, record)| record.clone())
+                .collect()
+        }))
+    }
+
+    fn project_of_item(
+        &self,
+        item: &ItemName,
+    ) -> impl Future<Output = Result<Option<ProjectId>, ItemStoreError>> {
+        ready(self.chat_read(|chats| {
+            chats
+                .ideas
+                .iter()
+                .find(|(_, ideas)| ideas.sent.iter().any(|sent| &sent.draft.name == item))
+                .map(|((project, _), _)| project.clone())
+        }))
+    }
+
     fn refile_work(
         &self,
         project: &ProjectId,
@@ -867,6 +936,8 @@ impl ChatStore for InMemoryItemStore {
             chats.designs.retain(|(of, _)| of != project);
             chats.previews.retain(|(of, _)| of != project);
             chats.sign_offs.retain(|(of, _)| of != project);
+            chats.gates.remove(project);
+            chats.gate_changes.retain(|(of, _)| of != project);
             chats.ideas.retain(|(of, _), _| of != project);
             Ok(())
         }))

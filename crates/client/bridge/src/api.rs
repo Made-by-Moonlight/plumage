@@ -2188,6 +2188,7 @@ mod tests {
         unmerged.card.merge_wait = Some(plumage_kernel::MergeWait {
             why: plumage_kernel::Line::parse("it changes guarded files: Cargo.toml").unwrap(),
             pull_request: plumage_kernel::Line::parse("https://forge.test/pull/7").unwrap(),
+            gate: None,
         });
         assert_eq!(
             waiting_rows(&unmerged),

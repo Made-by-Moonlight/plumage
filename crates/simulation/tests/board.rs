@@ -227,6 +227,35 @@ mod board {
         ) -> Result<Vec<plumage_kernel::SignOff>, ItemStoreError> {
             self.store.sign_offs(project).await
         }
+        async fn merge_gates(
+            &self,
+            project: &ProjectId,
+        ) -> Result<Option<plumage_kernel::MergeGates>, ItemStoreError> {
+            self.store.merge_gates(project).await
+        }
+        async fn change_merge_gates(
+            &self,
+            project: &ProjectId,
+            expected: &plumage_kernel::MergeGates,
+            gates: &plumage_kernel::MergeGates,
+            record: &plumage_kernel::GateRecord,
+        ) -> Result<(), ChatWriteError> {
+            self.store
+                .change_merge_gates(project, expected, gates, record)
+                .await
+        }
+        async fn merge_gate_changes(
+            &self,
+            project: &ProjectId,
+        ) -> Result<Vec<plumage_kernel::GateRecord>, ItemStoreError> {
+            self.store.merge_gate_changes(project).await
+        }
+        async fn project_of_item(
+            &self,
+            item: &plumage_kernel::ItemName,
+        ) -> Result<Option<ProjectId>, ItemStoreError> {
+            self.store.project_of_item(item).await
+        }
         async fn previewed(
             &self,
             project: &ProjectId,

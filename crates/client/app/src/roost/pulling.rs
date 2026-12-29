@@ -106,7 +106,8 @@ impl<P: RoostPorts> Keeper<P> {
         }
         match self.checks_at(&repo, commit).await? {
             CiState::Passed | CiState::Absent if item.brief.verify.after_merge() => {
-                let landing = self.land(&repo, commit, &pull).await?;
+                let gates = self.gates_of(name).await?;
+                let landing = self.land(&repo, commit, &pull, &gates).await?;
                 self.ready_after_landing(name, landing)
             }
             CiState::Passed | CiState::Absent => Ok(Ready::Yes(None)),
