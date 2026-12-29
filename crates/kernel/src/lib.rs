@@ -57,7 +57,7 @@ pub use project::{
 };
 pub use question::{Opening, Question, Settled, Stage, Statement, Step, Turn};
 pub use release_reason::ReleaseReason;
-pub use rework_reason::{ReworkReason, ReworkStuck};
+pub use rework_reason::{MOST_REWORKS_TO_LAND, ReworkReason, ReworkStuck};
 pub use spec::{
     BuiltDifferently, CauseParts, Given, Giver, Settlement, Spec, SpecCause, SpecLine, SpecWording,
     Unchanged,
