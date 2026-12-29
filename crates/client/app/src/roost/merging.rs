@@ -1,7 +1,7 @@
 use plumage_client_domain::{Card, CardState, Guarded};
 use plumage_kernel::{
-    BranchName, CommitId, GateKind, ItemName, Line, MergeGates, MergeWait, PlumeName, Prose,
-    Remark, RepoName, ReworkReason, Verdict, VerifyAgainReason,
+    BranchName, CommitId, GateKind, ItemName, Line, MOST_REWORKS_TO_LAND, MergeGates, MergeWait,
+    PlumeName, Prose, Remark, RepoName, ReworkReason, Verdict, VerifyAgainReason,
 };
 
 use super::keeper::{Keeper, Rest};
@@ -220,7 +220,10 @@ impl<P: RoostPorts> Keeper<P> {
             Err(OpenReworkError::TooOften) => {
                 self.not_merged(
                     work,
-                    &format!("{headline}, and it was reworked as often as it may be"),
+                    &format!(
+                        "{headline}, and it was put right {MOST_REWORKS_TO_LAND} times to land \
+                         without success"
+                    ),
                     pull,
                     gate,
                 )

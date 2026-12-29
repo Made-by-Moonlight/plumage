@@ -34,3 +34,6 @@ pub enum ReworkStuck {
     /// Reworks have failed three times.
     ThirdFailed,
 }
+
+/// How often verified work that cannot land goes back to be put right before a person is asked.
+pub const MOST_REWORKS_TO_LAND: usize = 2;

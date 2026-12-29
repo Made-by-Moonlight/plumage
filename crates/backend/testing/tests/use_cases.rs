@@ -1582,6 +1582,74 @@ mod board {
         ));
     }
 
+    fn fail_with(world: &World, raw: &str, digit: &str, summary: &str) -> ItemName {
+        world.claim(raw, "tawny").unwrap();
+        world
+            .hand_in(raw, "tawny", "Done.", Some(digit), None)
+            .unwrap();
+        let verification = world
+            .report(raw, "tawny", digit, &[])
+            .unwrap()
+            .verification
+            .unwrap();
+        world.claim(verification.as_str(), "snowy").unwrap();
+        let judged = world.hand_in(
+            verification.as_str(),
+            "snowy",
+            summary,
+            None,
+            Some(Verdict::Fail),
+        );
+        judged.unwrap().unwrap()
+    }
+
+    fn land_by_rework(world: &World, last: &str) -> ItemName {
+        let rework = world
+            .open_rework(last, "c", ReworkReason::Conflict)
+            .unwrap();
+        world.claim(rework.as_str(), "heron").unwrap();
+        world.submit(rework.as_str(), "heron", "Fixed.").unwrap();
+        world.report(rework.as_str(), "heron", "b", &[]).unwrap();
+        let verification = format!("verify-{rework}");
+        world.claim(&verification, "snowy").unwrap();
+        world.judge(&verification, "snowy", Verdict::Pass).unwrap();
+        rework
+    }
+
+    #[test]
+    fn work_fixed_twice_before_it_passed_is_still_reworked_twice_to_land() {
+        let world = World::new();
+        world.add_here("x", Task::Work);
+        let first = fail_with(&world, "x", "1", "The tokens never rotate.");
+        let second = fail_with(&world, first.as_str(), "2", "The audit log is missing.");
+        assert!(!world.get(second.as_str()).unwrap().is_waiting_for_news());
+        world.verified(second.as_str());
+
+        let first_landing = land_by_rework(&world, second.as_str());
+        let second_landing = land_by_rework(&world, first_landing.as_str());
+        assert!(matches!(
+            world.open_rework(second_landing.as_str(), "d", ReworkReason::Conflict),
+            Err(OpenReworkError::TooOften)
+        ));
+    }
+
+    #[test]
+    fn reworks_to_land_do_not_count_as_failed_verdicts() {
+        let world = World::new();
+        world.add_here("x", Task::Work);
+        world.verified("x");
+        let landing = world.open_rework("x", "c", ReworkReason::Conflict).unwrap();
+        let mut last = landing;
+        for (digit, fault) in [
+            ("1", "The tokens never rotate."),
+            ("2", "The audit log is missing."),
+            ("3", "The docs are stale."),
+        ] {
+            last = fail_with(&world, last.as_str(), digit, fault);
+            assert!(!world.get(last.as_str()).unwrap().is_waiting_for_news());
+        }
+    }
+
     #[test]
     fn only_verified_work_is_reworked_this_way() {
         let world = World::new();

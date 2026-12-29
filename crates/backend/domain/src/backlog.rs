@@ -2,8 +2,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::time::Duration;
 
 use plumage_kernel::{
-    CommitId, Craft, DesignWait, ItemName, PlumeName, Prose, ROOST_SILENT, RepoName, ReworkReason,
-    ReworkStuck, Tag, Title, UnixMillis, Verdict, VerifyAgainReason,
+    CommitId, Craft, DesignWait, ItemName, MOST_REWORKS_TO_LAND, PlumeName, Prose, ROOST_SILENT,
+    RepoName, ReworkReason, ReworkStuck, Tag, Title, UnixMillis, Verdict, VerifyAgainReason,
 };
 
 use crate::hold::{Stuck, first_fault, why_not_fixed_again};
@@ -15,8 +15,6 @@ use crate::{
 pub const REWORKS_WITHOUT_ASKING: usize = 3;
 
 pub const MOST_VERIFICATIONS: usize = 3;
-
-pub const MOST_REWORKS_TO_LAND: usize = 2;
 
 pub const GIVING_UP_LASTS: Duration = Duration::from_hours(1);
 
@@ -549,7 +547,11 @@ impl<'a> Backlog<'a> {
             .flat_map(|it| self.chain_from(it))
             .collect();
         let first = chain.last().copied().unwrap_or(failed);
-        let reworks_so_far = chain.len().saturating_sub(1);
+        let reworks_so_far = chain
+            .iter()
+            .take(chain.len().saturating_sub(1))
+            .filter(|rework| !self.opened_to_land(rework))
+            .count();
         let number = u32::try_from(chain.len()).unwrap_or(u32::MAX).max(1);
         let rework = Item {
             name: self.first_free(|number| ItemName::for_rework(&first.name, number), number),
@@ -599,7 +601,20 @@ impl<'a> Backlog<'a> {
     }
 
     pub fn reworks_too_often(&self, work: &Item) -> bool {
-        self.next_rework(work, None).1 >= MOST_REWORKS_TO_LAND
+        self.landing_tries(work) >= MOST_REWORKS_TO_LAND
+    }
+
+    pub fn landing_tries(&self, work: &Item) -> usize {
+        self.chain_from(work)
+            .take_while(|item| self.opened_to_land(item))
+            .count()
+    }
+
+    fn opened_to_land(&self, rework: &Item) -> bool {
+        self.work_put_right_by(rework)
+            .and_then(|before| self.latest_verification_of(&before.name))
+            .and_then(|verification| self.items.get(verification))
+            .is_some_and(|verification| verdict_on(verification) == Some(Verdict::Pass))
     }
 
     pub fn rework_after(
