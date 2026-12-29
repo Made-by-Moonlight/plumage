@@ -1898,6 +1898,22 @@ impl BoardClient {
             })
     }
 
+    pub fn resume_roost(&self) -> Result<(), PauseFailure> {
+        let Some(roost) = self.roost.as_ref() else {
+            return Err(PauseFailure {
+                reason: RoostControlError::NotRunning.pause_refusal_words(),
+            });
+        };
+        runtime()
+            .map_err(|_unstartable| PauseFailure {
+                reason: "the app has no async runtime".to_owned(),
+            })?
+            .block_on(roost.resume())
+            .map_err(|error| PauseFailure {
+                reason: error.pause_refusal_words(),
+            })
+    }
+
     fn roost_and_plume(&self, plume: &str) -> Result<(&RoostSocket, PlumeName), PauseFailure> {
         let Some(roost) = self.roost.as_ref() else {
             return Err(PauseFailure {
