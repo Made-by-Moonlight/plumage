@@ -82,6 +82,7 @@ pub struct FeatureDto {
     pub reason: Option<String>,
     pub waited: String,
     pub stretches: Vec<StretchDto>,
+    pub spec_changes: Vec<u32>,
     pub sign_off: Option<SignOffDto>,
     pub gate: Option<GateStopDto>,
 }
@@ -112,7 +113,7 @@ fn count(number: usize) -> u32 {
     u32::try_from(number).unwrap_or(u32::MAX)
 }
 
-fn kind_dto(kind: StepKind) -> StepKindDto {
+pub(crate) fn kind_dto(kind: StepKind) -> StepKindDto {
     match kind {
         StepKind::WorkedOut => StepKindDto::WorkedOut,
         StepKind::Waiting => StepKindDto::Waiting,
@@ -217,6 +218,7 @@ fn feature_dto(
                 to: stretch.to,
             })
             .collect(),
+        spec_changes: feature.spec_changes.clone(),
         sign_off: feature.sign_off.as_ref().map(|sign_off| SignOffDto {
             project: sign_off.wait.project.to_string(),
             name: sign_off.wait.name.as_str().to_owned(),

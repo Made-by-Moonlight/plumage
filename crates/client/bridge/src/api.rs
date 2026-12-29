@@ -4,6 +4,7 @@ use std::sync::{Mutex, OnceLock};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 pub mod brain;
+pub mod feature_page;
 pub mod folds;
 pub mod project;
 pub mod under_way;

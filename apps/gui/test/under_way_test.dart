@@ -22,6 +22,7 @@ FeatureDto feature(
   bool priority = false,
   String waited = '3 h',
   List<StretchDto>? stretches,
+  List<int> specChanges = const [],
   SignOffDto? signOff,
   GateStopDto? gate,
 }) => FeatureDto(
@@ -33,6 +34,7 @@ FeatureDto feature(
   waited: waited,
   signOff: signOff,
   gate: gate,
+  specChanges: Uint32List.fromList(specChanges),
   stretches:
       stretches ??
       const [
@@ -209,6 +211,30 @@ void main() {
     expect(find.text('Planned'), findsOneWidget);
   });
 
+  testWidgets('a feature opens inside the app, under Work, and goes back', (
+    tester,
+  ) async {
+    await shown(
+      tester,
+      underWayOf([
+        project('Plumage', [moving]),
+      ]),
+    );
+
+    await tester.tap(find.byType(FeatureRow));
+    await tester.pumpAndSettle();
+
+    expect(find.text('The spec'), findsOneWidget);
+    expect(find.text('Atlas'), findsOneWidget);
+    expect(find.text('Settings'), findsOneWidget);
+    expect(find.byType(AppBar), findsNothing);
+
+    await tester.tap(find.text('All work'));
+    await tester.pumpAndSettle();
+    expect(find.text('The spec'), findsNothing);
+    expect(find.text('1 feature under way, 0 need you'), findsOneWidget);
+  });
+
   testWidgets('what needs you comes first, with its reason in words', (
     tester,
   ) async {
@@ -255,6 +281,7 @@ void main() {
       'Fixed again',
       'Waiting for you',
       'Merged',
+      'Spec changed',
     ]) {
       expect(find.text(words), findsOneWidget);
     }
@@ -265,6 +292,22 @@ void main() {
       find.bySemanticsLabel(RegExp('Title of asking, needs you, 2 d')),
       findsOneWidget,
     );
+  });
+
+  testWidgets('a feature whose spec changed draws without trouble', (
+    tester,
+  ) async {
+    await shown(
+      tester,
+      underWayOf([
+        project('Plumage', [
+          feature('marked', specChanges: const [0, 4000, 10000]),
+        ]),
+      ]),
+    );
+
+    expect(find.text('Title of marked'), findsOneWidget);
+    expect(tester.takeException(), isNull);
   });
 
   testWidgets('the filters keep what needs you, or what waits', (tester) async {

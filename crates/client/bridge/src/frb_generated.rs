@@ -40,7 +40,7 @@ flutter_rust_bridge::frb_generated_boilerplate!(
     default_rust_auto_opaque = RustAutoOpaqueMoi,
 );
 pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_VERSION: &str = "2.13.0";
-pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = 1751952680;
+pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = 1764100407;
 
 // Section: executor
 
@@ -1038,6 +1038,59 @@ fn wire__crate__api__BoardClient_edit_item_impl(
                     )?;
                     std::result::Result::Ok(output_ok)
                 })())
+            }
+        },
+    )
+}
+fn wire__crate__api__BoardClient_feature_page_impl(
+    port_: flutter_rust_bridge::for_generated::MessagePort,
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_normal::<flutter_rust_bridge::for_generated::SseCodec, _, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "BoardClient_feature_page",
+            port: Some(port_),
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_that = <RustOpaqueMoi<
+                flutter_rust_bridge::for_generated::RustAutoOpaqueInner<BoardClient>,
+            >>::sse_decode(&mut deserializer);
+            let api_name = <String>::sse_decode(&mut deserializer);
+            deserializer.end();
+            move |context| {
+                transform_result_sse::<_, crate::api::feature_page::FeaturePageFailure>(
+                    (move || {
+                        let mut api_that_guard = None;
+                        let decode_indices_ =
+                            flutter_rust_bridge::for_generated::lockable_compute_decode_order(
+                                vec![flutter_rust_bridge::for_generated::LockableOrderInfo::new(
+                                    &api_that, 0, false,
+                                )],
+                            );
+                        for i in decode_indices_ {
+                            match i {
+                                0 => api_that_guard = Some(api_that.lockable_decode_sync_ref()),
+                                _ => unreachable!(),
+                            }
+                        }
+                        let api_that_guard = api_that_guard.unwrap();
+                        let output_ok =
+                            crate::api::BoardClient::feature_page(&*api_that_guard, api_name)?;
+                        std::result::Result::Ok(output_ok)
+                    })(),
+                )
             }
         },
     )
@@ -3340,6 +3393,46 @@ impl SseDecode for crate::api::EditInput {
     }
 }
 
+impl SseDecode for crate::api::feature_page::EventAnswerDto {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut var_by = <String>::sse_decode(deserializer);
+        let mut var_text = <String>::sse_decode(deserializer);
+        let mut var_byAgent = <bool>::sse_decode(deserializer);
+        return crate::api::feature_page::EventAnswerDto {
+            by: var_by,
+            text: var_text,
+            by_agent: var_byAgent,
+        };
+    }
+}
+
+impl SseDecode for crate::api::feature_page::EventChoiceDto {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut var_text = <String>::sse_decode(deserializer);
+        let mut var_chosen = <bool>::sse_decode(deserializer);
+        return crate::api::feature_page::EventChoiceDto {
+            text: var_text,
+            chosen: var_chosen,
+        };
+    }
+}
+
+impl SseDecode for crate::api::feature_page::EventKindDto {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut inner = <i32>::sse_decode(deserializer);
+        return match inner {
+            0 => crate::api::feature_page::EventKindDto::Agreed,
+            1 => crate::api::feature_page::EventKindDto::FailedCheck,
+            2 => crate::api::feature_page::EventKindDto::Question,
+            3 => crate::api::feature_page::EventKindDto::Merged,
+            _ => unreachable!("Invalid variant for EventKindDto: {}", inner),
+        };
+    }
+}
+
 impl SseDecode for f32 {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
@@ -3357,6 +3450,7 @@ impl SseDecode for crate::api::under_way::FeatureDto {
         let mut var_reason = <Option<String>>::sse_decode(deserializer);
         let mut var_waited = <String>::sse_decode(deserializer);
         let mut var_stretches = <Vec<crate::api::under_way::StretchDto>>::sse_decode(deserializer);
+        let mut var_specChanges = <Vec<u32>>::sse_decode(deserializer);
         let mut var_signOff = <Option<crate::api::under_way::SignOffDto>>::sse_decode(deserializer);
         let mut var_gate = <Option<crate::api::under_way::GateStopDto>>::sse_decode(deserializer);
         return crate::api::under_way::FeatureDto {
@@ -3367,8 +3461,123 @@ impl SseDecode for crate::api::under_way::FeatureDto {
             reason: var_reason,
             waited: var_waited,
             stretches: var_stretches,
+            spec_changes: var_specChanges,
             sign_off: var_signOff,
             gate: var_gate,
+        };
+    }
+}
+
+impl SseDecode for crate::api::feature_page::FeatureEventDto {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut var_number = <u32>::sse_decode(deserializer);
+        let mut var_kind = <crate::api::feature_page::EventKindDto>::sse_decode(deserializer);
+        let mut var_place = <u32>::sse_decode(deserializer);
+        let mut var_title = <String>::sse_decode(deserializer);
+        let mut var_when = <String>::sse_decode(deserializer);
+        let mut var_body = <String>::sse_decode(deserializer);
+        let mut var_choices =
+            <Vec<crate::api::feature_page::EventChoiceDto>>::sse_decode(deserializer);
+        let mut var_answer =
+            <Option<crate::api::feature_page::EventAnswerDto>>::sse_decode(deserializer);
+        let mut var_did = <String>::sse_decode(deserializer);
+        return crate::api::feature_page::FeatureEventDto {
+            number: var_number,
+            kind: var_kind,
+            place: var_place,
+            title: var_title,
+            when: var_when,
+            body: var_body,
+            choices: var_choices,
+            answer: var_answer,
+            did: var_did,
+        };
+    }
+}
+
+impl SseDecode for crate::api::feature_page::FeatureLineDto {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut var_first = <String>::sse_decode(deserializer);
+        let mut var_now = <String>::sse_decode(deserializer);
+        let mut var_was = <Option<String>>::sse_decode(deserializer);
+        let mut var_flag = <Option<String>>::sse_decode(deserializer);
+        let mut var_agreedAtStart = <bool>::sse_decode(deserializer);
+        let mut var_addedBy = <Option<u32>>::sse_decode(deserializer);
+        let mut var_changedBy = <Option<u32>>::sse_decode(deserializer);
+        let mut var_causedBy = <Vec<u32>>::sse_decode(deserializer);
+        return crate::api::feature_page::FeatureLineDto {
+            first: var_first,
+            now: var_now,
+            was: var_was,
+            flag: var_flag,
+            agreed_at_start: var_agreedAtStart,
+            added_by: var_addedBy,
+            changed_by: var_changedBy,
+            caused_by: var_causedBy,
+        };
+    }
+}
+
+impl SseDecode for crate::api::feature_page::FeaturePageDto {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut var_name = <String>::sse_decode(deserializer);
+        let mut var_title = <String>::sse_decode(deserializer);
+        let mut var_project = <Option<String>>::sse_decode(deserializer);
+        let mut var_what = <Option<String>>::sse_decode(deserializer);
+        let mut var_why = <Option<String>>::sse_decode(deserializer);
+        let mut var_stretches = <Vec<crate::api::under_way::StretchDto>>::sse_decode(deserializer);
+        let mut var_began = <String>::sse_decode(deserializer);
+        let mut var_waited = <Option<String>>::sse_decode(deserializer);
+        let mut var_ended = <Option<String>>::sse_decode(deserializer);
+        let mut var_events =
+            <Vec<crate::api::feature_page::FeatureEventDto>>::sse_decode(deserializer);
+        let mut var_lines =
+            <Vec<crate::api::feature_page::FeatureLineDto>>::sse_decode(deserializer);
+        let mut var_leftOut = <Vec<String>>::sse_decode(deserializer);
+        let mut var_hasSpec = <bool>::sse_decode(deserializer);
+        return crate::api::feature_page::FeaturePageDto {
+            name: var_name,
+            title: var_title,
+            project: var_project,
+            what: var_what,
+            why: var_why,
+            stretches: var_stretches,
+            began: var_began,
+            waited: var_waited,
+            ended: var_ended,
+            events: var_events,
+            lines: var_lines,
+            left_out: var_leftOut,
+            has_spec: var_hasSpec,
+        };
+    }
+}
+
+impl SseDecode for crate::api::feature_page::FeaturePageFailure {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut var_problem =
+            <crate::api::feature_page::FeaturePageProblem>::sse_decode(deserializer);
+        return crate::api::feature_page::FeaturePageFailure {
+            problem: var_problem,
+        };
+    }
+}
+
+impl SseDecode for crate::api::feature_page::FeaturePageProblem {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut inner = <i32>::sse_decode(deserializer);
+        return match inner {
+            0 => crate::api::feature_page::FeaturePageProblem::RuntimeUnavailable,
+            1 => crate::api::feature_page::FeaturePageProblem::ServerUnreachable,
+            2 => crate::api::feature_page::FeaturePageProblem::BoardUnavailable,
+            3 => crate::api::feature_page::FeaturePageProblem::ServerMisbehaved,
+            4 => crate::api::feature_page::FeaturePageProblem::NoSuchFeature,
+            _ => unreachable!("Invalid variant for FeaturePageProblem: {}", inner),
         };
     }
 }
@@ -3984,6 +4193,20 @@ impl SseDecode for Vec<crate::api::project::DesignPictureDto> {
     }
 }
 
+impl SseDecode for Vec<crate::api::feature_page::EventChoiceDto> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut len_ = <i32>::sse_decode(deserializer);
+        let mut ans_ = Vec::with_capacity(len_ as usize);
+        for idx_ in 0..len_ {
+            ans_.push(<crate::api::feature_page::EventChoiceDto>::sse_decode(
+                deserializer,
+            ));
+        }
+        return ans_;
+    }
+}
+
 impl SseDecode for Vec<crate::api::under_way::FeatureDto> {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
@@ -3991,6 +4214,34 @@ impl SseDecode for Vec<crate::api::under_way::FeatureDto> {
         let mut ans_ = Vec::with_capacity(len_ as usize);
         for idx_ in 0..len_ {
             ans_.push(<crate::api::under_way::FeatureDto>::sse_decode(
+                deserializer,
+            ));
+        }
+        return ans_;
+    }
+}
+
+impl SseDecode for Vec<crate::api::feature_page::FeatureEventDto> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut len_ = <i32>::sse_decode(deserializer);
+        let mut ans_ = Vec::with_capacity(len_ as usize);
+        for idx_ in 0..len_ {
+            ans_.push(<crate::api::feature_page::FeatureEventDto>::sse_decode(
+                deserializer,
+            ));
+        }
+        return ans_;
+    }
+}
+
+impl SseDecode for Vec<crate::api::feature_page::FeatureLineDto> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut len_ = <i32>::sse_decode(deserializer);
+        let mut ans_ = Vec::with_capacity(len_ as usize);
+        for idx_ in 0..len_ {
+            ans_.push(<crate::api::feature_page::FeatureLineDto>::sse_decode(
                 deserializer,
             ));
         }
@@ -4370,6 +4621,19 @@ impl SseDecode for Option<crate::api::CardLevel> {
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
         if (<bool>::sse_decode(deserializer)) {
             return Some(<crate::api::CardLevel>::sse_decode(deserializer));
+        } else {
+            return None;
+        }
+    }
+}
+
+impl SseDecode for Option<crate::api::feature_page::EventAnswerDto> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        if (<bool>::sse_decode(deserializer)) {
+            return Some(<crate::api::feature_page::EventAnswerDto>::sse_decode(
+                deserializer,
+            ));
         } else {
             return None;
         }
@@ -5254,39 +5518,40 @@ fn pde_ffi_dispatcher_primary_impl(
             data_len,
         ),
         19 => wire__crate__api__BoardClient_edit_item_impl(port, ptr, rust_vec_len, data_len),
-        20 => wire__crate__api__BoardClient_item_impl(port, ptr, rust_vec_len, data_len),
-        21 => wire__crate__api__BoardClient_list_projects_impl(port, ptr, rust_vec_len, data_len),
-        22 => wire__crate__api__BoardClient_load_impl(port, ptr, rust_vec_len, data_len),
-        23 => wire__crate__api__BoardClient_pause_plume_impl(port, ptr, rust_vec_len, data_len),
-        24 => wire__crate__api__BoardClient_plumes_impl(port, ptr, rust_vec_len, data_len),
-        25 => wire__crate__api__BoardClient_prices_impl(port, ptr, rust_vec_len, data_len),
-        26 => wire__crate__api__BoardClient_questions_impl(port, ptr, rust_vec_len, data_len),
-        27 => wire__crate__api__BoardClient_read_project_impl(port, ptr, rust_vec_len, data_len),
-        28 => wire__crate__api__BoardClient_remove_project_impl(port, ptr, rust_vec_len, data_len),
-        29 => wire__crate__api__BoardClient_remove_work_impl(port, ptr, rust_vec_len, data_len),
-        30 => wire__crate__api__BoardClient_request_context_impl(port, ptr, rust_vec_len, data_len),
-        31 => wire__crate__api__BoardClient_restore_work_impl(port, ptr, rust_vec_len, data_len),
-        32 => wire__crate__api__BoardClient_resume_plume_impl(port, ptr, rust_vec_len, data_len),
-        33 => wire__crate__api__BoardClient_resume_roost_impl(port, ptr, rust_vec_len, data_len),
-        34 => wire__crate__api__BoardClient_say_in_project_impl(port, ptr, rust_vec_len, data_len),
-        35 => wire__crate__api__BoardClient_server_here_impl(port, ptr, rust_vec_len, data_len),
-        36 => wire__crate__api__BoardClient_set_plume_limit_impl(port, ptr, rust_vec_len, data_len),
-        37 => wire__crate__api__BoardClient_set_price_impl(port, ptr, rust_vec_len, data_len),
-        38 => wire__crate__api__BoardClient_sign_off_design_impl(port, ptr, rust_vec_len, data_len),
-        39 => wire__crate__api__BoardClient_start_plumage_impl(port, ptr, rust_vec_len, data_len),
-        40 => wire__crate__api__BoardClient_start_project_impl(port, ptr, rust_vec_len, data_len),
-        41 => wire__crate__api__BoardClient_under_way_impl(port, ptr, rust_vec_len, data_len),
-        42 => wire__crate__api__BoardClient_watch_impl(port, ptr, rust_vec_len, data_len),
-        43 => wire__crate__api__BoardClient_watch_list_impl(port, ptr, rust_vec_len, data_len),
-        44 => wire__crate__api__BoardClient_watch_plume_impl(port, ptr, rust_vec_len, data_len),
-        45 => wire__crate__api__BoardClient_withdraw_impl(port, ptr, rust_vec_len, data_len),
-        46 => wire__crate__api__folds__fold_thread_impl(port, ptr, rust_vec_len, data_len),
-        47 => wire__crate__api__folds__folded_threads_impl(port, ptr, rust_vec_len, data_len),
-        48 => wire__crate__api__init_app_impl(port, ptr, rust_vec_len, data_len),
-        49 => wire__crate__api__open_link_impl(port, ptr, rust_vec_len, data_len),
-        50 => wire__crate__api__updates__restart_app_impl(port, ptr, rust_vec_len, data_len),
-        51 => wire__crate__api__updates__set_updates_impl(port, ptr, rust_vec_len, data_len),
-        52 => wire__crate__api__updates__updates_impl(port, ptr, rust_vec_len, data_len),
+        20 => wire__crate__api__BoardClient_feature_page_impl(port, ptr, rust_vec_len, data_len),
+        21 => wire__crate__api__BoardClient_item_impl(port, ptr, rust_vec_len, data_len),
+        22 => wire__crate__api__BoardClient_list_projects_impl(port, ptr, rust_vec_len, data_len),
+        23 => wire__crate__api__BoardClient_load_impl(port, ptr, rust_vec_len, data_len),
+        24 => wire__crate__api__BoardClient_pause_plume_impl(port, ptr, rust_vec_len, data_len),
+        25 => wire__crate__api__BoardClient_plumes_impl(port, ptr, rust_vec_len, data_len),
+        26 => wire__crate__api__BoardClient_prices_impl(port, ptr, rust_vec_len, data_len),
+        27 => wire__crate__api__BoardClient_questions_impl(port, ptr, rust_vec_len, data_len),
+        28 => wire__crate__api__BoardClient_read_project_impl(port, ptr, rust_vec_len, data_len),
+        29 => wire__crate__api__BoardClient_remove_project_impl(port, ptr, rust_vec_len, data_len),
+        30 => wire__crate__api__BoardClient_remove_work_impl(port, ptr, rust_vec_len, data_len),
+        31 => wire__crate__api__BoardClient_request_context_impl(port, ptr, rust_vec_len, data_len),
+        32 => wire__crate__api__BoardClient_restore_work_impl(port, ptr, rust_vec_len, data_len),
+        33 => wire__crate__api__BoardClient_resume_plume_impl(port, ptr, rust_vec_len, data_len),
+        34 => wire__crate__api__BoardClient_resume_roost_impl(port, ptr, rust_vec_len, data_len),
+        35 => wire__crate__api__BoardClient_say_in_project_impl(port, ptr, rust_vec_len, data_len),
+        36 => wire__crate__api__BoardClient_server_here_impl(port, ptr, rust_vec_len, data_len),
+        37 => wire__crate__api__BoardClient_set_plume_limit_impl(port, ptr, rust_vec_len, data_len),
+        38 => wire__crate__api__BoardClient_set_price_impl(port, ptr, rust_vec_len, data_len),
+        39 => wire__crate__api__BoardClient_sign_off_design_impl(port, ptr, rust_vec_len, data_len),
+        40 => wire__crate__api__BoardClient_start_plumage_impl(port, ptr, rust_vec_len, data_len),
+        41 => wire__crate__api__BoardClient_start_project_impl(port, ptr, rust_vec_len, data_len),
+        42 => wire__crate__api__BoardClient_under_way_impl(port, ptr, rust_vec_len, data_len),
+        43 => wire__crate__api__BoardClient_watch_impl(port, ptr, rust_vec_len, data_len),
+        44 => wire__crate__api__BoardClient_watch_list_impl(port, ptr, rust_vec_len, data_len),
+        45 => wire__crate__api__BoardClient_watch_plume_impl(port, ptr, rust_vec_len, data_len),
+        46 => wire__crate__api__BoardClient_withdraw_impl(port, ptr, rust_vec_len, data_len),
+        47 => wire__crate__api__folds__fold_thread_impl(port, ptr, rust_vec_len, data_len),
+        48 => wire__crate__api__folds__folded_threads_impl(port, ptr, rust_vec_len, data_len),
+        49 => wire__crate__api__init_app_impl(port, ptr, rust_vec_len, data_len),
+        50 => wire__crate__api__open_link_impl(port, ptr, rust_vec_len, data_len),
+        51 => wire__crate__api__updates__restart_app_impl(port, ptr, rust_vec_len, data_len),
+        52 => wire__crate__api__updates__set_updates_impl(port, ptr, rust_vec_len, data_len),
+        53 => wire__crate__api__updates__updates_impl(port, ptr, rust_vec_len, data_len),
         _ => unreachable!(),
     }
 }
@@ -6138,6 +6403,72 @@ impl flutter_rust_bridge::IntoIntoDart<crate::api::EditInput> for crate::api::Ed
     }
 }
 // Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::api::feature_page::EventAnswerDto {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        [
+            self.by.into_into_dart().into_dart(),
+            self.text.into_into_dart().into_dart(),
+            self.by_agent.into_into_dart().into_dart(),
+        ]
+        .into_dart()
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive
+    for crate::api::feature_page::EventAnswerDto
+{
+}
+impl flutter_rust_bridge::IntoIntoDart<crate::api::feature_page::EventAnswerDto>
+    for crate::api::feature_page::EventAnswerDto
+{
+    fn into_into_dart(self) -> crate::api::feature_page::EventAnswerDto {
+        self
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::api::feature_page::EventChoiceDto {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        [
+            self.text.into_into_dart().into_dart(),
+            self.chosen.into_into_dart().into_dart(),
+        ]
+        .into_dart()
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive
+    for crate::api::feature_page::EventChoiceDto
+{
+}
+impl flutter_rust_bridge::IntoIntoDart<crate::api::feature_page::EventChoiceDto>
+    for crate::api::feature_page::EventChoiceDto
+{
+    fn into_into_dart(self) -> crate::api::feature_page::EventChoiceDto {
+        self
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::api::feature_page::EventKindDto {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        match self {
+            Self::Agreed => 0.into_dart(),
+            Self::FailedCheck => 1.into_dart(),
+            Self::Question => 2.into_dart(),
+            Self::Merged => 3.into_dart(),
+            _ => unreachable!(),
+        }
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive
+    for crate::api::feature_page::EventKindDto
+{
+}
+impl flutter_rust_bridge::IntoIntoDart<crate::api::feature_page::EventKindDto>
+    for crate::api::feature_page::EventKindDto
+{
+    fn into_into_dart(self) -> crate::api::feature_page::EventKindDto {
+        self
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
 impl flutter_rust_bridge::IntoDart for crate::api::under_way::FeatureDto {
     fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
         [
@@ -6148,6 +6479,7 @@ impl flutter_rust_bridge::IntoDart for crate::api::under_way::FeatureDto {
             self.reason.into_into_dart().into_dart(),
             self.waited.into_into_dart().into_dart(),
             self.stretches.into_into_dart().into_dart(),
+            self.spec_changes.into_into_dart().into_dart(),
             self.sign_off.into_into_dart().into_dart(),
             self.gate.into_into_dart().into_dart(),
         ]
@@ -6162,6 +6494,134 @@ impl flutter_rust_bridge::IntoIntoDart<crate::api::under_way::FeatureDto>
     for crate::api::under_way::FeatureDto
 {
     fn into_into_dart(self) -> crate::api::under_way::FeatureDto {
+        self
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::api::feature_page::FeatureEventDto {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        [
+            self.number.into_into_dart().into_dart(),
+            self.kind.into_into_dart().into_dart(),
+            self.place.into_into_dart().into_dart(),
+            self.title.into_into_dart().into_dart(),
+            self.when.into_into_dart().into_dart(),
+            self.body.into_into_dart().into_dart(),
+            self.choices.into_into_dart().into_dart(),
+            self.answer.into_into_dart().into_dart(),
+            self.did.into_into_dart().into_dart(),
+        ]
+        .into_dart()
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive
+    for crate::api::feature_page::FeatureEventDto
+{
+}
+impl flutter_rust_bridge::IntoIntoDart<crate::api::feature_page::FeatureEventDto>
+    for crate::api::feature_page::FeatureEventDto
+{
+    fn into_into_dart(self) -> crate::api::feature_page::FeatureEventDto {
+        self
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::api::feature_page::FeatureLineDto {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        [
+            self.first.into_into_dart().into_dart(),
+            self.now.into_into_dart().into_dart(),
+            self.was.into_into_dart().into_dart(),
+            self.flag.into_into_dart().into_dart(),
+            self.agreed_at_start.into_into_dart().into_dart(),
+            self.added_by.into_into_dart().into_dart(),
+            self.changed_by.into_into_dart().into_dart(),
+            self.caused_by.into_into_dart().into_dart(),
+        ]
+        .into_dart()
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive
+    for crate::api::feature_page::FeatureLineDto
+{
+}
+impl flutter_rust_bridge::IntoIntoDart<crate::api::feature_page::FeatureLineDto>
+    for crate::api::feature_page::FeatureLineDto
+{
+    fn into_into_dart(self) -> crate::api::feature_page::FeatureLineDto {
+        self
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::api::feature_page::FeaturePageDto {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        [
+            self.name.into_into_dart().into_dart(),
+            self.title.into_into_dart().into_dart(),
+            self.project.into_into_dart().into_dart(),
+            self.what.into_into_dart().into_dart(),
+            self.why.into_into_dart().into_dart(),
+            self.stretches.into_into_dart().into_dart(),
+            self.began.into_into_dart().into_dart(),
+            self.waited.into_into_dart().into_dart(),
+            self.ended.into_into_dart().into_dart(),
+            self.events.into_into_dart().into_dart(),
+            self.lines.into_into_dart().into_dart(),
+            self.left_out.into_into_dart().into_dart(),
+            self.has_spec.into_into_dart().into_dart(),
+        ]
+        .into_dart()
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive
+    for crate::api::feature_page::FeaturePageDto
+{
+}
+impl flutter_rust_bridge::IntoIntoDart<crate::api::feature_page::FeaturePageDto>
+    for crate::api::feature_page::FeaturePageDto
+{
+    fn into_into_dart(self) -> crate::api::feature_page::FeaturePageDto {
+        self
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::api::feature_page::FeaturePageFailure {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        [self.problem.into_into_dart().into_dart()].into_dart()
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive
+    for crate::api::feature_page::FeaturePageFailure
+{
+}
+impl flutter_rust_bridge::IntoIntoDart<crate::api::feature_page::FeaturePageFailure>
+    for crate::api::feature_page::FeaturePageFailure
+{
+    fn into_into_dart(self) -> crate::api::feature_page::FeaturePageFailure {
+        self
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::api::feature_page::FeaturePageProblem {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        match self {
+            Self::RuntimeUnavailable => 0.into_dart(),
+            Self::ServerUnreachable => 1.into_dart(),
+            Self::BoardUnavailable => 2.into_dart(),
+            Self::ServerMisbehaved => 3.into_dart(),
+            Self::NoSuchFeature => 4.into_dart(),
+            _ => unreachable!(),
+        }
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive
+    for crate::api::feature_page::FeaturePageProblem
+{
+}
+impl flutter_rust_bridge::IntoIntoDart<crate::api::feature_page::FeaturePageProblem>
+    for crate::api::feature_page::FeaturePageProblem
+{
+    fn into_into_dart(self) -> crate::api::feature_page::FeaturePageProblem {
         self
     }
 }
@@ -8062,6 +8522,41 @@ impl SseEncode for crate::api::EditInput {
     }
 }
 
+impl SseEncode for crate::api::feature_page::EventAnswerDto {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <String>::sse_encode(self.by, serializer);
+        <String>::sse_encode(self.text, serializer);
+        <bool>::sse_encode(self.by_agent, serializer);
+    }
+}
+
+impl SseEncode for crate::api::feature_page::EventChoiceDto {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <String>::sse_encode(self.text, serializer);
+        <bool>::sse_encode(self.chosen, serializer);
+    }
+}
+
+impl SseEncode for crate::api::feature_page::EventKindDto {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <i32>::sse_encode(
+            match self {
+                crate::api::feature_page::EventKindDto::Agreed => 0,
+                crate::api::feature_page::EventKindDto::FailedCheck => 1,
+                crate::api::feature_page::EventKindDto::Question => 2,
+                crate::api::feature_page::EventKindDto::Merged => 3,
+                _ => {
+                    unimplemented!("");
+                }
+            },
+            serializer,
+        );
+    }
+}
+
 impl SseEncode for f32 {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
@@ -8079,8 +8574,83 @@ impl SseEncode for crate::api::under_way::FeatureDto {
         <Option<String>>::sse_encode(self.reason, serializer);
         <String>::sse_encode(self.waited, serializer);
         <Vec<crate::api::under_way::StretchDto>>::sse_encode(self.stretches, serializer);
+        <Vec<u32>>::sse_encode(self.spec_changes, serializer);
         <Option<crate::api::under_way::SignOffDto>>::sse_encode(self.sign_off, serializer);
         <Option<crate::api::under_way::GateStopDto>>::sse_encode(self.gate, serializer);
+    }
+}
+
+impl SseEncode for crate::api::feature_page::FeatureEventDto {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <u32>::sse_encode(self.number, serializer);
+        <crate::api::feature_page::EventKindDto>::sse_encode(self.kind, serializer);
+        <u32>::sse_encode(self.place, serializer);
+        <String>::sse_encode(self.title, serializer);
+        <String>::sse_encode(self.when, serializer);
+        <String>::sse_encode(self.body, serializer);
+        <Vec<crate::api::feature_page::EventChoiceDto>>::sse_encode(self.choices, serializer);
+        <Option<crate::api::feature_page::EventAnswerDto>>::sse_encode(self.answer, serializer);
+        <String>::sse_encode(self.did, serializer);
+    }
+}
+
+impl SseEncode for crate::api::feature_page::FeatureLineDto {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <String>::sse_encode(self.first, serializer);
+        <String>::sse_encode(self.now, serializer);
+        <Option<String>>::sse_encode(self.was, serializer);
+        <Option<String>>::sse_encode(self.flag, serializer);
+        <bool>::sse_encode(self.agreed_at_start, serializer);
+        <Option<u32>>::sse_encode(self.added_by, serializer);
+        <Option<u32>>::sse_encode(self.changed_by, serializer);
+        <Vec<u32>>::sse_encode(self.caused_by, serializer);
+    }
+}
+
+impl SseEncode for crate::api::feature_page::FeaturePageDto {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <String>::sse_encode(self.name, serializer);
+        <String>::sse_encode(self.title, serializer);
+        <Option<String>>::sse_encode(self.project, serializer);
+        <Option<String>>::sse_encode(self.what, serializer);
+        <Option<String>>::sse_encode(self.why, serializer);
+        <Vec<crate::api::under_way::StretchDto>>::sse_encode(self.stretches, serializer);
+        <String>::sse_encode(self.began, serializer);
+        <Option<String>>::sse_encode(self.waited, serializer);
+        <Option<String>>::sse_encode(self.ended, serializer);
+        <Vec<crate::api::feature_page::FeatureEventDto>>::sse_encode(self.events, serializer);
+        <Vec<crate::api::feature_page::FeatureLineDto>>::sse_encode(self.lines, serializer);
+        <Vec<String>>::sse_encode(self.left_out, serializer);
+        <bool>::sse_encode(self.has_spec, serializer);
+    }
+}
+
+impl SseEncode for crate::api::feature_page::FeaturePageFailure {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <crate::api::feature_page::FeaturePageProblem>::sse_encode(self.problem, serializer);
+    }
+}
+
+impl SseEncode for crate::api::feature_page::FeaturePageProblem {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <i32>::sse_encode(
+            match self {
+                crate::api::feature_page::FeaturePageProblem::RuntimeUnavailable => 0,
+                crate::api::feature_page::FeaturePageProblem::ServerUnreachable => 1,
+                crate::api::feature_page::FeaturePageProblem::BoardUnavailable => 2,
+                crate::api::feature_page::FeaturePageProblem::ServerMisbehaved => 3,
+                crate::api::feature_page::FeaturePageProblem::NoSuchFeature => 4,
+                _ => {
+                    unimplemented!("");
+                }
+            },
+            serializer,
+        );
     }
 }
 
@@ -8549,12 +9119,42 @@ impl SseEncode for Vec<crate::api::project::DesignPictureDto> {
     }
 }
 
+impl SseEncode for Vec<crate::api::feature_page::EventChoiceDto> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <i32>::sse_encode(self.len() as _, serializer);
+        for item in self {
+            <crate::api::feature_page::EventChoiceDto>::sse_encode(item, serializer);
+        }
+    }
+}
+
 impl SseEncode for Vec<crate::api::under_way::FeatureDto> {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
         <i32>::sse_encode(self.len() as _, serializer);
         for item in self {
             <crate::api::under_way::FeatureDto>::sse_encode(item, serializer);
+        }
+    }
+}
+
+impl SseEncode for Vec<crate::api::feature_page::FeatureEventDto> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <i32>::sse_encode(self.len() as _, serializer);
+        for item in self {
+            <crate::api::feature_page::FeatureEventDto>::sse_encode(item, serializer);
+        }
+    }
+}
+
+impl SseEncode for Vec<crate::api::feature_page::FeatureLineDto> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <i32>::sse_encode(self.len() as _, serializer);
+        for item in self {
+            <crate::api::feature_page::FeatureLineDto>::sse_encode(item, serializer);
         }
     }
 }
@@ -8863,6 +9463,16 @@ impl SseEncode for Option<crate::api::CardLevel> {
         <bool>::sse_encode(self.is_some(), serializer);
         if let Some(value) = self {
             <crate::api::CardLevel>::sse_encode(value, serializer);
+        }
+    }
+}
+
+impl SseEncode for Option<crate::api::feature_page::EventAnswerDto> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <bool>::sse_encode(self.is_some(), serializer);
+        if let Some(value) = self {
+            <crate::api::feature_page::EventAnswerDto>::sse_encode(value, serializer);
         }
     }
 }

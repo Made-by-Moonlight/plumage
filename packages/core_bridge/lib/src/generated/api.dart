@@ -4,6 +4,7 @@
 // ignore_for_file: invalid_use_of_internal_member, unused_import, unnecessary_import
 
 import 'api/brain.dart';
+import 'api/feature_page.dart';
 import 'api/project.dart';
 import 'api/under_way.dart';
 import 'frb_generated.dart';
@@ -84,6 +85,8 @@ abstract class BoardClient implements RustOpaqueInterface {
   });
 
   Future<bool> editItem({required String name, required EditInput changes});
+
+  Future<FeaturePageDto> featurePage({required String name});
 
   Future<ItemDto> item({required String name});
 

@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:typed_data';
 
 import 'package:core_bridge/core_bridge.dart';
 import 'package:design_system/design_system.dart';
@@ -6,6 +7,7 @@ import 'package:material_ui/material_ui.dart';
 
 import 'board_screen.dart';
 import 'failures.dart';
+import 'feature_page.dart';
 import 'gates_panel.dart';
 import 'item_sheet.dart';
 import 'project_screen.dart';
@@ -149,9 +151,30 @@ class WorkScreen extends StatefulWidget {
 
 class _WorkScreenState extends State<WorkScreen> {
   late WorkView view = widget.initialView;
+  String? feature;
 
   @override
   Widget build(BuildContext context) {
+    final opened = feature;
+    return Stack(
+      fit: StackFit.expand,
+      children: [
+        Visibility(
+          visible: opened == null,
+          maintainState: true,
+          child: _views(context),
+        ),
+        if (opened != null)
+          FeaturePageScreen(
+            key: ValueKey<String>(opened),
+            open: () => widget.desk.openFeature(opened),
+            onClose: () => setState(() => feature = null),
+          ),
+      ],
+    );
+  }
+
+  Widget _views(BuildContext context) {
     final colors = PlumageTheme.of(context);
     final working = widget.underWay?.workingNow ?? 0;
     return Column(
@@ -173,7 +196,7 @@ class _WorkScreenState extends State<WorkScreen> {
                   child: Text('$working working now'),
                 ),
               for (final choice in WorkView.values)
-                _ViewTab(
+                ViewTab(
                   label: choice == WorkView.planned ? 'Planned' : 'Under way',
                   isSelected: choice == view,
                   onTap: () => setState(() => view = choice),
@@ -198,6 +221,7 @@ class _WorkScreenState extends State<WorkScreen> {
               desk: widget.desk,
               onSignOff: widget.onSignOff,
               onChangeGates: widget.onChangeGates,
+              onOpenFeature: (name) => setState(() => feature = name),
               isPaused: widget.isPaused,
             ),
           },
@@ -207,8 +231,9 @@ class _WorkScreenState extends State<WorkScreen> {
   }
 }
 
-class _ViewTab extends StatelessWidget {
-  const _ViewTab({
+class ViewTab extends StatelessWidget {
+  const ViewTab({
+    super.key,
     required this.label,
     required this.isSelected,
     required this.onTap,
@@ -261,6 +286,7 @@ class UnderWayView extends StatefulWidget {
     required this.desk,
     required this.onSignOff,
     required this.onChangeGates,
+    required this.onOpenFeature,
     this.isPaused = false,
   });
 
@@ -270,6 +296,7 @@ class UnderWayView extends StatefulWidget {
   final BoardDesk desk;
   final SignOffDesign onSignOff;
   final ChangeGates onChangeGates;
+  final ValueChanged<String> onOpenFeature;
   final bool isPaused;
 
   @override
@@ -347,7 +374,7 @@ class _UnderWayViewState extends State<UnderWayView> {
                     spacing: 4,
                     children: [
                       for (final choice in WorkFilter.values)
-                        _ViewTab(
+                        ViewTab(
                           label: choice.label,
                           isSelected: choice == filter,
                           onTap: () => setState(() => filter = choice),
@@ -443,9 +470,7 @@ class _UnderWayViewState extends State<UnderWayView> {
           }),
           onChangeGates: (operation, gate, place) =>
               unawaited(changeGates(key, operation, gate, place)),
-          onOpen: (name) => unawaited(
-            showItem(context, widget.desk, name, isPaused: widget.isPaused),
-          ),
+          onOpen: widget.onOpenFeature,
         ),
       );
     }
@@ -461,11 +486,16 @@ class KindLegend extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final colors = PlumageTheme.of(context);
-    Widget key(String words, Color color, {double height = 10}) => Row(
+    Widget key(
+      String words,
+      Color color, {
+      double height = 10,
+      double width = 18,
+    }) => Row(
       mainAxisSize: MainAxisSize.min,
       children: [
         Container(
-          width: 18,
+          width: width,
           height: height,
           decoration: BoxDecoration(
             color: color,
@@ -486,6 +516,7 @@ class KindLegend extends StatelessWidget {
             stepColor(colors, kind),
             height: kind == StepKindDto.waiting ? 3 : 10,
           ),
+        key('Spec changed', colors.text, height: 6, width: 6),
       ],
     );
   }
@@ -844,6 +875,8 @@ class FeatureRow extends StatelessWidget {
                     child: CustomPaint(
                       painter: _TimelinePainter(
                         stretches: feature.stretches,
+                        specChanges: feature.specChanges,
+                        markColor: colors.text,
                         colors: [
                           for (final kind in StepKindDto.values)
                             stepColor(colors, kind),
@@ -923,9 +956,16 @@ class FeatureRow extends StatelessWidget {
 }
 
 class _TimelinePainter extends CustomPainter {
-  const _TimelinePainter({required this.stretches, required this.colors});
+  const _TimelinePainter({
+    required this.stretches,
+    required this.specChanges,
+    required this.markColor,
+    required this.colors,
+  });
 
   final List<StretchDto> stretches;
+  final Uint32List specChanges;
+  final Color markColor;
   final List<Color> colors;
 
   @override
@@ -945,9 +985,22 @@ class _TimelinePainter extends CustomPainter {
         Paint()..color = colors[stretch.kind.index],
       );
     }
+    for (final change in specChanges) {
+      final centre = change / wholeWeek * size.width;
+      canvas.drawRRect(
+        RRect.fromRectAndRadius(
+          Rect.fromLTWH(centre - 3, 0, 6, 6),
+          const Radius.circular(2),
+        ),
+        Paint()..color = markColor,
+      );
+    }
   }
 
   @override
   bool shouldRepaint(_TimelinePainter old) =>
-      old.stretches != stretches || old.colors != colors;
+      old.stretches != stretches ||
+      old.specChanges != specChanges ||
+      old.markColor != markColor ||
+      old.colors != colors;
 }
