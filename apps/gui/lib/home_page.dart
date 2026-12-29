@@ -98,6 +98,7 @@ class _HomePageState extends State<HomePage> {
           designFailure = connectFailure;
           atlasFailure = connectFailure;
           plumesFailure = connectFailure;
+          underWayFailure = connectFailure;
         });
       }
       return;

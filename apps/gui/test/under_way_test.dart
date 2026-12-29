@@ -265,6 +265,24 @@ void main() {
     expect(desk.calls, isNotEmpty);
   });
 
+  testWidgets('the filters keep clear of the headline', (tester) async {
+    await shown(
+      tester,
+      underWayOf([
+        project('Plumage', [moving]),
+      ]),
+    );
+
+    final headline = tester.getRect(
+      find.text('1 feature under way, 0 need you'),
+    );
+    final filters = tester.getRect(find.text('All work'));
+    expect(
+      filters.left - headline.right >= 24 || filters.top >= headline.bottom,
+      isTrue,
+    );
+  });
+
   testWidgets('nothing under way is said so, and a failure is shown', (
     tester,
   ) async {

@@ -205,6 +205,35 @@ impl Card {
         }
     }
 
+    pub(crate) fn reason_for_person(&self) -> Option<String> {
+        if !self.waits_on_withdrawn.is_empty() {
+            let names: Vec<&str> = self
+                .waits_on_withdrawn
+                .iter()
+                .map(ItemName::as_str)
+                .collect();
+            return Some(format!(
+                "Waits on withdrawn {}; a person decides what to do",
+                names.join(", ")
+            ));
+        }
+        if let Some(reason) = self.design_reason() {
+            return Some(reason);
+        }
+        if let Some(question) = self.question() {
+            return Some(format!("Paused on: {}", in_one_line(question)));
+        }
+        if let Some(wait) = &self.merge_wait {
+            return Some(format!(
+                "Needs a person to merge it: {} ({})",
+                one_line(wait.why.as_str()),
+                wait.pull_request
+            ));
+        }
+        self.needs_person
+            .then(|| "Waits for a person to allow it".to_owned())
+    }
+
     fn design_reason(&self) -> Option<String> {
         match self.state {
             CardState::Open => self.design.as_deref().and_then(AwaitedDesign::reason),

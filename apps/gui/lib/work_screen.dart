@@ -24,7 +24,7 @@ const shownFirst = 10;
 const otherWork = 'Other work';
 const activityBuckets = 84;
 const wholeWeek = 10000;
-const stackOrder = [1, 0, 5, 4, 3, 2, 6];
+const stackOrder = [6, 2, 3, 4, 5, 0, 1];
 
 Color stepColor(PlumageColors colors, StepKindDto kind) => switch (kind) {
   StepKindDto.workedOut => colors.areas[6],
@@ -299,34 +299,38 @@ class _UnderWayViewState extends State<UnderWayView> {
               ),
             )
           else ...[
-            Wrap(
-              alignment: WrapAlignment.spaceBetween,
-              crossAxisAlignment: WrapCrossAlignment.center,
-              runSpacing: 12,
-              children: [
-                Semantics(
-                  header: true,
-                  child: Text(
-                    headline(shown),
-                    style: TextStyle(
-                      color: colors.text,
-                      fontSize: 24,
-                      fontWeight: FontWeight.w600,
+            SizedBox(
+              width: double.infinity,
+              child: Wrap(
+                alignment: WrapAlignment.spaceBetween,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                spacing: 24,
+                runSpacing: 12,
+                children: [
+                  Semantics(
+                    header: true,
+                    child: Text(
+                      headline(shown),
+                      style: TextStyle(
+                        color: colors.text,
+                        fontSize: 24,
+                        fontWeight: FontWeight.w600,
+                      ),
                     ),
                   ),
-                ),
-                Wrap(
-                  spacing: 4,
-                  children: [
-                    for (final choice in WorkFilter.values)
-                      _ViewTab(
-                        label: choice.label,
-                        isSelected: choice == filter,
-                        onTap: () => setState(() => filter = choice),
-                      ),
-                  ],
-                ),
-              ],
+                  Wrap(
+                    spacing: 4,
+                    children: [
+                      for (final choice in WorkFilter.values)
+                        _ViewTab(
+                          label: choice.label,
+                          isSelected: choice == filter,
+                          onTap: () => setState(() => filter = choice),
+                        ),
+                    ],
+                  ),
+                ],
+              ),
             ),
             const SizedBox(height: 16),
             const KindLegend(),
@@ -430,14 +434,10 @@ class DayAxis extends StatelessWidget {
   Widget build(BuildContext context) {
     final colors = PlumageTheme.of(context);
     final now = DateTime.now();
-    final start = now.subtract(const Duration(days: 7));
     final labels = <(double, String)>[];
     for (var back = 6; back >= 0; back--) {
       final day = DateTime(now.year, now.month, now.day - back);
-      final place = day.difference(start).inMinutes / (7 * 24 * 60);
-      if (place < 0) {
-        continue;
-      }
+      final place = (12 + (6 - back) * 24) / 168;
       labels.add((place, back == 0 ? 'Today' : weekdays[day.weekday - 1]));
     }
     return Padding(

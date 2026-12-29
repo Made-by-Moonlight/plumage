@@ -192,18 +192,7 @@ fn finished(card: &Card) -> bool {
 }
 
 fn asks_you(card: &Card) -> Option<String> {
-    let awaited = card
-        .design
-        .as_deref()
-        .is_some_and(|design| !design.signed_off)
-        && matches!(card.state, CardState::Open);
-    let needs = card.question().is_some()
-        || card.merge_wait.is_some()
-        || awaited
-        || card.needs_person
-        || card.to_explain.is_some()
-        || !card.waits_on_withdrawn.is_empty();
-    needs.then(|| card.subtitle())
+    card.reason_for_person()
 }
 
 fn feature(root: &Card, members: &[&Card], steps: &[ItemStep], now: UnixMillis) -> Feature {
@@ -254,21 +243,17 @@ fn stretches(steps: &[ItemStep], now: UnixMillis) -> Vec<Stretch> {
 fn activity(seen: &[&[ItemStep]], now: UnixMillis) -> Vec<[u32; 7]> {
     let start = now.get() - WEEK_MS;
     let mut buckets = vec![[0u32; 7]; BUCKETS];
-    for step in seen.iter().flat_map(|steps| steps.iter()) {
-        let end = step.ended_at.map_or(now.get(), UnixMillis::get);
-        if end <= start {
-            continue;
-        }
-        let from = (step.started_at.get().max(start) - start) / BUCKET_MS;
-        let to = (end - start - 1).max(0) / BUCKET_MS;
-        let Some(slot) = StepKind::ALL.iter().position(|kind| *kind == step.kind) else {
-            continue;
-        };
+    for steps in seen {
         for (index, bucket) in buckets.iter_mut().enumerate() {
             let at = i64::try_from(index).unwrap_or(i64::MAX);
-            if (from..=to).contains(&at)
-                && let Some(count) = bucket.get_mut(slot)
-            {
+            let middle = start + at * BUCKET_MS + BUCKET_MS / 2;
+            let covering = steps.iter().find(|step| {
+                step.started_at.get() <= middle
+                    && step.ended_at.map_or(now.get(), UnixMillis::get) > middle
+            });
+            let slot =
+                covering.and_then(|step| StepKind::ALL.iter().position(|kind| *kind == step.kind));
+            if let Some(count) = slot.and_then(|slot| bucket.get_mut(slot)) {
                 *count += 1;
             }
         }
@@ -480,6 +465,39 @@ mod tests {
         let total: u32 = activity.iter().map(|bucket| bucket[built]).sum();
         assert!(total >= 2);
         assert_eq!(activity[0][built], 0);
+    }
+
+    #[test]
+    fn a_person_to_allow_it_is_said_so_even_when_no_repo_is_served() {
+        let mut asking = card("asking", CardState::Open);
+        asking.needs_person = true;
+        asking.repo_gap = Some(crate::RepoGap::NamesNone);
+        let shown = under_way(&[asking], &[]);
+        assert_eq!(
+            shown.projects[0].features[0].attention,
+            Attention::NeedsYou("Waits for a person to allow it".to_owned())
+        );
+    }
+
+    #[test]
+    fn one_feature_never_fills_a_bucket_more_than_once() {
+        let work = claimed("work");
+        let detail = detail_of(
+            &work,
+            vec![
+                step(StepKind::Waiting, NOW - 10 * HOUR, Some(NOW - 9 * HOUR)),
+                step(StepKind::Built, NOW - 9 * HOUR, Some(NOW - 8 * HOUR)),
+                step(StepKind::Checked, NOW - 8 * HOUR, Some(NOW - 7 * HOUR)),
+                step(StepKind::Merged, NOW - 7 * HOUR, None),
+            ],
+        );
+        let shown = under_way(&[work], &[detail]);
+        assert!(
+            shown.projects[0]
+                .activity
+                .iter()
+                .all(|bucket| bucket.iter().sum::<u32>() <= 1)
+        );
     }
 
     #[test]
