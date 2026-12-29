@@ -32,6 +32,8 @@ const WORDS_OF_A_POINT_THAT_HOLDS: [&str; 12] = [
     "verified",
     "confirmed",
 ];
+const DEEPEST_HEADING: usize = 7;
+const SECTIONS_THAT_HOLD: [&str; 3] = ["what holds", "what already works", "checks"];
 const WORDS_OF_A_POINT_THAT_FAILS: [&str; 22] = [
     "not", "never", "fail", "fails", "failed", "failing", "missing", "without", "doesn", "don",
     "isn", "didn", "wasn", "aren", "cannot", "wrong", "broken", "still", "but", "however",
@@ -61,11 +63,65 @@ fn is_point_that_holds(words: &[String]) -> bool {
     says(&WORDS_OF_A_POINT_THAT_HOLDS) && !says(&WORDS_OF_A_POINT_THAT_FAILS)
 }
 
+struct Marker {
+    level: usize,
+    holds: bool,
+}
+
+fn marker_of(raw: &str) -> Option<Marker> {
+    let trimmed = raw.trim_start();
+    let indent = raw.len() - trimmed.len();
+    let hashes = trimmed.chars().take_while(|c| *c == '#').count();
+    let label = trimmed
+        .trim_start_matches(['#', '*', '_', '-', '>', ' ', '\t'])
+        .trim_end_matches([':', '*', '_', ' ', '\t'])
+        .to_lowercase();
+    let words = words_of(&label);
+    let names_a_section = SECTIONS_THAT_HOLD.contains(&label.as_str());
+    let is_a_point = words.first().is_some_and(|word| word == "point");
+    let holds = names_a_section || is_point_that_holds(&words);
+    if hashes > 0 {
+        Some(Marker {
+            level: hashes,
+            holds,
+        })
+    } else if is_a_point {
+        Some(Marker {
+            level: 1 + indent,
+            holds,
+        })
+    } else if names_a_section {
+        Some(Marker {
+            level: DEEPEST_HEADING + indent,
+            holds,
+        })
+    } else {
+        None
+    }
+}
+
+fn lines_outside_points_that_hold(verdict: &Prose) -> Vec<&str> {
+    let mut skipping: Option<usize> = None;
+    let mut kept = Vec::new();
+    for raw in verdict.as_str().lines() {
+        if let Some(marker) = marker_of(raw) {
+            if skipping.is_some_and(|level| marker.level <= level) {
+                skipping = None;
+            }
+            if marker.holds && skipping.is_none() {
+                skipping = Some(marker.level);
+            }
+        }
+        if skipping.is_none() {
+            kept.push(raw.trim());
+        }
+    }
+    kept
+}
+
 fn faults_named(verdict: &Prose) -> Vec<Named> {
-    verdict
-        .as_str()
-        .lines()
-        .map(str::trim)
+    lines_outside_points_that_hold(verdict)
+        .into_iter()
         .filter(|line| !line.starts_with('#') && !line.ends_with(':'))
         .filter(|line| !is_point_that_holds(&words_of(line)))
         .map(|line| Named {
@@ -229,5 +285,84 @@ impl Item {
             },
             ..noted
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn verdict(text: &str) -> Prose {
+        Prose::parse(text).unwrap()
+    }
+
+    fn stuck_on(earlier: &str, now: &str) -> Option<Stuck> {
+        why_not_fixed_again(Some(&verdict(earlier)), &verdict(now))
+    }
+
+    #[test]
+    fn a_line_under_a_passing_point_is_never_compared() {
+        let earlier = "Point 1 — FAIL:\nThe tokens never rotate at all.\nPoint 2 — PASS:\nRead the rotation job and its schedule tests carefully.";
+        let now = "Point 1 — FAIL:\nThe expiry check ignores the clock.\nPoint 2 — PASS:\nRead the rotation job and its schedule tests carefully again.";
+        assert_eq!(stuck_on(earlier, now), None);
+    }
+
+    #[test]
+    fn a_fault_that_comes_back_is_still_asked_about_and_quoted() {
+        let earlier = "Point 1 — FAIL:\nThe tokens never rotate at all.\nPoint 2 — PASS:\nRead the rotation job and its schedule tests carefully.";
+        let now = "Point 1 — FAIL:\nThe tokens never rotate at all.\nPoint 2 — PASS:\nRead the rotation job and its schedule tests carefully again.";
+        assert_eq!(
+            stuck_on(earlier, now),
+            Some(Stuck {
+                why: ReworkStuck::SameFault,
+                keeps_failing: Some("The tokens never rotate at all.".to_owned()),
+            })
+        );
+    }
+
+    #[test]
+    fn pass_in_a_heading_leaves_out_what_is_under_it_until_the_next_equal_or_higher_heading() {
+        let now = "## Point 1 — PASS\nRead the rotation job and its schedule tests carefully.\n### Detail\nOpened the clock module and its fixtures today.\n## Point 2 — FAIL\nThe expiry check ignores the clock.\n";
+        assert_eq!(
+            first_fault(&verdict(now)),
+            Some("The expiry check ignores the clock.".to_owned())
+        );
+    }
+
+    #[test]
+    fn pass_after_the_point_works_like_pass_before_it() {
+        let now = "Point 1: PASS\nRead the rotation job and its schedule tests carefully.\nPoint 2: FAIL\nThe expiry check ignores the clock.";
+        assert_eq!(
+            first_fault(&verdict(now)),
+            Some("The expiry check ignores the clock.".to_owned())
+        );
+    }
+
+    #[test]
+    fn what_holds_what_already_works_and_checks_are_left_out() {
+        for heading in [
+            "## What holds",
+            "## What already works",
+            "**Checks**",
+            "Checks:",
+        ] {
+            let now = format!(
+                "{heading}\nRead the rotation job and its schedule tests carefully.\n## Faults\nThe expiry check ignores the clock."
+            );
+            assert_eq!(
+                first_fault(&verdict(&now)),
+                Some("The expiry check ignores the clock.".to_owned()),
+                "{heading}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_verdict_with_only_passing_lines_names_nothing_to_fix() {
+        let now = "## What holds\nRead the rotation job and its schedule tests carefully.";
+        assert_eq!(
+            why_not_fixed_again(None, &verdict(now)).map(|stuck| stuck.why),
+            Some(ReworkStuck::NothingToFix)
+        );
     }
 }
