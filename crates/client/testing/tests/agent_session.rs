@@ -2035,7 +2035,7 @@ mod agent_session {
         assert!(
             told.contains(
                 "| Linked issue https://github.com/acme/widgets/issues/7: could not be read, \
-                 because Plumage has no access to it."
+                 because no access is set up for it; a person can run `gh auth login` on the server machine, or set PLUMAGE_GITHUB_TOKEN for GitHub."
             ),
             "{told}"
         );

@@ -12,6 +12,7 @@ plumage-backend-app.workspace = true
 reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
 serde = { version = "1.0.230", features = ["derive"] }
 thiserror.workspace = true
+tokio = { workspace = true, features = ["process", "time"] }
 
 [dev-dependencies]
 tokio = { workspace = true, features = ["net", "io-util"] }
