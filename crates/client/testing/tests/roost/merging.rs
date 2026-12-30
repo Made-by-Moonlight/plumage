@@ -229,6 +229,25 @@ fn a_moved_branch_stops_the_merge() {
 }
 
 #[test]
+fn verified_work_of_a_project_suspended_since_is_still_merged() {
+    let world = World::with_item("a");
+    let commit = world.built_by_someone_else();
+    world.0.forge.report_ci(&commit, CiState::Pending);
+    world.verify_with(Verdict::Pass);
+    assert_eq!(world.0.forge.merges(), []);
+
+    for raw in ["a", "verify-a"] {
+        world.suspend(raw, true);
+    }
+    world.0.forge.report_ci(&commit, CiState::Passed);
+    world.doing_after(HOUR);
+
+    assert_eq!(world.0.forge.merges().len(), 1);
+    assert_eq!(world.0.forge.merges()[0].head, commit);
+    assert_eq!(world.record().duty, Duty::Free);
+}
+
+#[test]
 fn checks_that_have_not_finished_hold_the_merge_until_they_have() {
     let world = World::with_item("a");
     let commit = world.built_by_someone_else();
@@ -1268,6 +1287,7 @@ fn in_project(world: &World, raw: &str, gates: &[GateChange]) -> ProjectId {
         id: project.clone(),
         title: Title::parse("A project").unwrap(),
         created_at: UnixMillis::new(1),
+        suspended: None,
     });
     for change in gates {
         block_on(

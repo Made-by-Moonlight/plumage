@@ -136,14 +136,19 @@ impl Item {
             field: ItemField::Project,
             was: texts(was.into_iter().map(ProjectId::as_str)),
         };
-        let mut item = self.clone();
-        item.links.project = Some(project.clone());
+        let item = self.put_in(project, now);
         let edit = ItemEdit {
             by: by.clone(),
             at: now,
             changes: vec![change],
         };
         Some((item, edit))
+    }
+
+    fn put_in(&self, project: &ProjectId, now: UnixMillis) -> Item {
+        let mut item = self.taken_up_again(now);
+        item.links.project = Some(project.clone());
+        item
     }
 
     pub fn edit(
@@ -230,13 +235,13 @@ impl Item {
             let was = std::mem::replace(&mut item.priority, priority);
             note(ItemField::Priority, vec![priority_word(was).to_owned()]);
         }
-        if let Some(project) = changes
-            .project
-            .as_ref()
-            .filter(|new| item.links.project.as_ref() != Some(*new))
-        {
-            let was = item.links.project.replace(project.clone());
-            note(ItemField::Project, texts(was.iter().map(ProjectId::as_str)));
+        let own = self.links.project.as_ref();
+        if let Some(project) = changes.project.as_ref().filter(|new| own != Some(*new)) {
+            item = item.put_in(project, now);
+            note(
+                ItemField::Project,
+                texts(own.map(ProjectId::as_str).into_iter()),
+            );
         }
         if made.is_empty() {
             return Ok((self.clone(), None));
@@ -247,7 +252,7 @@ impl Item {
             changes: made,
         };
         let edited = if keeps_claim {
-            item.with_state(self.state.clone())
+            item
         } else {
             item.stopped(now).with_state(ItemState::Open).allowed()
         };

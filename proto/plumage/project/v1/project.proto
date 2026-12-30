@@ -72,6 +72,14 @@ service ProjectService {
   // refused with ERROR_REASON_NOT_A_PERSON; a change the rules of the gates refuse is
   // ERROR_REASON_INVALID_FIELD on "gate" or "place".
   rpc ChangeMergeGates(ChangeMergeGatesRequest) returns (ChangeMergeGatesResponse);
+  // Puts a project aside. No plume takes work of it any more; what is being done is finished and
+  // handed in first, unless `ends_sessions` has its sessions save their work and end at once. Asked
+  // again, it keeps who suspended the project and when, and can still have the sessions end. A plume
+  // is refused with ERROR_REASON_NOT_A_PERSON.
+  rpc SuspendProject(SuspendProjectRequest) returns (SuspendProjectResponse);
+  // Takes a suspended project up again where it stopped: every claim, pause and wait of its items
+  // has as long left as it had. A project that is not suspended stays as it is.
+  rpc UnsuspendProject(UnsuspendProjectRequest) returns (UnsuspendProjectResponse);
   // The gates an item must pass: those of the project it belongs to, or the standard five.
   rpc ReadItemMergeGates(ReadItemMergeGatesRequest) returns (ReadItemMergeGatesResponse);
   // What a designer needs to answer in one piece of work, without taking it.
@@ -130,6 +138,8 @@ message Project {
   string id = 1;
   string title = 2;
   int64 created_at_ms = 3;
+  // Set while the project is suspended.
+  plumage.board.v1.Suspension suspended = 4;
 }
 
 message Work {
@@ -570,6 +580,30 @@ message ChangeMergeGatesRequest {
 message ChangeMergeGatesResponse {
   repeated string gates = 1;
   repeated GateChangeRecord changes = 2;
+}
+
+message SuspendProjectRequest {
+  string project = 1;
+  // Who suspends it.
+  string by = 2;
+  bool ends_sessions = 3;
+}
+
+message SuspendProjectResponse {
+  plumage.board.v1.Suspension suspension = 1;
+  // False if the project was suspended already.
+  bool began = 2;
+}
+
+message UnsuspendProjectRequest {
+  string project = 1;
+  // Who takes it up again.
+  string by = 2;
+}
+
+message UnsuspendProjectResponse {
+  // The suspension that ended; not set if the project was not suspended.
+  plumage.board.v1.Suspension ended = 1;
 }
 
 message ReadItemMergeGatesRequest {

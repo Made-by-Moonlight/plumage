@@ -943,6 +943,7 @@ async fn keeps_merge_waits<S: ItemStore>(store: &S) -> Result<(), Breach> {
     let stored = read_back(store, &waiting, check).await?;
     let settled = Item {
         merge_wait: None,
+        suspended: None,
         ..waiting
     };
     must(store.update(&settled, stored.revision).await, check)?;

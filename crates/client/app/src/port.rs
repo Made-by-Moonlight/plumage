@@ -329,6 +329,8 @@ pub enum BoardApiError {
     SplitRefused(String),
     #[error("{by} withdrew this item")]
     Withdrawn { by: PlumeName },
+    #[error("its project was suspended by {by}")]
+    Suspended { by: PlumeName },
     #[error("an item cannot need itself")]
     NeedsItself,
     #[error("there is no project with this id")]

@@ -137,6 +137,7 @@ mod tests {
             id: ProjectId::parse(raw).unwrap(),
             title: Title::parse(raw).unwrap(),
             created_at: UnixMillis::new(0),
+            suspended: None,
         }
     }
 

@@ -23,6 +23,7 @@ impl<S: ChatStore, C: Clock> StartProject<'_, S, C> {
                 id,
                 title: title.clone(),
                 created_at: self.clock.now(),
+                suspended: None,
             };
             match self.store.add_project(&project).await {
                 Ok(()) => return Ok(project),

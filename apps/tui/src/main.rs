@@ -623,6 +623,27 @@ enum ProjectCommand {
     #[command(about = "Start a project from a title, which gives it its id.")]
     StartProject { title: String },
     #[command(
+        about = "Put a project aside so that the plumes work in others. What is being done is \
+                 finished and handed in first; work that passed its check still merges."
+    )]
+    Suspend {
+        project: ProjectId,
+        #[arg(
+            long,
+            help = "End the sessions working in it at once; their work is saved and goes back to \
+                    the board"
+        )]
+        now: bool,
+        #[arg(long = "as", help = AS_PERSON)]
+        person: Option<PlumeName>,
+    },
+    #[command(about = "Take a suspended project up again where it stopped.")]
+    Unsuspend {
+        project: ProjectId,
+        #[arg(long = "as", help = AS_PERSON)]
+        person: Option<PlumeName>,
+    },
+    #[command(
         about = "Print a project's open work with the questions waiting, and its chat, whole or \
                  of one piece of work."
     )]

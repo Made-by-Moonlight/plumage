@@ -3,7 +3,7 @@ use std::time::Duration;
 
 use plumage_kernel::{
     Craft, ItemKind, ItemLevel, ItemName, Line, MergeWait, Phase, PlumeName, QuestionId,
-    ReleaseReason, Tag, Title, UnixMillis, Verdict,
+    ReleaseReason, Suspension, Tag, Title, UnixMillis, Verdict,
 };
 
 use crate::{Brief, Links, ProgressEntry, ProgressNote, Question, StatusReport};
@@ -40,10 +40,6 @@ impl Claim {
             Term::Leased { expires_at } => expires_at,
             Term::Paused { until, .. } => until,
         }
-    }
-
-    fn is_live(&self, now: UnixMillis) -> bool {
-        now < self.lapses_at()
     }
 
     fn resumed_at(&self, now: UnixMillis) -> UnixMillis {
@@ -137,6 +133,7 @@ pub struct Item {
     pub first_claimed_at: Option<UnixMillis>,
     pub worked: Option<Duration>,
     pub merge_wait: Option<Box<MergeWait>>,
+    pub suspended: Option<Suspension>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -157,6 +154,8 @@ pub enum ClaimError {
     AwaitsAnswer { question: QuestionId },
     #[error("{by} withdrew this item")]
     Withdrawn { by: PlumeName },
+    #[error("its project was suspended by {by}")]
+    Suspended { by: PlumeName },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -212,6 +211,7 @@ impl Item {
             first_claimed_at: None,
             worked: Some(Duration::ZERO),
             merge_wait: None,
+            suspended: None,
         })
     }
 
@@ -227,11 +227,11 @@ impl Item {
 
     pub fn state_at(&self, now: UnixMillis) -> ItemState {
         match &self.state {
-            ItemState::Claimed(claim) if !claim.is_live(now) => ItemState::Open,
-            ItemState::Open
-            | ItemState::Waiting(_)
-            | ItemState::Claimed(_)
-            | ItemState::Done(_) => self.state.clone(),
+            ItemState::Claimed(claim) if self.is_live(claim, now) => {
+                ItemState::Claimed(self.as_of(claim, now))
+            }
+            ItemState::Claimed(_) => ItemState::Open,
+            ItemState::Open | ItemState::Waiting(_) | ItemState::Done(_) => self.state.clone(),
         }
     }
 
@@ -294,8 +294,13 @@ impl Item {
             | ItemState::Claimed(_)
             | ItemState::Done(_) => 0,
         };
-        let continues = matches!(&self.state, ItemState::Claimed(claim) if &claim.plume == plume && claim.is_live(now));
+        let continues = matches!(&self.state, ItemState::Claimed(claim) if &claim.plume == plume && self.is_live(claim, now));
         let claimed_at = match self.state_at(now) {
+            ItemState::Open if let Some(suspension) = &self.suspended => {
+                return Err(ClaimError::Suspended {
+                    by: suspension.by.clone(),
+                });
+            }
             ItemState::Open if self.needs_person => return Err(ClaimError::NeedsPerson),
             ItemState::Open => now,
             ItemState::Waiting(question) => {
@@ -438,7 +443,7 @@ impl Item {
             ItemState::Open | ItemState::Waiting(_) => Err(HoldError::NotClaimed),
             ItemState::Done(_) => Err(HoldError::AlreadyDone),
             ItemState::Claimed(claim) if &claim.plume != plume => {
-                if claim.is_live(now) {
+                if self.is_live(claim, now) {
                     Err(HoldError::ClaimedByOther {
                         by: claim.plume.clone(),
                     })
@@ -446,7 +451,7 @@ impl Item {
                     Err(HoldError::NotClaimed)
                 }
             }
-            ItemState::Claimed(claim) if !claim.is_live(now) => Err(HoldError::LeaseExpired),
+            ItemState::Claimed(claim) if !self.is_live(claim, now) => Err(HoldError::LeaseExpired),
             ItemState::Claimed(claim) => Ok(claim),
         }
     }

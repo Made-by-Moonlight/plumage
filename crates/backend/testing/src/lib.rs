@@ -11,6 +11,7 @@ pub mod presence_store_contract;
 mod search;
 pub mod search_corpus;
 pub mod spec_store_contract;
+pub mod suspension_contract;
 mod tracker;
 pub mod usage_store_contract;
 pub mod work_wait_store_contract;

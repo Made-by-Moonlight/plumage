@@ -22,7 +22,7 @@ fn handoff() -> FakeStep {
 }
 
 impl World {
-    fn with_check() -> Self {
+    pub(super) fn with_check() -> Self {
         let world = Self::new();
         world.add_checked("a", &[CHECK]);
         let check = FakeCheck::Expects("feature", "done");

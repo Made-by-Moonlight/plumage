@@ -87,6 +87,8 @@ impl Designer {
                 }
                 ProjectCommand::AcceptProposal { person, .. }
                 | ProjectCommand::DiscardProposal { person, .. }
+                | ProjectCommand::Suspend { person, .. }
+                | ProjectCommand::Unsuspend { person, .. }
                 | ProjectCommand::SignOff { person, .. } => fill(person),
                 ProjectCommand::Spec(spec) => match spec {
                     SpecCommand::Write { person, .. } | SpecCommand::Rewrite { person, .. } => {
@@ -287,6 +289,24 @@ mod tests {
             args.decision.unwrap().as_str(),
             "tawny asked for it in a project's chat; the designer kite added it"
         );
+    }
+
+    #[test]
+    fn a_designer_suspends_a_project_under_its_name_for_the_person_who_asked() {
+        for args in [
+            vec!["suspend", "finch", "--now"],
+            vec!["unsuspend", "finch"],
+        ] {
+            let mut change = command(&args);
+            kite().prepare(&mut change).unwrap();
+            let Command::Project(
+                ProjectCommand::Suspend { person, .. } | ProjectCommand::Unsuspend { person, .. },
+            ) = change
+            else {
+                panic!("{change:?}");
+            };
+            assert_eq!(person.unwrap().as_str(), "kite-for-tawny", "{args:?}");
+        }
     }
 
     #[test]

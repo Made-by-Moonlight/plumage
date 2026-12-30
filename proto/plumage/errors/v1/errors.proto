@@ -143,4 +143,7 @@ enum ErrorReason {
   // Work that checks, reworks or is split from other work belongs to that work's project, and another
   // was named. ErrorInfo.metadata["item"] and metadata["project"] name the work and its project.
   ERROR_REASON_BOUND_ELSEWHERE = 64;
+  // The item's project is suspended, so no plume takes it. ErrorInfo.metadata["by"] names who
+  // suspended it.
+  ERROR_REASON_PROJECT_SUSPENDED = 65;
 }

@@ -43,6 +43,7 @@ mod designs {
             id: project(),
             title: Title::parse("Plumage").unwrap(),
             created_at: UnixMillis::new(1),
+            suspended: None,
         }))
         .unwrap();
         block_on(store.add_work(&Work {

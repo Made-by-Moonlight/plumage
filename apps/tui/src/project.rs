@@ -2,14 +2,14 @@ use std::process::ExitCode;
 
 use plumage_client_app::{
     Accepted, Archival, AskedQuestion, OpenWork, ProjectApi, ProjectApiError, ProjectGates,
-    ProjectIdeas, ProjectList, ProjectView, RoostControl, ShownDesign, age_label, chat_notice,
-    show_designs,
+    ProjectIdeas, ProjectList, ProjectView, RoostControl, ShownDesign, Suspended, age_label,
+    chat_notice, show_designs,
 };
 use plumage_kernel::{
     BuiltDifferently, ChatMessage, ChatProposal, GateChange, GateKind, Given, Line, NamedWork,
-    PlumeName, Preview, ProjectId, ProposalId, Prose, SentItem, Settlement, Spec, SpecCause,
-    SpecLine, SpecLineId, Title, Told, TrackerName, UnixMillis, WorkId, WorkIdeas, WorkRef,
-    WorkState, WorkWait, WorkWaits,
+    PlumeName, Preview, Project, ProjectId, ProposalId, Prose, SentItem, Settlement, Spec,
+    SpecCause, SpecLine, SpecLineId, Title, Told, TrackerName, UnixMillis, WorkId, WorkIdeas,
+    WorkRef, WorkState, WorkWait, WorkWaits,
 };
 
 use crate::commands::{named, print, say};
@@ -464,6 +464,7 @@ fn view_text(
     more: bool,
 ) -> String {
     let mut text = format!("{} ({})\n", view.project.title.as_str(), view.project.id);
+    text.push_str(&suspended_line(&view.project, view.now));
     text.push_str("\nopen work\n");
     if view.open.is_empty() {
         text.push_str("  none\n");
@@ -491,6 +492,61 @@ fn view_text(
     text
 }
 
+fn suspended_line(project: &Project, now: UnixMillis) -> String {
+    project
+        .suspended
+        .as_ref()
+        .map_or_else(String::new, |suspension| {
+            format!(
+                "  suspended by {} {} ago\n",
+                suspension.by,
+                age_label(now, suspension.at)
+            )
+        })
+}
+
+fn suspended_text(project: &ProjectId, suspended: &Suspended) -> String {
+    let what = if suspended.began {
+        format!("suspended {project}")
+    } else {
+        format!(
+            "{project} was already suspended by {}",
+            suspended.suspension.by
+        )
+    };
+    let under_way = if suspended.suspension.ends_sessions {
+        "the sessions working in it save their work and end within a few minutes"
+    } else {
+        "what is being done is finished and handed in first"
+    };
+    format!("{what}; {under_way}")
+}
+
+async fn suspend<A: ProjectApi>(
+    api: &A,
+    project: &ProjectId,
+    now: bool,
+    person: Option<PlumeName>,
+) -> ExitCode {
+    let suspended = api.suspend_project(project, &named(person), now).await;
+    say(suspended.map(|suspended| suspended_text(project, &suspended)))
+}
+
+async fn unsuspend<A: ProjectApi>(
+    api: &A,
+    project: &ProjectId,
+    person: Option<PlumeName>,
+) -> ExitCode {
+    let ended = api.unsuspend_project(project, &named(person)).await;
+    say(ended.map(|ended| {
+        if ended.is_some() {
+            format!("{project} goes on where it stopped")
+        } else {
+            format!("{project} was not suspended")
+        }
+    }))
+}
+
 fn list_text(list: &ProjectList, more: bool) -> String {
     let mut text = String::new();
     for listed in &list.projects {
@@ -498,6 +554,7 @@ fn list_text(list: &ProjectList, more: bool) -> String {
         text.push_str(" (");
         text.push_str(listed.project.id.as_str());
         text.push_str(")\n");
+        text.push_str(&suspended_line(&listed.project, list.now));
         if listed.open.is_empty() {
             text.push_str("  no open work\n");
         }
@@ -860,6 +917,12 @@ pub async fn run<A: ProjectApi, R: RoostControl>(
             name,
             version,
         } => page(api, &project, &name, version).await,
+        ProjectCommand::Suspend {
+            project,
+            now,
+            person,
+        } => suspend(api, &project, now, person).await,
+        ProjectCommand::Unsuspend { project, person } => unsuspend(api, &project, person).await,
         ProjectCommand::Gates(command) => gates_command(api, command).await,
         ProjectCommand::Ideas(command) => ideas_command(api, command).await,
         ProjectCommand::SignOff {
@@ -932,11 +995,13 @@ mod tests {
     use plumage_client_app::ShownDesign;
     use plumage_kernel::{
         ChatImage, ChatMessage, ChatProposal, DesignVersion, DraftItem, Handled, Line, Outcome,
-        Preview, PreviewFailure, Project, Ruling, SentItem, SignOff, Title, UnixMillis, Work,
-        WorkIdeas, WorkState,
+        Preview, PreviewFailure, Project, ProjectId, Ruling, SentItem, SignOff, Suspension, Title,
+        UnixMillis, Work, WorkIdeas, WorkState,
     };
 
-    use super::{age_stamp, gates_text, ideas_text, view_text, waits_text};
+    use super::{
+        age_stamp, gates_text, ideas_text, list_text, suspended_text, view_text, waits_text,
+    };
 
     const PNG: [u8; 8] = [0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A];
     use crate::questions::tests::question;
@@ -987,6 +1052,7 @@ mod tests {
                 id: "plumage".parse().unwrap(),
                 title: Title::parse("Plumage").unwrap(),
                 created_at: UnixMillis::new(0),
+                suspended: None,
             },
             open: vec![
                 work("tokens", "Token rotation", true),
@@ -1276,6 +1342,46 @@ mod tests {
             built_differently: Vec::new(),
         };
         assert_eq!(super::spec_text(&none, &work), "tokens has no spec lines\n");
+    }
+
+    #[test]
+    fn a_suspended_project_is_listed_with_who_suspended_it_and_when() {
+        let suspension = Suspension {
+            by: "ana".parse().unwrap(),
+            at: UnixMillis::new(0),
+            ends_sessions: false,
+        };
+        let mut listed = plumage_client_app::ProjectList {
+            now: UnixMillis::new(120_000),
+            projects: vec![plumage_client_app::ProjectOpen {
+                project: view().project,
+                open: Vec::new(),
+            }],
+        };
+        assert!(!list_text(&listed, false).contains("suspended"));
+        listed.projects[0].project.suspended = Some(suspension.clone());
+        let mut shown = view();
+        shown.project.suspended = Some(suspension.clone());
+        let header = "Plumage (plumage)\n  suspended by ana 2 min ago\n";
+        assert!(view_text(&shown, &[], None, false).starts_with(header));
+        assert!(list_text(&listed, false).contains("  suspended by ana 2 min ago\n"));
+
+        let finch: ProjectId = "finch".parse().unwrap();
+        let mut suspended = plumage_client_app::Suspended {
+            suspension,
+            began: true,
+        };
+        assert_eq!(
+            suspended_text(&finch, &suspended),
+            "suspended finch; what is being done is finished and handed in first"
+        );
+        suspended.began = false;
+        suspended.suspension.ends_sessions = true;
+        assert_eq!(
+            suspended_text(&finch, &suspended),
+            "finch was already suspended by ana; the sessions working in it save their work and \
+             end within a few minutes"
+        );
     }
 
     #[test]
