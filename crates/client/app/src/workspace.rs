@@ -37,6 +37,51 @@ impl RemoteAddress {
         let path = &rest[authority.len()..];
         format!("{scheme}://{name}:***@{host}{path}")
     }
+
+    /// The host the repo lives on, in lower case and without a port, and its path there without
+    /// `.git`. None for a folder on this machine or an address that names no host.
+    pub fn host_and_path(&self) -> Option<(String, &str)> {
+        let raw = self.0.trim();
+        let (authority, path) = match raw.split_once("://") {
+            Some((scheme, rest)) => {
+                let known = ["https", "http", "ssh", "git"]
+                    .iter()
+                    .any(|known| scheme.eq_ignore_ascii_case(known));
+                known.then(|| rest.split_once('/')).flatten()?
+            }
+            None if raw.starts_with(['/', '.']) => return None,
+            None => raw
+                .split_once(':')
+                .filter(|(authority, _)| !authority.contains('/'))?,
+        };
+        let host = authority
+            .rsplit_once('@')
+            .map_or(authority, |(_user, host)| host);
+        let host = match host.split_once(':') {
+            Some((host, port)) if !port.is_empty() && port.chars().all(|c| c.is_ascii_digit()) => {
+                host
+            }
+            Some(_) => return None,
+            None => host,
+        };
+        if host.is_empty() || !host.chars().all(is_plain) {
+            return None;
+        }
+        let path = path.strip_prefix('/').unwrap_or(path);
+        let path = path.strip_suffix('/').unwrap_or(path);
+        let path = path.strip_suffix(".git").unwrap_or(path);
+        let whole = path.split('/').all(|segment| {
+            !segment.is_empty()
+                && segment != "."
+                && segment != ".."
+                && segment.chars().all(is_plain)
+        });
+        whole.then(|| (host.to_ascii_lowercase(), path))
+    }
+}
+
+fn is_plain(c: char) -> bool {
+    !c.is_whitespace() && !matches!(c, '/' | '\\' | '?' | '#' | '@' | ':')
 }
 
 impl fmt::Debug for RemoteAddress {
@@ -866,6 +911,35 @@ mod tests {
         let remote = RemoteAddress::new("https://me:s3cret@example.com/repo");
         assert!(!format!("{remote:?}").contains("s3cret"));
         assert!(remote.as_str().contains("s3cret"));
+    }
+
+    #[test]
+    fn an_address_names_its_host_and_its_path_there() {
+        for (raw, expected) in [
+            (
+                "https://Git.Example.com/a/b/c.git",
+                Some(("git.example.com", "a/b/c")),
+            ),
+            (
+                "https://me:s3cret@example.com:8443/a/b/",
+                Some(("example.com", "a/b")),
+            ),
+            ("git@example.com:a/b.git", Some(("example.com", "a/b"))),
+            ("ssh://git@example.com:22/a/b", Some(("example.com", "a/b"))),
+            ("/srv/git/repo.git", None),
+            ("file:///srv/git/repo.git", None),
+            ("fake", None),
+            ("", None),
+            ("https://example.com", None),
+            ("https://example.com:port/a/b", None),
+            ("https://example.com/a/../b", None),
+            ("https://example.com/a//b", None),
+        ] {
+            let remote = RemoteAddress::new(raw);
+            let found = remote.host_and_path();
+            let found = found.as_ref().map(|(host, path)| (host.as_str(), *path));
+            assert_eq!(found, expected, "{raw}");
+        }
     }
 
     #[test]

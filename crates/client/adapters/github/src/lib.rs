@@ -15,7 +15,7 @@ use plumage_kernel::{BranchName, CommitId, Fault};
 
 use crate::fault::GithubFault;
 use crate::gh::{ApiErrorDetail, GhCli, GhFailure};
-use crate::remote::Repository;
+use crate::remote::{GITHUB, Repository, SSH_HOST};
 use crate::wire::{
     Annotation, CheckRun, CheckRunsResponse, CombinedStatus, Count, JobDetail, MergeResponse,
     PullRequestSummary, RepositoryInfo, aggregate_ci, decode_json, has_no_runner_annotation,
@@ -49,6 +49,14 @@ impl GithubForge {
     pub fn with_timeout(mut self, limit: Duration) -> Self {
         self.gh = self.gh.with_timeout(limit);
         self
+    }
+
+    pub fn is_home(host: &str) -> bool {
+        host == GITHUB || host == SSH_HOST
+    }
+
+    pub async fn is_logged_in(&self, host: &str) -> bool {
+        matches!(self.gh.is_logged_in(host).await, Ok(true))
     }
 
     async fn read_check_runs(

@@ -108,6 +108,20 @@ impl FakeForge {
         self.world().closed.insert(branch.clone());
     }
 
+    pub fn open_pull(&self, branch: &BranchName) {
+        let opened = self.opened(branch, "");
+        debug_assert!(opened.is_ok(), "{opened:?}");
+    }
+
+    pub fn merge_pull(&self, branch: &BranchName, landed: &CommitId) {
+        for pull in &mut self.world().pulls {
+            if pull.branch == *branch {
+                pull.merged = true;
+                pull.merge_commit = Some(landed.clone());
+            }
+        }
+    }
+
     pub fn closed_with_comment(&self) -> Vec<(BranchName, String)> {
         self.world().comments.clone()
     }
@@ -214,6 +228,7 @@ impl FakeForge {
             .ok_or_else(|| OpenPullRequestError::BranchNotPushed(branch.clone()))?;
         let pull = PullRequest {
             number: world.pulls.len() as u64 + 1,
+            name: format!("pull request #{}", world.pulls.len() + 1),
             branch: branch.clone(),
             head,
             merged: false,

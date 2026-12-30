@@ -1,6 +1,6 @@
-use std::ffi::OsStr;
+use std::ffi::{OsStr, OsString};
 use std::path::PathBuf;
-use std::process::Stdio;
+use std::process::{Output, Stdio};
 use std::time::Duration;
 
 use serde::Deserialize;
@@ -64,33 +64,9 @@ impl GhCli {
         I: IntoIterator,
         I::Item: AsRef<OsStr>,
     {
-        let mut command = Command::new(&self.program);
-        command
-            .arg("api")
-            .arg("--hostname")
-            .arg(host)
-            .args(args)
-            .env("GH_PROMPT_DISABLED", "1")
-            .env("NO_COLOR", "1")
-            .stdin(Stdio::null())
-            .kill_on_drop(true);
-
-        let waited = timeout(self.timeout, command.output()).await;
-        let output = match waited {
-            Ok(Ok(output)) => output,
-            Ok(Err(source)) => {
-                return Err(GhFailure::Fault(GithubFault::Launch {
-                    program: self.program.clone(),
-                    source,
-                }));
-            }
-            Err(_elapsed) => {
-                return Err(GhFailure::Unreachable(format!(
-                    "gh api {endpoint} timed out after {:?}",
-                    self.timeout
-                )));
-            }
-        };
+        let mut all: Vec<OsString> = ["api", "--hostname", host].map(Into::into).into();
+        all.extend(args.into_iter().map(|arg| arg.as_ref().to_owned()));
+        let output = self.run(&format!("api {endpoint}"), &all).await?;
 
         let gh_output = GhOutput {
             code: output.status.code(),
@@ -103,6 +79,41 @@ impl GhCli {
             Ok(gh_output.stdout)
         } else {
             Err(classify_failure(endpoint, &gh_output))
+        }
+    }
+
+    pub async fn is_logged_in(&self, host: &str) -> Result<bool, GhFailure> {
+        let user = self
+            .run("config get", &["config", "get", "user", "--host", host])
+            .await?;
+        if user.status.success() && !user.stdout.trim_ascii().is_empty() {
+            return Ok(true);
+        }
+        let status = self
+            .run("auth status", &["auth", "status", "--hostname", host])
+            .await?;
+        Ok(status.status.success())
+    }
+
+    async fn run(&self, what: &str, args: &[impl AsRef<OsStr>]) -> Result<Output, GhFailure> {
+        let mut command = Command::new(&self.program);
+        command
+            .args(args)
+            .env("GH_PROMPT_DISABLED", "1")
+            .env("NO_COLOR", "1")
+            .stdin(Stdio::null())
+            .kill_on_drop(true);
+        let waited = timeout(self.timeout, command.output()).await;
+        match waited {
+            Ok(Ok(output)) => Ok(output),
+            Ok(Err(source)) => Err(GhFailure::Fault(GithubFault::Launch {
+                program: self.program.clone(),
+                source,
+            })),
+            Err(_elapsed) => Err(GhFailure::Unreachable(format!(
+                "gh {what} timed out after {:?}",
+                self.timeout
+            ))),
         }
     }
 }
