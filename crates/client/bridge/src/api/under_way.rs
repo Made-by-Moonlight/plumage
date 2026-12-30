@@ -159,12 +159,17 @@ fn gate_detail(kind: GateKind) -> &'static str {
         GateKind::YourApproval => {
             "Only if it deletes or converts stored data, or changes the rules plumes are held to"
         }
+        GateKind::RunCommand => "A command the project gives succeeds",
+        GateKind::CostLimit => "It cost less than the set amount, or a person approves",
     }
 }
 
 fn gate_who(kind: GateKind) -> GateWho {
     match kind {
-        GateKind::FitsOnMain | GateKind::ChecksAreGreen => GateWho::Plumage,
+        GateKind::FitsOnMain
+        | GateKind::ChecksAreGreen
+        | GateKind::RunCommand
+        | GateKind::CostLimit => GateWho::Plumage,
         GateKind::MatchesItsSpec => GateWho::APlume,
         GateKind::DesignSignOff | GateKind::YourApproval => GateWho::You,
     }

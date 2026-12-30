@@ -142,6 +142,25 @@ async fn a_commit_names_the_files_it_changes_and_the_rules_main_holds_not_its_ow
 }
 
 #[tokio::test]
+async fn a_commit_names_the_sql_it_changes_with_its_text() {
+    let bench = Bench::new();
+    let sql = "ALTER TABLE items DROP COLUMN note;";
+    let commit = submitted(&bench, "db/migrations/0001_drop.sql", sql).await;
+    Workspaces::publish_work(&bench.workspaces, &bench.repo(), &item("first"), &commit)
+        .await
+        .unwrap();
+
+    let changes = Workspaces::changes(&bench.workspaces, &bench.repo(), &commit)
+        .await
+        .unwrap();
+
+    assert_eq!(
+        changes.scripts,
+        [(PathBuf::from("db/migrations/0001_drop.sql"), sql.to_owned())]
+    );
+}
+
+#[tokio::test]
 async fn files_committed_for_a_plume_carry_the_subject_it_gave() {
     let bench = Bench::new();
     let path = bench.prepare("first").await.path;
@@ -191,6 +210,38 @@ async fn published_work(bench: &Bench) -> CommitId {
         .await
         .unwrap();
     commit
+}
+
+fn rebased_like_gitlab(bench: &Bench, from: &CommitId, changed: Option<&str>) -> CommitId {
+    let elsewhere = tempfile::TempDir::new().unwrap();
+    let remote = bench.remote();
+    git(
+        elsewhere.path(),
+        &["clone", "-q", remote.to_str().unwrap(), "."],
+    );
+    git(
+        elsewhere.path(),
+        &["checkout", "-q", "--detach", from.as_str()],
+    );
+    git(elsewhere.path(), &["rebase", "-q", "origin/main"]);
+    if let Some(text) = changed {
+        bench.write(elsewhere.path(), "feature", text);
+        git(
+            elsewhere.path(),
+            &["commit", "-q", "-a", "--amend", "--no-edit"],
+        );
+    }
+    git(
+        elsewhere.path(),
+        &[
+            "push",
+            "-q",
+            "-f",
+            "origin",
+            &format!("HEAD:refs/heads/{}", BranchName::for_item(&item("first"))),
+        ],
+    );
+    CommitId::parse(&git(elsewhere.path(), &["rev-parse", "HEAD"])).unwrap()
 }
 
 fn updated_like_the_forge(bench: &Bench, from: &CommitId, extra: Option<&str>) -> CommitId {
@@ -255,6 +306,112 @@ async fn a_head_that_only_brought_the_default_branch_in_is_an_update() {
             .await;
 
     assert!(matches!(only, Ok(true)), "{only:?}");
+}
+
+#[tokio::test]
+async fn a_head_rebased_onto_the_default_branch_with_the_same_changes_is_an_update() {
+    let bench = Bench::new();
+    let verified = published_work(&bench).await;
+    bench.land("readme", "newer");
+    let rebased = rebased_like_gitlab(&bench, &verified, None);
+    assert_ne!(rebased, verified);
+
+    let only =
+        Workspaces::only_brings_in_default(&bench.workspaces, &bench.repo(), &verified, &rebased)
+            .await;
+
+    assert!(matches!(only, Ok(true)), "{only:?}");
+}
+
+#[tokio::test]
+async fn a_head_rebased_onto_the_default_branch_with_a_changed_line_is_not_an_update() {
+    let bench = Bench::new();
+    let verified = published_work(&bench).await;
+    bench.land("readme", "newer");
+    let rebased = rebased_like_gitlab(&bench, &verified, Some("changed"));
+
+    let only =
+        Workspaces::only_brings_in_default(&bench.workspaces, &bench.repo(), &verified, &rebased)
+            .await;
+
+    assert!(matches!(only, Ok(false)), "{only:?}");
+}
+
+fn pushed_from(bench: &Bench, setup: &[&[&str]], file: Option<(&str, &str)>) -> CommitId {
+    let elsewhere = tempfile::TempDir::new().unwrap();
+    let remote = bench.remote();
+    git(
+        elsewhere.path(),
+        &["clone", "-q", remote.to_str().unwrap(), "."],
+    );
+    for args in setup {
+        git(elsewhere.path(), args);
+    }
+    if let Some((name, text)) = file {
+        bench.write(elsewhere.path(), name, text);
+        bench.commit(elsewhere.path());
+    }
+    git(
+        elsewhere.path(),
+        &[
+            "push",
+            "-q",
+            "-f",
+            "origin",
+            &format!("HEAD:refs/heads/{}", BranchName::for_item(&item("first"))),
+        ],
+    );
+    CommitId::parse(&git(elsewhere.path(), &["rev-parse", "HEAD"])).unwrap()
+}
+
+#[tokio::test]
+async fn a_rebase_that_was_resolved_by_hand_is_not_an_update() {
+    let bench = Bench::new();
+    let verified = published_work(&bench).await;
+    bench.land("feature", "theirs");
+    let resolved = pushed_from(
+        &bench,
+        &[&["checkout", "-q", "--detach", "origin/main"]],
+        Some(("feature", "mine")),
+    );
+
+    let only =
+        Workspaces::only_brings_in_default(&bench.workspaces, &bench.repo(), &verified, &resolved)
+            .await;
+
+    assert!(matches!(only, Ok(false)), "{only:?}");
+}
+
+#[tokio::test]
+async fn a_head_moved_back_onto_an_older_default_branch_is_not_an_update() {
+    let bench = Bench::new();
+    let original = published_work(&bench).await;
+    bench.land("readme", "newer");
+    let verified = rebased_like_gitlab(&bench, &original, None);
+
+    let only =
+        Workspaces::only_brings_in_default(&bench.workspaces, &bench.repo(), &verified, &original)
+            .await;
+
+    assert!(matches!(only, Ok(false)), "{only:?}");
+}
+
+#[tokio::test]
+async fn a_head_with_no_history_in_common_with_the_default_branch_is_not_an_update() {
+    let bench = Bench::new();
+    let verified = published_work(&bench).await;
+    bench.land("readme", "newer");
+    let orphan = pushed_from(
+        &bench,
+        &[&["checkout", "-q", "--orphan", "alone"]],
+        Some(("feature", "mine")),
+    );
+
+    let only =
+        Workspaces::only_brings_in_default(&bench.workspaces, &bench.repo(), &verified, &orphan)
+            .await;
+
+    assert!(matches!(only, Ok(false)), "{only:?}");
 }
 
 #[tokio::test]

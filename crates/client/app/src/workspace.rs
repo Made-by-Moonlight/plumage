@@ -391,6 +391,9 @@ pub struct Changes {
     pub subjects: Vec<String>,
     /// Whether the commit is already part of the default branch, so there is nothing to merge.
     pub on_default: bool,
+    /// Each changed `.sql` file with its text at the commit, so that work that deletes or
+    /// converts stored data can be found.
+    pub scripts: Vec<(PathBuf, String)>,
 }
 
 /// Whether a commit merges, or what it changes, could not be found out.
@@ -763,7 +766,8 @@ pub trait Workspaces: Send + Sync {
     ) -> impl Future<Output = Result<Changes, MergeabilityError>> + Send;
 
     /// Whether `head` is `verified` with nothing added but the default branch merged in, once or
-    /// several times, found out like [`mergeability`](Self::mergeability). A commit that is not in
+    /// several times, or the same work rebased onto the default branch with its own changes
+    /// unchanged line for line, found out like [`mergeability`](Self::mergeability). A commit that is not in
     /// this machine's copy of the repo yet is fetched first.
     fn only_brings_in_default(
         &self,

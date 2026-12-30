@@ -13,7 +13,7 @@ use plumage_backend_app::{
     WriteSpecLine,
 };
 use plumage_backend_domain::{Assignee, ChatProposed, DefaultChecks, Lease};
-use plumage_kernel::{AerieAct, AerieKind, AerieSwitches, MergeGates};
+use plumage_kernel::{AerieAct, AerieKind, AerieSwitches};
 use plumage_kernel::{
     ChatFiling, ChatImage, ChatMessage, ChatProposal, CheckCommand, DecisionId, Design,
     DesignError, DesignPreview, DesignVersion, DraftItem, GateChange, GateRecord, IssueRef,
@@ -21,6 +21,7 @@ use plumage_kernel::{
     ProposalId, Prose, QuestionId, RepoName, SentItem, SignOff, Tag, TextError, Title, Work,
     WorkId, WorkIdeas, WorkRef, WorkState, WorkWait,
 };
+use plumage_kernel::{Gate, MergeGates};
 use plumage_kernel::{Idea, IdeaHost, IdeaLevel, IdeaSource, Told, TrackerName};
 use plumage_protocol::project::v1 as pb;
 use plumage_protocol::project::v1::project_service_server::ProjectService;
@@ -341,11 +342,7 @@ fn aerie_kind(reader: &mut Reader, field: &'static str, slug: &str) -> Option<Ae
 }
 
 fn gate_slugs(gates: &MergeGates) -> Vec<String> {
-    gates
-        .in_order()
-        .iter()
-        .map(|gate| gate.slug().to_owned())
-        .collect()
+    gates.gates().iter().map(Gate::text).collect()
 }
 
 fn gate_record(record: &GateRecord) -> pb::GateChangeRecord {
@@ -357,22 +354,29 @@ fn gate_record(record: &GateRecord) -> pb::GateChangeRecord {
 }
 
 fn gate_change(reader: &mut Reader, request: &pb::ChangeMergeGatesRequest) -> Option<GateChange> {
-    let gate = reader.gate("gate", &request.gate);
     let place = match usize::try_from(request.place) {
         Ok(place) if place > 0 => Some(place),
         Ok(_) | Err(_) => None,
     };
     match pb::change_merge_gates_request::Operation::try_from(request.operation) {
         Ok(pb::change_merge_gates_request::Operation::Add) => {
-            Some(GateChange::Add { gate: gate?, place })
+            let gate = reader.one("gate", Gate::parse(&request.gate))?;
+            Some(GateChange::Add { gate, place })
         }
-        Ok(pb::change_merge_gates_request::Operation::Remove) => Some(GateChange::Remove(gate?)),
+        Ok(pb::change_merge_gates_request::Operation::Set) => {
+            let gate = reader.one("gate", Gate::parse(&request.gate))?;
+            Some(GateChange::Set(gate))
+        }
+        Ok(pb::change_merge_gates_request::Operation::Remove) => {
+            Some(GateChange::Remove(reader.gate("gate", &request.gate)?))
+        }
         Ok(pb::change_merge_gates_request::Operation::Move) => {
+            let gate = reader.gate("gate", &request.gate)?;
             let place = reader.one("place", place.ok_or("a move needs the place to move to"))?;
-            Some(GateChange::Move { gate: gate?, place })
+            Some(GateChange::Move { gate, place })
         }
         Ok(pb::change_merge_gates_request::Operation::Unspecified) | Err(_) => {
-            reader.one::<(), _>("operation", Err("is not add, remove or move"));
+            reader.one::<(), _>("operation", Err("is not add, set, remove or move"));
             None
         }
     }

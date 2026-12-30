@@ -3,9 +3,9 @@ use plumage_client_app::{
     ShownDesign, chat_notice, show_designs,
 };
 use plumage_kernel::{
-    AerieKind, ChatImage, ChatMessage, ChatProposal, DraftItem, GateChange, GateKind, ImageError,
-    Line, PICTURES_ONLY, Preview, ProjectId, ProposalId, Prose, QuestionId, SentItem, TextError,
-    Title, WorkId,
+    AerieKind, ChatImage, ChatMessage, ChatProposal, DraftItem, Gate, GateChange, GateKind,
+    ImageError, Line, PICTURES_ONLY, Preview, ProjectId, ProposalId, Prose, QuestionId, SentItem,
+    TextError, Title, WorkId,
 };
 
 use super::{BoardClient, StatementDto, ago, clock, day_label, person, runtime, statement_dto};
@@ -383,15 +383,20 @@ fn project_dto(view: &ProjectView, designs: &[ShownDesign], notice: Option<&str>
 }
 
 fn gate_change(operation: GateOperation, slug: &str, place: u32) -> Option<GateChange> {
-    let gate = GateKind::from_slug(slug)?;
     let place = usize::try_from(place).unwrap_or(usize::MAX);
     Some(match operation {
-        GateOperation::Add => GateChange::Add {
-            gate,
-            place: Some(place).filter(|place| *place > 0),
+        GateOperation::Add => match Gate::parse(slug) {
+            Ok(gate) => GateChange::Add {
+                gate,
+                place: Some(place).filter(|place| *place > 0),
+            },
+            Err(_unusable) => return None,
         },
-        GateOperation::Remove => GateChange::Remove(gate),
-        GateOperation::Move => GateChange::Move { gate, place },
+        GateOperation::Remove => GateChange::Remove(GateKind::from_slug(slug)?),
+        GateOperation::Move => GateChange::Move {
+            gate: GateKind::from_slug(slug)?,
+            place,
+        },
     })
 }
 
@@ -697,7 +702,7 @@ mod tests {
         assert_eq!(
             gate_change(GateOperation::Add, "your-approval", 0),
             Some(GateChange::Add {
-                gate: GateKind::YourApproval,
+                gate: Gate::YourApproval,
                 place: None
             })
         );

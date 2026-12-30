@@ -6,8 +6,8 @@ use std::time::Duration;
 
 use plumage_client_domain::{chain_for, first_usable};
 use plumage_kernel::{
-    CommitId, Craft, ItemLevel, ItemName, Line, ProjectId, Prose, ReleaseReason, RepoName,
-    UnixMillis, WorkId,
+    CheckCommand, CommitId, Craft, ItemLevel, ItemName, Line, ProjectId, Prose, ReleaseReason,
+    RepoName, UnixMillis, WorkId,
 };
 
 use super::ledger::{Ledger, Scribe};
@@ -167,6 +167,33 @@ pub struct Desk<P: RoostPorts> {
     pub(super) ledger: Arc<Ledger<P>>,
     pub(super) known: Arc<Mutex<Known<P>>>,
     signs: Arc<Mutex<Signs>>,
+    occupied: Arc<Mutex<Occupant>>,
+    by_tender: bool,
+}
+
+/// Who is using the plume's checkout folder, session trace and running session, none of which
+/// two can share.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+enum Occupant {
+    #[default]
+    Nobody,
+    Keeper,
+    Tender,
+}
+
+/// The keeper is at work in the plume's checkout.
+#[derive(Debug)]
+pub(super) struct KeeperAtWork;
+
+/// Held while the keeper or the tender has the plume's checkout and session to itself.
+pub(super) struct Occupying {
+    occupied: Arc<Mutex<Occupant>>,
+}
+
+impl Drop for Occupying {
+    fn drop(&mut self) {
+        *self.occupied.lock().unwrap_or_else(PoisonError::into_inner) = Occupant::Nobody;
+    }
 }
 
 impl<P: RoostPorts> Clone for Desk<P> {
@@ -176,11 +203,63 @@ impl<P: RoostPorts> Clone for Desk<P> {
             ledger: Arc::clone(&self.ledger),
             known: Arc::clone(&self.known),
             signs: Arc::clone(&self.signs),
+            occupied: Arc::clone(&self.occupied),
+            by_tender: self.by_tender,
         }
     }
 }
 
 impl<P: RoostPorts> Desk<P> {
+    /// The same desk, for the tender, which may not use the plume's checkout while its keeper
+    /// does.
+    pub(super) fn for_tender(mut self) -> Self {
+        self.by_tender = true;
+        self
+    }
+
+    /// Takes the plume's checkout and session for `who`, unless the other has them.
+    fn occupy(&self, who: Occupant) -> Option<Occupying> {
+        let mut occupied = self.occupied.lock().unwrap_or_else(PoisonError::into_inner);
+        if *occupied != Occupant::Nobody {
+            return None;
+        }
+        *occupied = who;
+        Some(Occupying {
+            occupied: Arc::clone(&self.occupied),
+        })
+    }
+
+    /// What the tender has to hold while it runs a command in the plume's checkout. The keeper
+    /// holds it for the whole of a step, so its own work is never asked to take it. `None`
+    /// where the keeper is at work.
+    pub(super) fn occupy_for_command(&self) -> Result<Option<Occupying>, KeeperAtWork> {
+        if !self.by_tender {
+            return Ok(None);
+        }
+        self.occupy(Occupant::Tender).map(Some).ok_or(KeeperAtWork)
+    }
+
+    /// What sessions and checks started now find first on `PATH`, and the build jobs they may run
+    /// at once while the machine is held to a limit.
+    pub(super) fn toolchain(&self) -> Toolchain {
+        let known = self.known.lock().unwrap_or_else(PoisonError::into_inner);
+        let toolchain = self.with_shared_cache(known.toolchain.clone());
+        with_build_jobs(toolchain, known.resource_limit.limit())
+    }
+
+    /// The pace for now: stretched while the machine is held to a limit.
+    pub(super) fn pace_now(&self) -> Pace {
+        let limited = self
+            .known
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .resource_limit
+            .limit()
+            .is_some();
+        let slowdown = if limited { HELD_BACK_SLOWDOWN } else { 1 };
+        self.ports.pace().stretched(slowdown)
+    }
+
     pub(super) fn signs(&self) -> MutexGuard<'_, Signs> {
         self.signs.lock().unwrap_or_else(PoisonError::into_inner)
     }
@@ -279,6 +358,8 @@ impl<P: RoostPorts> Desk<P> {
 pub(super) struct Signs {
     /// The commits whose failed pull request checks were run again, which is done once.
     pub rerun: HashSet<CommitId>,
+    /// The commits and the commands of a project's gate that passed on them.
+    pub ran: HashSet<(CommitId, CheckCommand)>,
     /// The commits without any reported check, and since when each was seen so.
     pub without_checks: HashMap<CommitId, UnixMillis>,
     /// The commit whose pull request was last given a title, and that title.
@@ -310,6 +391,8 @@ impl<P: RoostPorts> Keeper<P> {
                 ledger,
                 known,
                 signs: Arc::default(),
+                occupied: Arc::default(),
+                by_tender: false,
             },
             ask: Backoff::new(ask),
             retry: Backoff::new(retry),
@@ -340,27 +423,6 @@ impl<P: RoostPorts> Keeper<P> {
             .map(|(_, repo)| repo.clone());
         let found = holding.and_then(|name| repos.iter().find(|one| one.name == name));
         found.or(repos.first()).map(|one| one.remote.clone())
-    }
-
-    /// What sessions and checks started now find first on `PATH`, and the build jobs they may run
-    /// at once while the machine is held to a limit.
-    pub(super) fn toolchain(&self) -> Toolchain {
-        let known = self.known.lock().unwrap_or_else(PoisonError::into_inner);
-        let toolchain = self.with_shared_cache(known.toolchain.clone());
-        with_build_jobs(toolchain, known.resource_limit.limit())
-    }
-
-    /// The pace for now: stretched while the machine is held to a limit.
-    pub(super) fn pace_now(&self) -> Pace {
-        let limited = self
-            .known
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .resource_limit
-            .limit()
-            .is_some();
-        let slowdown = if limited { HELD_BACK_SLOWDOWN } else { 1 };
-        self.ports.pace().stretched(slowdown)
     }
 
     /// Looks at the machine's own git settings again, so that what a person just set there counts,
@@ -396,7 +458,7 @@ impl<P: RoostPorts> Keeper<P> {
 
     /// Runs until asked to stop, and returns once nothing of the plume is running.
     pub async fn run(self) {
-        let tender = Tender::new(self.desk.clone());
+        let tender = Tender::new(self.desk.clone().for_tender());
         race(self.keep(), tender.run()).await;
     }
 
@@ -411,7 +473,10 @@ impl<P: RoostPorts> Keeper<P> {
                 Order::Pause => self.sit_out().await,
                 Order::Run => {
                     self.pause_ends = None;
-                    self.step().await
+                    match self.occupy(Occupant::Keeper) {
+                        Some(_turn) => self.step().await,
+                        None => Ok(Rest::For(self.ports.pace().pull_poll)),
+                    }
                 }
             };
             let rest = match stepped {
