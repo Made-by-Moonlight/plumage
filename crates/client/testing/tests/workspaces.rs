@@ -96,6 +96,30 @@ mod workspaces {
     }
 
     #[test]
+    fn missing_large_files_stop_work_and_reviews() {
+        let fake = FakeWorkspaces::new();
+        let order = WorkOrder {
+            plume: plume(),
+            repo: repo(),
+            item: item(),
+            start: StartFrom::DefaultBranch,
+            needs: Vec::new(),
+        };
+        let review = ReviewOrder {
+            plume: plume(),
+            repo: repo(),
+            item: item(),
+            commit: commit(),
+        };
+        comes_back!(fake.fail_next_prepare, fake.prepare(&order), [
+            PrepareError::LargeFiles(_) => PrepareError::LargeFiles("no git-lfs".to_owned()),
+        ]);
+        comes_back!(fake.fail_next_review, fake.open_review(&review), [
+            ReviewError::LargeFiles(_) => ReviewError::LargeFiles("no git-lfs".to_owned()),
+        ]);
+    }
+
+    #[test]
     fn every_failure_can_be_injected() {
         let fake = FakeWorkspaces::new();
         let order = WorkOrder {

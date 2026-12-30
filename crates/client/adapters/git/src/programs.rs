@@ -48,6 +48,32 @@ impl Programs {
 }
 
 impl Program {
+    pub fn file(&self) -> &str {
+        &self.file
+    }
+
+    pub fn path(&self) -> &str {
+        &self.path
+    }
+
+    pub fn outside_the_repo_it_serves(&self, arguments: &str) -> String {
+        format!(
+            "repo=$(git rev-parse --absolute-git-dir) && tree=$PWD && cd / && \
+             GIT_DIR=\"$repo\" GIT_WORK_TREE=\"$tree\" \
+             GIT_CONFIG_PARAMETERS=\"'core.hooksPath=/dev/null'\" {} {arguments}",
+            shell_quoted(&self.file)
+        )
+    }
+
+    pub fn outside_any_repo_but(&self, tree: &str, arguments: &str) -> String {
+        format!(
+            "cd / && GIT_WORK_TREE={} PATH={} {} {arguments}",
+            shell_quoted(tree),
+            shell_quoted(&self.path),
+            shell_quoted(&self.file)
+        )
+    }
+
     pub fn outside_any_repo(&self, arguments: &str) -> String {
         format!(
             "cd / && PATH={} {} {arguments}",
