@@ -28,6 +28,18 @@ use plumage_protocol::board::v1 as pb;
 pub enum WireError {
     #[error("the response has no item")]
     MissingItem,
+    #[error("`{field}` holds an invalid name on a tracker")]
+    BadTrackerName {
+        field: &'static str,
+        #[source]
+        source: plumage_kernel::TrackerNameError,
+    },
+    #[error("an idea has no level or one this client does not know: {0}")]
+    UnknownIdeaLevel(i32),
+    #[error(
+        "an idea has no record of what the tracker was told or one this client does not know: {0}"
+    )]
+    UnknownIdeaTold(i32),
     #[error("item {item:?} has no state")]
     MissingState { item: String },
     #[error("`{field}` holds an invalid name")]
@@ -94,6 +106,8 @@ pub enum WireError {
     MissingPreview,
     #[error("the response has no spec line")]
     MissingSpecLine,
+    #[error("`{0}` names no feature")]
+    MissingWorkRef(&'static str),
     #[error("a spec line has no wording or no cause")]
     MissingSpecPart,
     #[error("the response has no note of what was built differently")]
@@ -221,7 +235,7 @@ fn item_name(field: &'static str, raw: &str) -> Result<ItemName, WireError> {
     ItemName::parse(raw).map_err(|source| WireError::BadName { field, source })
 }
 
-fn work_id(field: &'static str, raw: &str) -> Result<WorkId, WireError> {
+pub fn work_id(field: &'static str, raw: &str) -> Result<WorkId, WireError> {
     WorkId::parse(raw).map_err(|source| WireError::BadName { field, source })
 }
 
@@ -513,6 +527,7 @@ pub fn card(item: pb::Item) -> Result<Card, WireError> {
         needs: each(&item.needs, |raw| name("needs", raw))?,
         reworks: given(&item.reworks, |raw| name("reworks", raw))?,
         decided_in: given(&item.decided_in, |raw| decision_id("decided_in", raw))?,
+        project: given(&item.project, project_id)?,
         decision: given(&item.decision, text("decision", Line::parse))?,
         claimed_before: item.claimed_before,
         picked_up_at: item.picked_up_at_ms.map(UnixMillis::new),
@@ -575,6 +590,7 @@ fn field(raw: i32) -> Result<ItemField, WireError> {
         Ok(pb::ItemField::Repo) => Ok(ItemField::Repo),
         Ok(pb::ItemField::Level) => Ok(ItemField::Level),
         Ok(pb::ItemField::Priority) => Ok(ItemField::Priority),
+        Ok(pb::ItemField::Project) => Ok(ItemField::Project),
         Ok(pb::ItemField::Unspecified) | Err(_) => Err(WireError::UnknownField(raw)),
     }
 }
@@ -653,6 +669,7 @@ pub fn edit_request(name: &ItemName, by: &PlumeName, changes: &ItemChanges) -> p
         repo: changes.repo.as_ref().map(ToString::to_string),
         give_back: changes.give_back,
         priority: changes.priority,
+        project: changes.project.as_ref().map(ToString::to_string),
         level: changes
             .level
             .map_or(pb::ItemLevel::Unspecified, item_level)
@@ -717,6 +734,7 @@ fn links(links: &pb::Links) -> Result<Links, WireError> {
         reworks: given(&links.reworks, |raw| name("reworks", raw))?,
         decision: given(&links.decision, text("decision", Line::parse))?,
         decided_in: given(&links.decided_in, |raw| decision_id("decided_in", raw))?,
+        project: given(&links.project, project_id)?,
         issues: issues("issues", &links.issues)?,
         design: links.design.as_ref().map(design_wait).transpose()?,
     })
@@ -985,6 +1003,13 @@ pub fn issues(field: &'static str, raw: &[String]) -> Result<BTreeSet<IssueRef>,
         .collect()
 }
 
+pub fn project_id(raw: &str) -> Result<ProjectId, WireError> {
+    ProjectId::parse(raw).map_err(|source| WireError::BadName {
+        field: "project",
+        source,
+    })
+}
+
 pub fn decision_id(field: &'static str, raw: &str) -> Result<DecisionId, WireError> {
     DecisionId::parse(raw).map_err(|source| WireError::BadName { field, source })
 }
@@ -1196,6 +1221,7 @@ pub fn links_request(links: &Links) -> pb::Links {
         reworks: sent(links.reworks.as_ref()),
         decision: sent(links.decision.as_ref()),
         decided_in: sent(links.decided_in.as_ref()),
+        project: sent(links.project.as_ref()),
         issues: links.issues.iter().map(ToString::to_string).collect(),
         design: links.design.as_ref().map(|wait| pb::DesignWait {
             project: wait.project.to_string(),
@@ -1257,6 +1283,7 @@ mod tests {
             needs: Vec::new(),
             reworks: String::new(),
             decided_in: String::new(),
+            project: String::new(),
             decision: String::new(),
             claimed_before: false,
             picked_up_at_ms: None,
@@ -1326,6 +1353,7 @@ mod tests {
                 needs: vec!["first".to_owned()],
                 reworks: "first".to_owned(),
                 decided_in: "plan-d1".to_owned(),
+                project: "finch".to_owned(),
                 decision: "Ship it".to_owned(),
                 claimed_before: true,
                 picked_up_at_ms: None,
@@ -1347,6 +1375,7 @@ mod tests {
         assert_eq!(read.card.waits_on_withdrawn[0].as_str(), "first");
         assert_eq!(read.card.needs[0].as_str(), "first");
         assert_eq!(read.card.reworks.as_ref().unwrap().as_str(), "first");
+        assert_eq!(read.card.project.as_ref().unwrap().to_string(), "finch");
         assert_eq!(
             read.card.decided_in.as_ref().unwrap().to_string(),
             "plan-d1"

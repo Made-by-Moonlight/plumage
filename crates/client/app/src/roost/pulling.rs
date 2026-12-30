@@ -99,8 +99,8 @@ impl<P: RoostPorts> Keeper<P> {
                 .map(|file| file.display().to_string())
                 .collect();
             return Ok(Ready::Blocked(vec![format!(
-                "Pull request #{} conflicts with the default branch in: {}",
-                pull.number,
+                "The branch of {} conflicts with the default branch in: {}",
+                pull.name,
                 files.join(", ")
             )]));
         }
@@ -122,7 +122,7 @@ impl<P: RoostPorts> Keeper<P> {
                 Ok(Ready::Waiting)
             }
             CiState::Failed => Ok(Ready::Blocked(
-                self.failed_again(&repo, commit, pull.number).await,
+                self.failed_again(&repo, commit, &pull.name).await,
             )),
         }
     }
@@ -169,10 +169,10 @@ impl<P: RoostPorts> Keeper<P> {
         &self,
         repo: &RepoSource,
         commit: &CommitId,
-        number: u64,
+        name: &str,
     ) -> Vec<String> {
         let mut facts = vec![format!(
-            "The checks of pull request #{number} failed at commit {commit}, and failed again \
+            "The checks of {name} failed at commit {commit}, and failed again \
              when they were run once more"
         )];
         if let Ok(failures) = self.ports.forge().failures_at(repo, commit).await {

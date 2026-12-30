@@ -739,6 +739,9 @@ Not built. Decided after plume registration and usage-limit handling, whose shap
   such as `plume-identity-d1`. Wording it again appends; the latest holds and the earlier ones are
   shown. Each item it puts on the board keeps `Links.decided_in`, and `whoami` puts the decision,
   with its reasons and what was not taken, above the notes.
+- An item's project is `Links.project`, apart from the decision, so work added with the command has
+  one too. `belongs_to` decides it when an item is added; migration 0047 gave the items already
+  there one by the same rules. A repo is not tied to a project: two may share one.
 - A plume is a builder or a designer, chosen when it is added: `plumage spawn NAME --designer`. A
   designer takes no items. `TakeChatReply` gives it the work it holds, else the work that waited
   longest, on the claim lease; `KeepChatReply` renews or lets go. Each ask notes the designer with

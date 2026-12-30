@@ -14,8 +14,12 @@ use plumage_backend_app::{
     SetPriceError, SplitItemError, SubmitItemError, VerifyAgainError, WithdrawItemError,
     WithdrawQuestionError,
 };
+use plumage_backend_app::{AddWorkWaitError, ReadWorkWaitsError, RemoveWorkWaitError};
 use plumage_backend_app::{BrainStoreError, BriefBrainError, SearchBrainError, WriteBrainError};
 use plumage_backend_app::{ChangeMergeGatesError, ReadMergeGatesError};
+use plumage_backend_app::{
+    ConnectIdeasError, DisconnectIdeasError, ReadIdeasError, SetIdeaLevelError,
+};
 use plumage_backend_app::{
     ReadSpecError, ReportBuiltDifferentlyError, RewriteSpecLineError, SpecCauseError,
     WriteSpecLineError,
@@ -293,6 +297,16 @@ pub fn add(error: &AddItemError) -> Status {
             message,
             vec![("item".to_owned(), item.to_string())],
         ),
+        AddItemError::UnknownProject(_) => no_project(message),
+        AddItemError::BoundElsewhere { item, project } => status_with(
+            Code::FailedPrecondition,
+            ErrorReason::BoundElsewhere,
+            message,
+            vec![
+                ("item".to_owned(), item.to_string()),
+                ("project".to_owned(), project.to_string()),
+            ],
+        ),
         AddItemError::AlreadyExists => {
             status(Code::AlreadyExists, ErrorReason::ItemAlreadyExists, message)
         }
@@ -551,6 +565,7 @@ pub fn edit_item(error: &EditItemError) -> Status {
             message,
             vec![("item".to_owned(), item.to_string())],
         ),
+        EditItemError::UnknownProject(_) => no_project(message),
         EditItemError::ChecksOnVerification => status(
             Code::InvalidArgument,
             ErrorReason::ChecksOnVerification,
@@ -941,6 +956,37 @@ pub fn rewrite_spec_line(error: &RewriteSpecLineError) -> Status {
     }
 }
 
+pub fn add_work_wait(error: &AddWorkWaitError) -> Status {
+    let message = error.to_string();
+    match error {
+        AddWorkWaitError::UnknownWork(_) => no_work(message),
+        AddWorkWaitError::OnItself(_) | AddWorkWaitError::Loop { .. } => {
+            status(Code::FailedPrecondition, ErrorReason::WorkWaitLoop, message)
+        }
+        AddWorkWaitError::Contended => contended(message),
+        AddWorkWaitError::Unavailable(fault) => unavailable(fault),
+    }
+}
+
+pub fn remove_work_wait(error: &RemoveWorkWaitError) -> Status {
+    let message = error.to_string();
+    match error {
+        RemoveWorkWaitError::NoSuchLink(..) => invalid(&[FieldViolation {
+            field: "needs",
+            problem: message,
+        }]),
+        RemoveWorkWaitError::Unavailable(fault) => unavailable(fault),
+    }
+}
+
+pub fn read_work_waits(error: &ReadWorkWaitsError) -> Status {
+    let message = error.to_string();
+    match error {
+        ReadWorkWaitsError::UnknownWork(_) => no_work(message),
+        ReadWorkWaitsError::Unavailable(fault) => unavailable(fault),
+    }
+}
+
 pub fn read_spec(error: &ReadSpecError) -> Status {
     let message = error.to_string();
     match error {
@@ -966,6 +1012,60 @@ pub fn report_built_differently(error: &ReportBuiltDifferentlyError) -> Status {
         | ReportBuiltDifferentlyError::QuestionWithdrawn { .. } => field("settled"),
         ReportBuiltDifferentlyError::Contended => contended(message),
         ReportBuiltDifferentlyError::Unavailable(fault) => unavailable(fault),
+    }
+}
+
+fn not_a_person(by: &plumage_kernel::PlumeName, message: String) -> Status {
+    status_with(
+        Code::PermissionDenied,
+        ErrorReason::NotAPerson,
+        message,
+        vec![("by".to_owned(), by.to_string())],
+    )
+}
+
+pub fn connect_ideas(error: &ConnectIdeasError) -> Status {
+    let message = error.to_string();
+    match error {
+        ConnectIdeasError::UnknownProject => no_project(message),
+        ConnectIdeasError::NobodyTrusted => invalid(&[FieldViolation {
+            field: "people",
+            problem: message,
+        }]),
+        ConnectIdeasError::NotAPerson { by } => not_a_person(by, message),
+        ConnectIdeasError::Unavailable(fault) => unavailable(fault),
+    }
+}
+
+pub fn disconnect_ideas(error: &DisconnectIdeasError) -> Status {
+    let message = error.to_string();
+    match error {
+        DisconnectIdeasError::NotConnected => invalid(&[FieldViolation {
+            field: "project",
+            problem: message,
+        }]),
+        DisconnectIdeasError::NotAPerson { by } => not_a_person(by, message),
+        DisconnectIdeasError::Unavailable(fault) => unavailable(fault),
+    }
+}
+
+pub fn set_idea_level(error: &SetIdeaLevelError) -> Status {
+    let message = error.to_string();
+    match error {
+        SetIdeaLevelError::UnknownIdea(_) => invalid(&[FieldViolation {
+            field: "number",
+            problem: message,
+        }]),
+        SetIdeaLevelError::NotAPerson { by } => not_a_person(by, message),
+        SetIdeaLevelError::Contended => contended(message),
+        SetIdeaLevelError::Unavailable(fault) => unavailable(fault),
+    }
+}
+
+pub fn read_ideas(error: &ReadIdeasError) -> Status {
+    match error {
+        ReadIdeasError::UnknownProject => no_project(error.to_string()),
+        ReadIdeasError::Unavailable(fault) => unavailable(fault),
     }
 }
 
@@ -1070,6 +1170,10 @@ pub fn join_work(error: &JoinWorkError) -> Status {
             field: "from",
             problem: message,
         }]),
+        JoinWorkError::WaitLoop { .. } => {
+            status(Code::FailedPrecondition, ErrorReason::WorkWaitLoop, message)
+        }
+        JoinWorkError::Contended => contended(message),
         JoinWorkError::Unavailable(fault) => unavailable(fault),
     }
 }
@@ -1482,6 +1586,17 @@ mod tests {
             (
                 "AddItemError::MissingOutcome",
                 super::add(&AddItemError::MissingOutcome)
+            ),
+            (
+                "AddItemError::UnknownProject",
+                super::add(&AddItemError::UnknownProject("finch".parse().unwrap(),)),
+            ),
+            (
+                "AddItemError::BoundElsewhere",
+                super::add(&AddItemError::BoundElsewhere {
+                    item: ItemName::parse("built").unwrap(),
+                    project: "finch".parse().unwrap(),
+                }),
             ),
             (
                 "AddItemError::UnknownLinkedItem",
@@ -1941,6 +2056,10 @@ mod tests {
                 super::edit_item(&EditItemError::UnknownLinkedItem(
                     ItemName::parse("ghost").unwrap()
                 ))
+            ),
+            (
+                "EditItemError::UnknownProject",
+                super::edit_item(&EditItemError::UnknownProject("finch".parse().unwrap(),)),
             ),
             (
                 "EditItemError::ChecksOnVerification",

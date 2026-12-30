@@ -7,6 +7,7 @@ import 'package:design_system/design_system.dart';
 import 'package:plumage_gui/app_shell.dart';
 import 'package:plumage_gui/atlas_screen.dart';
 import 'package:plumage_gui/brain_desk.dart';
+import 'package:plumage_gui/feature_page.dart';
 import 'package:plumage_gui/image_sources.dart';
 import 'package:plumage_gui/plume_watch_screen.dart';
 import 'package:plumage_gui/project_screen.dart';
@@ -764,9 +765,93 @@ const sampleItem = ItemDto(
   ],
 );
 
-class FakeBoardDesk implements BoardDesk {
-  FakeBoardDesk({this.item = sampleItem, this.failure});
+final sampleFeaturePage = FeaturePageDto(
+  name: 'tickets',
+  title: 'Idle tickets on the board',
+  project: 'Plumage',
+  what: 'The board lists only work that is really open.',
+  why: 'Half of the 17 open tickets were withdrawn.',
+  stretches: const [
+    StretchDto(kind: StepKindDto.built, from: 0, to: 800),
+    StretchDto(kind: StepKindDto.waiting, from: 800, to: 5000),
+    StretchDto(kind: StepKindDto.waitingForPerson, from: 5000, to: 9000),
+    StretchDto(kind: StepKindDto.merged, from: 9000, to: 10000),
+  ],
+  began: '2026-12-25 11:47',
+  waited: null,
+  ended: 'passed 2026-12-26 16:55',
+  events: const [
+    FeatureEventDto(
+      number: 1,
+      kind: EventKindDto.agreed,
+      place: 0,
+      title: 'You asked, and it was agreed',
+      when: '2026-12-25 11:47, in the chat',
+      body: 'Withdrawn work leaves the open list.',
+      choices: [],
+      did: 'Added 2 lines',
+    ),
+    FeatureEventDto(
+      number: 2,
+      kind: EventKindDto.question,
+      place: 5000,
+      title: 'Should tickets with no repo give a reason too?',
+      when: '2026-12-26 03:02, asked by wren',
+      body: 'Two cases still show nothing.',
+      choices: [
+        EventChoiceDto(text: 'Pass it as it is', chosen: false),
+        EventChoiceDto(text: 'Require both', chosen: true),
+      ],
+      answer: EventAnswerDto(
+        by: 'Answered by claude, an agent, for tawny, 12 h later',
+        text: 'Require both.',
+        byAgent: true,
+      ),
+      did: 'Added 1 line, changed 1 line',
+    ),
+    FeatureEventDto(
+      number: 3,
+      kind: EventKindDto.merged,
+      place: 10000,
+      title: 'It merged',
+      when: '2026-12-26 16:55',
+      body: 'Every check passed.',
+      choices: [],
+      did: 'No change to the spec',
+    ),
+  ],
+  lines: [
+    FeatureLineDto(
+      first: 'Withdrawn work is not open.',
+      now: 'Withdrawn work is not listed.',
+      was: 'Withdrawn work is not open.',
+      flag: 'Built differently: it shows a line but asks nothing.',
+      agreedAtStart: true,
+      changedBy: 2,
+      causedBy: Uint32List.fromList([1, 2]),
+    ),
+    FeatureLineDto(
+      first: 'Work with no repo says so.',
+      now: 'Work with no repo says so.',
+      agreedAtStart: false,
+      addedBy: 2,
+      causedBy: Uint32List.fromList([2]),
+    ),
+    FeatureLineDto(
+      first: 'Every ticket gives its reason.',
+      now: 'Every ticket gives its reason.',
+      agreedAtStart: true,
+      causedBy: Uint32List.fromList([1]),
+    ),
+  ],
+  leftOut: const ['The live terminal'],
+  hasSpec: true,
+);
 
+class FakeBoardDesk implements BoardDesk {
+  FakeBoardDesk({this.item = sampleItem, this.failure, this.featurePage});
+
+  FeaturePageDto? featurePage;
   ItemDto item;
   CurateFailure? failure;
   final List<String> calls = [];
@@ -783,6 +868,12 @@ class FakeBoardDesk implements BoardDesk {
   Future<Opened> open(String name) async {
     calls.add('open $name');
     return (item: item, failure: null);
+  }
+
+  @override
+  Future<FeatureOpened> openFeature(String name) async {
+    calls.add('openFeature $name');
+    return (page: featurePage ?? sampleFeaturePage, failure: null);
   }
 
   @override

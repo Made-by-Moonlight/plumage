@@ -116,6 +116,11 @@ mod board_actions {
         vec![
             BoardApiError::Withdrawn { by: tawny() },
             BoardApiError::NeedsItself,
+            BoardApiError::UnknownProject,
+            BoardApiError::BoundElsewhere {
+                item: name("x"),
+                project: "finch".parse().unwrap(),
+            },
             BoardApiError::OutcomeOnVerification,
             BoardApiError::HasHistory { item: name("x") },
             BoardApiError::NeededBy {
@@ -357,6 +362,7 @@ mod board_actions {
                 Err(EditItemError::Withdrawn { .. }) => placed.push("withdrawn"),
                 Err(EditItemError::NeedsItself) => placed.push("needs itself"),
                 Err(EditItemError::UnknownNeed(_)) => placed.push("unknown need"),
+                Err(EditItemError::UnknownProject) => placed.push("unknown project"),
                 Err(EditItemError::ChecksOnVerification) => placed.push("checks"),
                 Err(EditItemError::OutcomeOnVerification) => placed.push("outcome"),
                 Err(EditItemError::Contended) => placed.push("contended"),
@@ -384,6 +390,7 @@ mod board_actions {
                 "awaits an answer",
                 "withdrawn",
                 "needs itself",
+                "unknown project",
                 "outcome"
             ]
         );
@@ -626,7 +633,13 @@ mod board_actions {
         let api = FakeBoardApi::new(UnixMillis::new(0));
         let actions = BoardActions { api: &api };
         let mut seen = Vec::new();
-        for error in every_api_error() {
+        for error in every_api_error().into_iter().chain([
+            BoardApiError::UnknownProject,
+            BoardApiError::BoundElsewhere {
+                item: name("x"),
+                project: "finch".parse().unwrap(),
+            },
+        ]) {
             api.fail_next(error);
             seen.push(match block_on(actions.add(&draft("x"))) {
                 Err(AddItemError::AlreadyExists) => "exists",
@@ -634,6 +647,8 @@ mod board_actions {
                 Err(AddItemError::VerifiesAVerification) => "verifies verification",
                 Err(AddItemError::MissingOutcome) => "no outcome",
                 Err(AddItemError::UnknownLinkedItem(_)) => "unknown link",
+                Err(AddItemError::UnknownProject) => "unknown project",
+                Err(AddItemError::BoundElsewhere { .. }) => "bound elsewhere",
                 Err(AddItemError::InvalidFields(_)) => "invalid",
                 Err(AddItemError::ServerUnreachable(_)) => "unreachable",
                 Err(AddItemError::BoardUnavailable) => "unavailable",
@@ -674,7 +689,9 @@ mod board_actions {
                 "misplaced",
                 "misplaced",
                 "misplaced",
-                "misplaced"
+                "misplaced",
+                "unknown project",
+                "bound elsewhere"
             ]
         );
     }

@@ -3,7 +3,7 @@ use std::time::Duration;
 
 use plumage_kernel::{
     Craft, DecisionId, DesignWait, GateKind, ItemKind, ItemLevel, ItemName, Line, MergeWait,
-    PlumeName, Question, RepoName, Stage, Tag, Title, UnixMillis, Verdict, Withdrawal,
+    PlumeName, ProjectId, Question, RepoName, Stage, Tag, Title, UnixMillis, Verdict, Withdrawal,
 };
 
 use std::collections::BTreeMap;
@@ -113,6 +113,7 @@ pub struct Card {
     pub needs: Vec<ItemName>,
     pub reworks: Option<ItemName>,
     pub decided_in: Option<DecisionId>,
+    pub project: Option<ProjectId>,
     pub decision: Option<Line>,
     pub claimed_before: bool,
     pub picked_up_at: Option<UnixMillis>,
@@ -407,6 +408,7 @@ impl BoardView {
                     withdrawn.push(card);
                 }
                 CardState::Claimed { .. } => in_progress.push(card),
+                CardState::Open if !card.waits_on_withdrawn.is_empty() => waiting.push(card),
                 CardState::Open => open.push(card),
                 CardState::Waiting(_) => waiting.push(card),
                 CardState::Done { .. } if card.merge_wait.is_some() => waiting.push(card),
@@ -541,6 +543,7 @@ mod tests {
             needs: Vec::new(),
             reworks: None,
             decided_in: None,
+            project: None,
             decision: None,
             claimed_before: false,
             picked_up_at: None,
@@ -607,6 +610,7 @@ mod tests {
             needs: Vec::new(),
             reworks: None,
             decided_in: None,
+            project: None,
             decision: None,
             claimed_before: true,
             ..card("second", 0, CardState::Open)
@@ -800,6 +804,21 @@ mod tests {
         assert_eq!(view.withdrawn.cards, [gone]);
         assert_eq!(view.card_count(), 2);
         assert!(view.card(&ItemName::parse("gone").unwrap()).is_some());
+    }
+
+    #[test]
+    fn an_item_that_waits_on_withdrawn_work_is_listed_under_waiting_for_a_person() {
+        let stopped = Card {
+            waits_on_withdrawn: vec![ItemName::parse("first").unwrap()],
+            ..card("second", 0, CardState::Open)
+        };
+        let view = BoardView::arrange(
+            UnixMillis::new(HOUR),
+            vec![stopped.clone(), card("free", 0, CardState::Open)],
+        );
+
+        assert_eq!(view.waiting.cards, [stopped]);
+        assert_eq!(view.card_count(), 2);
     }
 
     #[test]

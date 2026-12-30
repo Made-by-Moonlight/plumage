@@ -8,6 +8,7 @@ mod brain;
 mod check;
 mod crossing;
 mod designs_shown;
+mod feature_page;
 mod folds;
 mod forge;
 mod harness;
@@ -51,6 +52,7 @@ pub use brain::{
 pub use check::{CheckEnd, CheckOrder, CheckOutcome, CheckRunner, ProgramFinder, RunCheckError};
 pub use crossing::{Crossing, crossings};
 pub use designs_shown::{ShownDesign, show_designs};
+pub use feature_page::{FeaturePageActions, LoadFeatureError};
 pub use folds::{ThreadFolds, ThreadFoldsError};
 pub use forge::{
     CiState, FailedCheck, Forge, MergeError, MergeMethod, OpenPullRequestError, PullRequest,
@@ -71,16 +73,16 @@ pub use pictures::{DesignPictures, DrawError};
 pub use plumage_client_domain::{
     Area, AreaGraph, AreaLink, AskedQuestion, Attention, AwaitedDesign, BoardView, BrainEntry,
     BrainView, Brief, BrokenPage, Card, CardLinks, CardState, CheckRun, Checked, ClusterBy, Column,
-    ColumnKind, DEFAULT_HOPS, DecisionGroup, DecisionNode, EntryKind, FOCUS_REACH, Feature,
-    Filter as BrainFilter, Focus, Footprint, Found as BrainFound, Freshness as BrainFreshness,
-    GateStop, GaveUp, Graph as BrainGraph, HeldBack, How as BrainHow, IssueReading, IssueText,
-    ItemDetail, Layout as BrainLayout, LineageGraph, LinkedIssue, Links, MOST_HOPS, MoneyError,
-    Neighbour, Overlap, PLUME_PRESENT, Pausing, ProgressEntry, ProjectFeatures, QuestionNode,
-    QuestionsView, ROOST_SILENT, RepoWanted, ReworkLink, Row as BrainRow, RunCost,
-    Scope as BrainScope, SharedDesign, ShownStatus, Split, StatusRow, Taking, UnderWay,
-    UnreadIssue, VerificationNode, Weight, WorkNode, WorkResult, age_label, build_graph,
-    date_label, dollars, overlap, parse_dollars, price_dollars, span_label, tokens_label,
-    total_text,
+    ColumnKind, DEFAULT_HOPS, DecisionGroup, DecisionNode, EntryKind, EventKind, FOCUS_REACH,
+    Feature, FeatureEvent, FeatureLine, FeaturePage, Filter as BrainFilter, Focus, Footprint,
+    Found as BrainFound, Freshness as BrainFreshness, GateStop, GaveUp, Graph as BrainGraph,
+    HeldBack, How as BrainHow, IssueReading, IssueText, ItemDetail, Layout as BrainLayout,
+    LineageGraph, LinkedIssue, Links, MOST_HOPS, MoneyError, Neighbour, Overlap, PLUME_PRESENT,
+    Pausing, ProgressEntry, ProjectFeatures, QuestionNode, QuestionsView, ROOST_SILENT, RepoWanted,
+    ReworkLink, Row as BrainRow, RunCost, Scope as BrainScope, SharedDesign, ShownStatus, Split,
+    StatusRow, Taking, UnderWay, UnreadIssue, VerificationNode, Weight, WorkNode, WorkResult,
+    age_label, build_graph, date_label, dollars, overlap, parse_dollars, price_dollars, span_label,
+    tokens_label, total_text,
 };
 pub use plumes::{PlumeActivity, PlumeRow, PlumesActions, PlumesView};
 pub use port::{
@@ -92,6 +94,7 @@ pub use project::{
     Accepted, Archival, OpenWork, OtherWork, ProjectApi, ProjectApiError, ProjectGates,
     ProjectList, ProjectOpen, ProjectView, Proposing, WorkBrief,
 };
+pub use project::{IdeaSourceView, IdeaView, ProjectIdeas};
 pub use reason::full_reason;
 pub use roost::{
     AdmitError, Admittance, AgentDoor, ChosenIdentity, Clock, Conversation, DiskPlan, Doing, Duty,

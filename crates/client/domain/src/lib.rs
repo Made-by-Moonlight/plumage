@@ -8,6 +8,7 @@ mod brain_layout;
 mod chain;
 mod cost;
 mod detail;
+mod feature_page;
 mod guarded;
 mod issue;
 mod lineage;
@@ -36,6 +37,9 @@ pub use detail::{
     Brief, CheckRun, Checked, ItemDetail, ItemStep, Links, ProgressEntry, ROOST_SILENT, RepoWanted,
     RunCost, SharedDesign, ShownStatus, Split, StatusRow, Taking, WorkResult,
 };
+pub use feature_page::{
+    EventAnswer, EventChoice, EventKind, FeatureEvent, FeatureLine, FeaturePage,
+};
 pub use guarded::Guarded;
 pub use issue::{IssueReading, IssueText, LinkedIssue, UnreadIssue};
 pub use lineage::{
@@ -45,5 +49,6 @@ pub use overlap::{Footprint, Overlap, Weight, overlap};
 pub use question::{AskedQuestion, QuestionsView};
 pub use semantic::{is_semantic, pull_title};
 pub use under_way::{
-    Attention, BUCKETS, Feature, GateStop, Home, ProjectFeatures, SignOff, Stretch, UnderWay,
+    Attention, BUCKETS, Feature, GateStop, Home, ProjectFeatures, SignOff, Stretch, Thread,
+    UnderWay, family_names,
 };

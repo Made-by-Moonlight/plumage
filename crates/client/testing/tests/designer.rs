@@ -855,6 +855,7 @@ mod designer {
         assert_eq!(seen, vec![Some(REMOTE_CUT_OFF); 2]);
         assert!(!REMOTE_CUT_OFF.contains('\n') && REMOTE_CUT_OFF.contains("SSH keys"));
         assert!(REMOTE_CUT_OFF.contains("held up"));
+        assert!(REMOTE_CUT_OFF.contains("GitHub or GitLab"));
     }
 
     #[test]

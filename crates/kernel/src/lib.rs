@@ -6,6 +6,7 @@ mod decision;
 mod design;
 mod fault;
 mod gate;
+mod idea;
 mod issue_ref;
 mod item_kind;
 mod item_level;
@@ -26,6 +27,7 @@ mod usage;
 mod verdict;
 mod verify_again_reason;
 mod verify_when;
+mod work_wait;
 
 pub use brain::{
     BrainEntry, BrainField, BrainFreshness, BrainOverlap, EntryDraft, EntryKind, FeatureItem,
@@ -41,6 +43,9 @@ pub use design::{
 };
 pub use fault::Fault;
 pub use gate::{GateChange, GateError, GateKind, GateRecord, MergeGates};
+pub use idea::{
+    Idea, IdeaLevel, IdeaLevelError, IdeaSource, IdeaText, Told, TrackerName, TrackerNameError,
+};
 pub use issue_ref::{IssueRef, IssueRefError, Tracker};
 pub use item_kind::ItemKind;
 pub use item_level::ItemLevel;
@@ -74,3 +79,4 @@ pub use usage::{ItemCost, Micros, SessionCost, TokenUsage};
 pub use verdict::Verdict;
 pub use verify_again_reason::VerifyAgainReason;
 pub use verify_when::VerifyWhen;
+pub use work_wait::{NamedWork, WorkRef, WorkWait, WorkWaitError, WorkWaits};

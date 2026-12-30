@@ -22,9 +22,9 @@ use plumage_client_api::GrpcBoardApi;
 use plumage_client_app::{ASKED_BY_VARIABLE, DESIGNER_VARIABLE, parse_dollars};
 use plumage_client_control::{RoostSocket, default_home};
 use plumage_kernel::{
-    AnswerText, CheckCommand, CommitId, DecisionId, ItemLevel, ItemName, Line, Micros, Outcome,
-    PlumeName, ProjectId, ProposalId, Prose, QuestionId, ReleaseReason, Remark, RepoName,
-    SpecCause, SpecLineId, Tag, Verdict, WorkId,
+    AnswerText, CheckCommand, CommitId, DecisionId, IdeaLevel, ItemLevel, ItemName, Line, Micros,
+    Outcome, PlumeName, ProjectId, ProposalId, Prose, QuestionId, ReleaseReason, Remark, RepoName,
+    SpecCause, SpecLineId, Tag, TrackerName, Verdict, WorkId,
 };
 
 #[derive(Debug, Parser)]
@@ -86,6 +86,13 @@ struct AddArgs {
         help = "The repo it is about, named as the server's default checks name it"
     )]
     repo: Option<RepoName>,
+    #[arg(
+        long,
+        value_name = "PROJECT",
+        help = "The project it belongs to; left out, that of the item it checks, reworks or is part \
+                of, or else the only project whose work uses the repo"
+    )]
+    project: Option<ProjectId>,
     #[arg(
         long = "read",
         help = "Another repo to read beside it, checked out apart; repeat for more"
@@ -492,6 +499,84 @@ enum SpecCommand {
 }
 
 #[derive(Debug, Subcommand)]
+enum WaitsCommand {
+    #[command(
+        about = "Print what a feature waits on and what waits on it, in any project, by the name a \
+                 person knows each by."
+    )]
+    Show { project: ProjectId, work: WorkId },
+    #[command(
+        about = "Say that a feature waits for another to merge first, in the same project or \
+                 another. A link that would make a feature wait on itself, through others, is \
+                 refused with the features of the loop named."
+    )]
+    Add {
+        project: ProjectId,
+        work: WorkId,
+        #[arg(help = "The project of the feature it waits for")]
+        needs_project: ProjectId,
+        #[arg(help = "The feature it waits for")]
+        needs: WorkId,
+    },
+    #[command(about = "Say that a feature no longer waits for another.")]
+    Remove {
+        project: ProjectId,
+        work: WorkId,
+        #[arg(help = "The project of the feature it waited for")]
+        needs_project: ProjectId,
+        #[arg(help = "The feature it waited for")]
+        needs: WorkId,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+enum IdeasCommand {
+    #[command(
+        about = "Show where a project's ideas come from and each idea: its level, whether its \
+                 text is held back, the feature it became and what Plumage last told the issue."
+    )]
+    Show { project: ProjectId },
+    #[command(
+        about = "Name the GitHub repo a project's ideas come from. Only issues written or \
+                 approved with a level label by the people named come in, and issues open now \
+                 come in as Keep."
+    )]
+    Connect {
+        project: ProjectId,
+        #[arg(help = "The repo, as OWNER/REPO")]
+        repo: String,
+        #[arg(
+            long = "person",
+            help = "A GitHub login whose issues and labels count; repeat for more. The repo's \
+                    owner if left out"
+        )]
+        people: Vec<TrackerName>,
+        #[arg(long = "as", help = AS_PERSON)]
+        person: Option<PlumeName>,
+    },
+    #[command(about = "Stop a project taking ideas in, and forget the ones it had.")]
+    Disconnect {
+        project: ProjectId,
+        #[arg(long = "as", help = AS_PERSON)]
+        person: Option<PlumeName>,
+    },
+    #[command(
+        about = "Set how far an idea goes: keep (nothing happens), work-it-out (the designer \
+                 writes the spec, then waits for you) or build-it (the same, then it is built \
+                 and merged by the gates). A level label a listed person puts on the issue later \
+                 sets it again."
+    )]
+    Level {
+        project: ProjectId,
+        #[arg(help = "The number of the issue")]
+        number: u64,
+        level: IdeaLevel,
+        #[arg(long = "as", help = AS_PERSON)]
+        person: Option<PlumeName>,
+    },
+}
+
+#[derive(Debug, Subcommand)]
 enum GatesCommand {
     #[command(
         about = "Show the gates in order, and every change made to them with who made it and when."
@@ -580,11 +665,23 @@ enum ProjectCommand {
     Spec(SpecCommand),
     #[command(
         subcommand,
+        about = "Read and change which features wait for which to merge first, within a project \
+                 or across projects."
+    )]
+    Waits(WaitsCommand),
+    #[command(
+        subcommand,
         about = "Show or change a project's merge gates: what work must pass before it merges by \
                  itself. The gates are fits-on-main, checks-are-green, matches-its-spec, \
                  design-sign-off and your-approval."
     )]
     Gates(GatesCommand),
+    #[command(
+        subcommand,
+        about = "Take a project's ideas in from the issues of a GitHub repo, and set how far each \
+                 goes."
+    )]
+    Ideas(IdeasCommand),
     #[command(
         about = "Say something in a project's chat without naming a thread. It starts a new \
                  thread, and the designer answers there and gives it a title."
@@ -881,6 +978,13 @@ struct EditArgs {
     reads: Vec<RepoName>,
     #[arg(long, help = "The one repo it changes")]
     repo: Option<RepoName>,
+    #[arg(
+        long,
+        value_name = "PROJECT",
+        help = "The project it belongs to, with everything that checks, reworks or splits it; alone, \
+                it is taken whoever holds the item"
+    )]
+    project: Option<ProjectId>,
     #[arg(
         long,
         value_enum,

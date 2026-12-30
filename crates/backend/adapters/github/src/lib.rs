@@ -1,10 +1,13 @@
+mod ideas;
+mod time;
+
 use std::path::PathBuf;
 use std::process::Stdio;
 use std::time::Duration;
 
-use plumage_backend_app::{TrackedIssue, Tracker, TrackerError};
-use plumage_kernel::IssueRef;
-use reqwest::{Client, StatusCode};
+use plumage_backend_app::{SeenIdeas, TrackedIssue, Tracker, TrackerError};
+use plumage_kernel::{IdeaSource, IssueRef};
+use reqwest::{Client, Method, RequestBuilder, StatusCode};
 use serde::Deserialize;
 use tokio::process::Command;
 use tokio::time::timeout;
@@ -70,9 +73,22 @@ impl GitHubTracker {
         let token = text.trim();
         (!token.is_empty()).then(|| token.to_owned())
     }
+
+    pub(crate) async fn request(&self, method: Method, path: &str) -> (RequestBuilder, bool) {
+        let login = self.login().await;
+        let mut request = self.client.request(method, format!("{}{path}", self.api));
+        if let Some(token) = &login {
+            request = request.bearer_auth(token);
+        }
+        let request = request
+            .header("Accept", "application/vnd.github+json")
+            .header("X-GitHub-Api-Version", "2022-11-28")
+            .header("User-Agent", "plumage");
+        (request, login.is_some())
+    }
 }
 
-fn failure(status: StatusCode, rate_limited: bool, signed_in: bool) -> TrackerError {
+pub(crate) fn failure(status: StatusCode, rate_limited: bool, signed_in: bool) -> TrackerError {
     match status {
         StatusCode::NOT_FOUND if !signed_in => TrackerError::NoAccess,
         StatusCode::NOT_FOUND | StatusCode::GONE => TrackerError::NotFound,
@@ -122,5 +138,26 @@ impl Tracker for GitHubTracker {
             body: read.body.unwrap_or_default(),
             state: read.state,
         })
+    }
+
+    async fn ideas(
+        &self,
+        source: &IdeaSource,
+        tag: Option<&str>,
+    ) -> Result<SeenIdeas, TrackerError> {
+        self.open_ideas(source, tag).await
+    }
+
+    async fn comment(
+        &self,
+        source: &IdeaSource,
+        number: u64,
+        text: &str,
+    ) -> Result<(), TrackerError> {
+        self.write_comment(source, number, text).await
+    }
+
+    async fn close(&self, source: &IdeaSource, number: u64) -> Result<(), TrackerError> {
+        self.close_issue(source, number).await
     }
 }

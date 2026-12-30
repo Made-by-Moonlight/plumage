@@ -2,7 +2,9 @@ mod checkout;
 mod cleaning;
 mod command;
 mod disk;
+mod logins;
 mod mirror;
+mod programs;
 mod record;
 mod replay;
 mod snapshot;
@@ -25,13 +27,14 @@ use plumage_client_app::{
     PICTURES_FOLDER, Picture, Place, PrepareError, Prepared, PublishError, Published, Reach,
     ReachError, ReadOrder, Reading, ReadingOrder, RemoteAddress, ReplayError, ReplayOrder,
     Replayed, RepoSource, ResumeError, Resumed, Review, ReviewError, ReviewOrder, SaveError, Saved,
-    SharedCopy, StartFrom, Submitted, Trimmed, UnsavedWork, WorkOrder, Workspaces,
+    SharedCopy, StartFrom, Submitted, Toolchain, Trimmed, UnsavedWork, WorkOrder, Workspaces,
 };
 use plumage_kernel::{BranchName, CommitId, Craft, ItemName, Line, PlumeName, RepoName};
 
 use checkout::{Checkout, Purpose};
 use command::Git;
 use disk::Lock;
+use logins::Logins;
 use mirror::{Mirror, format_of};
 use record::{Held, Record};
 use replay::Replay;
@@ -100,6 +103,7 @@ impl GitWorkspaces {
                 identity,
                 limits,
                 steps: Steps::default(),
+                logins: Logins::default(),
             },
             identities: Arc::default(),
             crafts: Arc::default(),
@@ -1221,6 +1225,10 @@ impl Workspaces for GitWorkspaces {
         GitIdentity::parse(&found.name, &found.email)
             .into_iter()
             .next()
+    }
+
+    fn use_toolchain(&self, toolchain: &Toolchain) {
+        self.git.logins.programs.look_in(toolchain);
     }
 
     fn use_craft(&self, plume: &PlumeName, craft: &Craft) {

@@ -3,14 +3,15 @@ use std::collections::HashMap;
 use plumage_backend_app::{Change, ChatStore, ChatWriteError, IdeasWrite, ItemStoreError};
 use plumage_kernel::{
     Awaited, ChatImage, ChatMessage, Design, DesignPreview, DesignVersion, Fault, GateKind,
-    GateRecord, ItemName, KeptDesign, Line, MergeGates, PlumeName, Preview, PreviewFailure,
-    Previewed, Project, ProjectId, Prose, QuestionId, ReplyHold, SignOff, TextError, Title,
-    UnixMillis, Work, WorkId, WorkIdeas, WorkState,
+    GateRecord, KeptDesign, Line, MergeGates, PlumeName, Preview, PreviewFailure, Previewed,
+    Project, ProjectId, Prose, QuestionId, ReplyHold, SignOff, TextError, Title, UnixMillis, Work,
+    WorkId, WorkIdeas, WorkState, WorkWait,
 };
 use sqlx::SqliteConnection;
 
 use crate::ideas;
 use crate::row::{CorruptRow, bad_image, bad_name, bad_text};
+use crate::work_waits;
 use crate::{SqliteItemStore, corrupt, fault, unreadable};
 
 #[derive(Debug, sqlx::FromRow)]
@@ -428,6 +429,49 @@ fn corrupt_chat(error: CorruptRow) -> ChatWriteError {
 
 pub(crate) fn unwritable_chat(error: sqlx::Error) -> ChatWriteError {
     ChatWriteError::Unavailable(fault(error))
+}
+
+async fn move_waits(
+    transaction: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
+    project_id: &str,
+    from: &str,
+    into: &str,
+) -> Result<(), ChatWriteError> {
+    let kept = work_waits::all(&mut **transaction)
+        .await
+        .map_err(|ItemStoreError::Unavailable(fault)| ChatWriteError::Unavailable(fault))?;
+    let row = format!("{project_id}: {from} -> {into}");
+    let project = ProjectId::parse(project_id)
+        .map_err(bad_name(&row, "project"))
+        .map_err(corrupt_chat)?;
+    let from = WorkId::parse(from)
+        .map_err(bad_name(&row, "work"))
+        .map_err(corrupt_chat)?;
+    let into = WorkId::parse(into)
+        .map_err(bad_name(&row, "work"))
+        .map_err(corrupt_chat)?;
+    let joined = WorkWait::joined(&kept, &project, &from, &into)
+        .map_err(|_looped| ChatWriteError::Changed)?;
+    sqlx::query("DELETE FROM work_waits WHERE (project = ?1 AND work = ?2) OR (needs_project = ?1 AND needs_work = ?2)")
+        .bind(project_id)
+        .bind(from.as_str())
+        .execute(&mut **transaction)
+        .await
+        .map_err(unwritable_chat)?;
+    for link in joined {
+        sqlx::query(
+            "INSERT INTO work_waits (project, work, needs_project, needs_work) \
+             VALUES (?1, ?2, ?3, ?4) ON CONFLICT DO NOTHING",
+        )
+        .bind(link.work.project.as_str())
+        .bind(link.work.work.as_str())
+        .bind(link.needs.project.as_str())
+        .bind(link.needs.work.as_str())
+        .execute(&mut **transaction)
+        .await
+        .map_err(unwritable_chat)?;
+    }
+    Ok(())
 }
 
 async fn move_spec(
@@ -929,20 +973,6 @@ impl ChatStore for SqliteItemStore {
             .map_err(corrupt)
     }
 
-    async fn project_of_item(&self, item: &ItemName) -> Result<Option<ProjectId>, ItemStoreError> {
-        let found: Option<String> = sqlx::query_scalar(
-            "SELECT project FROM chat_drafts WHERE name = ?1 AND sent_at IS NOT NULL LIMIT 1",
-        )
-        .bind(item.as_str())
-        .fetch_optional(&self.pool)
-        .await
-        .map_err(unreadable)?;
-        found
-            .map(|project| ProjectId::parse(&project).map_err(bad_name(item.as_str(), "project")))
-            .transpose()
-            .map_err(corrupt)
-    }
-
     async fn refile_work(
         &self,
         project: &ProjectId,
@@ -974,6 +1004,13 @@ impl ChatStore for SqliteItemStore {
             from.as_str(),
             into.id.as_str(),
             0,
+        )
+        .await?;
+        move_waits(
+            &mut transaction,
+            project.as_str(),
+            from.as_str(),
+            into.id.as_str(),
         )
         .await?;
         sqlx::query("DELETE FROM chat_work WHERE project = ?1 AND id = ?2")
@@ -1025,6 +1062,7 @@ impl ChatStore for SqliteItemStore {
         )
         .await?;
         move_spec(&mut transaction, project_id, from, into, decisions).await?;
+        move_waits(&mut transaction, project_id, from, into).await?;
         for sql in [
             "UPDATE chat_work SET \
                  waiting = COALESCE(waiting, (SELECT waiting FROM chat_work WHERE project = ?1 AND id = ?2)), \
@@ -1117,6 +1155,15 @@ impl ChatStore for SqliteItemStore {
             return Err(ChatWriteError::UnknownWork);
         }
         ideas::remove(&mut transaction, project, Some(work)).await?;
+        sqlx::query(
+            "DELETE FROM work_waits WHERE (project = ?1 AND work = ?2) \
+                 OR (needs_project = ?1 AND needs_work = ?2)",
+        )
+        .bind(project.as_str())
+        .bind(work.as_str())
+        .execute(&mut *transaction)
+        .await
+        .map_err(unwritable_chat)?;
         sqlx::query("DELETE FROM spec_built_differently WHERE project = ?1 AND work = ?2")
             .bind(project.as_str())
             .bind(work.as_str())
@@ -1154,6 +1201,21 @@ impl ChatStore for SqliteItemStore {
             return Err(ChatWriteError::UnknownProject);
         }
         ideas::remove(&mut transaction, project, None).await?;
+        sqlx::query("DELETE FROM ideas WHERE project = ?1")
+            .bind(project.as_str())
+            .execute(&mut *transaction)
+            .await
+            .map_err(unwritable_chat)?;
+        sqlx::query("DELETE FROM idea_sources WHERE project = ?1")
+            .bind(project.as_str())
+            .execute(&mut *transaction)
+            .await
+            .map_err(unwritable_chat)?;
+        sqlx::query("DELETE FROM work_waits WHERE project = ?1 OR needs_project = ?1")
+            .bind(project.as_str())
+            .execute(&mut *transaction)
+            .await
+            .map_err(unwritable_chat)?;
         sqlx::query("DELETE FROM spec_built_differently WHERE project = ?1")
             .bind(project.as_str())
             .execute(&mut *transaction)
@@ -1195,6 +1257,11 @@ impl ChatStore for SqliteItemStore {
             .await
             .map_err(unwritable_chat)?;
         sqlx::query("DELETE FROM chat_designs WHERE project = ?1")
+            .bind(project.as_str())
+            .execute(&mut *transaction)
+            .await
+            .map_err(unwritable_chat)?;
+        sqlx::query("UPDATE items SET project = NULL, revision = revision + 1 WHERE project = ?1")
             .bind(project.as_str())
             .execute(&mut *transaction)
             .await
