@@ -6,11 +6,11 @@ use plumage_client_app::{
 use plumage_kernel::{
     AerieAct, AerieKind, AerieSwitches, AnswerText, BuiltDifferently, ChatFiling, ChatImage,
     ChatMessage, ChatProposal, CheckCommand, DesignPreview, DesignVersion, DraftItem, Fault,
-    FeatureItem, GateChange, GateRecord, Given, Giver, Handled, IdeaLevel, ItemName, KeptDesign,
-    Line, MergeGates, NamedWork, Outcome, PlumeName, Preview, PreviewFailure, Previewed, Project,
-    ProjectId, ProposalId, Prose, QuestionId, RepoName, SentItem, Settlement, SignOff, Spec,
-    SpecCause, SpecLine, SpecLineId, SpecWording, Suspension, Title, Told, TrackerName, UnixMillis,
-    Work, WorkId, WorkIdeas, WorkRef, WorkState, WorkWait, WorkWaits,
+    FeatureItem, GateChange, GateRecord, Given, Giver, Handled, IdeaHost, IdeaLevel, ItemName,
+    KeptDesign, Line, MergeGates, NamedWork, Outcome, PlumeName, Preview, PreviewFailure,
+    Previewed, Project, ProjectId, ProposalId, Prose, QuestionId, RepoName, SentItem, Settlement,
+    SignOff, Spec, SpecCause, SpecLine, SpecLineId, SpecWording, Suspension, Title, Told,
+    TrackerName, UnixMillis, Work, WorkId, WorkIdeas, WorkRef, WorkState, WorkWait, WorkWaits,
 };
 use plumage_protocol::brain::v1::FeatureItem as BrainFeatureItem;
 use plumage_protocol::project::v1 as pb;
@@ -129,9 +129,29 @@ fn idea_told(raw: i32) -> Result<Told, WireError> {
     }
 }
 
+fn wire_idea_host(host: IdeaHost) -> pb::IdeaHost {
+    match host {
+        IdeaHost::GitHub => pb::IdeaHost::Github,
+        IdeaHost::GitLab => pb::IdeaHost::Gitlab,
+    }
+}
+
+fn idea_host(host: pb::IdeaHost) -> IdeaHost {
+    match host {
+        pb::IdeaHost::Unspecified | pb::IdeaHost::Github => IdeaHost::GitHub,
+        pb::IdeaHost::Gitlab => IdeaHost::GitLab,
+    }
+}
+
 fn idea_source(sent: &pb::IdeaSource) -> Result<IdeaSourceView, WireError> {
     Ok(IdeaSourceView {
-        owner: tracker_name("source.owner", &sent.owner)?,
+        host: idea_host(sent.host()),
+        owner: TrackerName::parse_namespace(&sent.owner).map_err(|source| {
+            WireError::BadTrackerName {
+                field: "source.owner",
+                source,
+            }
+        })?,
         repo: tracker_name("source.repo", &sent.repo)?,
         people: sent
             .people
@@ -743,6 +763,7 @@ impl ProjectApi for GrpcBoardApi {
         &self,
         by: &PlumeName,
         project: &ProjectId,
+        host: IdeaHost,
         owner: &TrackerName,
         repo: &TrackerName,
         people: &[TrackerName],
@@ -755,6 +776,7 @@ impl ProjectApi for GrpcBoardApi {
                 owner: owner.to_string(),
                 repo: repo.to_string(),
                 people: people.iter().map(ToString::to_string).collect(),
+                host: wire_idea_host(host).into(),
             })
             .await
             .map_err(into_project_error)?;

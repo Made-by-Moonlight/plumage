@@ -1,6 +1,6 @@
 use plumage_backend_app::{ChatStore, IdeaStore, UpdateError};
 use plumage_kernel::{
-    Idea, IdeaLevel, IdeaSource, IdeaText, Project, ProjectId, Title, Told, TrackerName,
+    Idea, IdeaHost, IdeaLevel, IdeaSource, IdeaText, Project, ProjectId, Title, Told, TrackerName,
     UnixMillis, WorkId,
 };
 
@@ -30,7 +30,8 @@ async fn project<S: ChatStore>(store: &S, id: &str) -> Result<ProjectId, Breach>
 fn source(project: &ProjectId) -> Result<IdeaSource, Breach> {
     Ok(IdeaSource {
         project: project.clone(),
-        owner: valid(TrackerName::parse("moon"))?,
+        host: IdeaHost::GitLab,
+        owner: valid(TrackerName::parse_namespace("moon/tools"))?,
         repo: valid(TrackerName::parse("shop"))?,
         people: vec![
             valid(TrackerName::parse("ada"))?,
