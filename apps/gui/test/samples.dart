@@ -108,14 +108,21 @@ const columns = [
   ),
 ];
 
-BoardDto boardWith(List<CardDto> waiting) => BoardDto(
+BoardDto boardWith(
+  List<CardDto> waiting, {
+  List<CardDto> withdrawn = const [],
+}) => BoardDto(
   waiting: ColumnDto(
     id: ColumnId.waiting,
     heading: 'Waiting on a design decision',
     cards: waiting,
   ),
   columns: columns,
-  withdrawn: ColumnDto(id: ColumnId.withdrawn, heading: 'Withdrawn', cards: []),
+  withdrawn: ColumnDto(
+    id: ColumnId.withdrawn,
+    heading: 'Withdrawn',
+    cards: withdrawn,
+  ),
   decisions: [],
 );
 

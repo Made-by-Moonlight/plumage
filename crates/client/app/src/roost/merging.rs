@@ -9,7 +9,7 @@ use super::line::Queued;
 use super::pulling::{merging, opened, read};
 use super::trouble::Trouble;
 use crate::{
-    CiState, Clock as _, Duty, Forge as _, MergeError, MergeMethod, Mergeability,
+    CiState, Clock as _, Duty, Forge as _, Loaded, MergeError, MergeMethod, Mergeability,
     MergeabilityError, OpenPullRequestError, OpenReworkError, ProjectApi as _, PullRequest,
     PullState, RepoSource, ReportMergeError, RoostPorts, Stage, VerifyAgainError,
     WithdrawItemError, Workspaces as _, full_reason,
@@ -403,9 +403,13 @@ impl<P: RoostPorts> Desk<P> {
             signs.merges_looked_at = Some(now);
             signs.forge_asked_at = Some(now);
         }
-        let (board, cards) = self
+        let Loaded {
+            view: board,
+            cards,
+            removed_after_closed_pull: removed,
+        } = self
             .board()
-            .load_with_cards()
+            .load_with_removed()
             .await
             .map_err(|error| Trouble::server(&error))?;
         let waiting: Vec<(ItemName, Option<GateKind>)> = board
@@ -431,7 +435,7 @@ impl<P: RoostPorts> Desk<P> {
             })
             .map(|card| card.name.clone())
             .collect();
-        for work in withdrawn {
+        for work in withdrawn.into_iter().chain(removed) {
             self.reopen_if_open_again(&work).await?;
         }
         let mut gate_gone = None;

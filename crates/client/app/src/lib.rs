@@ -43,7 +43,7 @@ pub use atlas::{
 pub use board::{
     ActOnClaimError, AddItemError, AllowItemError, AnswerQuestionError, AskQuestionError,
     AssignItemError, BoardActions, ClaimItemError, DeleteItemsError, EditItemError, JudgeItemError,
-    ListPlumesError, ListPricesError, ListQuestionsError, LoadBoardError, OfferAgainError,
+    ListPlumesError, ListPricesError, ListQuestionsError, LoadBoardError, Loaded, OfferAgainError,
     OpenReworkError, ReportChecksError, ReportMergeError, ReportStatusError, RequestContextError,
     SaveProgressError, SetPriceError, ShowItemError, SplitItemError, SubmitItemError,
     VerifyAgainError, WithdrawItemError, WithdrawQuestionError,
