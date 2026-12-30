@@ -16,9 +16,9 @@ mod project {
     use plumage_client_app::{Archival, BoardApi, BrainApi, ProjectApi, ProjectApiError};
     use plumage_kernel::{
         ChatImage, ChatProposal, Choice, Choices, CommitId, Decision, DecisionId, DraftItem,
-        Handled, ItemLevel, ItemName, Line, Outcome, PlumeName, Project, ProjectId, ProposalId,
-        Prose, QuestionText, Recorded, RepoName, Ruling, SentItem, Statement, Title, UnixMillis,
-        Work, WorkId, WorkState,
+        Handled, IdeaHost, ItemLevel, ItemName, Line, Outcome, PlumeName, Project, ProjectId,
+        ProposalId, Prose, QuestionText, Recorded, RepoName, Ruling, SentItem, Statement, Title,
+        UnixMillis, Work, WorkId, WorkState,
     };
     use plumage_protocol::project::v1 as pb;
     use plumage_protocol::project::v1::project_service_client::ProjectServiceClient;
@@ -1052,6 +1052,7 @@ mod project {
         .run(
             &sam(),
             &project(),
+            IdeaHost::GitHub,
             &login("moon"),
             &login("plumage"),
             &[login("sam")],
@@ -1081,6 +1082,41 @@ mod project {
         .await
         .unwrap();
         serve(store)
+    }
+
+    #[tokio::test]
+    async fn a_person_connects_a_gitlab_project_inside_groups_and_a_github_owner_cannot_be_one() {
+        let api = ideas_served().await;
+        let nested = plumage_kernel::TrackerName::parse_namespace("moon/tools").unwrap();
+
+        assert!(matches!(
+            api.connect_ideas(
+                &sam(),
+                &project(),
+                IdeaHost::GitHub,
+                &nested,
+                &login("plumage"),
+                &[login("sam")],
+            )
+            .await,
+            Err(ProjectApiError::InvalidFields(_))
+        ));
+        api.connect_ideas(
+            &sam(),
+            &project(),
+            IdeaHost::GitLab,
+            &nested,
+            &login("plumage"),
+            &[login("sam")],
+        )
+        .await
+        .unwrap();
+
+        let source = api.read_ideas(&project()).await.unwrap().source.unwrap();
+        assert_eq!(
+            (source.host, source.owner, source.repo),
+            (IdeaHost::GitLab, nested, login("plumage"))
+        );
     }
 
     #[tokio::test]
@@ -1151,6 +1187,7 @@ mod project {
             api.connect_ideas(
                 &designer,
                 &project(),
+                IdeaHost::GitHub,
                 &login("moon"),
                 &login("x"),
                 &[login("eve")]
@@ -1163,8 +1200,15 @@ mod project {
             Err(ProjectApiError::NotAPerson { .. })
         ));
         assert!(matches!(
-            api.connect_ideas(&sam(), &project(), &login("moon"), &login("x"), &[])
-                .await,
+            api.connect_ideas(
+                &sam(),
+                &project(),
+                IdeaHost::GitHub,
+                &login("moon"),
+                &login("x"),
+                &[],
+            )
+            .await,
             Err(ProjectApiError::InvalidFields(_))
         ));
         let kept = api.read_ideas(&project()).await.unwrap();

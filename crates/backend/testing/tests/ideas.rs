@@ -19,9 +19,9 @@ mod ideas {
         FixedClock, InMemoryItemStore, InMemoryTracker, idea_store_contract,
     };
     use plumage_kernel::{
-        Choices, CommitId, DecisionId, DraftItem, IdeaLevel, ItemName, Line, Outcome, PlumeName,
-        Project, ProjectId, Prose, RepoName, Ruling, Title, Told, TrackerName, UnixMillis, Verdict,
-        WorkId,
+        Choices, CommitId, DecisionId, DraftItem, IdeaHost, IdeaLevel, ItemName, Line, Outcome,
+        PlumeName, Project, ProjectId, Prose, RepoName, Ruling, Title, Told, TrackerName,
+        UnixMillis, Verdict, WorkId,
     };
 
     const LEASE: Lease = Lease {
@@ -67,6 +67,7 @@ mod ideas {
             .run(
                 &ada(),
                 &project(),
+                IdeaHost::GitHub,
                 &login("moon"),
                 &login("shop"),
                 &[login("Ada")],
@@ -807,6 +808,7 @@ mod ideas {
                 .run(
                     &ada(),
                     &ProjectId::parse(project).unwrap(),
+                    IdeaHost::GitHub,
                     &login("moon"),
                     &login("shop"),
                     people,
@@ -871,6 +873,7 @@ mod ideas {
                 .run(
                     &designer,
                     &project(),
+                    IdeaHost::GitHub,
                     &login("moon"),
                     &login("shop"),
                     &[login("mallory")]
@@ -923,6 +926,7 @@ mod ideas {
                 .run(
                     &ada(),
                     &project(),
+                    IdeaHost::GitHub,
                     &login("moon"),
                     &login("shop"),
                     &[login("ada")]

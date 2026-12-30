@@ -1,0 +1,1 @@
+ALTER TABLE idea_sources ADD COLUMN host TEXT NOT NULL DEFAULT 'github';
