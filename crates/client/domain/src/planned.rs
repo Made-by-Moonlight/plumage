@@ -110,7 +110,7 @@ impl Planned {
         let only = input
             .only
             .filter(|title| projects.iter().any(|one| one == title));
-        let aim = input.aim.filter(|name| facts.contains_key(*name));
+        let aim = input.aim.filter(|name| graph.contains(name));
         let shown = shown_of(&graph, &facts, &up, only, aim);
         let sorter = Sorter {
             depths: &depths,
@@ -141,6 +141,7 @@ impl Planned {
                         up: &up,
                         down: &down,
                         depths: &depths,
+                        graph: &graph,
                         shown: &shown,
                         order: &order,
                         sorter: &sorter,
@@ -211,6 +212,7 @@ struct Context<'a> {
     up: &'a BTreeMap<ItemName, BTreeSet<ItemName>>,
     down: &'a BTreeMap<ItemName, BTreeSet<ItemName>>,
     depths: &'a BTreeMap<ItemName, usize>,
+    graph: &'a [&'a ItemName],
     shown: &'a [&'a ItemName],
     order: &'a [&'a ItemName],
     sorter: &'a Sorter<'a>,
@@ -420,9 +422,16 @@ fn set_aside<'a>(
         })
         .map(|(name, _fact)| name)
         .collect();
+    let planned_waits_on = |name: &ItemName| {
+        down.get(name).is_some_and(|after| {
+            after
+                .iter()
+                .any(|one| facts.get(one).is_some_and(|fact| !fact.under_way))
+        })
+    };
     let unrelated = facts
         .iter()
-        .filter(|(name, fact)| fact.under_way && nothing_waits(name))
+        .filter(|(name, fact)| fact.under_way && !planned_waits_on(name))
         .map(|(name, _fact)| name)
         .collect();
     (alone, unrelated)
@@ -565,6 +574,8 @@ fn feature_of(
             .cmp(&context.sorter.depth(b))
             .then_with(|| a.cmp(b))
     });
+    after.retain(|one| context.graph.contains(one));
+    let frees_count = after.len();
     let direct: Vec<ItemName> = context
         .needs
         .get(name)
@@ -601,7 +612,7 @@ fn feature_of(
             .iter()
             .filter_map(|one| related(one, context))
             .collect(),
-        frees_count: u32::try_from(after.len()).unwrap_or(u32::MAX),
+        frees_count: u32::try_from(frees_count).unwrap_or(u32::MAX),
         place,
     }
 }
@@ -614,7 +625,7 @@ fn head_of(
     order: &[&ItemName],
     only: Option<&str>,
 ) -> String {
-    if let Some(aim) = input.aim.filter(|aim| facts.contains_key(*aim)) {
+    if let Some(aim) = input.aim.filter(|aim| graph.contains(aim)) {
         let title = facts
             .get(aim)
             .map_or_else(String::new, |fact| fact.card.title.as_str().to_owned());
@@ -881,6 +892,36 @@ mod tests {
         assert_eq!(planned.features.len(), 0);
         assert_eq!(planned.projects, Vec::<String>::new());
         assert_eq!(planned.head, "Nothing is planned");
+    }
+
+    #[test]
+    fn under_way_work_only_other_under_way_work_waits_on_is_left_off_and_not_freed() {
+        let base = claimed("base");
+        let mut busy = claimed("busy");
+        busy.needs = vec![ItemName::parse("base").unwrap()];
+        let planned = plan(&[base, busy], None, None);
+        assert_eq!(planned.features.len(), 0);
+    }
+
+    #[test]
+    fn aiming_at_work_left_off_the_map_aims_at_nothing() {
+        let planned = plan(&[claimed("busy")], None, Some("busy"));
+        assert_eq!(planned.aiming, None);
+        assert_eq!(planned.head, "Nothing is planned");
+    }
+
+    #[test]
+    fn what_a_feature_frees_is_only_what_is_on_the_map() {
+        let base = claimed("base");
+        let mid = card("mid", &["base"]);
+        let planned = plan(&[base, mid], None, None);
+        let base = planned
+            .features
+            .iter()
+            .find(|one| one.name.as_str() == "base")
+            .unwrap();
+        assert_eq!(base.frees.len(), 1);
+        assert_eq!(base.frees_count, 1);
     }
 
     #[test]

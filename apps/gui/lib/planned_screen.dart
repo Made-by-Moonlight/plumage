@@ -186,6 +186,19 @@ class _PlannedViewState extends State<PlannedView> {
     });
   }
 
+  Future<void> pick(String name) async {
+    final onMap = planned?.features.any((one) => one.name == name) ?? false;
+    if (onMap) {
+      setState(() => chosen = name);
+      return;
+    }
+    only = null;
+    aim = null;
+    message = null;
+    chosen = name;
+    await load();
+  }
+
   Future<void> filterBy(String? project) async {
     only = project;
     aim = null;
@@ -256,14 +269,10 @@ class _PlannedViewState extends State<PlannedView> {
               aiming: aim == current.name,
               message: message,
               onAim: () => toggleAim(current),
-              onPick: (name) => setState(() => chosen = name),
+              onPick: pick,
             ),
             const SizedBox(height: 20),
-            _Map(
-              planned: shown,
-              chosen: current,
-              onPick: (name) => setState(() => chosen = name),
-            ),
+            _Map(planned: shown, chosen: current, onPick: pick),
           ] else
             Padding(
               padding: const EdgeInsets.symmetric(vertical: 24),
@@ -1086,7 +1095,8 @@ class _Node extends StatelessWidget {
                     ],
                   ),
                 ),
-                if (frees > 0)
+                if (frees > 0) ...[
+                  const SizedBox(width: 10),
                   Text(
                     '$frees',
                     style: TextStyle(
@@ -1097,6 +1107,7 @@ class _Node extends StatelessWidget {
                       fontWeight: FontWeight.w600,
                     ),
                   ),
+                ],
               ],
             ),
           ),

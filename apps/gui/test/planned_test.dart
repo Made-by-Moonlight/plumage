@@ -143,6 +143,47 @@ void main() {
     expect(desk.calls, contains('aimFor designs false'));
   });
 
+  testWidgets('picking what is freed but off the map clears aim and filter', (
+    tester,
+  ) async {
+    final desk = FakeBoardDesk();
+    desk.planned = plannedOf(
+      [
+        plannedFeature(
+          'designs',
+          'Designs drawn in the chat',
+          standing: PlannedStandingDto.underWay,
+          note: 'being built',
+          column: 0,
+          row: 0,
+          frees: [related('far', 'Far away page')],
+        ),
+      ],
+      head: '0 to finish before Designs drawn in the chat',
+      aiming: 'designs',
+    );
+    await shown(tester, desk: desk);
+    desk.planned = plannedOf([
+      plannedFeature(
+        'designs',
+        'Designs drawn in the chat',
+        standing: PlannedStandingDto.underWay,
+        note: 'being built',
+        column: 0,
+        row: 0,
+      ),
+      plannedFeature('far', 'Far away page', column: 1, row: 0),
+    ]);
+    desk.calls.clear();
+
+    await tester.tap(find.text('Far away page').first);
+    await tester.pumpAndSettle();
+
+    expect(desk.calls, ['openPlanned - -']);
+    expect(find.text('Nothing is planned.'), findsNothing);
+    expect(find.text('Far away page'), findsWidgets);
+  });
+
   testWidgets('a refused aim says why', (tester) async {
     final desk = FakeBoardDesk();
     await shown(tester, desk: desk);
