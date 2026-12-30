@@ -1,3 +1,4 @@
+mod awaiting_sign_off;
 mod brain;
 mod commit_id;
 mod craft;
@@ -30,6 +31,7 @@ mod verify_again_reason;
 mod verify_when;
 mod work_wait;
 
+pub use awaiting_sign_off::awaiting_sign_off;
 pub use brain::{
     BrainEntry, BrainField, BrainFreshness, BrainOverlap, EntryDraft, EntryKind, FeatureItem,
     FeatureItemState,

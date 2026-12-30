@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, VecDeque};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use plumage_kernel::ItemName;
@@ -10,8 +10,10 @@ use crate::{
     PlumeStatus, RoostPorts, SaveRecordError, SessionMarker, SessionTrace, SessionWitness, Stage,
     Transcript, WaitingWork,
 };
+use plumage_kernel::UnixMillis;
 
 const MOST_NOTICES: usize = 20;
+const MOST_KEPT_SESSIONS: usize = 20;
 
 /// One plume as the roost knows it now. What has to outlive the roost is on the disk before it is
 /// true here.
@@ -20,6 +22,7 @@ pub struct Ledger<P> {
     record: Mutex<PlumeRecord>,
     doing: Mutex<Doing>,
     transcript: Mutex<Transcript>,
+    kept: Mutex<VecDeque<(UnixMillis, Transcript)>>,
     stages: Mutex<BTreeMap<ItemName, Stage>>,
     pub asks: Asks,
     /// Wakes the plume's tender, which follows the orders in `asks`.
@@ -37,6 +40,7 @@ impl<P: RoostPorts> Ledger<P> {
             record: Mutex::new(record),
             doing: Mutex::new(Doing::LookingForWork),
             transcript: Mutex::default(),
+            kept: Mutex::default(),
             stages: Mutex::default(),
             asks: Asks::default(),
             tending: Asks::default(),
@@ -83,6 +87,24 @@ impl<P: RoostPorts> Ledger<P> {
 
     pub fn transcript(&self) -> Transcript {
         lock(&self.transcript).clone()
+    }
+
+    pub fn keep_session(&self, began: UnixMillis) {
+        let finished = lock(&self.transcript).clone();
+        let mut kept = lock(&self.kept);
+        kept.retain(|(earlier, _)| *earlier != began);
+        kept.push_back((began, finished));
+        while kept.len() > MOST_KEPT_SESSIONS {
+            kept.pop_front();
+        }
+    }
+
+    pub fn kept_session(&self, began: UnixMillis) -> Transcript {
+        lock(&self.kept)
+            .iter()
+            .find(|(earlier, _)| *earlier == began)
+            .map(|(_, transcript)| transcript.clone())
+            .unwrap_or_default()
     }
 
     pub fn status(&self) -> PlumeStatus {

@@ -278,7 +278,7 @@ fn submit_uncommitted(tools: &Value, _pids: &Path, _prompt: &str) -> io::Result<
         fs::write("cache.ignored", "ignored\n")?;
         plumage.call(
             "submit",
-            &json!({ "summary": "Finished without git commit." }),
+            &json!({ "summary": "Finished without git commit.", "commit": "feat: write the draft" }),
         )?;
     }
     plumage.process.kill()

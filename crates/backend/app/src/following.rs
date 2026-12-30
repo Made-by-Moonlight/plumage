@@ -1,7 +1,9 @@
 use plumage_backend_domain::{Item, lapsed_wait, waiting_of};
 use std::collections::BTreeSet;
 
-use plumage_kernel::{DesignWait, ItemName, StepKind, UnixMillis};
+use plumage_kernel::{
+    DesignWait, GateKind, ItemName, ProjectId, StepKind, UnixMillis, awaiting_sign_off,
+};
 
 use crate::{
     Change, ChatStore, ItemStore, ItemStoreError, UsageStore, signed_designs::signed_off_designs,
@@ -60,6 +62,70 @@ pub(crate) async fn design_signed<S: ItemStore + UsageStore + ChatStore>(
             }
             if let Some(kind) = is {
                 store.begin_step(&item.name, kind, at).await?;
+            }
+        }
+    }
+    Ok(())
+}
+
+/// The designs of a project whose latest version no person has signed off since it was drawn.
+pub(crate) async fn designs_awaiting<S: ChatStore>(
+    store: &S,
+    project: &ProjectId,
+) -> Result<BTreeSet<DesignWait>, ItemStoreError> {
+    let sign_offs = store.sign_offs(project).await?;
+    let versions = store.designs(project).await?;
+    Ok(awaiting_sign_off(&versions, &sign_offs)
+        .into_iter()
+        .map(|newest| DesignWait {
+            project: project.clone(),
+            name: newest.name,
+        })
+        .collect())
+}
+
+/// Puts the untaken items that waited only for the plume's work, because a person had signed off
+/// their design, back to waiting for a person, now that the design was drawn again. `before` is
+/// what `designs_awaiting` gave before it was drawn.
+pub(crate) async fn design_drawn<S: ItemStore + UsageStore + ChatStore>(
+    store: &S,
+    at: UnixMillis,
+    project: &ProjectId,
+    before: &BTreeSet<DesignWait>,
+) -> Result<(), ItemStoreError> {
+    let gate_removed = store
+        .merge_gates(project)
+        .await?
+        .is_some_and(|gates| !gates.has(GateKind::DesignSignOff));
+    if gate_removed {
+        return Ok(());
+    }
+    let signed_once: BTreeSet<_> = store
+        .sign_offs(project)
+        .await?
+        .into_iter()
+        .map(|sign_off| sign_off.name)
+        .collect();
+    let unsigned = BTreeSet::new();
+    for design in designs_awaiting(store, project).await? {
+        if before.contains(&design) || !signed_once.contains(&design.name) {
+            continue;
+        }
+        let signed = BTreeSet::from([design.clone()]);
+        for stored in store.list().await? {
+            let item = &stored.item;
+            if item.links.design.as_ref() != Some(&design) {
+                continue;
+            }
+            let was = waiting_of(item, &signed, at);
+            let is = waiting_of(item, &unsigned, at);
+            if was != is {
+                if let Some(kind) = was {
+                    store.end_steps(&item.name, kind, at).await?;
+                }
+                if let Some(kind) = is {
+                    store.begin_step(&item.name, kind, at).await?;
+                }
             }
         }
     }

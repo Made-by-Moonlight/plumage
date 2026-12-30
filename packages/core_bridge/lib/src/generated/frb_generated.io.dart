@@ -7,6 +7,7 @@ import 'api.dart';
 import 'api/brain.dart';
 import 'api/feature_page.dart';
 import 'api/folds.dart';
+import 'api/pieces.dart';
 import 'api/planned.dart';
 import 'api/project.dart';
 import 'api/under_way.dart';
@@ -255,6 +256,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   FeaturePageProblem dco_decode_feature_page_problem(dynamic raw);
 
   @protected
+  FeaturePiecesDto dco_decode_feature_pieces_dto(dynamic raw);
+
+  @protected
   FocusDto dco_decode_focus_dto(dynamic raw);
 
   @protected
@@ -432,6 +436,24 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<NeighbourDto> dco_decode_list_neighbour_dto(dynamic raw);
 
   @protected
+  List<PieceLogDto> dco_decode_list_piece_log_dto(dynamic raw);
+
+  @protected
+  List<PieceRowDto> dco_decode_list_piece_row_dto(dynamic raw);
+
+  @protected
+  List<PieceSaidDto> dco_decode_list_piece_said_dto(dynamic raw);
+
+  @protected
+  List<PieceSpanDto> dco_decode_list_piece_span_dto(dynamic raw);
+
+  @protected
+  List<PieceStepDto> dco_decode_list_piece_step_dto(dynamic raw);
+
+  @protected
+  List<PieceTickDto> dco_decode_list_piece_tick_dto(dynamic raw);
+
+  @protected
   List<PlannedFeatureDto> dco_decode_list_planned_feature_dto(dynamic raw);
 
   @protected
@@ -477,7 +499,13 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<SectionDto> dco_decode_list_section_dto(dynamic raw);
 
   @protected
+  List<SessionRefDto> dco_decode_list_session_ref_dto(dynamic raw);
+
+  @protected
   List<StretchDto> dco_decode_list_stretch_dto(dynamic raw);
+
+  @protected
+  List<TimeShareDto> dco_decode_list_time_share_dto(dynamic raw);
 
   @protected
   List<TreeRowDto> dco_decode_list_tree_row_dto(dynamic raw);
@@ -547,6 +575,27 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   PauseFailure dco_decode_pause_failure(dynamic raw);
+
+  @protected
+  PieceDto dco_decode_piece_dto(dynamic raw);
+
+  @protected
+  PieceLogDto dco_decode_piece_log_dto(dynamic raw);
+
+  @protected
+  PieceRowDto dco_decode_piece_row_dto(dynamic raw);
+
+  @protected
+  PieceSaidDto dco_decode_piece_said_dto(dynamic raw);
+
+  @protected
+  PieceSpanDto dco_decode_piece_span_dto(dynamic raw);
+
+  @protected
+  PieceStepDto dco_decode_piece_step_dto(dynamic raw);
+
+  @protected
+  PieceTickDto dco_decode_piece_tick_dto(dynamic raw);
 
   @protected
   PlannedDto dco_decode_planned_dto(dynamic raw);
@@ -630,6 +679,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   ServerHere dco_decode_server_here(dynamic raw);
 
   @protected
+  SessionRefDto dco_decode_session_ref_dto(dynamic raw);
+
+  @protected
   SignOffDto dco_decode_sign_off_dto(dynamic raw);
 
   @protected
@@ -643,6 +695,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   StretchDto dco_decode_stretch_dto(dynamic raw);
+
+  @protected
+  TimeShareDto dco_decode_time_share_dto(dynamic raw);
 
   @protected
   TreeRowDto dco_decode_tree_row_dto(dynamic raw);
@@ -954,6 +1009,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  FeaturePiecesDto sse_decode_feature_pieces_dto(SseDeserializer deserializer);
+
+  @protected
   FocusDto sse_decode_focus_dto(SseDeserializer deserializer);
 
   @protected
@@ -1175,6 +1233,32 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  List<PieceLogDto> sse_decode_list_piece_log_dto(SseDeserializer deserializer);
+
+  @protected
+  List<PieceRowDto> sse_decode_list_piece_row_dto(SseDeserializer deserializer);
+
+  @protected
+  List<PieceSaidDto> sse_decode_list_piece_said_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  List<PieceSpanDto> sse_decode_list_piece_span_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  List<PieceStepDto> sse_decode_list_piece_step_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  List<PieceTickDto> sse_decode_list_piece_tick_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   List<PlannedFeatureDto> sse_decode_list_planned_feature_dto(
     SseDeserializer deserializer,
   );
@@ -1230,7 +1314,17 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<SectionDto> sse_decode_list_section_dto(SseDeserializer deserializer);
 
   @protected
+  List<SessionRefDto> sse_decode_list_session_ref_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   List<StretchDto> sse_decode_list_stretch_dto(SseDeserializer deserializer);
+
+  @protected
+  List<TimeShareDto> sse_decode_list_time_share_dto(
+    SseDeserializer deserializer,
+  );
 
   @protected
   List<TreeRowDto> sse_decode_list_tree_row_dto(SseDeserializer deserializer);
@@ -1326,6 +1420,27 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   PauseFailure sse_decode_pause_failure(SseDeserializer deserializer);
 
   @protected
+  PieceDto sse_decode_piece_dto(SseDeserializer deserializer);
+
+  @protected
+  PieceLogDto sse_decode_piece_log_dto(SseDeserializer deserializer);
+
+  @protected
+  PieceRowDto sse_decode_piece_row_dto(SseDeserializer deserializer);
+
+  @protected
+  PieceSaidDto sse_decode_piece_said_dto(SseDeserializer deserializer);
+
+  @protected
+  PieceSpanDto sse_decode_piece_span_dto(SseDeserializer deserializer);
+
+  @protected
+  PieceStepDto sse_decode_piece_step_dto(SseDeserializer deserializer);
+
+  @protected
+  PieceTickDto sse_decode_piece_tick_dto(SseDeserializer deserializer);
+
+  @protected
   PlannedDto sse_decode_planned_dto(SseDeserializer deserializer);
 
   @protected
@@ -1415,6 +1530,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   ServerHere sse_decode_server_here(SseDeserializer deserializer);
 
   @protected
+  SessionRefDto sse_decode_session_ref_dto(SseDeserializer deserializer);
+
+  @protected
   SignOffDto sse_decode_sign_off_dto(SseDeserializer deserializer);
 
   @protected
@@ -1428,6 +1546,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   StretchDto sse_decode_stretch_dto(SseDeserializer deserializer);
+
+  @protected
+  TimeShareDto sse_decode_time_share_dto(SseDeserializer deserializer);
 
   @protected
   TreeRowDto sse_decode_tree_row_dto(SseDeserializer deserializer);
@@ -1799,6 +1920,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_feature_pieces_dto(
+    FeaturePiecesDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_focus_dto(FocusDto self, SseSerializer serializer);
 
   @protected
@@ -2075,6 +2202,42 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_list_piece_log_dto(
+    List<PieceLogDto> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_piece_row_dto(
+    List<PieceRowDto> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_piece_said_dto(
+    List<PieceSaidDto> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_piece_span_dto(
+    List<PieceSpanDto> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_piece_step_dto(
+    List<PieceStepDto> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_piece_tick_dto(
+    List<PieceTickDto> self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_list_planned_feature_dto(
     List<PlannedFeatureDto> self,
     SseSerializer serializer,
@@ -2159,8 +2322,20 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_list_session_ref_dto(
+    List<SessionRefDto> self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_list_stretch_dto(
     List<StretchDto> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_time_share_dto(
+    List<TimeShareDto> self,
     SseSerializer serializer,
   );
 
@@ -2282,6 +2457,27 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_pause_failure(PauseFailure self, SseSerializer serializer);
 
   @protected
+  void sse_encode_piece_dto(PieceDto self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_piece_log_dto(PieceLogDto self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_piece_row_dto(PieceRowDto self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_piece_said_dto(PieceSaidDto self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_piece_span_dto(PieceSpanDto self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_piece_step_dto(PieceStepDto self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_piece_tick_dto(PieceTickDto self, SseSerializer serializer);
+
+  @protected
   void sse_encode_planned_dto(PlannedDto self, SseSerializer serializer);
 
   @protected
@@ -2393,6 +2589,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_server_here(ServerHere self, SseSerializer serializer);
 
   @protected
+  void sse_encode_session_ref_dto(SessionRefDto self, SseSerializer serializer);
+
+  @protected
   void sse_encode_sign_off_dto(SignOffDto self, SseSerializer serializer);
 
   @protected
@@ -2406,6 +2605,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_stretch_dto(StretchDto self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_time_share_dto(TimeShareDto self, SseSerializer serializer);
 
   @protected
   void sse_encode_tree_row_dto(TreeRowDto self, SseSerializer serializer);

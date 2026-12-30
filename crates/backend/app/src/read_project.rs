@@ -1,7 +1,7 @@
-use plumage_backend_domain::{awaiting_sign_off, writing_designer};
+use plumage_backend_domain::writing_designer;
 use plumage_kernel::{
     ChatMessage, DesignVersion, Fault, PlumeName, Project, ProjectId, UnixMillis, Work, WorkId,
-    WorkIdeas, WorkState,
+    WorkIdeas, WorkState, awaiting_sign_off,
 };
 
 use crate::waiting_questions::Placed;

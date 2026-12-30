@@ -212,6 +212,16 @@ pub struct WatchedPlume {
     pub session: Option<Watched>,
 }
 
+/// What this machine can say about a session that has ended.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SessionRead {
+    /// The plume ran on another machine, and what a session printed stays where it ran.
+    Elsewhere,
+    /// The plume runs here, but this machine no longer has that session.
+    NotKept,
+    Kept(Watched),
+}
+
 /// Reads sessions for a person to look at. It only reads: nothing it does reaches a session, and
 /// nothing a session printed goes anywhere but to the person looking.
 pub struct WatchActions<'a, A, R> {
@@ -330,6 +340,41 @@ impl<A: BoardApi, R: RoostControl> WatchActions<'_, A, R> {
             status: row.map_or_else(|| "not known".to_owned(), |row| row.doing),
             session,
         })
+    }
+}
+
+impl<A: BoardApi, R: RoostControl> WatchActions<'_, A, R> {
+    /// A session that has ended, as the machine that ran it kept it. Only reads.
+    pub async fn read_session(
+        &self,
+        plume: &PlumeName,
+        began: UnixMillis,
+        since: UnixMillis,
+        now: UnixMillis,
+    ) -> Result<SessionRead, ListPlumesError> {
+        let view = PlumesActions {
+            board: self.board,
+            roost: self.roost,
+        }
+        .load(since, now)
+        .await?;
+        let here = view
+            .plumes
+            .iter()
+            .any(|row| row.plume == *plume && row.running_on.is_some());
+        let Some(local) = self.roost.filter(|_| here) else {
+            return Ok(SessionRead::Elsewhere);
+        };
+        match local.read_session(plume, began).await {
+            Ok(transcript) if transcript.moments.is_empty() => Ok(SessionRead::NotKept),
+            Ok(transcript) => Ok(SessionRead::Kept(Watched::of(
+                &transcript,
+                now,
+                self.pace,
+                Presence::Gone,
+            ))),
+            Err(_gone_meanwhile) => Ok(SessionRead::NotKept),
+        }
     }
 }
 

@@ -244,8 +244,11 @@ pub struct Saved {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Submitted {
     /// Everything that was checked out, uncommitted files included, as one commit. `None` if the
-    /// workspace holds no item, holds a review, or has an open merge.
+    /// workspace holds no item, holds a review, has an open merge, or has `uncommitted` files.
     pub commit: Option<CommitId>,
+    /// The files that differ from the last commit, new ones included and ignored ones not, sorted,
+    /// if no subject was given to commit them under. Then nothing was captured.
+    pub uncommitted: Vec<String>,
     /// A merge, rebase, cherry-pick or revert is not finished, so the files may hold conflicts.
     pub merge_open: bool,
 }
@@ -703,9 +706,9 @@ pub trait Workspaces: Send + Sync {
     fn save(&self, place: &Place) -> impl Future<Output = Result<Saved, SaveError>> + Send;
 
     /// Captures the work in the workspace as a commit to submit and leaves the workspace as it is.
-    /// Uncommitted files are committed as submitted work and kept for the item's result rather
-    /// than on a `plumage-saved` branch, under `subject` if the plume gave one. Works without the
-    /// remote.
+    /// Uncommitted files are committed under `subject` as submitted work and kept for the item's
+    /// result rather than on a `plumage-saved` branch. Without a `subject` they are named instead,
+    /// and nothing is captured. Works without the remote.
     fn save_submitted(
         &self,
         place: &Place,
