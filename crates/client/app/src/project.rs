@@ -109,6 +109,15 @@ pub struct WorkBrief {
     pub others: Vec<OtherWork>,
 }
 
+impl WorkBrief {
+    /// Whether the last message is the rule's that wakes Aerie, not a person's.
+    pub fn woken_by_rule(&self) -> bool {
+        self.messages
+            .last()
+            .is_some_and(|last| last.by.as_str() == plumage_kernel::AERIE_WAKER)
+    }
+}
+
 /// An idea from an issue, as a person sees it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct IdeaView {

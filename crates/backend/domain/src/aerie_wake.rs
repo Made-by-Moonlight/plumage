@@ -1,6 +1,9 @@
 use std::collections::{BTreeMap, BTreeSet};
 
-use plumage_kernel::{AerieKind, AerieWake, ItemName, ProjectId, QuestionId, UnixMillis, WAKE_DAY};
+use plumage_kernel::{
+    AERIE_WAKER, AerieKind, AerieWake, ItemName, PlumeName, ProjectId, QuestionId, UnixMillis,
+    WAKE_DAY,
+};
 
 use crate::{Backlog, Item, ItemState, Stage};
 
@@ -73,6 +76,10 @@ pub fn settling(event: &Event, known: &BTreeSet<String>) -> Settling {
     }
 }
 
+fn by_aerie(name: &PlumeName) -> bool {
+    name.is_acting_for() || name.as_str() == AERIE_WAKER
+}
+
 pub fn events<'a>(
     items: impl IntoIterator<Item = &'a Item> + Clone,
     now: UnixMillis,
@@ -98,7 +105,7 @@ pub fn events<'a>(
         };
         if let ItemState::Waiting(question) = &item.state
             && question.stage() == Stage::AwaitsPerson
-            && !question.asked_by().is_acting_for()
+            && !by_aerie(question.asked_by())
         {
             raised(Cause::Asked {
                 question: question.id.clone(),
@@ -109,11 +116,7 @@ pub fn events<'a>(
             .needs
             .iter()
             .flat_map(|need| backlog.withdrawn_behind(need))
-            .filter(|name| {
-                backlog
-                    .withdrawn_by(name)
-                    .is_some_and(|by| !by.is_acting_for())
-            })
+            .filter(|name| backlog.withdrawn_by(name).is_some_and(|by| !by_aerie(by)))
             .collect();
         if !withdrawn.is_empty() {
             raised(Cause::BehindWithdrawn {

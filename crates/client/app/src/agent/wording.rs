@@ -7,9 +7,9 @@ use plumage_client_domain::{
     age_label,
 };
 use plumage_kernel::{
-    AERIE_WAKER, BrainEntry, BrainField, BrainFreshness, CheckCommand, CommitId, Decision,
-    DesignWait, EntryKind, EntryName, FeatureItemState, ItemName, Line, PlumeName, Prose, Question,
-    Remark, RepoName, Results, Statement, Step, Tag, Turn, Verdict,
+    BrainEntry, BrainField, BrainFreshness, CheckCommand, CommitId, Decision, DesignWait,
+    EntryKind, EntryName, FeatureItemState, ItemName, Line, PlumeName, Prose, Question, Remark,
+    RepoName, Results, Statement, Step, Tag, Turn, Verdict,
 };
 
 use super::assignment::{Assignment, Beginning, Job, ReadCheckout, SignedDesign};
@@ -927,10 +927,7 @@ fn reading_words(freshness: &Freshness) -> String {
 
 fn chat_brief(job: &ChatJob) -> String {
     let brief = &job.brief;
-    let woken_by_rule = brief
-        .messages
-        .last()
-        .is_some_and(|last| last.by.as_str() == AERIE_WAKER);
+    let woken_by_rule = brief.woken_by_rule();
     let mut text = if brief.work.id.is_unfiled() {
         unfiled_brief(job)
     } else if woken_by_rule {
@@ -952,7 +949,7 @@ fn chat_brief(job: &ChatJob) -> String {
         )
     };
     let mut content = Content::default();
-    if !job.known.is_empty() {
+    if !woken_by_rule && !job.known.is_empty() {
         content.0.push_str(&job.known);
         content.0.push('\n');
     }
@@ -1007,6 +1004,7 @@ fn chat_brief(job: &ChatJob) -> String {
     let others: Vec<String> = brief
         .others
         .iter()
+        .filter(|_| !woken_by_rule)
         .map(|other| format!("{}: {}", other.id, other.label.as_str()))
         .collect();
     content.list("Other open work", &others);

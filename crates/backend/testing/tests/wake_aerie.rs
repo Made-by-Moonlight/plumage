@@ -5,15 +5,17 @@ mod wake_aerie {
 
     use futures_executor::block_on;
     use plumage_backend_app::{
-        AddItem, AerieStore, AskQuestion, ChatStore, ClaimItem, ItemStore, NewItem, WakeAerie,
-        WakeAerieError, Woke,
+        AddItem, AerieStore, AskQuestion, Change, ChatStore, ClaimItem, ItemStore, NewItem,
+        SuspendProject, WakeAerie, WakeAerieError, Woke,
     };
-    use plumage_backend_domain::{Asking, Brief, DefaultChecks, Item, Lease, Links, Task};
+    use plumage_backend_domain::{
+        Asking, Brief, Completion, DefaultChecks, Item, ItemState, Lease, Links, Task, WorkResult,
+    };
     use plumage_backend_testing::{FixedClock, InMemoryItemStore};
     use plumage_kernel::{
         AERIE_WAKER, AerieKind, AerieWake, Choices, ItemLevel, ItemName, Outcome, PlumeName,
         Project, ProjectId, Prose, QuestionText, Remark, RepoName, Statement, Title, UnixMillis,
-        Withdrawal,
+        Verdict, Withdrawal,
     };
 
     const LEASE: Lease = Lease {
@@ -182,6 +184,90 @@ mod wake_aerie {
         assert_eq!(acts(&store).len(), 1);
     }
 
+    fn verified(store: &InMemoryItemStore, raw: &str, of: &str, at: i64, said: &str) {
+        add(store, raw, &[], true);
+        change(store, raw, |found| {
+            found.task = Task::Verify(item(of));
+            found.state = ItemState::Done(Completion {
+                by: plume("finch"),
+                at: UnixMillis::new(at),
+                verdict: Some(Verdict::Fail),
+                craft: None,
+            });
+        });
+        let stored = block_on(store.get(&item(raw))).unwrap().unwrap();
+        block_on(store.apply(&[Change {
+            result: Some(WorkResult {
+                by: Some(plume("finch")),
+                summary: Prose::parse(said).unwrap(),
+                final_commit: None,
+                checked: None,
+                results: None,
+            }),
+            ..Change::to(stored.item, Some(stored.revision))
+        }]))
+        .unwrap();
+    }
+
+    #[test]
+    fn the_session_is_given_the_latest_verdict_on_the_item_or_the_work_it_reworks_and_no_other() {
+        let store = stocked();
+        add(&store, "first", &[], true);
+        add(&store, "rotate", &[], true);
+        add(&store, "unrelated", &[], true);
+        change(&store, "rotate", |found| {
+            found.links.reworks = Some(item("first"));
+        });
+        verified(
+            &store,
+            "check-first",
+            "first",
+            100,
+            "Old verdict on the first try.",
+        );
+        verified(
+            &store,
+            "check-unrelated",
+            "unrelated",
+            900,
+            "Verdict on something else.",
+        );
+        ask(&store, "rotate", "wren");
+        look(&store, &clock());
+        let text = said(&store).remove(0).text;
+        assert!(text.as_str().contains("Old verdict on the first try."));
+        assert!(!text.as_str().contains("Verdict on something else."));
+    }
+
+    #[test]
+    fn a_newer_verdict_on_the_item_itself_is_given_before_an_older_one_on_the_work_it_reworks() {
+        let store = stocked();
+        add(&store, "first", &[], true);
+        add(&store, "rotate", &[], true);
+        change(&store, "rotate", |found| {
+            found.links.reworks = Some(item("first"));
+        });
+        verified(
+            &store,
+            "check-first",
+            "first",
+            100,
+            "Old verdict on the first try.",
+        );
+        verified(
+            &store,
+            "check-rotate",
+            "rotate",
+            200,
+            "Newer verdict on the rework.",
+        );
+        ask(&store, "rotate", "wren");
+        look(&store, &clock());
+        let text = said(&store).remove(0).text;
+        assert!(text.as_str().contains("Newer verdict on the rework."));
+        assert!(!text.as_str().contains("Old verdict on the first try."));
+    }
+
     #[test]
     fn a_board_with_nothing_to_decide_wakes_nothing() {
         let store = stocked();
@@ -343,19 +429,31 @@ mod wake_aerie {
 
     #[test]
     fn a_project_that_is_suspended_wakes_nothing() {
-        let store = InMemoryItemStore::new();
-        block_on(store.add_project(&Project {
-            id: project(),
-            title: Title::parse("Plumage").unwrap(),
-            created_at: UnixMillis::new(1),
-            suspended: Some(plumage_kernel::Suspension {
-                by: plume("sam"),
-                at: UnixMillis::new(2),
-                ends_sessions: false,
-            }),
-        }))
-        .unwrap();
+        let store = stocked();
         add(&store, "rotate", &[], true);
+        ask(&store, "rotate", "wren");
+        block_on(
+            SuspendProject {
+                store: &store,
+                clock: &clock(),
+            }
+            .run(&project(), &plume("sam"), false),
+        )
+        .unwrap();
+        change(&store, "rotate", |found| found.suspended = None);
         assert_eq!(look(&store, &clock()), Woke::default());
+        assert_eq!(threads(&store).len(), 0);
+    }
+
+    #[test]
+    fn what_a_designer_named_aerie_withdrew_or_asked_wakes_nothing() {
+        let store = stocked();
+        add(&store, "base", &[], true);
+        add(&store, "next", &["base"], true);
+        add(&store, "rotate", &[], true);
+        withdraw(&store, "base", AERIE_WAKER);
+        ask(&store, "rotate", AERIE_WAKER);
+        assert_eq!(look(&store, &clock()), Woke::default());
+        assert_eq!(threads(&store).len(), 0);
     }
 }

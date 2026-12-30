@@ -634,6 +634,36 @@ mod designer {
     }
 
     #[test]
+    fn a_roost_gives_a_session_woken_by_a_rule_no_brain_facts_no_standing_and_no_other_work() {
+        let ports = chat_ports();
+        ports.board.put_brain_entry(fact(
+            "likes-short-answers",
+            "The person wants short answers and no lists.",
+        ));
+        block_on(ports.projects.say_in_project(
+            &project(),
+            Some(&WorkId::parse("store").unwrap()),
+            &PlumeName::parse(plumage_kernel::AERIE_WAKER).unwrap(),
+            &Prose::parse("Aerie, look at rotate: answers should be short.").unwrap(),
+            &[],
+        ))
+        .unwrap();
+        ports.harnesses.every_agent(agent([
+            WHOAMI,
+            FakeStep::Call(AgentCall::Reply(chat_reply("Done."))),
+        ]));
+
+        run_roost(&ports);
+
+        let answers = ports.harnesses.answers().join("\n");
+        assert!(answers.contains("Aerie, look at rotate"), "{answers}");
+        assert!(!answers.contains("likes-short-answers"), "{answers}");
+        assert!(!answers.contains("How things stand"), "{answers}");
+        assert!(!answers.contains("Other open work"), "{answers}");
+        assert!(!answers.contains("tui: The tui"), "{answers}");
+    }
+
+    #[test]
     fn a_session_woken_by_a_rule_may_settle_the_one_item_and_asks_the_person_when_it_would_change_what_is_built()
      {
         let ports = chat_ports();

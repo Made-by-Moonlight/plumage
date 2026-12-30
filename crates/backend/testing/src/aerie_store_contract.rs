@@ -206,8 +206,52 @@ async fn keeps_an_event_once_and_a_limit_for_each_project<S: AerieStore + ChatSt
     )
 }
 
+async fn removing_a_project_takes_what_aerie_kept_of_it<S: AerieStore + ChatStore>(
+    store: &S,
+) -> Result<(), Breach> {
+    let gone = project(store, "aerie-removed").await?;
+    must(
+        store
+            .set_aerie_allowed(&gone, AerieKind::PutFixesOnBoard, false)
+            .await,
+        "turns a kind off",
+    )?;
+    must(
+        store
+            .record_aerie_act(&gone, &act(AerieKind::AnswerQuestions, 5, "answered")?)
+            .await,
+        "records an act",
+    )?;
+    must(
+        store
+            .keep_aerie_wake(
+                &gone,
+                &AerieWake {
+                    key: "asked:q-9".to_owned(),
+                    at: UnixMillis::new(6),
+                    session: true,
+                },
+            )
+            .await,
+        "keeps an event",
+    )?;
+    must(store.set_aerie_limit(&gone, 2).await, "sets a limit")?;
+    must(store.remove_project(&gone).await, "removes the project")?;
+    let again = project(store, "aerie-removed").await?;
+    ensure(
+        must(store.aerie_acts(&again, 10).await, "reads the acts")?.is_empty()
+            && must(store.aerie_wakes(&again).await, "reads the events")?.is_empty()
+            && must(store.aerie_limit(&again).await, "reads the limit")? == DEFAULT_WAKES_A_DAY
+            && must(store.aerie_switches(&again).await, "reads the switches")?
+                .allows(AerieKind::PutFixesOnBoard),
+        "nothing Aerie kept of a removed project is left",
+        (),
+    )
+}
+
 pub async fn run<S: AerieStore + ChatStore>(store: &S) -> Result<(), Breach> {
     keeps_acts_newest_first_per_project(store).await?;
     refuses_an_act_of_a_kind_turned_off_and_allows_it_again(store).await?;
-    keeps_an_event_once_and_a_limit_for_each_project(store).await
+    keeps_an_event_once_and_a_limit_for_each_project(store).await?;
+    removing_a_project_takes_what_aerie_kept_of_it(store).await
 }

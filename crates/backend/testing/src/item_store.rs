@@ -1158,6 +1158,22 @@ impl ChatStore for InMemoryItemStore {
                 .lock()
                 .unwrap_or_else(PoisonError::into_inner)
                 .retain(|(of, _)| of != project);
+            self.aerie_off
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .retain(|(of, _)| of != project);
+            self.aerie_acts
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .retain(|(of, _)| of != project);
+            self.aerie_wakes
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .retain(|(of, _)| of != project);
+            self.aerie_limits
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .retain(|(of, _)| of != project);
             Ok(())
         }))
     }
