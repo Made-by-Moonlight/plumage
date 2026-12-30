@@ -104,6 +104,7 @@ mod planned_actions {
             id: id.clone(),
             title: Title::parse("Plumage").unwrap(),
             created_at: NOW,
+            suspended: None,
         });
         block_on(screen.projects.connect_ideas(
             &person(),
@@ -148,6 +149,7 @@ mod planned_actions {
             id: id.clone(),
             title: Title::parse("Plumage").unwrap(),
             created_at: NOW,
+            suspended: None,
         });
         screen.projects.add_idea(
             &id,
