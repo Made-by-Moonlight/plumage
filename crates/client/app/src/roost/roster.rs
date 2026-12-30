@@ -8,7 +8,8 @@ use super::ledger::Ledger;
 use super::signal::{Asks, Farewell, First, Rest, race};
 use super::trouble::Trouble;
 use crate::{
-    ChosenIdentity, Enforcement, GitIdentity, ResourceChoice, ResourceGovernor as _, ResourceLimit,
+    ChosenIdentity, Enforcement, Forge as _, GitIdentity, ResourceChoice, ResourceGovernor as _,
+    ResourceLimit,
 };
 use crate::{
     Clock as _, Doing, Harnesses as _, Keeper, LoadRecordError, PlumeRecord, PlumeRecords as _,
@@ -152,6 +153,7 @@ impl<P: RoostPorts> Roost<P> {
         let paused = ports.records().paused_since()?;
         let toolchain = ports.records().toolchain()?;
         ports.workspaces().use_toolchain(&toolchain);
+        ports.forge().use_toolchain(&toolchain);
         let identity = ports.records().identity()?;
         let machine = ports.workspaces().machine_identity().await;
         let records = ports.records().load()?;
@@ -524,6 +526,7 @@ impl<P: RoostPorts> Roost<P> {
             .map_err(|error| RoostControlError::NotRecorded(full_reason(&error)))?;
         known.toolchain = toolchain.clone();
         self.ports.workspaces().use_toolchain(toolchain);
+        self.ports.forge().use_toolchain(toolchain);
         Ok(())
     }
 

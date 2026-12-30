@@ -2,8 +2,8 @@ use std::collections::HashMap;
 use std::sync::{Mutex, PoisonError};
 
 use plumage_client_app::{
-    CiState, FailedCheck, Forge, MergeError, MergeMethod, OpenPullRequestError, PullRequest,
-    PullState, ReadCiError, RemoteAddress, RepoSource,
+    CiState, FailedCheck, Forge, HostLogin, MergeError, MergeMethod, OpenPullRequestError,
+    PullRequest, PullState, ReadCiError, RemoteAddress, RepoSource, Toolchain,
 };
 use plumage_client_github::GithubForge;
 use plumage_client_gitlab::GitlabForge;
@@ -19,6 +19,10 @@ pub enum NoForge {
          `glab auth login --hostname {host}` if it is a GitLab"
     )]
     UnknownHost { host: String },
+    #[error("whether {host} is a GitHub or a GitLab could not be found out: {why}")]
+    NotFoundOut { host: String, why: String },
+    #[error("{host} could not be asked whether it is a GitHub or a GitLab: {why}")]
+    Unreachable { host: String, why: String },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -54,15 +58,37 @@ impl Forges {
         }
         let kind = if GithubForge::is_home(&host) {
             Kind::GitHub
-        } else if GitlabForge::is_home(&host) || self.gitlab.is_logged_in(&host).await {
+        } else if GitlabForge::is_home(&host) {
             Kind::GitLab
-        } else if self.github.is_logged_in(&host).await {
-            Kind::GitHub
         } else {
-            return Err(NoForge::UnknownHost { host });
+            self.ask_programs(&host).await?
         };
         self.lock().insert(host, kind);
         Ok(kind)
+    }
+
+    async fn ask_programs(&self, host: &str) -> Result<Kind, NoForge> {
+        let glab = self.gitlab.login_to(host).await;
+        if glab == HostLogin::LoggedIn {
+            return Ok(Kind::GitLab);
+        }
+        let gh = self.github.login_to(host).await;
+        if gh == HostLogin::LoggedIn {
+            return Ok(Kind::GitHub);
+        }
+        let host = host.to_owned();
+        if let (HostLogin::NotLoggedIn, HostLogin::NotLoggedIn) = (&gh, &glab) {
+            return Err(NoForge::UnknownHost { host });
+        }
+        let why = format!("{}; {}", said_by("gh", &gh), said_by("glab", &glab));
+        let is_silent = [&gh, &glab]
+            .iter()
+            .any(|login| matches!(login, HostLogin::Unreachable(_)));
+        Err(if is_silent {
+            NoForge::Unreachable { host, why }
+        } else {
+            NoForge::NotFoundOut { host, why }
+        })
     }
 
     fn lock(&self) -> std::sync::MutexGuard<'_, HashMap<String, Kind>> {
@@ -70,19 +96,52 @@ impl Forges {
     }
 }
 
+fn said_by(program: &str, login: &HostLogin) -> String {
+    match login {
+        HostLogin::LoggedIn => format!("{program} is logged in to it"),
+        HostLogin::NotLoggedIn => format!("{program} is not logged in to it"),
+        HostLogin::NoProgram => format!(
+            "{program} is not installed, or not in a folder Plumage looks in, so install it or name \
+             its folder with `plumage toolchain --path DIR`"
+        ),
+        HostLogin::Unreachable(why) => format!("{program} could not reach it: {why}"),
+        HostLogin::Failed(why) => format!("{program} failed: {why}"),
+    }
+}
+
 fn no_opening(error: NoForge) -> OpenPullRequestError {
-    OpenPullRequestError::Unavailable(Fault::new(error))
+    match error {
+        NoForge::Unreachable { .. } => OpenPullRequestError::ForgeUnreachable(error.to_string()),
+        NoForge::NoHost { .. } | NoForge::UnknownHost { .. } | NoForge::NotFoundOut { .. } => {
+            OpenPullRequestError::Unavailable(Fault::new(error))
+        }
+    }
 }
 
 fn no_reading(error: NoForge) -> ReadCiError {
-    ReadCiError::Unavailable(Fault::new(error))
+    match error {
+        NoForge::Unreachable { .. } => ReadCiError::ForgeUnreachable(error.to_string()),
+        NoForge::NoHost { .. } | NoForge::UnknownHost { .. } | NoForge::NotFoundOut { .. } => {
+            ReadCiError::Unavailable(Fault::new(error))
+        }
+    }
 }
 
 fn no_merging(error: NoForge) -> MergeError {
-    MergeError::Unavailable(Fault::new(error))
+    match error {
+        NoForge::Unreachable { .. } => MergeError::ForgeUnreachable(error.to_string()),
+        NoForge::NoHost { .. } | NoForge::UnknownHost { .. } | NoForge::NotFoundOut { .. } => {
+            MergeError::Unavailable(Fault::new(error))
+        }
+    }
 }
 
 impl Forge for Forges {
+    fn use_toolchain(&self, toolchain: &Toolchain) {
+        self.github.use_toolchain(toolchain);
+        self.gitlab.use_toolchain(toolchain);
+    }
+
     async fn find_or_open(
         &self,
         repo: &RepoSource,
@@ -165,7 +224,7 @@ mod tests {
 
     use plumage_client_app::{
         Forge, MergeError, MergeMethod, OpenPullRequestError, PullState, ReadCiError,
-        RemoteAddress, RepoSource, full_reason,
+        RemoteAddress, RepoSource, Toolchain, full_reason,
     };
     use plumage_client_github::GithubForge;
     use plumage_client_gitlab::GitlabForge;
@@ -178,7 +237,9 @@ mod tests {
         let script = format!(
             "#!/bin/sh\necho \"$*\" >> \"$0.calls\"\ncase \"$*\" in\n\
              'config get user --host {own_host}') echo someone;;\n\
-             config*|auth*) exit 1;;\n\
+             *quiet.example.com) echo 'dial tcp: i/o timeout' >&2; exit 1;;\n\
+             config*) exit 1;;\n\
+             auth*) echo 'not logged into any: has not been authenticated' >&2; exit 1;;\n\
              *) echo '[]';;\nesac\n"
         );
         write(&path, script).unwrap();
@@ -273,6 +334,85 @@ mod tests {
         let reason = full_reason(&folder.unwrap_err());
         assert!(
             reason.contains("/srv/git/widgets.git names no host"),
+            "{reason}"
+        );
+    }
+
+    const ONLY_HERE: &str = "plumage-glab-only-in-a-toolchain";
+
+    #[tokio::test]
+    async fn a_program_only_in_the_toolchain_is_found_there_from_the_next_call_on() {
+        let shims = tempfile::tempdir().unwrap();
+        program(shims.path(), "plumage-helper-of-glab", "");
+        let glab = program(shims.path(), ONLY_HERE, "gitlab.example.com");
+        let script = read_to_string(&glab).unwrap().replacen(
+            "case",
+            "pwd >> \"$0.folders\"\nplumage-helper-of-glab auth 2>/dev/null || [ $? = 1 ] || exit 9\ncase",
+            1,
+        );
+        write(&glab, script).unwrap();
+        let forges = Forges::new(
+            GithubForge::with_program("plumage-no-such-gh"),
+            GitlabForge::with_program(ONLY_HERE),
+        );
+        let own = repo("git@gitlab.example.com:acme/widgets.git");
+        let home = repo("git@gitlab.com:acme/widgets.git");
+
+        for lost in [&own, &home] {
+            let error = forges.pull_state(lost, &branch()).await.unwrap_err();
+            assert!(matches!(error, OpenPullRequestError::Unavailable(_)));
+            let reason = full_reason(&error);
+            assert!(reason.contains("is not installed"), "{reason}");
+            assert!(
+                reason.contains("`plumage toolchain --path DIR`"),
+                "{reason}"
+            );
+            assert!(!reason.contains("logged in"), "{reason}");
+        }
+
+        forges.use_toolchain(&Toolchain::new([shims.path().to_owned()]).unwrap());
+        for found in [&own, &home] {
+            let state = forges.pull_state(found, &branch()).await.unwrap();
+            assert_eq!(state, PullState::Missing);
+        }
+        let folders = read_to_string(shims.path().join(format!("{ONLY_HERE}.folders"))).unwrap();
+        assert!(folders.lines().all(|folder| folder == "/"), "{folders}");
+    }
+
+    #[tokio::test]
+    async fn a_host_that_does_not_answer_is_tried_again() {
+        let folder = tempfile::tempdir().unwrap();
+        let forges = forges(folder.path());
+        let quiet = repo("git@quiet.example.com:acme/widgets.git");
+        let commit = CommitId::parse(&"a".repeat(40)).unwrap();
+        assert!(matches!(
+            forges.pull_state(&quiet, &branch()).await,
+            Err(OpenPullRequestError::ForgeUnreachable(why)) if why.contains("quiet.example.com")
+        ));
+        assert!(matches!(
+            forges.ci_at(&quiet, &commit).await,
+            Err(ReadCiError::ForgeUnreachable(_))
+        ));
+        assert!(matches!(
+            forges.merge(&quiet, 1, &commit, MergeMethod::Rebase).await,
+            Err(MergeError::ForgeUnreachable(_))
+        ));
+    }
+
+    #[tokio::test]
+    async fn a_program_that_fails_is_not_taken_for_a_missing_login() {
+        let folder = tempfile::tempdir().unwrap();
+        let broken = folder.path().join("glab");
+        write(&broken, "#!/bin/sh\necho 'no version is set' >&2\nexit 1\n").unwrap();
+        set_permissions(&broken, Permissions::from_mode(0o755)).unwrap();
+        let forges = Forges::new(
+            GithubForge::with_program(program(folder.path(), "gh", "github.example.com")),
+            GitlabForge::with_program(broken),
+        );
+        let lost = repo("git@git.example.com:acme/widgets.git");
+        let reason = full_reason(&forges.pull_state(&lost, &branch()).await.unwrap_err());
+        assert!(
+            reason.contains("gh is not logged in to it; glab failed: no version is set"),
             "{reason}"
         );
     }
