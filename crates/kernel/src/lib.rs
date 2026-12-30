@@ -47,7 +47,8 @@ pub use design::{
 pub use fault::Fault;
 pub use gate::{GateChange, GateError, GateKind, GateRecord, MergeGates};
 pub use idea::{
-    Idea, IdeaLevel, IdeaLevelError, IdeaSource, IdeaText, Told, TrackerName, TrackerNameError,
+    Idea, IdeaHost, IdeaHostError, IdeaLevel, IdeaLevelError, IdeaSource, IdeaText, Told,
+    TrackerName, TrackerNameError,
 };
 pub use issue_ref::{IssueRef, IssueRefError, Tracker};
 pub use item_kind::ItemKind;
@@ -65,7 +66,9 @@ pub use project::{
 };
 pub use question::{Opening, Question, Settled, Stage, Statement, Step, Turn};
 pub use release_reason::ReleaseReason;
-pub use results::{Finding, PointResult, Results, ResultsError, Said, StillFailing};
+pub use results::{
+    Finding, PointResult, Results, ResultsError, Said, SmallDifference, StillFailing,
+};
 pub use rework_reason::{MOST_REWORKS_TO_LAND, ReworkReason};
 pub use spec::{
     BuiltDifferently, CauseParts, Given, Giver, Settlement, Spec, SpecCause, SpecLine, SpecWording,

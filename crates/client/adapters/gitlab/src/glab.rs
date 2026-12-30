@@ -6,7 +6,7 @@ use std::process::{Output, Stdio};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
-use plumage_client_app::{HostLogin, Toolchain, full_reason};
+use plumage_client_app::{HostLogin, Toolchain, full_reason, tokens_withheld_from};
 use serde::Deserialize;
 use serde_json::Value;
 use tokio::process::Command;
@@ -154,7 +154,7 @@ impl GlabCli {
             args.push("-f".into());
             args.push(field.as_ref().to_owned());
         }
-        let output = self.run(endpoint, &args).await?;
+        let output = self.run(host, endpoint, &args).await?;
         if output.status.success() {
             Ok(output.stdout)
         } else {
@@ -174,13 +174,17 @@ impl GlabCli {
 
     async fn ask_login(&self, host: &str) -> Result<HostLogin, GlabFailure> {
         let user = self
-            .run("config get", &["config", "get", "user", "--host", host])
+            .run(
+                host,
+                "config get",
+                &["config", "get", "user", "--host", host],
+            )
             .await?;
         if user.status.success() && !user.stdout.trim_ascii().is_empty() {
             return Ok(HostLogin::LoggedIn);
         }
         let status = self
-            .run("auth status", &["auth", "status", "--hostname", host])
+            .run(host, "auth status", &["auth", "status", "--hostname", host])
             .await?;
         if status.status.success() {
             return Ok(HostLogin::LoggedIn);
@@ -199,6 +203,7 @@ impl GlabCli {
 
     async fn run(
         &self,
+        host: &str,
         what: &str,
         args: &[impl AsRef<OsStr> + Sync],
     ) -> Result<Output, GlabFailure> {
@@ -206,6 +211,9 @@ impl GlabCli {
             .known_toolchain()
             .path_before(&var_os("PATH").unwrap_or_default());
         let mut command = Command::new(&self.program);
+        for name in tokens_withheld_from(host) {
+            command.env_remove(name);
+        }
         command
             .args(args)
             .current_dir("/")

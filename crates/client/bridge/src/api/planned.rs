@@ -39,6 +39,7 @@ pub struct RelatedDto {
     pub project: Option<String>,
     pub standing: PlannedStandingDto,
     pub note: String,
+    pub suspended: bool,
 }
 
 pub struct PlannedFeatureDto {
@@ -48,6 +49,7 @@ pub struct PlannedFeatureDto {
     pub what: String,
     pub standing: PlannedStandingDto,
     pub note: String,
+    pub held: bool,
     pub column: u32,
     pub row: u32,
     pub needs: Vec<String>,
@@ -77,6 +79,7 @@ pub struct PlannedDto {
     pub on_their_own: Vec<AloneDto>,
     pub ideas: Vec<PlannedIdeaDto>,
     pub projects: Vec<String>,
+    pub has_suspended: bool,
     pub only: Option<String>,
     pub aiming: Option<String>,
     pub head: String,
@@ -119,6 +122,7 @@ fn related_dto(related: &Related) -> RelatedDto {
         project: related.project.clone(),
         standing: standing_dto(related.standing),
         note: related.note.clone(),
+        suspended: related.suspended,
     }
 }
 
@@ -130,6 +134,7 @@ fn feature_dto(feature: &PlannedFeature) -> PlannedFeatureDto {
         what: feature.what.clone(),
         standing: standing_dto(feature.standing),
         note: feature.note.clone(),
+        held: feature.held,
         column: feature.column,
         row: feature.row,
         needs: feature.needs.iter().map(ToString::to_string).collect(),
@@ -165,6 +170,7 @@ pub(crate) fn planned_dto(planned: &Planned) -> PlannedDto {
             .collect(),
         ideas: planned.ideas.iter().map(idea_dto).collect(),
         projects: planned.projects.clone(),
+        has_suspended: planned.has_suspended,
         only: planned.only.clone(),
         aiming: planned.aiming.as_ref().map(ToString::to_string),
         head: planned.head.clone(),

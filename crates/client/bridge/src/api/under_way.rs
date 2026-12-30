@@ -1,7 +1,7 @@
 use plumage_client_app::{
     Attention, Feature, LoadUnderWayError, ProjectFeatures, UnderWay, UnderWayActions, age_label,
 };
-use plumage_kernel::{GateKind, MergeGates, StepKind};
+use plumage_kernel::{GateKind, MergeGates, StepKind, UnixMillis};
 
 use super::{BoardClient, runtime};
 
@@ -96,6 +96,7 @@ pub struct ProjectFeaturesDto {
     pub needing_you: u32,
     pub waiting: u32,
     pub activity: Vec<u32>,
+    pub suspended_at: Option<i64>,
 }
 
 pub struct UnderWayDto {
@@ -242,6 +243,11 @@ fn project_dto(project: &ProjectFeatures, now: plumage_kernel::UnixMillis) -> Pr
         needing_you: count(project.needing_you()),
         waiting: count(project.waiting()),
         activity: project.activity.iter().flatten().copied().collect(),
+        suspended_at: project
+            .home
+            .as_ref()
+            .and_then(|home| home.suspended_at)
+            .map(UnixMillis::get),
     }
 }
 
@@ -313,6 +319,38 @@ mod tests {
             working_now: 0,
         });
         assert_eq!(shown.features, 0);
+        assert_eq!(shown.needing_you, 0);
+    }
+
+    #[test]
+    fn a_suspended_project_says_since_when_and_counts_nothing_that_needs_you() {
+        use plumage_client_app::{Attention, Feature, Home, ProjectFeatures};
+        let asking = Feature {
+            name: "song".parse().unwrap(),
+            title: plumage_kernel::Title::parse("Sing").unwrap(),
+            priority: false,
+            attention: Attention::NeedsYou("Waits for a person".to_owned()),
+            since: UnixMillis::new(0),
+            stretches: Vec::new(),
+            spec_changes: Vec::new(),
+            sign_off: None,
+            gate: None,
+        };
+        let shown = project_dto(
+            &ProjectFeatures {
+                home: Some(Home {
+                    id: "finch".parse().unwrap(),
+                    title: "Finch".to_owned(),
+                    suspended_at: Some(UnixMillis::new(42)),
+                }),
+                gates: None,
+                features: vec![asking],
+                activity: Vec::new(),
+            },
+            UnixMillis::new(100),
+        );
+        assert_eq!(shown.suspended_at, Some(42));
+        assert_eq!(shown.features.len(), 1);
         assert_eq!(shown.needing_you, 0);
     }
 }
