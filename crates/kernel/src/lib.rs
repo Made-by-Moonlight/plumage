@@ -1,3 +1,4 @@
+mod awaiting_sign_off;
 mod brain;
 mod commit_id;
 mod craft;
@@ -30,6 +31,7 @@ mod verify_again_reason;
 mod verify_when;
 mod work_wait;
 
+pub use awaiting_sign_off::awaiting_sign_off;
 pub use brain::{
     BrainEntry, BrainField, BrainFreshness, BrainOverlap, EntryDraft, EntryKind, FeatureItem,
     FeatureItemState,
@@ -64,7 +66,9 @@ pub use project::{
 };
 pub use question::{Opening, Question, Settled, Stage, Statement, Step, Turn};
 pub use release_reason::ReleaseReason;
-pub use results::{Finding, PointResult, Results, ResultsError, Said, StillFailing};
+pub use results::{
+    Finding, PointResult, Results, ResultsError, Said, SmallDifference, StillFailing,
+};
 pub use rework_reason::{MOST_REWORKS_TO_LAND, ReworkReason};
 pub use spec::{
     BuiltDifferently, CauseParts, Given, Giver, Settlement, Spec, SpecCause, SpecLine, SpecWording,

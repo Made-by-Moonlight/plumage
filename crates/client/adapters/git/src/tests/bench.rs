@@ -9,7 +9,7 @@ use plumage_client_app::{
     SavedKind, SavedWork, StartFrom, WorkOrder, Workspaces,
 };
 use plumage_client_testing::workspace_contract::{DEFAULT_BRANCH, Hands};
-use plumage_kernel::{CommitId, ItemName, PlumeName, RepoName};
+use plumage_kernel::{CommitId, ItemName, Line, PlumeName, RepoName};
 use tempfile::TempDir;
 
 use crate::{GitWorkspaces, Identity, Limits};
@@ -41,6 +41,10 @@ pub fn plume(name: &str) -> PlumeName {
 
 pub fn item(name: &str) -> ItemName {
     ItemName::parse(name).unwrap()
+}
+
+pub fn subject() -> Line {
+    Line::parse("feat: hand it in").unwrap()
 }
 
 pub fn repo_at(address: &str) -> RepoSource {

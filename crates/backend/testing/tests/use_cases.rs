@@ -25,8 +25,8 @@ mod board {
     use plumage_kernel::{
         CheckCommand, Choices, CommitId, DecisionId, Finding, ItemName, Line, MergeWait, Outcome,
         Phase, PlumeName, PointResult, Project, ProjectId, Prose, QuestionId, QuestionText,
-        ReleaseReason, Remark, RepoName, Results, ResultsError, ReworkReason, StatusSource,
-        StepKind, Title, UnixMillis, Verdict, VerifyAgainReason, VerifyWhen, WorkId,
+        ReleaseReason, Remark, RepoName, Results, ResultsError, ReworkReason, SmallDifference,
+        StatusSource, StepKind, Title, UnixMillis, Verdict, VerifyAgainReason, VerifyWhen, WorkId,
     };
 
     const LEASE: Lease = Lease {
@@ -1771,6 +1771,265 @@ mod board {
     }
 
     #[test]
+    fn an_open_item_whose_repo_is_held_by_busy_plumes_says_so_and_whether_plumage_is_paused() {
+        let world = World::new();
+        world.add_here("served", Task::Work);
+        world.claim("served", "wren").unwrap();
+        world.add_here("waiting", Task::Work);
+        let list = ListBoard {
+            store: &world.store,
+            clock: &world.clock,
+        };
+        let board = block_on(list.run()).unwrap();
+        assert_eq!(
+            board.repo_gaps.get(&name("waiting")),
+            Some(&RepoGap::Busy { paused: false })
+        );
+        world.act("served", "wren", ClaimAction::Pause).unwrap();
+        let board = block_on(list.run()).unwrap();
+        assert_eq!(
+            board.repo_gaps.get(&name("waiting")),
+            Some(&RepoGap::Busy { paused: true })
+        );
+        let get = GetItem {
+            store: &world.store,
+            clock: &world.clock,
+        };
+        let view = block_on(get.run(&name("waiting"))).unwrap();
+        assert_eq!(view.repo_gap, Some(RepoGap::Busy { paused: true }));
+    }
+
+    fn assign_with_repos(world: &World, who: &str, repos: &[&str]) -> Option<String> {
+        let assign = AssignItem {
+            store: &world.store,
+            clock: &world.clock,
+            lease: LEASE,
+        };
+        let assignee = Assignee {
+            craft: None,
+            plume: plume(who),
+            repos: repos
+                .iter()
+                .map(|repo| RepoName::parse(repo).unwrap())
+                .collect(),
+            tags: BTreeSet::new(),
+            explains_questions: true,
+        };
+        block_on(assign.run(&assignee))
+            .unwrap()
+            .map(|item| item.name.to_string())
+    }
+
+    fn keep_working_for(world: &World, raw: &str, who: &str, minutes: u64) {
+        for _ in 0..minutes * 2 {
+            world.clock.advance(Duration::from_secs(30));
+            world.act(raw, who, ClaimAction::Renew).unwrap();
+        }
+    }
+
+    #[test]
+    fn an_open_item_waits_on_plumes_that_are_busy_in_every_repo_it_needs() {
+        let world = World::new();
+        world.add_here("served", Task::Work);
+        assert_eq!(
+            assign_with_repos(&world, "wren", &["plumage", "docs"]).as_deref(),
+            Some("served")
+        );
+        world
+            .add_new(NewItem {
+                brief: Brief {
+                    repo: Some(RepoName::parse("plumage").unwrap()),
+                    reads: [RepoName::parse("docs").unwrap()].into(),
+                    ..brief()
+                },
+                ..new_item("reading", Task::Work)
+            })
+            .unwrap();
+        let list = ListBoard {
+            store: &world.store,
+            clock: &world.clock,
+        };
+        let get = GetItem {
+            store: &world.store,
+            clock: &world.clock,
+        };
+        let gap = || {
+            let board = block_on(list.run()).unwrap();
+            let view = block_on(get.run(&name("reading"))).unwrap();
+            assert_eq!(
+                board.repo_gaps.get(&name("reading")),
+                view.repo_gap.as_ref()
+            );
+            view.repo_gap
+        };
+        assert_eq!(gap(), Some(RepoGap::Busy { paused: false }));
+        keep_working_for(&world, "served", "wren", 11);
+        assert_eq!(gap(), Some(RepoGap::Busy { paused: false }));
+        world.act("served", "wren", ClaimAction::Pause).unwrap();
+        assert_eq!(gap(), Some(RepoGap::Busy { paused: true }));
+    }
+
+    #[test]
+    fn plumage_paused_at_once_says_so_while_the_repo_was_asked_for_lately() {
+        let world = World::new();
+        world.add_here("served", Task::Work);
+        world.add_here("waiting", Task::Work);
+        assert_eq!(
+            assign_with_repos(&world, "wren", &["plumage"]).as_deref(),
+            Some("served")
+        );
+        world.act("served", "wren", ClaimAction::Pause).unwrap();
+        let get = GetItem {
+            store: &world.store,
+            clock: &world.clock,
+        };
+        let view = block_on(get.run(&name("waiting"))).unwrap();
+        assert_eq!(view.repo_gap, Some(RepoGap::Busy { paused: true }));
+    }
+
+    #[test]
+    fn an_open_item_names_only_the_repo_no_machine_has_when_others_are_busy() {
+        let world = World::new();
+        world.add_here("served", Task::Work);
+        assert_eq!(
+            assign_with_repos(&world, "wren", &["plumage"]).as_deref(),
+            Some("served")
+        );
+        keep_working_for(&world, "served", "wren", 11);
+        world
+            .add_new(NewItem {
+                brief: Brief {
+                    repo: Some(RepoName::parse("plumage").unwrap()),
+                    reads: [RepoName::parse("docs").unwrap()].into(),
+                    ..brief()
+                },
+                ..new_item("reading", Task::Work)
+            })
+            .unwrap();
+        let get = GetItem {
+            store: &world.store,
+            clock: &world.clock,
+        };
+        let view = block_on(get.run(&name("reading"))).unwrap();
+        assert_eq!(
+            view.repo_gap,
+            Some(RepoGap::Unserved(vec![RepoName::parse("docs").unwrap()]))
+        );
+    }
+
+    fn repo_gap_seen_by(world: &World, raw: &str) -> Option<RepoGap> {
+        let list = ListBoard {
+            store: &world.store,
+            clock: &world.clock,
+        };
+        let get = GetItem {
+            store: &world.store,
+            clock: &world.clock,
+        };
+        let board = block_on(list.run()).unwrap();
+        let view = block_on(get.run(&name(raw))).unwrap();
+        assert_eq!(board.repo_gaps.get(&name(raw)), view.repo_gap.as_ref());
+        view.repo_gap
+    }
+
+    #[test]
+    fn a_free_plume_beside_a_busy_one_leaves_the_repo_reachable() {
+        let world = World::new();
+        world.add_here("served", Task::Work);
+        assert_eq!(
+            assign_with_repos(&world, "wren", &["plumage"]).as_deref(),
+            Some("served")
+        );
+        assert_eq!(assign_with_repos(&world, "lark", &["plumage"]), None);
+        world.add_here("waiting", Task::Work);
+        assert_eq!(repo_gap_seen_by(&world, "waiting"), None);
+    }
+
+    #[test]
+    fn a_free_plume_beside_a_paused_one_leaves_the_repo_reachable() {
+        let world = World::new();
+        world.add_here("served", Task::Work);
+        assert_eq!(
+            assign_with_repos(&world, "wren", &["plumage"]).as_deref(),
+            Some("served")
+        );
+        world.act("served", "wren", ClaimAction::Pause).unwrap();
+        assert_eq!(assign_with_repos(&world, "lark", &["plumage"]), None);
+        world.add_here("waiting", Task::Work);
+        assert_eq!(repo_gap_seen_by(&world, "waiting"), None);
+    }
+
+    #[test]
+    fn every_plume_busy_says_so_and_says_paused_only_once_all_are_paused() {
+        let world = World::new();
+        world.add_here("first", Task::Work);
+        world.add_here("second", Task::Work);
+        let wren = assign_with_repos(&world, "wren", &["plumage"]).unwrap();
+        let lark = assign_with_repos(&world, "lark", &["plumage"]).unwrap();
+        assert_ne!(wren, lark);
+        world.add_here("waiting", Task::Work);
+        assert_eq!(
+            repo_gap_seen_by(&world, "waiting"),
+            Some(RepoGap::Busy { paused: false })
+        );
+        world.act(&wren, "wren", ClaimAction::Pause).unwrap();
+        assert_eq!(
+            repo_gap_seen_by(&world, "waiting"),
+            Some(RepoGap::Busy { paused: false })
+        );
+        world.act(&lark, "lark", ClaimAction::Pause).unwrap();
+        assert_eq!(
+            repo_gap_seen_by(&world, "waiting"),
+            Some(RepoGap::Busy { paused: true })
+        );
+    }
+
+    #[test]
+    fn a_free_plume_silent_for_longer_than_the_window_does_not_count() {
+        let world = World::new();
+        world.add_here("served", Task::Work);
+        assert_eq!(
+            assign_with_repos(&world, "wren", &["plumage"]).as_deref(),
+            Some("served")
+        );
+        assert_eq!(assign_with_repos(&world, "lark", &["plumage"]), None);
+        keep_working_for(&world, "served", "wren", 11);
+        world.add_here("waiting", Task::Work);
+        assert_eq!(
+            repo_gap_seen_by(&world, "waiting"),
+            Some(RepoGap::Busy { paused: false })
+        );
+    }
+
+    #[test]
+    fn a_designer_in_the_repo_is_not_a_free_plume() {
+        use plumage_kernel::{PlumePresence, PlumeRole};
+        let world = World::new();
+        world.add_here("served", Task::Work);
+        assert_eq!(
+            assign_with_repos(&world, "wren", &["plumage"]).as_deref(),
+            Some("served")
+        );
+        block_on(plumage_backend_app::PresenceStore::note_plume(
+            &world.store,
+            &PlumePresence {
+                plume: plume("aerie"),
+                role: PlumeRole::Designer,
+                repos: [RepoName::parse("plumage").unwrap()].into(),
+                tags: BTreeSet::new(),
+                asked_at: UnixMillis::new(0),
+                craft: None,
+            },
+        ))
+        .unwrap();
+        world.add_here("waiting", Task::Work);
+        assert_eq!(
+            repo_gap_seen_by(&world, "waiting"),
+            Some(RepoGap::Busy { paused: false })
+        );
+    }
+
+    #[test]
     fn verified_work_gets_one_rework_for_a_commit_and_reason() {
         let world = World::new();
         world.add_here("x", Task::Work);
@@ -3053,6 +3312,184 @@ mod board {
         )
         .unwrap();
         assert!(board.verified.contains(&rework));
+    }
+
+    fn small(screen: &str, what: &str) -> SmallDifference {
+        SmallDifference {
+            screen: Line::parse(screen).unwrap(),
+            what: Prose::parse(what).unwrap(),
+        }
+    }
+
+    fn pass_with_small(world: &World, raw: &str, found: Vec<SmallDifference>) {
+        let verification = world.build(raw, "tawny");
+        world.claim(verification.as_str(), "snowy").unwrap();
+        let results = Results::new(Vec::new(), None).unwrap().with_small(found);
+        let passed = world.judge_with(verification.as_str(), "snowy", Verdict::Pass, Some(results));
+        assert_eq!(passed.unwrap(), None);
+    }
+
+    fn follow_ups(world: &World) -> Vec<Item> {
+        block_on(world.store.list())
+            .unwrap()
+            .into_iter()
+            .map(|stored| stored.item)
+            .filter(|item| {
+                matches!(item.task, Task::Work)
+                    && item
+                        .tags
+                        .iter()
+                        .any(|tag| tag.as_str() == "small-differences")
+            })
+            .collect()
+    }
+
+    #[test]
+    fn work_with_only_small_differences_passes_and_one_follow_up_holds_them_when_it_merges() {
+        let world = World::new();
+        world.add("x", Task::Work).unwrap();
+        pass_with_small(
+            &world,
+            "x",
+            vec![
+                small("Under way", "The gap is 8, not 12."),
+                small("Under way", "The title is grey, not black."),
+            ],
+        );
+        assert!(matches!(world.get("x").unwrap().state, ItemState::Done(_)));
+        assert_eq!(follow_ups(&world), Vec::new());
+
+        world.report_merge("x", None).unwrap();
+        world.report_merge("x", None).unwrap();
+
+        let [follow_up] = follow_ups(&world).try_into().unwrap();
+        assert_eq!(follow_up.title.as_str(), "Small differences on Under way");
+        assert!(!follow_up.priority);
+        assert!(matches!(follow_up.state, ItemState::Open));
+        let why = follow_up.brief.why.unwrap();
+        assert!(why.as_str().contains("The gap is 8, not 12."));
+        assert!(why.as_str().contains("The title is grey, not black."));
+    }
+
+    #[test]
+    fn small_differences_of_several_screens_make_one_follow_up_for_each() {
+        let world = World::new();
+        world.add("x", Task::Work).unwrap();
+        pass_with_small(
+            &world,
+            "x",
+            vec![small("Under way", "A."), small("Planned", "B.")],
+        );
+
+        world.report_merge("x", None).unwrap();
+
+        assert_eq!(follow_ups(&world).len(), 2);
+    }
+
+    #[test]
+    fn a_second_set_of_small_differences_joins_the_follow_up_that_is_still_open() {
+        let world = World::new();
+        world.add("x", Task::Work).unwrap();
+        world.add("y", Task::Work).unwrap();
+        pass_with_small(&world, "x", vec![small("Under way", "First difference.")]);
+        world.report_merge("x", None).unwrap();
+        pass_with_small(&world, "y", vec![small("Under way", "Second difference.")]);
+
+        world.report_merge("y", None).unwrap();
+
+        let [follow_up] = follow_ups(&world).try_into().unwrap();
+        let why = follow_up.brief.why.unwrap();
+        assert!(why.as_str().contains("First difference."));
+        assert!(why.as_str().contains("Second difference."));
+    }
+
+    #[test]
+    fn small_differences_found_after_the_work_merged_are_filed_when_the_verdict_passes() {
+        let world = World::new();
+        world.add("x", Task::Work).unwrap();
+        let verification = world.build("x", "tawny");
+        world.report_merge("x", None).unwrap();
+        assert_eq!(follow_ups(&world), Vec::new());
+
+        world.claim(verification.as_str(), "snowy").unwrap();
+        let results = Results::new(Vec::new(), None)
+            .unwrap()
+            .with_small(vec![small("Planned", "The gap is 8, not 12.")]);
+        world
+            .judge_with(verification.as_str(), "snowy", Verdict::Pass, Some(results))
+            .unwrap();
+
+        assert_eq!(follow_ups(&world).len(), 1);
+    }
+
+    #[test]
+    fn a_follow_up_whose_work_has_small_differences_makes_no_follow_up_of_its_own() {
+        let world = World::new();
+        world.add("x", Task::Work).unwrap();
+        pass_with_small(&world, "x", vec![small("Under way", "First difference.")]);
+        world.report_merge("x", None).unwrap();
+        let [follow_up] = follow_ups(&world).try_into().unwrap();
+
+        pass_with_small(
+            &world,
+            follow_up.name.as_str(),
+            vec![small("Under way", "Another difference.")],
+        );
+        world.report_merge(follow_up.name.as_str(), None).unwrap();
+
+        assert_eq!(follow_ups(&world).len(), 1);
+    }
+
+    #[test]
+    fn a_real_fault_still_fails_and_its_small_differences_go_to_the_next_builder() {
+        let world = World::new();
+        world.add_here_judging("x");
+        let verification = world.build("x", "tawny");
+        world.claim(verification.as_str(), "snowy").unwrap();
+        let results = Results::new(
+            vec![
+                PointResult {
+                    point: 1,
+                    finding: Finding::Failed {
+                        wrong: Prose::parse("Old tokens still work.").unwrap(),
+                        to_do: Prose::parse("Revoke them.").unwrap(),
+                    },
+                },
+                PointResult {
+                    point: 2,
+                    finding: Finding::Passed,
+                },
+                PointResult {
+                    point: 3,
+                    finding: Finding::Passed,
+                },
+            ],
+            None,
+        )
+        .unwrap()
+        .with_small(vec![small("Under way", "The gap is 8, not 12.")]);
+
+        let rework = world
+            .judge_with(verification.as_str(), "snowy", Verdict::Fail, Some(results))
+            .unwrap()
+            .unwrap();
+
+        let told = block_on(world.store.detail(&rework)).unwrap().unwrap();
+        let learned: Vec<String> = told
+            .progress
+            .iter()
+            .filter_map(|entry| entry.note.learned.as_ref())
+            .map(|learned| learned.as_str().to_owned())
+            .collect();
+        assert!(
+            learned
+                .iter()
+                .any(|learned| learned.contains("The gap is 8, not 12.")),
+            "{learned:?}"
+        );
+        assert_eq!(follow_ups(&world), Vec::new());
+        world.report_merge("x", None).unwrap();
+        assert_eq!(follow_ups(&world), Vec::new());
     }
 
     fn marks(world: &World, raw: &str) -> Vec<MarkedStep> {

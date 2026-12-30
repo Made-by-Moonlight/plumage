@@ -232,7 +232,12 @@ impl Item {
             .iter()
             .filter_map(|result| Some((judged.get(result.point.checked_sub(1)?)?, result)))
             .collect();
-        let summary = Prose::judged_point_by_point(&judgement.reasons, &points, results.other());
+        let summary = Prose::judged_point_by_point(
+            &judgement.reasons,
+            &points,
+            results.other(),
+            results.small(),
+        );
         Ok((summary, Some(results.clone())))
     }
 }

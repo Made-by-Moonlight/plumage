@@ -1,4 +1,3 @@
-mod awaiting_sign_off;
 mod backlog;
 mod belonging;
 mod brain;
@@ -21,11 +20,11 @@ mod item;
 mod links;
 mod question;
 mod sign_off_words;
+mod small_differences;
 mod step;
 mod suspension;
 mod taking;
 
-pub use awaiting_sign_off::awaiting_sign_off;
 pub use backlog::{
     Assignee, Backlog, GIVING_UP_LASTS, HELD_BACK_LASTS, MOST_VERIFICATIONS, Offer,
     REWORKS_WITHOUT_ASKING, Rank, RepoGap,
@@ -73,5 +72,6 @@ pub use links::{
 pub use plumage_kernel::{Opening, Question, Settled, Stage, Statement, Step, Turn};
 pub use question::{Asking, Noted, WantMoreError, WithdrawError};
 pub use sign_off_words::{SignOffWords, sign_off_words};
+pub use small_differences::{FOLLOW_UP_TAG, Filed, small_differences_filed};
 pub use step::{MarkedStep, Reading, WorkStep, lapsed_wait, steps_of, waiting_of};
 pub use taking::{Split, Taking, taking};

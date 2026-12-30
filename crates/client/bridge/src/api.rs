@@ -108,6 +108,7 @@ pub struct CardDto {
     pub merge_gate: Option<String>,
     pub merge_pull_request: Option<String>,
     pub withdrawn: bool,
+    pub project_suspended: bool,
     pub link_lines: Vec<String>,
     pub waits_summary: Option<String>,
     pub chain: Vec<String>,
@@ -661,6 +662,7 @@ fn card_dto(card: &Card, view: &BoardView) -> CardDto {
             .as_ref()
             .map(|wait| wait.pull_request.to_string()),
         withdrawn: card.withdrawn.is_some(),
+        project_suspended: card.suspended.is_some(),
         link_lines: links.map_or_else(Vec::new, CardLinks::lines),
         waits_summary: links.and_then(CardLinks::summary),
         chain: links.map_or_else(Vec::new, |links| {
@@ -2205,6 +2207,30 @@ mod tests {
                     .map(|row| (row.label, row.value))
                     .collect()
             })
+    }
+
+    #[test]
+    fn a_card_of_a_suspended_project_is_marked_and_one_waiting_on_it_says_so() {
+        let mut idle = bare().card;
+        let view = BoardView::arrange(UnixMillis::new(120_000), vec![idle.clone()]);
+        assert!(!card_dto(&idle, &view).project_suspended);
+
+        idle.project = Some("finch".parse().unwrap());
+        idle.suspended = Some(Box::new(plumage_kernel::Suspension {
+            by: PlumeName::parse("ana").unwrap(),
+            at: UnixMillis::new(0),
+            ends_sessions: false,
+        }));
+        let marked = card_dto(&idle, &view);
+        assert!(marked.project_suspended);
+        assert_eq!(marked.subtitle, "finch was suspended by ana");
+
+        let mut behind = bare().card;
+        behind.waits_on_suspended =
+            vec![(ItemName::parse("song").unwrap(), "finch".parse().unwrap())];
+        let shown = card_dto(&behind, &view);
+        assert!(!shown.project_suspended);
+        assert_eq!(shown.subtitle, "Waits on song in finch, which is suspended");
     }
 
     #[test]

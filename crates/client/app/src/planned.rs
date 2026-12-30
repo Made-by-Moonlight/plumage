@@ -78,6 +78,7 @@ impl<B: BoardApi, P: ProjectApi> PlannedActions<'_, B, P> {
                 Home {
                     id: open.project.id.clone(),
                     title: title.clone(),
+                    suspended_at: open.project.suspended.as_ref().map(|held| held.at),
                 },
             );
             threads.extend(

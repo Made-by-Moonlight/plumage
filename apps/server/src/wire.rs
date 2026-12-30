@@ -16,8 +16,8 @@ use plumage_kernel::{
     Finding, Given, Giver, HarnessName, IssueRef, ItemCost, ItemLevel, ItemName, Line, Micros,
     ModelName, Outcome, Phase, PlumeName, PlumePresence, PlumeRole, PointResult, ProjectId, Prose,
     QuestionText, ReleaseReason, RepoName, Results, ResultsError, ReworkReason, Ruling,
-    SessionCost, StatusSource, StepKind, Suspension, Tag, TextError, TokenUsage, UnixMillis,
-    Verdict, VerifyAgainReason, VerifyWhen, WorkId,
+    SessionCost, SmallDifference, StatusSource, StepKind, Suspension, Tag, TextError, TokenUsage,
+    UnixMillis, Verdict, VerifyAgainReason, VerifyWhen, WorkId,
 };
 use plumage_kernel::{GateKind, ItemEdit, ItemField, MergeWait, Withdrawal};
 use plumage_protocol::board::v1 as pb;
@@ -90,6 +90,8 @@ pub fn item(item: &Item) -> pb::Item {
         waits_on_withdrawn: Vec::new(),
         names_no_repo: false,
         unserved_repos: Vec::new(),
+        repos_busy: false,
+        plumage_paused: false,
         needs: texts(&item.links.needs),
         reworks: text(item.links.reworks.as_ref()),
         decided_in: text(item.links.decided_in.as_ref()),
@@ -205,8 +207,10 @@ pub fn waiting(
         names_no_repo: matches!(gap, Some(RepoGap::NamesNone)),
         unserved_repos: match gap {
             Some(RepoGap::Unserved(repos)) => texts(repos),
-            Some(RepoGap::NamesNone) | None => Vec::new(),
+            Some(RepoGap::NamesNone | RepoGap::Busy { .. }) | None => Vec::new(),
         },
+        repos_busy: matches!(gap, Some(RepoGap::Busy { .. })),
+        plumage_paused: matches!(gap, Some(RepoGap::Busy { paused: true })),
         after_merge_verified: verified,
         waits_for_design: item
             .links
@@ -733,8 +737,18 @@ pub fn results(given: Option<&pb::Results>) -> Result<Option<Results>, ResultsRe
     } else {
         Some(Prose::parse(&given.other).map_err(ResultsReadError::Other)?)
     };
+    let small = given
+        .small
+        .iter()
+        .map(|difference| {
+            Ok(SmallDifference {
+                screen: Line::parse(&difference.screen).map_err(ResultsReadError::Screen)?,
+                what: Prose::parse(&difference.what).map_err(ResultsReadError::Difference)?,
+            })
+        })
+        .collect::<Result<Vec<_>, ResultsReadError>>()?;
     Results::new(points, other)
-        .map(Some)
+        .map(|results| Some(results.with_small(small)))
         .map_err(ResultsReadError::Twice)
 }
 
@@ -748,6 +762,10 @@ pub enum ResultsReadError {
     ToDo(TextError),
     #[error("the other fault: {0}")]
     Other(TextError),
+    #[error("the screen of a small difference: {0}")]
+    Screen(TextError),
+    #[error("what a small difference is: {0}")]
+    Difference(TextError),
     #[error(transparent)]
     Twice(ResultsError),
 }

@@ -46,6 +46,7 @@ mod say_in_project;
 mod search_brain;
 mod sign_off_design;
 mod signed_designs;
+mod small_differences;
 mod spec;
 mod split_item;
 mod start_project;

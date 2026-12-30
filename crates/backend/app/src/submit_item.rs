@@ -10,6 +10,7 @@ use plumage_kernel::{
 use crate::following::{follow_changes, held};
 use crate::ports::Recorded as _;
 use crate::report_checks::find;
+use crate::small_differences::file_on_verdict;
 use crate::{
     Change, ChatStore, Clock, ItemStore, ItemStoreError, MAX_ATTEMPTS, Stored, UpdateError,
     UsageStore,
@@ -112,6 +113,13 @@ impl<S: ItemStore + UsageStore + ChatStore, C: Clock> SubmitItem<'_, S, C> {
                     follow_changes(self.store, now, &before, &changes)
                         .await
                         .map_err(unavailable)?;
+                    if let (Task::Verify(work), Some(Verdict::Pass)) =
+                        (&stored.item.task, submission.verdict)
+                    {
+                        file_on_verdict(self.store, work, now)
+                            .await
+                            .map_err(unavailable)?;
+                    }
                     return Ok(rework);
                 }
                 Err(UpdateError::Stale) => {}

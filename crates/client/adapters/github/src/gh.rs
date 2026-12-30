@@ -6,7 +6,7 @@ use std::process::{Output, Stdio};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
-use plumage_client_app::{HostLogin, Toolchain, full_reason};
+use plumage_client_app::{HostLogin, Toolchain, full_reason, tokens_withheld_from};
 use serde::Deserialize;
 use tokio::process::Command;
 use tokio::time::timeout;
@@ -85,7 +85,7 @@ impl GhCli {
     {
         let mut all: Vec<OsString> = ["api", "--hostname", host].map(Into::into).into();
         all.extend(args.into_iter().map(|arg| arg.as_ref().to_owned()));
-        let output = self.run(&format!("api {endpoint}"), &all).await?;
+        let output = self.run(host, &format!("api {endpoint}"), &all).await?;
 
         let gh_output = GhOutput {
             code: output.status.code(),
@@ -113,13 +113,17 @@ impl GhCli {
 
     async fn ask_login(&self, host: &str) -> Result<HostLogin, GhFailure> {
         let user = self
-            .run("config get", &["config", "get", "user", "--host", host])
+            .run(
+                host,
+                "config get",
+                &["config", "get", "user", "--host", host],
+            )
             .await?;
         if user.status.success() && !user.stdout.trim_ascii().is_empty() {
             return Ok(HostLogin::LoggedIn);
         }
         let status = self
-            .run("auth status", &["auth", "status", "--hostname", host])
+            .run(host, "auth status", &["auth", "status", "--hostname", host])
             .await?;
         if status.status.success() {
             return Ok(HostLogin::LoggedIn);
@@ -139,11 +143,19 @@ impl GhCli {
         })
     }
 
-    async fn run(&self, what: &str, args: &[impl AsRef<OsStr>]) -> Result<Output, GhFailure> {
+    async fn run(
+        &self,
+        host: &str,
+        what: &str,
+        args: &[impl AsRef<OsStr>],
+    ) -> Result<Output, GhFailure> {
         let path = self
             .known_toolchain()
             .path_before(&var_os("PATH").unwrap_or_default());
         let mut command = Command::new(&self.program);
+        for name in tokens_withheld_from(host) {
+            command.env_remove(name);
+        }
         command
             .args(args)
             .current_dir("/")

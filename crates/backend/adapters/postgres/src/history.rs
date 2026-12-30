@@ -3,7 +3,7 @@ use plumage_backend_domain::{
 };
 use plumage_kernel::{
     BranchName, CheckCommand, CheckOutput, CommitId, Finding, Line, Phase, PlumeName, PointResult,
-    Prose, Results, UnixMillis,
+    Prose, Results, SmallDifference, UnixMillis,
 };
 
 use crate::row::{CorruptRow, bad_commit, bad_name, bad_text, optional};
@@ -104,6 +104,7 @@ impl ResultRow {
         self,
         runs: Vec<CheckRunRow>,
         points: Vec<PointResultRow>,
+        small: Vec<SmallDifferenceRow>,
     ) -> Result<WorkResult, CorruptRow> {
         let row = self.name.as_str();
         let checked = match self.result_checked_at {
@@ -129,11 +130,17 @@ impl ResultRow {
                 .collect::<Result<_, _>>()?;
             let other = optional(self.result_other.as_deref(), Prose::parse)
                 .map_err(bad_text(row, "result_other"))?;
+            let small = small
+                .into_iter()
+                .map(SmallDifferenceRow::into_difference)
+                .collect::<Result<Vec<_>, _>>()?;
             Some(
-                Results::new(points, other).map_err(|source| CorruptRow::PointResults {
-                    row: row.to_owned(),
-                    source,
-                })?,
+                Results::new(points, other)
+                    .map_err(|source| CorruptRow::PointResults {
+                        row: row.to_owned(),
+                        source,
+                    })?
+                    .with_small(small),
             )
         } else {
             None
@@ -182,5 +189,22 @@ impl PointResultRow {
             }
         };
         Ok(PointResult { point, finding })
+    }
+}
+
+#[derive(Debug, sqlx::FromRow)]
+pub struct SmallDifferenceRow {
+    item: String,
+    screen: String,
+    what: String,
+}
+
+impl SmallDifferenceRow {
+    fn into_difference(self) -> Result<SmallDifference, CorruptRow> {
+        let row = self.item.as_str();
+        Ok(SmallDifference {
+            screen: Line::parse(&self.screen).map_err(bad_text(row, "screen"))?,
+            what: Prose::parse(&self.what).map_err(bad_text(row, "what"))?,
+        })
     }
 }

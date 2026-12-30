@@ -3,6 +3,7 @@ use plumage_kernel::{CommitId, Fault, ItemName, PlumeName};
 
 use crate::following::merged;
 use crate::following::{follow_changes, held};
+use crate::small_differences::file_on_merge;
 use crate::{
     Change, ChatStore, Clock, ItemStore, ItemStoreError, MAX_ATTEMPTS, Stored, UpdateError,
     UsageStore,
@@ -117,6 +118,9 @@ impl<S: ItemStore + UsageStore + ChatStore, C: Clock> ReportChecks<'_, S, C> {
                         .await
                         .map_err(unavailable)?;
                     if tested.passed && merged_commit.is_some() {
+                        file_on_merge(self.store, name, now)
+                            .await
+                            .map_err(unavailable)?;
                         merged(self.store, name, now).await.map_err(unavailable)?;
                     }
                     return Ok(report);

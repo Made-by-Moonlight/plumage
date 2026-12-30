@@ -172,7 +172,11 @@ abstract class BoardClient implements RustOpaqueInterface {
 
   Future<ProjectSummaryDto> startProject({required String title});
 
+  Future<void> suspendProject({required String project});
+
   Future<UnderWayDto> underWay();
+
+  Future<void> unsuspendProject({required String project});
 
   Stream<BoardPulse> watch();
 
@@ -354,6 +358,7 @@ class CardDto {
   final String? mergeGate;
   final String? mergePullRequest;
   final bool withdrawn;
+  final bool projectSuspended;
   final List<String> linkLines;
   final String? waitsSummary;
   final List<String> chain;
@@ -375,6 +380,7 @@ class CardDto {
     this.mergeGate,
     this.mergePullRequest,
     required this.withdrawn,
+    required this.projectSuspended,
     required this.linkLines,
     this.waitsSummary,
     required this.chain,
@@ -398,6 +404,7 @@ class CardDto {
       mergeGate.hashCode ^
       mergePullRequest.hashCode ^
       withdrawn.hashCode ^
+      projectSuspended.hashCode ^
       linkLines.hashCode ^
       waitsSummary.hashCode ^
       chain.hashCode;
@@ -423,6 +430,7 @@ class CardDto {
           mergeGate == other.mergeGate &&
           mergePullRequest == other.mergePullRequest &&
           withdrawn == other.withdrawn &&
+          projectSuspended == other.projectSuspended &&
           linkLines == other.linkLines &&
           waitsSummary == other.waitsSummary &&
           chain == other.chain;
