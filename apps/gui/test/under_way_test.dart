@@ -32,6 +32,9 @@ final idle = feature(
 
 final moving = feature('moving', priority: true);
 
+Finder tabFor(String label) =>
+    find.ancestor(of: find.text(label), matching: find.byType(ViewTab));
+
 Future<void> shown(
   WidgetTester tester,
   UnderWayDto? underWay, {
@@ -298,6 +301,61 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(desk.calls, isNotEmpty);
+  });
+
+  testWidgets(
+    'the tabs of each group share a row and are as wide as their words',
+    (tester) async {
+      await shown(
+        tester,
+        underWayOf([
+          project('Plumage', [moving]),
+        ]),
+      );
+
+      for (final group in [
+        ['Planned', 'Under way'],
+        ['All work', 'Needs you', 'Waiting'],
+      ]) {
+        final rows = {
+          for (final label in group) tester.getTopLeft(tabFor(label)).dy,
+        };
+        expect(rows, hasLength(1));
+        for (final label in group) {
+          expect(tester.getSize(tabFor(label)).width, lessThan(200));
+          expect(
+            tester.getSize(tabFor(label)).width,
+            tester
+                    .getSize(
+                      find.descendant(
+                        of: tabFor(label),
+                        matching: find.byType(Text),
+                      ),
+                    )
+                    .width +
+                32,
+          );
+          expect(tester.getSize(tabFor(label)).height, 44);
+        }
+      }
+    },
+  );
+
+  testWidgets('Planned and Under way sit in the top bar, above the headline', (
+    tester,
+  ) async {
+    await shown(
+      tester,
+      underWayOf([
+        project('Plumage', [moving]),
+      ]),
+    );
+
+    final headline = tester.getTopLeft(
+      find.text('1 feature under way, 0 need you'),
+    );
+    expect(tester.getTopLeft(tabFor('Under way')).dy, lessThan(headline.dy));
+    expect(tester.getTopLeft(tabFor('Planned')).dy, lessThan(headline.dy));
   });
 
   testWidgets('the filters keep clear of the headline', (tester) async {
