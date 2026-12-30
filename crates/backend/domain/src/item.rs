@@ -138,10 +138,34 @@ pub struct Item {
     pub to_explain: Option<Box<Question>>,
     pub withdrawn: Option<Withdrawal>,
     pub claimed_before: bool,
+    pub listing: Listing,
     pub first_claimed_at: Option<UnixMillis>,
     pub worked: Option<Duration>,
     pub merge_wait: Option<Box<MergeWait>>,
     pub suspended: Option<Suspension>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Listing {
+    Listed,
+    Removed,
+}
+
+impl Listing {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Listing::Listed => "listed",
+            Listing::Removed => "removed",
+        }
+    }
+
+    pub fn parse(text: &str) -> Option<Listing> {
+        match text {
+            "listed" => Some(Listing::Listed),
+            "removed" => Some(Listing::Removed),
+            _ => None,
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -216,6 +240,7 @@ impl Item {
             to_explain: None,
             withdrawn: None,
             claimed_before: false,
+            listing: Listing::Listed,
             first_claimed_at: None,
             worked: Some(Duration::ZERO),
             merge_wait: None,
@@ -265,6 +290,7 @@ impl Item {
             (Task::Work, ItemState::Done(_)) => Ok(Item {
                 merge_wait: Some(Box::new(wait)),
                 withdrawn: None,
+                listing: Listing::Listed,
                 ..self.clone()
             }),
             (Task::Work, ItemState::Open | ItemState::Waiting(_) | ItemState::Claimed(_))
@@ -324,6 +350,7 @@ impl Item {
         };
         Ok(Item {
             claimed_before: true,
+            listing: Listing::Listed,
             first_claimed_at: self.picked_up_at().or(Some(now)),
             ..self
                 .settled(now, continues)
@@ -522,7 +549,7 @@ mod tests {
     };
 
     use super::{
-        Claim, ClaimError, Completion, HoldError, Item, ItemState, Lease, MergeWaitError,
+        Claim, ClaimError, Completion, HoldError, Item, ItemState, Lease, Listing, MergeWaitError,
         NewItemError, PauseLimit, Task, Term,
     };
     use crate::{Brief, Links, ProgressNote};
@@ -935,6 +962,7 @@ mod tests {
     fn claimed_once(worked_secs: u64) -> Item {
         Item {
             claimed_before: true,
+            listing: Listing::Listed,
             first_claimed_at: Some(at(10)),
             worked: Some(Duration::from_secs(worked_secs)),
             ..work()

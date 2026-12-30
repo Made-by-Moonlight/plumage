@@ -118,8 +118,12 @@ mod board {
         async fn apply(&self, changes: &[Change]) -> Result<(), UpdateError> {
             self.store.apply(changes).await
         }
-        async fn delete(&self, items: &[(ItemName, Revision)]) -> Result<(), UpdateError> {
-            self.store.delete(items).await
+        async fn delete(
+            &self,
+            changes: &[Change],
+            items: &[(ItemName, Revision)],
+        ) -> Result<(), UpdateError> {
+            self.store.delete(changes, items).await
         }
         async fn asked_for_work(&self, asked: &[WorkAsked]) -> Result<(), ItemStoreError> {
             self.store.asked_for_work(asked).await
@@ -3504,6 +3508,28 @@ mod board {
             actions.show(&item("first")).await,
             Err(ShowItemError::NotFound)
         ));
+    }
+
+    #[tokio::test]
+    async fn a_withdrawn_item_once_claimed_is_removed_from_the_board_with_its_history_kept() {
+        let world = World::start();
+        let actions = BoardActions { api: &world.api };
+        world.add_here("taken").await;
+        world.claim("taken", "tawny").await.unwrap();
+        world.clock.advance(Duration::from_hours(24));
+        let kit = PlumeName::parse("kit").unwrap();
+        let reason: Remark = "Its plan changed.".parse().unwrap();
+        actions
+            .withdraw(&item("taken"), &kit, &reason)
+            .await
+            .unwrap();
+        let before = actions.load().await.unwrap();
+        assert!(before.withdrawn.cards[0].can_delete());
+        actions.delete(&[item("taken")]).await.unwrap();
+        let after = actions.load().await.unwrap();
+        assert_eq!(after.card_count(), 0);
+        let kept = actions.show(&item("taken")).await.unwrap();
+        assert!(kept.card.claimed_before);
     }
 
     async fn build_after_merge(

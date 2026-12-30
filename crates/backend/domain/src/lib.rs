@@ -46,7 +46,7 @@ pub use cost::{
     DesignShare, DesignUsage, ModelPrice, SessionUsage, day_start, design_cost, design_share,
     item_cost, plume_costs,
 };
-pub use curation::{CurateError, DeleteError, ItemChanges, TakenError, deletable};
+pub use curation::{CurateError, DeleteError, ItemChanges, TakenError, removal};
 pub use designer_wait::{
     AnswerError, answered_wait, ask_designer, kept_wait, own_hold, take_work, writing_designer,
 };
@@ -63,8 +63,8 @@ pub use ideas::{
     accept as accept_ideas, discard as discard_ideas, propose,
 };
 pub use item::{
-    Claim, ClaimError, ClaimLimits, Completion, HoldError, Item, ItemState, Lease, MergeWaitError,
-    NewItemError, PauseLimit, Task, Term,
+    Claim, ClaimError, ClaimLimits, Completion, HoldError, Item, ItemState, Lease, Listing,
+    MergeWaitError, NewItemError, PauseLimit, Task, Term,
 };
 pub use links::{
     LinkError, MAX_SPLIT_DEPTH, MAX_SPLIT_WIDTH, check_links, flag_splits, split_depth, split_width,

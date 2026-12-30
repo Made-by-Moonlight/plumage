@@ -12,6 +12,7 @@ import 'item_sheet.dart';
 import 'piece_pages.dart';
 import 'planned_screen.dart';
 import 'project_screen.dart';
+import 'withdrawn_section.dart';
 
 enum WorkView { planned, underWay }
 
@@ -281,7 +282,16 @@ class WorkScreen extends StatelessWidget {
         Visibility(
           visible: opened == null,
           maintainState: true,
-          child: _views(),
+          child: Column(
+            children: [
+              Expanded(child: _views()),
+              WithdrawnSection(
+                cards: board?.withdrawn.cards ?? const [],
+                desk: desk,
+                isPaused: isPaused,
+              ),
+            ],
+          ),
         ),
         if (opened != null)
           FeatureStages(

@@ -655,6 +655,14 @@ pub enum SetPriceError {
     ServerMisbehaved(#[source] Option<Fault>),
 }
 
+/// The board with every card on it, and the removed work a reopened pull request would bring back.
+#[derive(Debug, Clone)]
+pub struct Loaded {
+    pub view: BoardView,
+    pub cards: Vec<Card>,
+    pub removed_after_closed_pull: Vec<ItemName>,
+}
+
 /// Everything the client can do with the board.
 pub struct BoardActions<'a, A> {
     pub api: &'a A,
@@ -672,6 +680,17 @@ impl<A: BoardApi> BoardActions<'_, A> {
         let snapshot = self.snapshot().await?;
         let view = BoardView::arrange(snapshot.now, snapshot.cards.clone());
         Ok((view, snapshot.cards))
+    }
+
+    /// What `load_with_cards` gives, with the work a person took off the board after its pull
+    /// request was closed. A reopened pull request puts that work back.
+    pub async fn load_with_removed(&self) -> Result<Loaded, LoadBoardError> {
+        let snapshot = self.snapshot().await?;
+        Ok(Loaded {
+            view: BoardView::arrange(snapshot.now, snapshot.cards.clone()),
+            cards: snapshot.cards,
+            removed_after_closed_pull: snapshot.removed_after_closed_pull,
+        })
     }
 
     /// Every card on the board, including finished work the board no longer shows.

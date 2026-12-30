@@ -1,7 +1,7 @@
-use plumage_backend_domain::{Backlog, Item, ItemState, RepoGap};
+use plumage_backend_domain::{Backlog, Item, ItemState, Listing, RepoGap};
 use std::collections::{BTreeMap, BTreeSet};
 
-use plumage_kernel::{Fault, ItemName, ProjectId, RepoName, UnixMillis};
+use plumage_kernel::{Fault, ItemName, ProjectId, Remark, RepoName, UnixMillis};
 
 use crate::signed_designs::signed_off_designs;
 use crate::{ChatStore, Clock, ItemStore, ItemStoreError, PresenceStore};
@@ -28,6 +28,9 @@ pub struct Board {
     pub awaiting_design: BTreeSet<ItemName>,
     /// The work being done now, which held-back items wait to end.
     pub in_progress: Vec<ItemName>,
+    /// Finished work taken off the board after it was withdrawn because its pull request was
+    /// closed. Its pull request may be reopened, which puts it back, so a roost keeps looking.
+    pub removed_after_closed_pull: Vec<ItemName>,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -118,6 +121,11 @@ impl<S: ItemStore + ChatStore + PresenceStore, C: Clock> ListBoard<'_, S, C> {
             .filter(|item| backlog.awaits_design(item))
             .map(|item| item.name.clone())
             .collect();
+        let removed_after_closed_pull = removed_after_closed_pull(&items);
+        let items = items
+            .into_iter()
+            .filter(|item| item.listing == Listing::Listed)
+            .collect();
         Ok(Board {
             now,
             awaiting_design,
@@ -127,8 +135,25 @@ impl<S: ItemStore + ChatStore + PresenceStore, C: Clock> ListBoard<'_, S, C> {
             verified,
             repo_gaps,
             in_progress: backlog.in_progress(),
+            removed_after_closed_pull,
         })
     }
+}
+
+fn removed_after_closed_pull(items: &[Item]) -> Vec<ItemName> {
+    let closed = Remark::pull_request_closed();
+    items
+        .iter()
+        .filter(|item| {
+            item.listing == Listing::Removed
+                && matches!(item.state, ItemState::Done(_))
+                && item
+                    .withdrawn
+                    .as_ref()
+                    .is_some_and(|withdrawal| withdrawal.reason == closed)
+        })
+        .map(|item| item.name.clone())
+        .collect()
 }
 
 pub(crate) fn suspended_behind(backlog: &Backlog<'_>, item: &Item) -> Vec<(ItemName, ProjectId)> {

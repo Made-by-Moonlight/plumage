@@ -494,6 +494,38 @@ fn work_whose_pull_request_is_closed_is_withdrawn_and_put_back_when_it_is_reopen
 }
 
 #[test]
+fn removed_work_whose_pull_request_is_reopened_is_put_back_on_the_board() {
+    let world = World::with_item("a");
+    world.built_by_someone_else();
+    world
+        .0
+        .workspaces
+        .change_in_every_commit(&["tools/rules.toml"], Some(GUARDED_RULES));
+    world.verify_with(Verdict::Pass);
+    world.0.forge.close_pull(&branch());
+    world.doing_after(HOUR);
+    let actions = plumage_client_app::BoardActions {
+        api: &world.0.board,
+    };
+    block_on(actions.delete(&[name("a")])).unwrap();
+
+    world.doing_after(HOUR);
+    assert!(
+        block_on(actions.cards())
+            .unwrap()
+            .iter()
+            .all(|card| card.name != name("a"))
+    );
+
+    world.0.forge.reopen_pull(&branch());
+    world.doing_after(HOUR);
+
+    let card = world.item("a").card;
+    assert_eq!(card.withdrawn, None);
+    assert!(card.merge_wait.is_some());
+}
+
+#[test]
 fn a_pull_request_reopened_while_the_plume_holds_other_work_does_not_end_that_work() {
     let world = World::with_item("a");
     world.built_by_someone_else();

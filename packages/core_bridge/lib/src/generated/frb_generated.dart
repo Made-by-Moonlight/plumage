@@ -2798,12 +2798,13 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   BoardDto dco_decode_board_dto(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 3)
-      throw Exception('unexpected arr length: expect 3 but see ${arr.length}');
+    if (arr.length != 4)
+      throw Exception('unexpected arr length: expect 4 but see ${arr.length}');
     return BoardDto(
       waiting: dco_decode_column_dto(arr[0]),
       columns: dco_decode_list_column_dto(arr[1]),
-      decisions: dco_decode_list_decision_group_dto(arr[2]),
+      withdrawn: dco_decode_column_dto(arr[2]),
+      decisions: dco_decode_list_decision_group_dto(arr[3]),
     );
   }
 
@@ -3050,8 +3051,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   CardDto dco_decode_card_dto(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 20)
-      throw Exception('unexpected arr length: expect 20 but see ${arr.length}');
+    if (arr.length != 21)
+      throw Exception('unexpected arr length: expect 21 but see ${arr.length}');
     return CardDto(
       name: dco_decode_String(arr[0]),
       title: dco_decode_String(arr[1]),
@@ -3069,10 +3070,11 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       mergeGate: dco_decode_opt_String(arr[13]),
       mergePullRequest: dco_decode_opt_String(arr[14]),
       withdrawn: dco_decode_bool(arr[15]),
-      projectSuspended: dco_decode_bool(arr[16]),
-      linkLines: dco_decode_list_String(arr[17]),
-      waitsSummary: dco_decode_opt_String(arr[18]),
-      chain: dco_decode_list_String(arr[19]),
+      canDelete: dco_decode_bool(arr[16]),
+      projectSuspended: dco_decode_bool(arr[17]),
+      linkLines: dco_decode_list_String(arr[18]),
+      waitsSummary: dco_decode_opt_String(arr[19]),
+      chain: dco_decode_list_String(arr[20]),
     );
   }
 
@@ -5119,10 +5121,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     // Codec=Sse (Serialization based), see doc to use other codecs
     var var_waiting = sse_decode_column_dto(deserializer);
     var var_columns = sse_decode_list_column_dto(deserializer);
+    var var_withdrawn = sse_decode_column_dto(deserializer);
     var var_decisions = sse_decode_list_decision_group_dto(deserializer);
     return BoardDto(
       waiting: var_waiting,
       columns: var_columns,
+      withdrawn: var_withdrawn,
       decisions: var_decisions,
     );
   }
@@ -5403,6 +5407,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_mergeGate = sse_decode_opt_String(deserializer);
     var var_mergePullRequest = sse_decode_opt_String(deserializer);
     var var_withdrawn = sse_decode_bool(deserializer);
+    var var_canDelete = sse_decode_bool(deserializer);
     var var_projectSuspended = sse_decode_bool(deserializer);
     var var_linkLines = sse_decode_list_String(deserializer);
     var var_waitsSummary = sse_decode_opt_String(deserializer);
@@ -5424,6 +5429,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       mergeGate: var_mergeGate,
       mergePullRequest: var_mergePullRequest,
       withdrawn: var_withdrawn,
+      canDelete: var_canDelete,
       projectSuspended: var_projectSuspended,
       linkLines: var_linkLines,
       waitsSummary: var_waitsSummary,
@@ -8082,6 +8088,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_column_dto(self.waiting, serializer);
     sse_encode_list_column_dto(self.columns, serializer);
+    sse_encode_column_dto(self.withdrawn, serializer);
     sse_encode_list_decision_group_dto(self.decisions, serializer);
   }
 
@@ -8356,6 +8363,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_opt_String(self.mergeGate, serializer);
     sse_encode_opt_String(self.mergePullRequest, serializer);
     sse_encode_bool(self.withdrawn, serializer);
+    sse_encode_bool(self.canDelete, serializer);
     sse_encode_bool(self.projectSuspended, serializer);
     sse_encode_list_String(self.linkLines, serializer);
     sse_encode_opt_String(self.waitsSummary, serializer);
