@@ -391,6 +391,28 @@ impl Prose {
         ))
     }
 
+    /// For work handed in with an answer for each point it will be judged on: the summary, then
+    /// for each point how the builder says it is met and the test it names, each shortened to fit.
+    /// The verifier is to test these claims, not take them as proof.
+    pub fn answered_point_by_point(summary: &Prose, answers: &[(&Line, &Prose, &Prose)]) -> Self {
+        let share = MOST_OF_ANSWERS / answers.len().max(1) / 3;
+        let mut lines = vec![
+            shortened(summary.as_str(), MOST_OF_A_SUMMARY),
+            String::new(),
+            "The builder's answer for each point, to be tested and not taken as proof:".to_owned(),
+        ];
+        for (number, (point, met, test)) in answers.iter().enumerate() {
+            lines.push(format!(
+                "{}. {}\n   Met: {}\n   Test: {}",
+                number + 1,
+                shortened(point.as_str(), share),
+                shortened(met.as_str(), share),
+                shortened(test.as_str(), share)
+            ));
+        }
+        Self(lines.join("\n"))
+    }
+
     /// Whether this says nothing, as the one word "placeholder" or a bare "todo" does, however it
     /// is cased or punctuated.
     pub fn is_placeholder(&self) -> bool {
@@ -432,6 +454,8 @@ impl Prose {
 
 const MOST_OF_EACH_VERDICT: usize = 450;
 const MOST_OF_EACH_DELIVERY: usize = 4_800;
+const MOST_OF_A_SUMMARY: usize = 2_000;
+const MOST_OF_ANSWERS: usize = 6_000;
 const MOST_OF_A_FAULT: usize = 200;
 
 fn shortened(text: &str, most: usize) -> String {

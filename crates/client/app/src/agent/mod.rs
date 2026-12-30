@@ -11,8 +11,9 @@ pub use chat::ChatJob;
 pub use reply::{ReadRepoError, WriteReplyError};
 pub use session::{
     AgentSession, AskPersonError, Division, FilesKept, GiveBackError, Handoff, Inquiry,
-    OpenSessionError, SaveHandoffError, SayStatusError, Seat, SplitWorkError, Standing,
-    SubmitWorkError, SuggestWorkError, Whoami, WhoamiError, WithdrawError, WorkspaceProblem,
+    OpenSessionError, PointAnswer, SaveHandoffError, SayStatusError, Seat, SplitWorkError,
+    Standing, SubmitWorkError, SuggestWorkError, Whoami, WhoamiError, WithdrawError,
+    WorkspaceProblem,
 };
 pub use wording::{AgentAnswer, AgentCall};
 pub(crate) use wording::{
