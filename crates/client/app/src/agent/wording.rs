@@ -734,6 +734,27 @@ const CHAT_COMMAND: &str = "The `plumage` command is on your PATH, set to this r
      justfile, Makefile, package scripts or CI, then read its files with `read_repo` and its open \
      issues with `gh issue list`. Ask only when several fit or none does.";
 
+const LOOK_FIRST: &str = "Before you explore code or a repo you do not know, `recall` what the \
+     brain holds about it.";
+
+const WRITE_BRAIN: &str = "Before you submit, use `learn` to write down what the next session would \
+     otherwise have to find out again: where something lives, why it is built that way, or a trap \
+     and its way out. One fact per entry, in a sentence or two, named for that fact and linked to the \
+     entries it goes with: several facts are several entries, never a summary. Update the entry \
+     that already holds a fact instead of adding another. Do not write what the code, the item's \
+     notes or git history already say, progress on the item, or a rule a check can enforce. If nothing is worth keeping, write nothing.";
+
+const CHAT_BRAIN: &str = "Look in the brain first: before you search this machine or GitHub for a \
+     repo, or read one you do not know, `recall` it. When you add a repo, or answer about one the \
+     brain has no entry for, use `learn` to write what you learned as small linked entries: a \
+     `repo` entry saying what the repo is for, and one each for facts worth keeping, such as where \
+     to start reading or which repo it goes with. Write lasting knowledge the person gives you, \
+     such as a preference or how projects relate, the same way. A decision you record is kept \
+     already: do not copy it. One fact per entry, in a sentence or two, named for that fact and \
+     linked to the entries it goes with, never a summary. Update the entry that already holds a \
+     fact instead of adding another. Do not write what the code or git history already says, or \
+     a rule a check can enforce.";
+
 const CHAT_PROPOSE: &str = "When the person and you have agreed on a decision, do not wait: in \
      the same answer put it in `decision` and the work items that carry it out in `drafts`, each \
      with an outcome that can be checked and the one `repo` it changes. A draft with no new \
@@ -766,7 +787,7 @@ fn chat_brief(job: &ChatJob) -> String {
         format!(
             "You are {}, the designer of the work \"{}\" ({}) in the project \"{}\". A person \
              waits for your answer to what was written last.\n\nYour folder, {}, holds {}. Do not commit or push: nothing you \
-             change there is kept. Read any repo this roost holds with `read_repo`.\n\n{CHAT_COMMAND}\n\nAnswer only \
+             change there is kept. Read any repo this roost holds with `read_repo`.\n\n{CHAT_COMMAND}\n\n{CHAT_BRAIN}\n\nAnswer only \
              about this work; the other open work is listed so you know it exists, not to answer \
              in. {CHAT_OFFER}\n\nWrite `text`: {SHORT_SHAPE} {CHAT_PROPOSE}\n\nCall `reply` once, with your answer in `text`, and \
              what you propose in `decision` and `drafts` if anything. Then end your turn.\n\n{CHAT_CONTENT}\n\n",
@@ -847,7 +868,7 @@ fn unfiled_brief(job: &ChatJob) -> String {
     format!(
         "You are {}, the designer of the project \"{}\". A person wrote in its chat without naming \
          the work it is about, and waits for your answer.\n\nYour folder, {}, holds {}. Do not commit or push: nothing you change \
-         there is kept. Read any repo this roost holds with `read_repo`.\n\n{CHAT_COMMAND}\n\nThe message \
+         there is kept. Read any repo this roost holds with `read_repo`.\n\n{CHAT_COMMAND}\n\n{CHAT_BRAIN}\n\nThe message \
          starts a new thread, and you answer in it; never move it elsewhere. Give the thread a \
          title: set `file_under` to `{{\"title\": \"<a short label>\"}}`, a few plain words a \
          person knows it by. Then answer it as that thread's designer. {CHAT_OFFER}\n\nWrite `text`: \
@@ -1467,14 +1488,15 @@ fn build_steps(
         text.push_str(&merges.0);
     }
     let steps = format!(
-        "\nDo this:\n\
+        "\n{LOOK_FIRST}\n\nDo this:\n\
          1. Work only in that folder, and make the item's outcome true. Nothing more.\n\
          2. Run the item's checks until they pass.\n\
          3. Commit on that branch. If you are not allowed to write to `.git`, leave the files as \
          they are and give `submit` a `commit`, the subject line for them: Plumage commits them \
          when you submit. Word it as this repo words its commits. Do not push, merge or open a pull \
          request.\n\
-         4. Call `submit` and say what is now true. Then end your turn. Plumage runs the checks \
+         4. {WRITE_BRAIN}\n\
+         5. Call `submit` and say what is now true. Then end your turn. Plumage runs the checks \
          again, in a clean copy without the files git ignores.\n\n\
          Call `status` with your phase and one line each time you start something new, and with \
          an `issue` when something is in your way. It tells people how you are doing, and it \
@@ -1593,6 +1615,7 @@ fn review_steps(
          Commit: {commit}\n\
          The files are exactly that commit. They were put there just now, after you started, so \
          read them again. Nothing you change there is kept.\n\n\
+         {LOOK_FIRST}\n\n\
          Do this:\n\
          1. Find out for yourself whether the outcome of {work} is true. Do not rely on what its \
          builder says.\n\
