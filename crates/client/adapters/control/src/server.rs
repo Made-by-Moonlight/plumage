@@ -43,6 +43,16 @@ fn misread(error: WireError) -> RoostControlError {
     RoostControlError::Unavailable(Fault::new(error))
 }
 
+async fn read_session(
+    roost: &impl RoostControl,
+    plume: &str,
+    began: i64,
+) -> Result<Reply, RoostControlError> {
+    let plume = wire::parse("plume", plume).map_err(misread)?;
+    let kept = roost.read_session(&plume, UnixMillis::new(began)).await?;
+    Ok(Reply::watching(&kept))
+}
+
 async fn check(
     roost: &impl RoostControl,
     repo: wire::WireRepo,
@@ -93,6 +103,7 @@ async fn act(request: Request, roost: &impl RoostControl) -> Result<Reply, Roost
             let plume = wire::parse("plume", &plume).map_err(misread)?;
             return Ok(Reply::watching(&roost.watch(&plume).await?));
         }
+        Request::ReadSession { plume, began } => return read_session(roost, &plume, began).await,
         Request::Pause => roost.pause().await?,
         Request::Resume => roost.resume().await?,
         Request::PausePlume { plume } => {

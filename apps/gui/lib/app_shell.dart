@@ -398,6 +398,7 @@ class _AppShellState extends State<AppShell> {
                       desk: widget.boardDesk,
                       onSignOff: widget.projectDesk.signOffDesign,
                       onChangeGates: widget.projectDesk.changeMergeGates,
+                      onOpenChat: () => openDesign(''),
                       isPaused: widget.plumes?.paused != null,
                     ),
                   },
