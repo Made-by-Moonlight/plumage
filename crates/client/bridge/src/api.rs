@@ -2112,6 +2112,30 @@ mod tests {
     }
 
     #[test]
+    fn a_card_of_a_suspended_project_is_marked_and_one_waiting_on_it_says_so() {
+        let mut idle = bare().card;
+        let view = BoardView::arrange(UnixMillis::new(120_000), vec![idle.clone()]);
+        assert!(!card_dto(&idle, &view).project_suspended);
+
+        idle.project = Some("finch".parse().unwrap());
+        idle.suspended = Some(Box::new(plumage_kernel::Suspension {
+            by: PlumeName::parse("ana").unwrap(),
+            at: UnixMillis::new(0),
+            ends_sessions: false,
+        }));
+        let marked = card_dto(&idle, &view);
+        assert!(marked.project_suspended);
+        assert_eq!(marked.subtitle, "finch was suspended by ana");
+
+        let mut behind = bare().card;
+        behind.waits_on_suspended =
+            vec![(ItemName::parse("song").unwrap(), "finch".parse().unwrap())];
+        let shown = card_dto(&behind, &view);
+        assert!(!shown.project_suspended);
+        assert_eq!(shown.subtitle, "Waits on song in finch, which is suspended");
+    }
+
+    #[test]
     fn a_held_back_card_says_which_work_it_waits_for() {
         let mut held = bare();
         held.card.held_back = vec![HeldBack {

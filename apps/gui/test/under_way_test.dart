@@ -855,5 +855,90 @@ void main() {
       await tester.pump();
       expect(desk.calls, ['resume finch']);
     });
+
+    testWidgets('the Needs you filter leaves suspended projects out', (
+      tester,
+    ) async {
+      await shown(
+        tester,
+        underWayOf([
+          project('Murmur', [asking]),
+          project('Finch', [asking], suspendedAt: since),
+        ]),
+      );
+
+      await tester.tap(find.text('Needs you'));
+      await tester.pump();
+
+      expect(find.text('Murmur'), findsOneWidget);
+      expect(find.text('Finch'), findsNothing);
+    });
+
+    testWidgets('the Waiting filter does not open a suspended project', (
+      tester,
+    ) async {
+      await shown(
+        tester,
+        underWayOf([
+          project('Finch', [idle], suspendedAt: since),
+        ]),
+      );
+
+      await tester.tap(find.text('Waiting').first);
+      await tester.pump();
+
+      expect(find.text('Finch'), findsOneWidget);
+      expect(
+        find.textContaining('Title of idle', findRichText: true),
+        findsNothing,
+      );
+    });
+
+    testWidgets('every project row keeps one right-hand column', (
+      tester,
+    ) async {
+      await shown(
+        tester,
+        underWayOf([
+          project('Murmur', [moving]),
+          project('Finch', [asking], suspendedAt: since),
+          project(null, [idle]),
+        ]),
+      );
+
+      final now = tester.getRect(find.text('Now')).left;
+      expect(tester.getRect(find.text('Suspended since 28 Dec')).left, now);
+      expect(tester.getRect(find.text('0 waiting')).left, now);
+      final bars = find.byType(ActivityBars);
+      expect(bars, findsNWidgets(3));
+      final right = tester.getRect(bars.first).right;
+      for (var at = 1; at < 3; at++) {
+        expect(tester.getRect(bars.at(at)).right, right);
+      }
+    });
+
+    testWidgets('Suspend is reachable as a button of its own', (tester) async {
+      final handle = tester.ensureSemantics();
+      await shown(
+        tester,
+        underWayOf([
+          project('Plumage', [moving]),
+        ]),
+      );
+
+      expect(
+        tester.getSemantics(find.text('Suspend')),
+        matchesSemantics(
+          label: 'Suspend',
+          isButton: true,
+          isEnabled: true,
+          hasEnabledState: true,
+          isFocusable: true,
+          hasTapAction: true,
+          hasFocusAction: true,
+        ),
+      );
+      handle.dispose();
+    });
   });
 }

@@ -515,6 +515,68 @@ void main() {
       expect(find.text('Title of song'), findsOneWidget);
     });
 
+    testWidgets('By decision leaves a suspended project out with its heading', (
+      tester,
+    ) async {
+      CardDto card(String name, {required bool suspended}) => CardDto(
+        name: name,
+        title: 'Title of $name',
+        subtitle: 'Title of $name',
+        kind: CardKind.work,
+        level: CardLevel.standard,
+        priority: false,
+        status: CardStatus.open,
+        when: 'added 1 min ago',
+        tags: const [],
+        withdrawn: false,
+        projectSuspended: suspended,
+        linkLines: const [],
+        chain: const [],
+      );
+      await tester.pumpWidget(
+        app(
+          board: BoardDto(
+            waiting: boardWith(const []).waiting,
+            columns: [
+              ColumnDto(
+                id: ColumnId.open,
+                heading: 'Open',
+                cards: [
+                  card('song', suspended: true),
+                  card('tune', suspended: false),
+                ],
+              ),
+            ],
+            decisions: [
+              DecisionGroupDto(
+                heading: 'Sleeping decision',
+                decisionId: 'sleep-d1',
+                rows: [
+                  TreeRowDto(depth: 0, card: card('song', suspended: true)),
+                ],
+              ),
+              DecisionGroupDto(
+                heading: 'Awake decision',
+                decisionId: 'wake-d1',
+                rows: [
+                  TreeRowDto(depth: 0, card: card('tune', suspended: false)),
+                ],
+              ),
+            ],
+          ),
+        ),
+      );
+      await tester.tap(find.text('By decision'));
+      await tester.pump();
+
+      expect(find.textContaining('Sleeping decision'), findsNothing);
+      expect(find.textContaining('Awake decision'), findsOneWidget);
+
+      await tester.tap(find.text('Suspended (1)'));
+      await tester.pump();
+      expect(find.textContaining('Sleeping decision'), findsOneWidget);
+    });
+
     testWidgets('a card shows non-standard levels on the board', (
       tester,
     ) async {

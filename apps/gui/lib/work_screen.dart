@@ -351,11 +351,13 @@ class _UnderWayViewState extends State<UnderWayView> {
   final Set<String> editing = {};
 
   bool isOpen(String key, int index, int matching, {required bool suspended}) {
-    if (filter != WorkFilter.all) {
+    if (filter != WorkFilter.all && !suspended) {
       return matching > 0;
     }
-    return opened.contains(key) ||
-        (index == 0 && !suspended && !closed.contains(key));
+    if (suspended) {
+      return opened.contains(key);
+    }
+    return opened.contains(key) || (index == 0 && !closed.contains(key));
   }
 
   void toggle(String key, bool wasOpen) => setState(() {
@@ -499,6 +501,9 @@ class _UnderWayViewState extends State<UnderWayView> {
           if (keeps(filter, feature)) feature,
       ];
       if (filter != WorkFilter.all && matching.isEmpty) {
+        continue;
+      }
+      if (filter == WorkFilter.needsYou && project.suspendedAt != null) {
         continue;
       }
       final open = isOpen(
@@ -697,88 +702,106 @@ class ProjectSection extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Semantics(
-            button: true,
-            focusable: true,
-            expanded: isOpen,
-            label:
-                '$name, ${featuresWords(project.features.length)}, '
-                '${projectNote(project)}',
-            excludeSemantics: true,
-            onTap: onToggle,
-            child: InkWell(
-              onTap: onToggle,
-              focusColor: colors.accent.withValues(alpha: 0.3),
-              child: ConstrainedBox(
-                constraints: const BoxConstraints(minHeight: 52),
-                child: Row(
-                  children: [
-                    SizedBox(
-                      width: 270,
-                      child: Row(
-                        children: [
-                          SizedBox(
-                            width: 20,
-                            child: Icon(
-                              isOpen
-                                  ? Icons.arrow_drop_down
-                                  : Icons.arrow_right,
-                              size: 20,
-                              color: colors.textMuted,
-                            ),
+          Stack(
+            children: [
+              Semantics(
+                button: true,
+                focusable: true,
+                expanded: isOpen,
+                label:
+                    '$name, ${featuresWords(project.features.length)}, '
+                    '${projectNote(project)}',
+                excludeSemantics: true,
+                onTap: onToggle,
+                child: InkWell(
+                  onTap: onToggle,
+                  focusColor: colors.accent.withValues(alpha: 0.3),
+                  child: ConstrainedBox(
+                    constraints: const BoxConstraints(minHeight: 52),
+                    child: Row(
+                      children: [
+                        SizedBox(
+                          width: 270,
+                          child: Row(
+                            children: [
+                              SizedBox(
+                                width: 20,
+                                child: Icon(
+                                  isOpen
+                                      ? Icons.arrow_drop_down
+                                      : Icons.arrow_right,
+                                  size: 20,
+                                  color: colors.textMuted,
+                                ),
+                              ),
+                              Flexible(
+                                child: Text(
+                                  name,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(
+                                    color: colors.text,
+                                    fontSize: 17,
+                                    fontWeight: FontWeight.w600,
+                                  ),
+                                ),
+                              ),
+                              const SizedBox(width: 10),
+                              Text(
+                                featuresWords(project.features.length),
+                                style: TextStyle(
+                                  color: colors.textMuted,
+                                  fontSize: 13,
+                                ),
+                              ),
+                            ],
                           ),
-                          Flexible(
+                        ),
+                        const SizedBox(width: 16),
+                        Expanded(
+                          child: ActivityBars(
+                            activity: project.activity,
+                            scale: busiest,
+                          ),
+                        ),
+                        const SizedBox(width: 16),
+                        SizedBox(
+                          width: 236,
+                          child: Padding(
+                            padding: EdgeInsets.only(
+                              right: project.id != null ? 96 : 0,
+                            ),
                             child: Text(
-                              name,
-                              overflow: TextOverflow.ellipsis,
+                              projectNote(project),
                               style: TextStyle(
-                                color: colors.text,
-                                fontSize: 17,
-                                fontWeight: FontWeight.w600,
+                                color: needs
+                                    ? colors.attention
+                                    : colors.textMuted,
+                                fontSize: 13,
                               ),
                             ),
                           ),
-                          const SizedBox(width: 10),
-                          Text(
-                            featuresWords(project.features.length),
-                            style: TextStyle(
-                              color: colors.textMuted,
-                              fontSize: 13,
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                    const SizedBox(width: 16),
-                    Expanded(
-                      child: ActivityBars(
-                        activity: project.activity,
-                        scale: busiest,
-                      ),
-                    ),
-                    const SizedBox(width: 16),
-                    SizedBox(
-                      width: 236,
-                      child: Text(
-                        projectNote(project),
-                        style: TextStyle(
-                          color: needs ? colors.attention : colors.textMuted,
-                          fontSize: 13,
                         ),
-                      ),
+                      ],
                     ),
-                    if (project.id != null)
-                      SizedBox(
-                        width: 96,
-                        child: TextButton(
-                          onPressed: () => onSuspend(!suspended),
-                          child: Text(suspended ? 'Resume' : 'Suspend'),
-                        ),
-                      ),
-                  ],
+                  ),
                 ),
               ),
-            ),
+              if (project.id != null)
+                Positioned(
+                  right: 0,
+                  top: 0,
+                  bottom: 0,
+                  child: Center(
+                    child: SizedBox(
+                      width: 96,
+                      child: TextButton(
+                        onPressed: () => onSuspend(!suspended),
+                        child: Text(suspended ? 'Resume' : 'Suspend'),
+                      ),
+                    ),
+                  ),
+                ),
+            ],
           ),
           if (isOpen) ...[
             if (project.gates.isNotEmpty)

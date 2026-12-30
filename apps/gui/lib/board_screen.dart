@@ -55,14 +55,15 @@ BoardDto withoutSuspended(BoardDto board) {
     columns: [for (final column in board.columns) kept(column)],
     decisions: [
       for (final group in board.decisions)
-        DecisionGroupDto(
-          heading: group.heading,
-          decisionId: group.decisionId,
-          rows: [
-            for (final row in group.rows)
-              if (!row.card.projectSuspended) row,
-          ],
-        ),
+        if (group.rows.any((row) => !row.card.projectSuspended))
+          DecisionGroupDto(
+            heading: group.heading,
+            decisionId: group.decisionId,
+            rows: [
+              for (final row in group.rows)
+                if (!row.card.projectSuspended) row,
+            ],
+          ),
     ],
   );
 }
