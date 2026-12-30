@@ -253,6 +253,25 @@ impl RoostControl for RoostSocket {
         self.order(&Request::identity(plume, identity)).await
     }
 
+    async fn read_session(
+        &self,
+        plume: &PlumeName,
+        began: UnixMillis,
+    ) -> Result<Transcript, RoostControlError> {
+        let plume = plume.to_string();
+        let began = began.get();
+        match self.ask(&Request::ReadSession { plume, began }).await? {
+            Reply::Watching { moments } => Ok(Reply::transcript(moments)),
+            Reply::Done
+            | Reply::Plumes { .. }
+            | Reply::Enforcement(_)
+            | Reply::Findings { .. }
+            | Reply::Removed { .. }
+            | Reply::StillRemoving { .. }
+            | Reply::Refused { .. } => Err(failed(WrongAnswer)),
+        }
+    }
+
     async fn watch(&self, plume: &PlumeName) -> Result<Transcript, RoostControlError> {
         let plume = plume.to_string();
         match self.ask(&Request::Watch { plume }).await? {

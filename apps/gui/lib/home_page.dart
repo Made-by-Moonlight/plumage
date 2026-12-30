@@ -11,6 +11,7 @@ import 'brain_screen.dart';
 import 'failures.dart';
 import 'feature_page.dart';
 import 'item_sheet.dart';
+import 'piece_pages.dart';
 import 'project_screen.dart';
 import 'plume_watch_screen.dart';
 import 'plumes_screen.dart';
@@ -580,6 +581,72 @@ class ClientBoardDesk implements BoardDesk {
       return (page: await current.featurePage(name: name), failure: null);
     } on FeaturePageFailure catch (failure) {
       return (page: null, failure: failure);
+    }
+  }
+
+  @override
+  Future<PiecesOpened> openPieces(String feature) async {
+    final current = client();
+    if (current == null) {
+      return (
+        pieces: null,
+        failure: const FeaturePageFailure(
+          problem: FeaturePageProblem.serverUnreachable,
+        ),
+      );
+    }
+    try {
+      return (
+        pieces: await current.featurePieces(feature: feature),
+        failure: null,
+      );
+    } on FeaturePageFailure catch (failure) {
+      return (pieces: null, failure: failure);
+    }
+  }
+
+  @override
+  Future<PieceOpened> openPiece(String piece, String feature) async {
+    final current = client();
+    if (current == null) {
+      return (
+        piece: null,
+        failure: const FeaturePageFailure(
+          problem: FeaturePageProblem.serverUnreachable,
+        ),
+      );
+    }
+    try {
+      return (
+        piece: await current.piece(piece: piece, feature: feature),
+        failure: null,
+      );
+    } on FeaturePageFailure catch (failure) {
+      return (piece: null, failure: failure);
+    }
+  }
+
+  @override
+  Future<SessionOpened> readSession(
+    String plume,
+    int began,
+    String title,
+  ) async {
+    final current = client();
+    if (current == null) {
+      return (watched: null, failed: true);
+    }
+    try {
+      return (
+        watched: await current.readSession(
+          plume: plume,
+          began: began,
+          title: title,
+        ),
+        failed: false,
+      );
+    } on BoardFailure {
+      return (watched: null, failed: true);
     }
   }
 
