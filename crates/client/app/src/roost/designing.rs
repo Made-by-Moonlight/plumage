@@ -9,10 +9,10 @@ use super::trouble::Trouble;
 use crate::check::CheckRunner as _;
 use crate::workspace::pictures_of;
 use crate::{
-    Admittance as _, AgentDoor as _, AgentSession, Assignee, Clock as _, CommandAccess, Doing,
-    Freshness, HarnessSession as _, Place, ProjectApi as _, ProjectApiError, Proposing, Reading,
-    ReadingOrder, RepoSource, RoostPorts, Seat, SessionLaunch, Standing, WorkBrief,
-    Workspaces as _, full_reason,
+    Admittance as _, AgentDoor as _, AgentSession, Assignee, Clock as _, CommandAccess,
+    DesignerContext, Doing, Freshness, HarnessSession as _, Place, ProjectApi as _,
+    ProjectApiError, Proposing, Reading, ReadingOrder, RepoSource, RoostPorts, Seat, SessionLaunch,
+    Standing, WorkBrief, Workspaces as _, full_reason,
 };
 
 impl<P: RoostPorts> Keeper<P> {
@@ -131,8 +131,17 @@ impl<P: RoostPorts> Keeper<P> {
             model,
         };
         let (board, workspaces) = (self.ports.board().clone(), self.ports.workspaces().clone());
+        let names: Vec<RepoName> = self.repos().iter().map(|one| one.name.clone()).collect();
+        let known = DesignerContext {
+            brain: self.ports.board(),
+            projects: self.ports.projects(),
+        }
+        .run(brief, &names)
+        .await;
         let session =
             AgentSession::chatting(board, workspaces, seat, folder.clone(), brief.clone())
+                .knowing(known.text)
+                .seeing(known.seen)
                 .reading(freshness.clone())
                 .checking_with(self.ports.checks().programs(&self.toolchain()));
         let admitted = self.ports.door().admit(session)?;
