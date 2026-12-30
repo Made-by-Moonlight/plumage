@@ -4053,8 +4053,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   PlannedFeatureDto dco_decode_planned_feature_dto(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 13)
-      throw Exception('unexpected arr length: expect 13 but see ${arr.length}');
+    if (arr.length != 14)
+      throw Exception('unexpected arr length: expect 14 but see ${arr.length}');
     return PlannedFeatureDto(
       name: dco_decode_String(arr[0]),
       title: dco_decode_String(arr[1]),
@@ -4062,13 +4062,14 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       what: dco_decode_String(arr[3]),
       standing: dco_decode_planned_standing_dto(arr[4]),
       note: dco_decode_String(arr[5]),
-      column: dco_decode_u_32(arr[6]),
-      row: dco_decode_u_32(arr[7]),
-      needs: dco_decode_list_String(arr[8]),
-      first: dco_decode_list_related_dto(arr[9]),
-      frees: dco_decode_list_related_dto(arr[10]),
-      freesCount: dco_decode_u_32(arr[11]),
-      place: dco_decode_opt_box_autoadd_u_32(arr[12]),
+      held: dco_decode_bool(arr[6]),
+      column: dco_decode_u_32(arr[7]),
+      row: dco_decode_u_32(arr[8]),
+      needs: dco_decode_list_String(arr[9]),
+      first: dco_decode_list_related_dto(arr[10]),
+      frees: dco_decode_list_related_dto(arr[11]),
+      freesCount: dco_decode_u_32(arr[12]),
+      place: dco_decode_opt_box_autoadd_u_32(arr[13]),
     );
   }
 
@@ -4292,14 +4293,15 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   RelatedDto dco_decode_related_dto(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 5)
-      throw Exception('unexpected arr length: expect 5 but see ${arr.length}');
+    if (arr.length != 6)
+      throw Exception('unexpected arr length: expect 6 but see ${arr.length}');
     return RelatedDto(
       name: dco_decode_String(arr[0]),
       title: dco_decode_String(arr[1]),
       project: dco_decode_opt_String(arr[2]),
       standing: dco_decode_planned_standing_dto(arr[3]),
       note: dco_decode_String(arr[4]),
+      suspended: dco_decode_bool(arr[5]),
     );
   }
 
@@ -6742,6 +6744,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_what = sse_decode_String(deserializer);
     var var_standing = sse_decode_planned_standing_dto(deserializer);
     var var_note = sse_decode_String(deserializer);
+    var var_held = sse_decode_bool(deserializer);
     var var_column = sse_decode_u_32(deserializer);
     var var_row = sse_decode_u_32(deserializer);
     var var_needs = sse_decode_list_String(deserializer);
@@ -6756,6 +6759,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       what: var_what,
       standing: var_standing,
       note: var_note,
+      held: var_held,
       column: var_column,
       row: var_row,
       needs: var_needs,
@@ -7015,12 +7019,14 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_project = sse_decode_opt_String(deserializer);
     var var_standing = sse_decode_planned_standing_dto(deserializer);
     var var_note = sse_decode_String(deserializer);
+    var var_suspended = sse_decode_bool(deserializer);
     return RelatedDto(
       name: var_name,
       title: var_title,
       project: var_project,
       standing: var_standing,
       note: var_note,
+      suspended: var_suspended,
     );
   }
 
@@ -9168,6 +9174,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_String(self.what, serializer);
     sse_encode_planned_standing_dto(self.standing, serializer);
     sse_encode_String(self.note, serializer);
+    sse_encode_bool(self.held, serializer);
     sse_encode_u_32(self.column, serializer);
     sse_encode_u_32(self.row, serializer);
     sse_encode_list_String(self.needs, serializer);
@@ -9367,6 +9374,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_opt_String(self.project, serializer);
     sse_encode_planned_standing_dto(self.standing, serializer);
     sse_encode_String(self.note, serializer);
+    sse_encode_bool(self.suspended, serializer);
   }
 
   @protected

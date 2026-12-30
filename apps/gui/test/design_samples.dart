@@ -861,6 +861,7 @@ PlannedDto designPlanned() {
         what: _planned[id]!.$3,
         standing: standing(id),
         note: note(id),
+        held: false,
         column: columns[id]!,
         row: rows[id]!,
         needs: needsOf(id),

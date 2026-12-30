@@ -271,6 +271,79 @@ void main() {
     expect(desk.calls.last, 'openPlanned - -');
   });
 
+  testWidgets('a lone suspended project can still be chosen in the filter', (
+    tester,
+  ) async {
+    final desk = FakeBoardDesk();
+    desk.planned = plannedOf(
+      [],
+      head: 'Nothing is planned',
+      projects: ['Finch'],
+    );
+    await shown(tester, desk: desk);
+
+    expect(find.text('All projects'), findsOneWidget);
+    desk.calls.clear();
+    await tester.tap(find.text('Finch'));
+    await tester.pumpAndSettle();
+
+    expect(desk.calls, ['openPlanned Finch -']);
+  });
+
+  testWidgets('work waiting on a suspended project says so on its card', (
+    tester,
+  ) async {
+    final desk = FakeBoardDesk();
+    desk.planned = plannedOf([
+      plannedFeature(
+        'choir',
+        'Choir',
+        note: 'waits on Song in Finch, which is suspended',
+        held: true,
+        column: 1,
+        row: 0,
+      ),
+    ]);
+    await shown(tester, desk: desk);
+
+    expect(
+      find.text('waits on Song in Finch, which is suspended'),
+      findsWidgets,
+    );
+  });
+
+  testWidgets('picking suspended work off the map chooses its project', (
+    tester,
+  ) async {
+    final desk = FakeBoardDesk();
+    desk.planned = plannedOf([
+      plannedFeature(
+        'choir',
+        'Choir',
+        note: 'waits on Song in Finch, which is suspended',
+        held: true,
+        column: 1,
+        row: 0,
+        first: [
+          related(
+            'song',
+            'Song',
+            project: 'Finch',
+            note: 'its project is suspended',
+            suspended: true,
+          ),
+        ],
+      ),
+    ]);
+    await shown(tester, desk: desk);
+    desk.calls.clear();
+
+    await tester.tap(find.bySemanticsLabel(RegExp(r'^1\. Song, ')));
+    await tester.pumpAndSettle();
+
+    expect(desk.calls, ['openPlanned Finch -']);
+  });
+
   testWidgets('small fixes fold behind Show more and open their sheet', (
     tester,
   ) async {

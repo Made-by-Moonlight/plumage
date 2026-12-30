@@ -203,10 +203,21 @@ class _PlannedViewState extends State<PlannedView> {
       return;
     }
     await stopAiming();
-    only = null;
+    only = _suspendedProjectOf(name);
     message = null;
     chosen = name;
     await load();
+  }
+
+  String? _suspendedProjectOf(String name) {
+    for (final feature in planned?.features ?? const <PlannedFeatureDto>[]) {
+      for (final one in [...feature.first, ...feature.frees]) {
+        if (one.name == name && one.suspended) {
+          return one.project ?? feature.project;
+        }
+      }
+    }
+    return null;
   }
 
   Future<void> stopAiming() async {
@@ -342,7 +353,12 @@ class _PlannedViewState extends State<PlannedView> {
           ),
         ),
       ),
-      if (shown.projects.length > 1)
+      if (shown.projects.length > 1 ||
+          only != null ||
+          (shown.projects.isNotEmpty &&
+              shown.features.isEmpty &&
+              shown.onTheirOwn.isEmpty &&
+              shown.ideas.isEmpty))
         Wrap(
           spacing: 4,
           children: [
@@ -1058,6 +1074,8 @@ class _Node extends StatelessWidget {
     final subtitle = place != null
         ? 'place $place of $total'
         : feature.column == 0
+        ? feature.note
+        : feature.held
         ? feature.note
         : feature.project ?? '';
     final frees = feature.freesCount;

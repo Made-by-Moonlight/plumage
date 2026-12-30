@@ -866,12 +866,14 @@ RelatedDto related(
   String? project = 'Plumage',
   PlannedStandingDto standing = PlannedStandingDto.waiting,
   String note = 'waiting',
+  bool suspended = false,
 }) => RelatedDto(
   name: name,
   title: title,
   project: project,
   standing: standing,
   note: note,
+  suspended: suspended,
 );
 
 PlannedFeatureDto plannedFeature(
@@ -881,6 +883,7 @@ PlannedFeatureDto plannedFeature(
   String what = '',
   PlannedStandingDto standing = PlannedStandingDto.waiting,
   String note = 'waiting',
+  bool held = false,
   required int column,
   required int row,
   List<String> needs = const [],
@@ -894,6 +897,7 @@ PlannedFeatureDto plannedFeature(
   what: what,
   standing: standing,
   note: note,
+  held: held,
   column: column,
   row: row,
   needs: needs,

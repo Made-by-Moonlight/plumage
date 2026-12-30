@@ -100,6 +100,7 @@ class PlannedFeatureDto {
   final String what;
   final PlannedStandingDto standing;
   final String note;
+  final bool held;
   final int column;
   final int row;
   final List<String> needs;
@@ -115,6 +116,7 @@ class PlannedFeatureDto {
     required this.what,
     required this.standing,
     required this.note,
+    required this.held,
     required this.column,
     required this.row,
     required this.needs,
@@ -132,6 +134,7 @@ class PlannedFeatureDto {
       what.hashCode ^
       standing.hashCode ^
       note.hashCode ^
+      held.hashCode ^
       column.hashCode ^
       row.hashCode ^
       needs.hashCode ^
@@ -151,6 +154,7 @@ class PlannedFeatureDto {
           what == other.what &&
           standing == other.standing &&
           note == other.note &&
+          held == other.held &&
           column == other.column &&
           row == other.row &&
           needs == other.needs &&
@@ -218,6 +222,7 @@ class RelatedDto {
   final String? project;
   final PlannedStandingDto standing;
   final String note;
+  final bool suspended;
 
   const RelatedDto({
     required this.name,
@@ -225,6 +230,7 @@ class RelatedDto {
     this.project,
     required this.standing,
     required this.note,
+    required this.suspended,
   });
 
   @override
@@ -233,7 +239,8 @@ class RelatedDto {
       title.hashCode ^
       project.hashCode ^
       standing.hashCode ^
-      note.hashCode;
+      note.hashCode ^
+      suspended.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -244,5 +251,6 @@ class RelatedDto {
           title == other.title &&
           project == other.project &&
           standing == other.standing &&
-          note == other.note;
+          note == other.note &&
+          suspended == other.suspended;
 }

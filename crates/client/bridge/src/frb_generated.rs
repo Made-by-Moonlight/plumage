@@ -5183,6 +5183,7 @@ impl SseDecode for crate::api::planned::PlannedFeatureDto {
         let mut var_what = <String>::sse_decode(deserializer);
         let mut var_standing = <crate::api::planned::PlannedStandingDto>::sse_decode(deserializer);
         let mut var_note = <String>::sse_decode(deserializer);
+        let mut var_held = <bool>::sse_decode(deserializer);
         let mut var_column = <u32>::sse_decode(deserializer);
         let mut var_row = <u32>::sse_decode(deserializer);
         let mut var_needs = <Vec<String>>::sse_decode(deserializer);
@@ -5197,6 +5198,7 @@ impl SseDecode for crate::api::planned::PlannedFeatureDto {
             what: var_what,
             standing: var_standing,
             note: var_note,
+            held: var_held,
             column: var_column,
             row: var_row,
             needs: var_needs,
@@ -5520,12 +5522,14 @@ impl SseDecode for crate::api::planned::RelatedDto {
         let mut var_project = <Option<String>>::sse_decode(deserializer);
         let mut var_standing = <crate::api::planned::PlannedStandingDto>::sse_decode(deserializer);
         let mut var_note = <String>::sse_decode(deserializer);
+        let mut var_suspended = <bool>::sse_decode(deserializer);
         return crate::api::planned::RelatedDto {
             name: var_name,
             title: var_title,
             project: var_project,
             standing: var_standing,
             note: var_note,
+            suspended: var_suspended,
         };
     }
 }
@@ -7724,6 +7728,7 @@ impl flutter_rust_bridge::IntoDart for crate::api::planned::PlannedFeatureDto {
             self.what.into_into_dart().into_dart(),
             self.standing.into_into_dart().into_dart(),
             self.note.into_into_dart().into_dart(),
+            self.held.into_into_dart().into_dart(),
             self.column.into_into_dart().into_dart(),
             self.row.into_into_dart().into_dart(),
             self.needs.into_into_dart().into_dart(),
@@ -8134,6 +8139,7 @@ impl flutter_rust_bridge::IntoDart for crate::api::planned::RelatedDto {
             self.project.into_into_dart().into_dart(),
             self.standing.into_into_dart().into_dart(),
             self.note.into_into_dart().into_dart(),
+            self.suspended.into_into_dart().into_dart(),
         ]
         .into_dart()
     }
@@ -10423,6 +10429,7 @@ impl SseEncode for crate::api::planned::PlannedFeatureDto {
         <String>::sse_encode(self.what, serializer);
         <crate::api::planned::PlannedStandingDto>::sse_encode(self.standing, serializer);
         <String>::sse_encode(self.note, serializer);
+        <bool>::sse_encode(self.held, serializer);
         <u32>::sse_encode(self.column, serializer);
         <u32>::sse_encode(self.row, serializer);
         <Vec<String>>::sse_encode(self.needs, serializer);
@@ -10680,6 +10687,7 @@ impl SseEncode for crate::api::planned::RelatedDto {
         <Option<String>>::sse_encode(self.project, serializer);
         <crate::api::planned::PlannedStandingDto>::sse_encode(self.standing, serializer);
         <String>::sse_encode(self.note, serializer);
+        <bool>::sse_encode(self.suspended, serializer);
     }
 }
 

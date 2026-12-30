@@ -34,6 +34,7 @@ pub struct Related {
     pub project: Option<String>,
     pub standing: PlannedStanding,
     pub note: String,
+    pub suspended: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -44,6 +45,7 @@ pub struct PlannedFeature {
     pub what: String,
     pub standing: PlannedStanding,
     pub note: String,
+    pub held: bool,
     pub column: u32,
     pub row: u32,
     pub needs: Vec<ItemName>,
@@ -115,7 +117,7 @@ impl Planned {
             .filter(|name| !alone.contains(*name) && !unrelated.contains(*name))
             .collect();
         let down = on_the_map(&down, &graph);
-        let projects = project_titles(&facts, &unrelated);
+        let projects = project_titles(&facts, &unrelated, input);
         let only = input
             .only
             .filter(|title| projects.iter().any(|one| one == title));
@@ -180,7 +182,12 @@ impl Planned {
             })
             .collect();
         on_their_own.sort_by(|a, b| a.title.cmp(&b.title).then_with(|| a.name.cmp(&b.name)));
-        let mut ideas = input.ideas.clone();
+        let mut ideas: Vec<PlannedIdea> = input
+            .ideas
+            .iter()
+            .filter(|idea| !idea_left_out(input, idea, only))
+            .cloned()
+            .collect();
         ideas.sort_by(|a, b| (&a.project, a.number).cmp(&(&b.project, b.number)));
         Self {
             features,
@@ -481,16 +488,35 @@ fn on_the_map(
         .collect()
 }
 
+fn idea_suspended(input: &PlannedInput<'_>, idea: &PlannedIdea) -> bool {
+    input
+        .homes
+        .get(&idea.project_id)
+        .is_some_and(|home| home.suspended_at.is_some())
+}
+
+fn idea_left_out(input: &PlannedInput<'_>, idea: &PlannedIdea, only: Option<&str>) -> bool {
+    idea_suspended(input, idea) && only != Some(idea.project.as_str())
+}
+
 fn project_titles(
     facts: &BTreeMap<ItemName, Facts<'_>>,
     unrelated: &BTreeSet<&ItemName>,
+    input: &PlannedInput<'_>,
 ) -> Vec<String> {
-    let titles: BTreeSet<&String> = facts
+    let mut titles: BTreeSet<String> = facts
         .iter()
         .filter(|(name, _fact)| !unrelated.contains(*name))
-        .filter_map(|(_name, fact)| fact.project.as_ref())
+        .filter_map(|(_name, fact)| fact.project.clone())
         .collect();
-    titles.into_iter().cloned().collect()
+    titles.extend(
+        input
+            .ideas
+            .iter()
+            .filter(|idea| idea_suspended(input, idea))
+            .map(|idea| idea.project.clone()),
+    );
+    titles.into_iter().collect()
 }
 
 fn shown_of<'a>(
@@ -579,6 +605,7 @@ fn related(name: &ItemName, context: &Context<'_>) -> Option<Related> {
         project: fact.project.clone(),
         standing,
         note,
+        suspended: fact.suspended(),
     })
 }
 
@@ -633,8 +660,10 @@ fn feature_of(
 ) -> PlannedFeature {
     let depth = context.depths.get(name).copied().unwrap_or(1);
     let (standing, mut note) = standing_of(fact, depth);
+    let mut held = fact.suspended();
     if let Some(stopped) = suspended_behind(name, context) {
         note = stopped;
+        held = true;
     }
     let mut before: Vec<&ItemName> = context.up.get(name).into_iter().flatten().collect();
     context.sorter.sort(&mut before);
@@ -672,6 +701,7 @@ fn feature_of(
             .unwrap_or_default(),
         standing,
         note,
+        held,
         column,
         row,
         needs: direct,
@@ -717,6 +747,7 @@ fn head_of(
     let ready = mine
         .iter()
         .filter(|name| depths.get(***name).copied().unwrap_or(1) == 1)
+        .filter(|name| facts.get(***name).is_some_and(|fact| !fact.suspended()))
         .count();
     let ready = if ready == 0 {
         "none".to_owned()
@@ -1167,7 +1198,87 @@ mod tests {
         let planned = plan_with(&suspended_finch(), &finch_homes(), &[], None, None);
         assert_eq!(planned.head, "2 features planned, 1 can start now");
         let chosen = plan_with(&suspended_finch(), &finch_homes(), &[], Some("Finch"), None);
-        assert_eq!(chosen.head, "2 features planned, 2 can start now");
+        assert_eq!(chosen.head, "2 features planned, none can start now");
+    }
+
+    fn idea(project: &str, title: &str, number: u64) -> super::PlannedIdea {
+        super::PlannedIdea {
+            project: title.to_owned(),
+            project_id: ProjectId::parse(project).unwrap(),
+            number,
+            title: format!("Idea {number}"),
+            level: plumage_kernel::IdeaLevel::Keep,
+            url: String::new(),
+            source: String::new(),
+        }
+    }
+
+    fn plan_ideas(
+        homes: &BTreeMap<ProjectId, Home>,
+        ideas: Vec<super::PlannedIdea>,
+        only: Option<&str>,
+    ) -> Planned {
+        Planned::of(&PlannedInput {
+            cards: &[],
+            outcomes: &BTreeMap::new(),
+            homes,
+            work_waits: &[],
+            ideas,
+            only,
+            aim: None,
+        })
+    }
+
+    fn finch_suspended_homes() -> BTreeMap<ProjectId, Home> {
+        let mut homes = finch_homes();
+        homes
+            .get_mut(&ProjectId::parse("finch").unwrap())
+            .unwrap()
+            .suspended_at = Some(UnixMillis::new(5));
+        homes
+    }
+
+    #[test]
+    fn a_suspended_projects_ideas_are_left_out_unless_the_filter_chooses_it() {
+        let homes = finch_suspended_homes();
+        let ideas = vec![idea("finch", "Finch", 1), idea("plumage", "Plumage", 2)];
+        let planned = plan_ideas(&homes, ideas.clone(), None);
+        let shown: Vec<u64> = planned.ideas.iter().map(|one| one.number).collect();
+        assert_eq!(shown, vec![2]);
+        assert_eq!(planned.projects, vec!["Finch"]);
+
+        let chosen = plan_ideas(&homes, ideas, Some("Finch"));
+        let shown: Vec<u64> = chosen.ideas.iter().map(|one| one.number).collect();
+        assert_eq!(shown, vec![1, 2]);
+        assert_eq!(chosen.only.as_deref(), Some("Finch"));
+    }
+
+    #[test]
+    fn a_sole_suspended_project_with_only_ideas_can_still_be_chosen() {
+        let homes = finch_suspended_homes();
+        let planned = plan_ideas(&homes, vec![idea("finch", "Finch", 1)], None);
+        assert_eq!(planned.ideas.len(), 0);
+        assert_eq!(planned.projects, vec!["Finch"]);
+    }
+
+    #[test]
+    fn work_held_by_suspension_is_marked_on_the_card_and_on_what_it_waits_on() {
+        let planned = plan_with(&suspended_finch(), &finch_homes(), &[], None, None);
+        let choir = planned
+            .features
+            .iter()
+            .find(|feature| feature.name.as_str() == "choir")
+            .unwrap();
+        let band = planned
+            .features
+            .iter()
+            .find(|feature| feature.name.as_str() == "band")
+            .unwrap();
+        assert!(choir.held);
+        assert!(!band.held);
+        assert!(choir.first.iter().all(|one| one.suspended));
+        let chosen = plan_with(&suspended_finch(), &finch_homes(), &[], Some("Finch"), None);
+        assert!(chosen.features.iter().all(|feature| feature.held));
     }
 
     #[test]
