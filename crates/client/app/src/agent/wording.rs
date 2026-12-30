@@ -12,7 +12,7 @@ use plumage_kernel::{
     RepoName, Statement, Step, Tag, Turn, Verdict,
 };
 
-use super::assignment::{Assignment, Beginning, Job, ReadCheckout};
+use super::assignment::{Assignment, Beginning, Job, ReadCheckout, SignedDesign};
 use super::brain::{BrainCallError, BrainLearn};
 use super::chat::ChatJob;
 use super::reply::{ReadRepoError, WriteReplyError};
@@ -150,29 +150,72 @@ impl<B: BoardApi + BrainApi, W: Workspaces> AgentSession<B, W> {
         self.reminded(answer)
     }
 
-    async fn design_redrawn(&self) -> Option<String> {
+    async fn design_redrawn(&mut self) -> Option<String> {
         let super::session::Stage::Working { assignment, .. } = &self.stage else {
             return None;
         };
-        let held = assignment.design.as_ref()?;
+        let held = assignment.design.clone()?;
+        let verifying = matches!(assignment.job, Job::Verify { .. });
         let wait = DesignWait {
             project: held.project.clone(),
             name: held.name.clone(),
         };
-        match self.board.signed_design(&wait).await {
-            Ok(Some(now)) if now.version.version == held.version => None,
-            Ok(Some(now)) => Some(format!(
-                "The design {} was signed off again as version {}. You work from version {}: \
-                 read the new one beside your workspace's reads and match it.",
-                held.name, now.version.version, held.version
-            )),
-            Ok(None) => Some(format!(
-                "A newer version of the design {} was drawn and no person has signed it off yet. \
-                 Your work follows version {}, which stays the signed-off one for what you have \
-                 built, but do not build further on it as final until it is signed off.",
+        if let Ok(Some(newer)) = self.board.unsigned_design(&wait).await {
+            return Some(Self::design_waits_again(&held, newer.version, verifying));
+        }
+        let Ok(Some(now)) = self.board.signed_design(&wait).await else {
+            return None;
+        };
+        if now.version.version == held.version {
+            return None;
+        }
+        let version = now.version.version;
+        let Ok(design) = self.put_signed(&wait, now).await else {
+            return Some(format!(
+                "The design {} was signed off again as version {version}, but writing it beside \
+                 your workspace failed. The file there still holds version {}, which is no \
+                 longer the signed-off one. Call `status` again to have it written.",
                 held.name, held.version
-            )),
-            Err(_unreadable) => None,
+            ));
+        };
+        let told = Self::design_signed_again(&held, &design, verifying);
+        if let super::session::Stage::Working { assignment, .. } = &mut self.stage {
+            assignment.design = Some(design);
+        }
+        Some(told)
+    }
+
+    fn design_waits_again(held: &SignedDesign, newer: u32, verifying: bool) -> String {
+        let (name, version) = (&held.name, held.version);
+        if verifying {
+            format!(
+                "A newer version {newer} of the design {name} was drawn and no person has signed \
+                 it off yet. Version {version} is still the signed-off one: judge against it, as \
+                 the file beside your workspace holds it."
+            )
+        } else {
+            format!(
+                "A newer version {newer} of the design {name} was drawn and no person has signed \
+                 it off yet. Your work follows version {version}, which stays the signed-off one \
+                 for what you have built, but do not build further on it as final until the new \
+                 one is signed off."
+            )
+        }
+    }
+
+    fn design_signed_again(held: &SignedDesign, now: &SignedDesign, verifying: bool) -> String {
+        let (name, path) = (&held.name, now.path.display());
+        let (was, version) = (held.version, now.version);
+        if verifying {
+            format!(
+                "The design {name} was signed off again as version {version}, and the file at \
+                 {path} now holds it in place of version {was}. Judge against version {version}."
+            )
+        } else {
+            format!(
+                "The design {name} was signed off again as version {version}, and the file at \
+                 {path} now holds it in place of version {was}. Read it and match it."
+            )
         }
     }
 

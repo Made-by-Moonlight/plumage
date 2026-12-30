@@ -16,10 +16,10 @@ use plumage_client_domain::{
 };
 use plumage_kernel::{
     AnswerText, BrainEntry, BrainField, BrainFreshness, BrainOverlap, CheckCommand, CommitId,
-    Decision, DesignWait, EntryDraft, EntryName, Fault, FieldChange, ItemEdit, ItemField, ItemKind,
-    ItemName, KeptDesign, MergeWait, Opening, PlumeName, PlumePresence, PlumeRole, Prose, Question,
-    QuestionId, Remark, RepoName, ReworkReason, Settled, Stage, Step, UnixMillis, Verdict,
-    VerifyAgainReason, Withdrawal, WorkId,
+    Decision, DesignVersion, DesignWait, EntryDraft, EntryName, Fault, FieldChange, ItemEdit,
+    ItemField, ItemKind, ItemName, KeptDesign, MergeWait, Opening, PlumeName, PlumePresence,
+    PlumeRole, Prose, Question, QuestionId, Remark, RepoName, ReworkReason, Settled, Stage, Step,
+    UnixMillis, Verdict, VerifyAgainReason, Withdrawal, WorkId,
 };
 
 use crate::{FakeClock, InjectedFault};
@@ -127,7 +127,9 @@ struct State {
     brain_failures: VecDeque<BrainApiError>,
     brain_broken: Vec<BrokenPage>,
     signed_designs: BTreeMap<DesignWait, KeptDesign>,
+    unsigned_designs: BTreeMap<DesignWait, DesignVersion>,
     design_failure: Option<BoardApiError>,
+    unsigned_design_failure: Option<BoardApiError>,
 }
 
 impl State {
@@ -1361,6 +1363,19 @@ impl BoardApi for FakeBoardApi {
         Ok(state.signed_designs.get(wait).cloned())
     }
 
+    async fn unsigned_design(
+        &self,
+        wait: &DesignWait,
+    ) -> Result<Option<DesignVersion>, BoardApiError> {
+        self.answering().await;
+        let mut state = self.state();
+        state.calls.push("unsigned_design");
+        if let Some(error) = state.unsigned_design_failure.take() {
+            return Err(error);
+        }
+        Ok(state.unsigned_designs.get(wait).cloned())
+    }
+
     async fn add(&self, draft: &Draft) -> Result<Card, BoardApiError> {
         self.answering().await;
         self.add_now(draft)
@@ -1715,12 +1730,18 @@ impl FakeBoardApi {
         self.state().design_failure = Some(error);
     }
 
-    pub fn sign_off_design(&self, wait: DesignWait, kept: KeptDesign) {
-        self.state().signed_designs.insert(wait, kept);
+    pub fn fail_next_unsigned_design(&self, error: BoardApiError) {
+        self.state().unsigned_design_failure = Some(error);
     }
 
-    pub fn draw_again_unsigned(&self, wait: &DesignWait) {
-        self.state().signed_designs.remove(wait);
+    pub fn sign_off_design(&self, wait: DesignWait, kept: KeptDesign) {
+        let mut state = self.state();
+        state.unsigned_designs.remove(&wait);
+        state.signed_designs.insert(wait, kept);
+    }
+
+    pub fn draw_again_unsigned(&self, wait: DesignWait, version: DesignVersion) {
+        self.state().unsigned_designs.insert(wait, version);
     }
 
     pub fn put_brain_entry(&self, entry: BrainEntry) {

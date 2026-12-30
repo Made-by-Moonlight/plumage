@@ -2245,46 +2245,153 @@ mod agent_session {
         )
     }
 
+    fn drawn_again(version: u32) -> DesignVersion {
+        DesignVersion {
+            name: awaited().name,
+            version,
+            by: plume("drawer"),
+            at: UnixMillis::new(2),
+        }
+    }
+
+    fn signed_off_again(world: &World, version: u32, html: &str) {
+        world.board.sign_off_design(
+            awaited(),
+            KeptDesign {
+                version: drawn_again(version),
+                html: html.to_owned(),
+            },
+        );
+    }
+
+    fn file_of(world: &World, assignment: &Assignment) -> Option<String> {
+        let path = &assignment.design.as_ref().unwrap().path;
+        world.files.read(
+            path.parent().unwrap(),
+            &path.file_name().unwrap().to_string_lossy(),
+        )
+    }
+
     #[test]
-    fn a_builder_is_told_when_its_design_is_drawn_again_and_when_it_is_signed_off_again() {
+    fn a_builder_is_told_when_its_design_is_drawn_again_and_gets_the_new_file_once_signed_off() {
         let world = World::new();
         signed_off(&world);
         world.add("a", None, waiting_for_design());
         let mut session = world.open("tawny");
-        assigned(&mut session);
+        let assignment = assigned(&mut session);
         assert!(!said_now(&mut session).text.contains("design login"));
 
-        world.board.draw_again_unsigned(&awaited());
+        world.board.draw_again_unsigned(awaited(), drawn_again(3));
         let waiting = said_now(&mut session);
         assert!(!waiting.failed);
         assert!(
-            waiting
-                .text
-                .contains("A newer version of the design login was drawn and no person has signed"),
+            waiting.text.contains(
+                "A newer version 3 of the design login was drawn and no person has signed"
+            ),
             "{}",
             waiting.text
         );
-
-        world.board.sign_off_design(
-            awaited(),
-            KeptDesign {
-                version: DesignVersion {
-                    name: awaited().name,
-                    version: 3,
-                    by: plume("drawer"),
-                    at: UnixMillis::new(2),
-                },
-                html: "<p>new</p>".to_owned(),
-            },
-        );
-        let signed = said_now(&mut session);
         assert!(
-            signed
-                .text
-                .contains("The design login was signed off again as version 3"),
+            waiting.text.contains("do not build further"),
             "{}",
-            signed.text
+            waiting.text
         );
+        assert_eq!(file_of(&world, &assignment).as_deref(), Some(PAGE));
+
+        signed_off_again(&world, 3, "<p>new</p>");
+        let signed = said_now(&mut session);
+        let path = assignment
+            .design
+            .as_ref()
+            .unwrap()
+            .path
+            .display()
+            .to_string();
+        for part in [
+            "The design login was signed off again as version 3",
+            &path,
+            "Read it and match it.",
+        ] {
+            assert!(
+                signed.text.contains(part),
+                "{part:?} is not in {}",
+                signed.text
+            );
+        }
+        assert_eq!(file_of(&world, &assignment).as_deref(), Some("<p>new</p>"));
+        assert!(!said_now(&mut session).text.contains("design login"));
+    }
+
+    #[test]
+    fn a_builder_is_told_the_truth_when_the_new_design_cannot_be_written() {
+        let world = World::new();
+        signed_off(&world);
+        world.add("a", None, waiting_for_design());
+        let mut session = world.open("tawny");
+        let assignment = assigned(&mut session);
+
+        signed_off_again(&world, 3, "<p>new</p>");
+        world.files.fail_next_checkout(CheckoutError::Busy);
+        let told = said_now(&mut session).text;
+        assert!(
+            told.contains("writing it beside your workspace failed"),
+            "{told}"
+        );
+        assert!(!told.contains("Read it and match it"), "{told}");
+        assert_eq!(file_of(&world, &assignment).as_deref(), Some(PAGE));
+
+        let again = said_now(&mut session).text;
+        assert!(again.contains("Read it and match it."), "{again}");
+        assert_eq!(file_of(&world, &assignment).as_deref(), Some("<p>new</p>"));
+    }
+
+    #[test]
+    fn a_builder_resuming_while_a_new_version_waits_keeps_the_signed_off_one_and_is_told() {
+        let world = World::new();
+        signed_off(&world);
+        world.add("a", None, waiting_for_design());
+        assigned(&mut world.open("tawny"));
+        world.board.draw_again_unsigned(awaited(), drawn_again(3));
+
+        let mut resumed = world.open("tawny");
+        let assignment = assigned(&mut resumed);
+
+        assert_eq!(assignment.design.as_ref().unwrap().version, 2);
+        assert_eq!(page_beside(&world, &assignment), PAGE);
+        let told = said_now(&mut resumed).text;
+        assert!(
+            told.contains("A newer version 3 of the design login"),
+            "{told}"
+        );
+    }
+
+    #[test]
+    fn a_verifier_judges_the_signed_off_design_while_a_new_version_waits_and_is_told_of_the_new_one()
+     {
+        let world = World::new();
+        signed_off(&world);
+        world.add("work", None, waiting_for_design());
+        let commit = world.land("feature", "done");
+        world.finish("work", "x", Some(commit));
+        world.add("verify-work", Some("work"), Links::default());
+        world.board.draw_again_unsigned(awaited(), drawn_again(3));
+        let mut session = world.open("snowy");
+
+        let assignment = assigned(&mut session);
+
+        assert_eq!(page_beside(&world, &assignment), PAGE);
+        let waiting = said_now(&mut session).text;
+        assert!(
+            waiting.contains("Version 2 is still the signed-off one: judge against it"),
+            "{waiting}"
+        );
+        assert!(!waiting.contains("do not build"), "{waiting}");
+
+        signed_off_again(&world, 3, "<p>new</p>");
+        let signed = said_now(&mut session).text;
+        assert!(signed.contains("Judge against version 3."), "{signed}");
+        assert!(!signed.contains("match it"), "{signed}");
+        assert_eq!(file_of(&world, &assignment).as_deref(), Some("<p>new</p>"));
     }
 
     #[test]
