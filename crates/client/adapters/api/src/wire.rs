@@ -1162,6 +1162,14 @@ pub fn results_request(results: &Results) -> pb::Results {
             })
             .collect(),
         other: sent(results.other()),
+        small: results
+            .small()
+            .iter()
+            .map(|difference| pb::SmallDifference {
+                screen: difference.screen.to_string(),
+                what: difference.what.to_string(),
+            })
+            .collect(),
     }
 }
 

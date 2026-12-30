@@ -1837,8 +1837,14 @@ fn review_steps(
          goes in `other_fault`. Set `verdict` to `pass` only if the outcome is true, no check \
          failed, every point passed and you give no `other_fault`, and to `fail` otherwise: a \
          submit that leaves a point out, or whose verdict is not the one the results make, is \
-         refused. If the item lists no points, leave `results` out. In `summary`, say in a few \
-         lines how you judged. Then \
+         refused. If the item lists no points, leave `results` out. Sort what you find on a \
+         screen into faults and small visual differences. A difference is small only if nothing \
+         is missing, unreadable, misleading, out of reach by keyboard or cut off: a shade, a \
+         gap, a size. Give each small one in `small_differences`, with its `screen`, and do not \
+         fail the work for it: work with only small differences passes, and they are gathered \
+         in a follow-up item for the screen. Anything else is a fault. If you fail the work for \
+         a fault, still list its small differences, so that the next builder puts them right \
+         too. In `summary`, say in a few lines how you judged. Then \
          end your turn.\n\n\
          {work} was built from {sources}. Judge whether its own outcome is true, and read the rest \
          as context for that. Never fail the work for something listed under `Out of scope`, or \

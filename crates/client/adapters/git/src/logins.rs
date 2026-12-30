@@ -13,20 +13,6 @@ const NO_LOGIN: [&str; 6] = [
 
 const HELPERS: [&str; 2] = ["gh", "glab"];
 
-pub const TOKENS_OF_ANY_HOST: [&str; 7] = [
-    "GH_ENTERPRISE_TOKEN",
-    "GITHUB_ENTERPRISE_TOKEN",
-    "GITLAB_TOKEN",
-    "GITLAB_ACCESS_TOKEN",
-    "OAUTH_TOKEN",
-    "CI_JOB_TOKEN",
-    "GLAB_ENABLE_CI_AUTOLOGIN",
-];
-
-pub const GITHUB_TOKENS: [&str; 2] = ["GH_TOKEN", "GITHUB_TOKEN"];
-
-const GITHUB: &str = "github.com";
-
 #[derive(Debug, Clone)]
 pub struct Logins {
     pub programs: Programs,
@@ -116,8 +102,8 @@ impl Logins {
 }
 
 impl Host {
-    pub fn is_github(&self) -> bool {
-        self.name == GITHUB
+    pub fn name(&self) -> &str {
+        &self.name
     }
 
     fn kept_by(&self) -> &'static [&'static str] {
