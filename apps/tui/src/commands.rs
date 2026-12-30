@@ -322,6 +322,7 @@ pub async fn run<A: BoardApi, R: RoostControl>(
                 verdict: verdict.into(),
                 reasons,
                 commit: None,
+                results: None,
             };
             judge(&actions, &name, &plume, &judgement).await
         }

@@ -481,6 +481,11 @@ pub fn submit_item(error: &SubmitItemError) -> Status {
         SubmitItemError::OtherCommit => {
             status(Code::FailedPrecondition, ErrorReason::OtherCommit, message)
         }
+        SubmitItemError::ResultsRefused(refusal) => status(
+            Code::FailedPrecondition,
+            ErrorReason::ResultsRefused,
+            format!("{message}: {refusal}"),
+        ),
         SubmitItemError::QuestionOpen { question } => status_with(
             Code::FailedPrecondition,
             ErrorReason::QuestionOpen,

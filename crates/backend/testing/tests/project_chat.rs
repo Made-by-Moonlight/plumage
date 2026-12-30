@@ -85,6 +85,7 @@ mod project_chat {
             summary: prose("Done."),
             final_commit: Some(commit(digit)),
             verdict: None,
+            results: None,
         };
         block_on(
             SubmitItem {

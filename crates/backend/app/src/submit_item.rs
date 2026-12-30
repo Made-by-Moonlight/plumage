@@ -3,7 +3,8 @@ use plumage_backend_domain::{
     Task,
 };
 use plumage_kernel::{
-    CommitId, Fault, ItemName, PlumeName, Prose, QuestionId, UnixMillis, Verdict,
+    CommitId, Fault, ItemName, PlumeName, Prose, QuestionId, Results, ResultsError, UnixMillis,
+    Verdict,
 };
 
 use crate::following::{follow_changes, held};
@@ -23,6 +24,9 @@ pub struct Submission {
     pub final_commit: Option<CommitId>,
     /// A verification needs one and work must not have one.
     pub verdict: Option<Verdict>,
+    /// A verdict is given with a result for each point to judge, and a fault that belongs to no
+    /// point if there is one. Work has none.
+    pub results: Option<Results>,
 }
 
 /// A submission was not recorded.
@@ -48,6 +52,8 @@ pub enum SubmitItemError {
     WorkNotBuilt,
     #[error("the verdict is about another commit than the one to verify")]
     OtherCommit,
+    #[error("the results do not fit the points to judge and the verdict")]
+    ResultsRefused(ResultsError),
     #[error("{question} is still open: explain it or withdraw it first")]
     QuestionOpen { question: QuestionId },
     #[error("other plumes kept changing this item; try again")]
@@ -92,6 +98,7 @@ impl<S: ItemStore + UsageStore + ChatStore, C: Clock> SubmitItem<'_, S, C> {
                         verdict,
                         reasons: submission.summary.clone(),
                         commit: submission.final_commit.clone(),
+                        results: submission.results.clone(),
                     };
                     match self.judged(name, plume, now, &judgement).await? {
                         Judged::Before { rework } => return Ok(rework),
@@ -168,14 +175,15 @@ impl<S: ItemStore + UsageStore + ChatStore, C: Clock> SubmitItem<'_, S, C> {
                         ItemState::Open | ItemState::Waiting(_) | ItemState::Claimed(_) => false,
                     })
                     .and_then(|detail| detail.result)
-                    .map(|result| (before.clone(), result.summary)),
+                    .map(|result| (before.clone(), result.summary, result.results)),
                 None => None,
             };
             let earlier = earlier
                 .as_ref()
-                .map(|(verification, reasons)| FailedVerdict {
+                .map(|(verification, reasons, results)| FailedVerdict {
                     verification,
                     reasons,
+                    results: results.as_ref(),
                 });
             let (item, entry) = backlog.rework_for(&work.item, name, earlier, &result, plume);
             rework = Some(item.name.clone());
@@ -269,6 +277,7 @@ fn not_judged(refusal: JudgeError) -> SubmitItemError {
         JudgeError::WorkNotBuilt => SubmitItemError::WorkNotBuilt,
         JudgeError::OtherCommit => SubmitItemError::OtherCommit,
         JudgeError::QuestionOpen { question } => SubmitItemError::QuestionOpen { question },
+        JudgeError::Results(refusal) => SubmitItemError::ResultsRefused(refusal),
     }
 }
 

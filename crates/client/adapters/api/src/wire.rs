@@ -14,13 +14,13 @@ use plumage_client_domain::{
 };
 use plumage_kernel::{
     AnswerText, BranchName, CheckCommand, CheckOutput, Choice, Choices, ChoicesError, CommitId,
-    CommitIdError, Craft, Decision, DecisionId, DesignWait, EntryName, FieldChange, GateError,
-    GateKind, Giver, ImageError, IssueRef, IssueRefError, ItemCost, ItemEdit, ItemField, ItemKind,
-    ItemLevel, ItemName, Line, MergeWait, Micros, NameError, Opening, Outcome, Phase, PlumeName,
-    PlumePresence, PlumeRole, ProjectId, Prose, Question, QuestionId, QuestionText, Recorded,
-    ReleaseReason, Remark, RepoName, ReworkReason, Ruling, SessionCost, Stage, Statement,
-    StatusSource, Step, StepKind, Suspension, Tag, TextError, Title, TitleError, TokenUsage, Turn,
-    UnixMillis, Verdict, VerifyAgainReason, VerifyWhen, Withdrawal, WorkId,
+    CommitIdError, Craft, Decision, DecisionId, DesignWait, EntryName, FieldChange, Finding,
+    GateError, GateKind, Giver, ImageError, IssueRef, IssueRefError, ItemCost, ItemEdit, ItemField,
+    ItemKind, ItemLevel, ItemName, Line, MergeWait, Micros, NameError, Opening, Outcome, Phase,
+    PlumeName, PlumePresence, PlumeRole, ProjectId, Prose, Question, QuestionId, QuestionText,
+    Recorded, ReleaseReason, Remark, RepoName, Results, ReworkReason, Ruling, SessionCost, Stage,
+    Statement, StatusSource, Step, StepKind, Suspension, Tag, TextError, Title, TitleError,
+    TokenUsage, Turn, UnixMillis, Verdict, VerifyAgainReason, VerifyWhen, Withdrawal, WorkId,
 };
 use plumage_protocol::board::v1 as pb;
 
@@ -1122,6 +1122,30 @@ pub fn verdict_request(verdict: Verdict) -> pb::Verdict {
     match verdict {
         Verdict::Pass => pb::Verdict::Pass,
         Verdict::Fail => pb::Verdict::Fail,
+    }
+}
+
+pub fn results_request(results: &Results) -> pb::Results {
+    pb::Results {
+        points: results
+            .points()
+            .iter()
+            .map(|result| {
+                let (passed, wrong, to_do) = match &result.finding {
+                    Finding::Passed => (true, String::new(), String::new()),
+                    Finding::Failed { wrong, to_do } => {
+                        (false, wrong.to_string(), to_do.to_string())
+                    }
+                };
+                pb::PointResult {
+                    point: i64::try_from(result.point).unwrap_or(i64::MAX),
+                    passed,
+                    wrong,
+                    to_do,
+                }
+            })
+            .collect(),
+        other: sent(results.other()),
     }
 }
 

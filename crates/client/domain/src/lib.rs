@@ -15,6 +15,7 @@ mod issue;
 mod lineage;
 mod overlap;
 mod piece;
+mod planned;
 mod question;
 mod semantic;
 mod standing;
@@ -53,6 +54,10 @@ pub use overlap::{Footprint, Overlap, Weight, overlap};
 pub use piece::{
     FeaturePieces, Piece, PieceLog, PieceRow, PieceSaid, PieceSpan, PieceStep, PieceTick,
     SessionRef, TimeShare, pieces_of,
+};
+pub use planned::{
+    Alone, Planned, PlannedFeature, PlannedIdea, PlannedInput, PlannedStanding, Related,
+    features_under_way,
 };
 pub use question::{AskedQuestion, QuestionsView};
 pub use semantic::{is_semantic, pull_title};

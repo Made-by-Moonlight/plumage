@@ -128,6 +128,29 @@ struct State {
     design_failure: Option<BoardApiError>,
 }
 
+fn change_rank(card: &mut Card, changes: &ItemChanges) -> Vec<FieldChange> {
+    let mut edited = Vec::new();
+    if let Some(level) = changes.level {
+        let was = std::mem::replace(&mut card.level, level);
+        if was != level {
+            edited.push(FieldChange {
+                field: ItemField::Level,
+                was: vec![was.as_str().to_owned()],
+            });
+        }
+    }
+    if let Some(priority) = changes.priority {
+        let was = std::mem::replace(&mut card.priority, priority);
+        if was != priority {
+            edited.push(FieldChange {
+                field: ItemField::Priority,
+                was: vec![was.to_string()],
+            });
+        }
+    }
+    edited
+}
+
 impl State {
     fn insert(&mut self, draft: &Draft, needs_person: bool) -> Result<Card, BoardApiError> {
         if draft.verifies.is_none() && draft.brief.outcome.is_none() {
@@ -156,7 +179,7 @@ impl State {
             suspended: None,
             waits_on_suspended: Vec::new(),
             repo_gap: None,
-            needs: Vec::new(),
+            needs: draft.links.needs.clone(),
             reworks: draft.links.reworks.clone(),
             decided_in: None,
             project: draft.links.project.clone(),
@@ -765,6 +788,7 @@ impl FakeBoardApi {
         }
         if let Some(needs) = &changes.needs {
             let was = std::mem::replace(&mut item.links.needs, needs.clone());
+            item.card.needs.clone_from(needs);
             note(ItemField::Needs, texts(&was), texts(needs));
         }
         if let Some(paths) = &changes.paths {
@@ -803,14 +827,7 @@ impl FakeBoardApi {
                 vec![project.to_string()],
             );
         }
-        if let Some(level) = changes.level {
-            let was = std::mem::replace(&mut item.card.level, level);
-            note(
-                ItemField::Level,
-                vec![was.as_str().to_owned()],
-                vec![level.as_str().to_owned()],
-            );
-        }
+        edited.extend(change_rank(&mut item.card, changes));
         if gives_back && !edited.is_empty() {
             item.card.state = CardState::Open;
         }

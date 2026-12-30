@@ -7,6 +7,7 @@ pub mod brain;
 pub mod feature_page;
 pub mod folds;
 pub mod pieces;
+pub mod planned;
 pub mod project;
 pub mod under_way;
 pub mod updates;
@@ -858,7 +859,7 @@ fn unreadable(field: &str, error: &impl std::fmt::Display) -> CurateFailure {
     }
 }
 
-fn curate_refused(error: &dyn std::error::Error) -> CurateFailure {
+pub(crate) fn curate_refused(error: &dyn std::error::Error) -> CurateFailure {
     CurateFailure {
         reason: full_reason(error),
         needed_by: Vec::new(),

@@ -157,6 +157,7 @@ fn board_reason(
         ErrorReason::MissingCommit => BoardApiError::MissingCommit,
         ErrorReason::WorkNotBuilt => BoardApiError::WorkNotBuilt,
         ErrorReason::OtherCommit => BoardApiError::OtherCommit,
+        ErrorReason::ResultsRefused => BoardApiError::ResultsRefused(message.to_owned()),
         ErrorReason::ChecksOnVerification => BoardApiError::ChecksOnVerification,
         ErrorReason::NotSubmitted => BoardApiError::NotSubmitted,
         ErrorReason::ChecksDiffer => BoardApiError::ChecksDiffer,
@@ -278,6 +279,7 @@ pub fn into_project_error(status: Status) -> ProjectApiError {
         | ErrorReason::MissingCommit
         | ErrorReason::WorkNotBuilt
         | ErrorReason::OtherCommit
+        | ErrorReason::ResultsRefused
         | ErrorReason::ChecksOnVerification
         | ErrorReason::NotSubmitted
         | ErrorReason::ChecksDiffer
@@ -356,6 +358,7 @@ pub fn into_brain_error(status: Status) -> BrainApiError {
         | ErrorReason::MissingCommit
         | ErrorReason::WorkNotBuilt
         | ErrorReason::OtherCommit
+        | ErrorReason::ResultsRefused
         | ErrorReason::ChecksOnVerification
         | ErrorReason::NotSubmitted
         | ErrorReason::ChecksDiffer

@@ -23,6 +23,7 @@ pub(super) fn judges(verdict: Verdict) -> FakeAgent {
         commit: None,
         evidence: None,
         points: Vec::new(),
+        results: None,
     });
     agent([WHOAMI, judge])
 }
@@ -1533,6 +1534,7 @@ fn work_held_at_a_removed_gate_is_merged_at_the_commit_the_latest_verification_p
             verdict: Verdict::Pass,
             reasons: prose("Seen it."),
             commit: Some(changed.clone()),
+            results: None,
         },
     ))
     .unwrap();

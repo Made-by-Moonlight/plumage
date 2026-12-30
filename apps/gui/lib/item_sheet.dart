@@ -12,6 +12,8 @@ import 'piece_pages.dart';
 
 typedef Opened = ({ItemDto? item, CurateFailure? failure});
 
+typedef PlannedOpened = ({PlannedDto? planned, PlannedFailure? failure});
+
 abstract interface class BoardDesk {
   Future<Opened> open(String name);
 
@@ -22,6 +24,16 @@ abstract interface class BoardDesk {
   Future<PieceOpened> openPiece(String piece, String feature);
 
   Future<SessionOpened> readSession(String plume, int began, String title);
+
+  Future<PlannedOpened> openPlanned(String? only, String? aim);
+
+  Future<CurateFailure?> aimFor(String name, bool on);
+
+  Future<ProjectFailure?> setIdeaLevel(
+    String project,
+    int number,
+    IdeaLevelDto level,
+  );
 
   Future<CurateFailure?> withdraw(String name, String reason);
 

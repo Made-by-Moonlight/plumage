@@ -13,10 +13,11 @@ use plumage_backend_domain::{
 };
 use plumage_kernel::{
     CheckCommand, CheckOutput, Choice, Choices, CommitId, Craft, Decision, DesignWait, EffortLevel,
-    Given, Giver, HarnessName, IssueRef, ItemCost, ItemLevel, ItemName, Line, Micros, ModelName,
-    Outcome, Phase, PlumeName, PlumePresence, PlumeRole, ProjectId, Prose, QuestionText,
-    ReleaseReason, RepoName, ReworkReason, Ruling, SessionCost, StatusSource, StepKind, Suspension,
-    Tag, TokenUsage, UnixMillis, Verdict, VerifyAgainReason, VerifyWhen, WorkId,
+    Finding, Given, Giver, HarnessName, IssueRef, ItemCost, ItemLevel, ItemName, Line, Micros,
+    ModelName, Outcome, Phase, PlumeName, PlumePresence, PlumeRole, PointResult, ProjectId, Prose,
+    QuestionText, ReleaseReason, RepoName, Results, ResultsError, ReworkReason, Ruling,
+    SessionCost, StatusSource, StepKind, Suspension, Tag, TextError, TokenUsage, UnixMillis,
+    Verdict, VerifyAgainReason, VerifyWhen, WorkId,
 };
 use plumage_kernel::{GateKind, ItemEdit, ItemField, MergeWait, Withdrawal};
 use plumage_protocol::board::v1 as pb;
@@ -701,6 +702,54 @@ pub fn verdict(raw: i32) -> Result<Option<Verdict>, impl Display> {
         pb::Verdict::Pass => Some(Verdict::Pass),
         pb::Verdict::Fail => Some(Verdict::Fail),
     })
+}
+
+pub fn results(given: Option<&pb::Results>) -> Result<Option<Results>, ResultsReadError> {
+    let Some(given) = given else {
+        return Ok(None);
+    };
+    let points = given
+        .points
+        .iter()
+        .map(|point| {
+            let number = usize::try_from(point.point)
+                .map_err(|_negative| ResultsReadError::Point { point: point.point })?;
+            let finding = if point.passed {
+                Finding::Passed
+            } else {
+                Finding::Failed {
+                    wrong: Prose::parse(&point.wrong).map_err(ResultsReadError::Wrong)?,
+                    to_do: Prose::parse(&point.to_do).map_err(ResultsReadError::ToDo)?,
+                }
+            };
+            Ok(PointResult {
+                point: number,
+                finding,
+            })
+        })
+        .collect::<Result<Vec<_>, ResultsReadError>>()?;
+    let other = if given.other.trim().is_empty() {
+        None
+    } else {
+        Some(Prose::parse(&given.other).map_err(ResultsReadError::Other)?)
+    };
+    Results::new(points, other)
+        .map(Some)
+        .map_err(ResultsReadError::Twice)
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum ResultsReadError {
+    #[error("point {point} is not a number a point can have")]
+    Point { point: i64 },
+    #[error("what is wrong with a failed point: {0}")]
+    Wrong(TextError),
+    #[error("what to do about a failed point: {0}")]
+    ToDo(TextError),
+    #[error("the other fault: {0}")]
+    Other(TextError),
+    #[error(transparent)]
+    Twice(ResultsError),
 }
 
 pub fn level(raw: i32) -> Result<ItemLevel, impl Display> {

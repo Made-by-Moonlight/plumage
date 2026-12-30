@@ -23,10 +23,10 @@ mod board {
     };
     use plumage_backend_testing::{FixedClock, InMemoryItemStore, item_store_contract};
     use plumage_kernel::{
-        CheckCommand, Choices, CommitId, DecisionId, ItemName, Line, MergeWait, Outcome, Phase,
-        PlumeName, Project, ProjectId, Prose, QuestionId, QuestionText, ReleaseReason, Remark,
-        RepoName, ReworkReason, StatusSource, StepKind, Title, UnixMillis, Verdict,
-        VerifyAgainReason, VerifyWhen, WorkId,
+        CheckCommand, Choices, CommitId, DecisionId, Finding, ItemName, Line, MergeWait, Outcome,
+        Phase, PlumeName, PointResult, Project, ProjectId, Prose, QuestionId, QuestionText,
+        ReleaseReason, Remark, RepoName, Results, ResultsError, ReworkReason, StatusSource,
+        StepKind, Title, UnixMillis, Verdict, VerifyAgainReason, VerifyWhen, WorkId,
     };
 
     const LEASE: Lease = Lease {
@@ -151,6 +151,23 @@ mod board {
             .unwrap();
         }
 
+        fn add_here_judging(&self, raw: &str) {
+            let brief = Brief {
+                repo: Some(RepoName::parse("plumage").unwrap()),
+                judge: vec![
+                    Line::parse("Old tokens stop working").unwrap(),
+                    Line::parse("A new token lasts a day").unwrap(),
+                    Line::parse("The docs name the new limit").unwrap(),
+                ],
+                ..brief()
+            };
+            self.add_new(NewItem {
+                brief,
+                ..new_item(raw, Task::Work)
+            })
+            .unwrap();
+        }
+
         fn assign(&self, who: &str) -> Result<Option<String>, AssignItemError> {
             let assign = AssignItem {
                 store: &self.store,
@@ -227,7 +244,66 @@ mod board {
             who: &str,
             verdict: Verdict,
         ) -> Result<Option<ItemName>, SubmitItemError> {
-            self.hand_in(raw, who, "Old tokens still work.", None, Some(verdict))
+            self.judge_failing(raw, who, verdict, &[1])
+        }
+
+        fn judge_failing(
+            &self,
+            raw: &str,
+            who: &str,
+            verdict: Verdict,
+            failing: &[usize],
+        ) -> Result<Option<ItemName>, SubmitItemError> {
+            let judged = match self.get(raw).unwrap().task {
+                Task::Verify(work) => self.get(work.as_str()).unwrap().brief.judge.len(),
+                Task::Work => 0,
+            };
+            let results = (judged > 0).then(|| {
+                let failing = if verdict == Verdict::Fail {
+                    failing
+                } else {
+                    &[]
+                };
+                Self::results_of(judged, failing)
+            });
+            self.judge_with(raw, who, verdict, results)
+        }
+
+        fn results_of(judged: usize, failing: &[usize]) -> Results {
+            let points = (1..=judged)
+                .map(|point| PointResult {
+                    point,
+                    finding: if failing.contains(&point) {
+                        Finding::Failed {
+                            wrong: Prose::parse("Old tokens still work.").unwrap(),
+                            to_do: Prose::parse("Revoke them.").unwrap(),
+                        }
+                    } else {
+                        Finding::Passed
+                    },
+                })
+                .collect();
+            Results::new(points, None).unwrap()
+        }
+
+        fn judge_with(
+            &self,
+            raw: &str,
+            who: &str,
+            verdict: Verdict,
+            results: Option<Results>,
+        ) -> Result<Option<ItemName>, SubmitItemError> {
+            let submit = SubmitItem {
+                store: &self.store,
+                clock: &self.clock,
+            };
+            let submission = Submission {
+                summary: Prose::parse("Old tokens still work.").unwrap(),
+                final_commit: None,
+                verdict: Some(verdict),
+                results,
+            };
+            block_on(submit.run(&name(raw), &plume(who), &submission))
         }
 
         fn hand_in(
@@ -246,6 +322,7 @@ mod board {
                 summary: Prose::parse(summary).unwrap(),
                 final_commit: digit.map(commit),
                 verdict,
+                results: None,
             };
             block_on(submit.run(&name(raw), &plume(who), &submission))
         }
@@ -278,9 +355,20 @@ mod board {
         }
 
         fn fail(&self, raw: &str, builder: &str, verifier: &str) -> ItemName {
+            self.fail_points(raw, builder, verifier, &[1])
+        }
+
+        fn fail_points(
+            &self,
+            raw: &str,
+            builder: &str,
+            verifier: &str,
+            failing: &[usize],
+        ) -> ItemName {
             let verification = self.build(raw, builder);
             self.claim(verification.as_str(), verifier).unwrap();
-            let rework = self.judge(verification.as_str(), verifier, Verdict::Fail);
+            let verdict = Verdict::Fail;
+            let rework = self.judge_failing(verification.as_str(), verifier, verdict, failing);
             rework.unwrap().unwrap()
         }
 
@@ -2054,9 +2142,9 @@ mod board {
     }
 
     #[test]
-    fn a_rework_whose_verification_fails_too_waits_for_an_answer() {
+    fn a_rework_whose_verification_fails_the_same_point_too_waits_for_an_answer() {
         let world = World::new();
-        world.add_here("x", Task::Work);
+        world.add_here_judging("x");
         let first = world.fail("x", "tawny", "snowy");
         assert_eq!(first, name("x-rework-1"));
         assert!(!world.get("x-rework-1").unwrap().needs_person);
@@ -2068,6 +2156,14 @@ mod board {
         assert!(waiting.is_waiting_for_news());
         let question = waiting.open_question().unwrap().clone();
         assert_eq!(question.asked_by(), &plume("barn"));
+        assert!(
+            question
+                .opening
+                .statement
+                .why_it_matters
+                .as_str()
+                .contains("1. Old tokens stop working")
+        );
         let facts = question.opening.statement.facts.as_str();
         assert!(facts.contains("verify-x said:"), "{facts}");
         assert!(facts.contains("verify-x-rework-1 said:"), "{facts}");
@@ -2098,6 +2194,142 @@ mod board {
         );
     }
 
+    #[test]
+    fn a_rework_whose_verification_fails_another_point_is_reworked_without_asking() {
+        let world = World::new();
+        world.add_here_judging("x");
+        world.fail_points("x", "tawny", "snowy", &[1]);
+        world.claim("x-rework-1", "tawny").unwrap();
+
+        let second = world.fail_points("x-rework-1", "tawny", "barn", &[2, 3]);
+
+        assert_eq!(second, name("x-rework-2"));
+        let next = world.get("x-rework-2").unwrap();
+        assert!(!next.is_waiting_for_news());
+        assert_eq!(next.state, ItemState::Open);
+    }
+
+    #[test]
+    fn points_that_passed_are_named_only_as_passed() {
+        let world = World::new();
+        world.add_here_judging("x");
+        world.fail_points("x", "tawny", "snowy", &[2]);
+
+        let told = world.detail("verify-x").result.unwrap().summary;
+        let told = told.as_str();
+        assert!(
+            told.contains("1. Old tokens stop working: passed"),
+            "{told}"
+        );
+        assert!(
+            told.contains("2. A new token lasts a day: FAILED"),
+            "{told}"
+        );
+        assert!(
+            told.contains("3. The docs name the new limit: passed"),
+            "{told}"
+        );
+        assert_eq!(told.matches("Wrong:").count(), 1);
+        let learned = world.detail("x-rework-1").progress[0]
+            .note
+            .learned
+            .clone()
+            .unwrap();
+        assert_eq!(learned.as_str(), told);
+    }
+
+    #[test]
+    fn the_same_point_failing_twice_stops_the_work_and_names_that_point() {
+        let world = World::new();
+        world.add_here_judging("x");
+        world.fail_points("x", "tawny", "snowy", &[1, 3]);
+        world.claim("x-rework-1", "tawny").unwrap();
+
+        world.fail_points("x-rework-1", "tawny", "barn", &[2, 3]);
+
+        let waiting = world.get("x-rework-2").unwrap();
+        assert!(waiting.is_waiting_for_news());
+        let why = waiting
+            .open_question()
+            .unwrap()
+            .opening
+            .statement
+            .why_it_matters
+            .as_str();
+        assert!(why.contains("3. The docs name the new limit"), "{why}");
+        assert!(!why.contains("Old tokens stop working"), "{why}");
+        assert!(!why.contains("A new token lasts a day"), "{why}");
+    }
+
+    #[test]
+    fn a_verdict_leaving_a_point_out_or_against_its_results_is_refused() {
+        let world = World::new();
+        world.add_here_judging("x");
+        let verification = world.build("x", "tawny");
+        world.claim(verification.as_str(), "snowy").unwrap();
+        let verdict = |verdict, failing: &[usize], left_out: usize| {
+            let results = World::results_of(3, failing);
+            let kept: Vec<_> = results
+                .points()
+                .iter()
+                .filter(|result| result.point != left_out)
+                .cloned()
+                .collect();
+            let results = Results::new(kept, None).unwrap();
+            world.judge_with(verification.as_str(), "snowy", verdict, Some(results))
+        };
+
+        assert!(matches!(
+            verdict(Verdict::Pass, &[], 2),
+            Err(SubmitItemError::ResultsRefused(ResultsError::PointsMissing { missing }))
+                if missing == [2]
+        ));
+        assert!(matches!(
+            verdict(Verdict::Pass, &[1], 0),
+            Err(SubmitItemError::ResultsRefused(
+                ResultsError::VerdictAgainst { .. }
+            ))
+        ));
+        assert!(matches!(
+            world.judge_with(verification.as_str(), "snowy", Verdict::Pass, None),
+            Err(SubmitItemError::ResultsRefused(
+                ResultsError::PointsMissing { .. }
+            ))
+        ));
+        let unknown = Results::new(
+            (1..=4)
+                .map(|point| World::results_of(4, &[]).points()[point - 1].clone())
+                .collect(),
+            None,
+        )
+        .unwrap();
+        assert!(matches!(
+            world.judge_with(verification.as_str(), "snowy", Verdict::Pass, Some(unknown)),
+            Err(SubmitItemError::ResultsRefused(
+                ResultsError::PointUnknown { point: 4 }
+            ))
+        ));
+        assert_eq!(world.detail(verification.as_str()).result, None);
+        assert_eq!(verdict(Verdict::Pass, &[], 0).unwrap(), None);
+    }
+
+    #[test]
+    fn a_failed_verification_from_before_results_still_shows_and_never_has_a_fault_come_back() {
+        let world = World::new();
+        world.add_here("x", Task::Work);
+        world.fail("x", "tawny", "snowy");
+        world.claim("x-rework-1", "tawny").unwrap();
+
+        let second = world.fail("x-rework-1", "tawny", "barn");
+
+        let old = world.detail("verify-x").result.unwrap();
+        assert_eq!(old.results, None);
+        assert_eq!(old.summary.as_str(), "Old tokens still work.");
+        let next = world.get(second.as_str()).unwrap();
+        assert!(!next.is_waiting_for_news());
+        assert_eq!(next.state, ItemState::Open);
+    }
+
     fn fail_twice(world: &World, raw: &str) -> ItemName {
         world.fail(raw, "tawny", "snowy");
         let first = format!("{raw}-rework-1");
@@ -2114,6 +2346,7 @@ mod board {
         let decided = |raw: &str| NewItem {
             brief: Brief {
                 repo: Some(RepoName::parse("plumage").unwrap()),
+                judge: vec![Line::parse("Old tokens stop working").unwrap()],
                 ..brief()
             },
             links: Links {

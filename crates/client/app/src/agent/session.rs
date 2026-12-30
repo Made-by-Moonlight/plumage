@@ -8,8 +8,8 @@ use std::time::Duration;
 use plumage_client_domain::{CardState, ItemDetail};
 use plumage_kernel::{
     BrainEntry, BranchName, ChatFiling, CommitId, Craft, Decision, DesignWait, EntryName, ItemName,
-    Line, PlumeName, Prose, Question, QuestionId, ReleaseReason, Remark, RepoName, Settled,
-    Stage as QuestionStage, Statement, Tag, UnixMillis, Verdict, WorkId,
+    Line, PlumeName, Prose, Question, QuestionId, ReleaseReason, Remark, RepoName, Results,
+    ResultsError, Settled, Stage as QuestionStage, Statement, Tag, UnixMillis, Verdict, WorkId,
 };
 
 use super::assignment::{Assignment, Beginning, Finished, Job, Parent, ReadCheckout, SignedDesign};
@@ -358,6 +358,10 @@ pub enum SubmitWorkError {
     /// The item has points the verifier will judge, and the builder gave no answer for some.
     #[error("{} points to be judged have no answer", points.len())]
     PointsMissing { points: Vec<(usize, Line)> },
+    /// A verifier's results leave a point out, give one that is not there, or say otherwise than
+    /// the verdict. Nothing is lost: it may submit again.
+    #[error("{0}")]
+    ResultsRefused(ResultsError),
     /// The work names no checks, so none of those its repo expects ever ran on it.
     #[error("the work ran none of its repo's checks, so it cannot pass")]
     Unchecked,
@@ -1389,6 +1393,23 @@ impl<B: BoardApi, W: Workspaces> AgentSession<B, W> {
         evidence: Option<Prose>,
         points: &[PointAnswer],
     ) -> Result<(), SubmitWorkError> {
+        self.submit_with_results(summary, verdict, subject, evidence, points, None)
+            .await
+    }
+
+    /// Like [`submit_answering`](Self::submit_answering), and a verifier gives a result for each
+    /// point its verdict is about, and a fault that belongs to no point. A verifier who leaves a
+    /// point out, or whose verdict is not the one the results make, is refused, with the points
+    /// named. Work with no points to judge needs no results.
+    pub async fn submit_with_results(
+        &mut self,
+        summary: Prose,
+        verdict: Option<Verdict>,
+        subject: Option<&Line>,
+        evidence: Option<Prose>,
+        points: &[PointAnswer],
+        results: Option<Results>,
+    ) -> Result<(), SubmitWorkError> {
         let assignment = self.assignment().map_err(|missing| match missing {
             NoItem::Yet => SubmitWorkError::NoItemYet,
             NoItem::Anymore => SubmitWorkError::SessionOver,
@@ -1403,11 +1424,13 @@ impl<B: BoardApi, W: Workspaces> AgentSession<B, W> {
             ) if work.brief.checks.is_empty() && !repo_checks.is_empty() => {
                 Err(SubmitWorkError::Unchecked)
             }
-            (Job::Verify { commit, .. }, Some(verdict)) => {
+            (Job::Verify { commit, work, .. }, Some(verdict)) => {
+                let results = agreeing(&work.brief.judge, verdict, results)?;
                 let judgement = Judgement {
                     verdict,
                     reasons: summary,
                     commit: Some(commit.clone()),
+                    results,
                 };
                 self.judge(item, judgement).await
             }
@@ -1539,6 +1562,7 @@ impl<B: BoardApi, W: Workspaces> AgentSession<B, W> {
             }
             Err(
                 error @ (JudgeItemError::VerdictOnWork
+                | JudgeItemError::ResultsRefused(_)
                 | JudgeItemError::WorkNotBuilt
                 | JudgeItemError::OtherCommit),
             ) => Err(SubmitWorkError::VerdictRefused(error)),
@@ -1845,6 +1869,27 @@ fn repos_to_read(
     repos
 }
 
+fn agreeing(
+    judged: &[Line],
+    verdict: Verdict,
+    results: Option<Results>,
+) -> Result<Option<Results>, SubmitWorkError> {
+    let Some(results) = results else {
+        let missing: Vec<usize> = (1..=judged.len()).collect();
+        return if missing.is_empty() {
+            Ok(None)
+        } else {
+            Err(SubmitWorkError::ResultsRefused(
+                ResultsError::PointsMissing { missing },
+            ))
+        };
+    };
+    results
+        .agree(judged.len(), verdict)
+        .map_err(SubmitWorkError::ResultsRefused)?;
+    Ok(Some(results))
+}
+
 fn answered(
     judged: &[Line],
     summary: Prose,
@@ -2058,6 +2103,7 @@ fn server_failed_a_verdict(error: &JudgeItemError) -> bool {
         | JudgeItemError::VerdictOnWork
         | JudgeItemError::WorkNotBuilt
         | JudgeItemError::OtherCommit
+        | JudgeItemError::ResultsRefused(_)
         | JudgeItemError::InvalidFields(_) => false,
     }
 }

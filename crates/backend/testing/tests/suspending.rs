@@ -168,6 +168,7 @@ mod suspending {
                 summary: Prose::parse("Done.").unwrap(),
                 final_commit: Some(commit()),
                 verdict,
+                results: None,
             };
             let submit = SubmitItem {
                 store: &self.store,

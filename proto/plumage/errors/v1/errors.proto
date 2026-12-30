@@ -146,4 +146,7 @@ enum ErrorReason {
   // The item's project is suspended, so no plume takes it. ErrorInfo.metadata["by"] names who
   // suspended it.
   ERROR_REASON_PROJECT_SUSPENDED = 65;
+  // A verdict left a point out, gave a result for a point that is not there, or said otherwise
+  // than its results do. The status message says which.
+  ERROR_REASON_RESULTS_REFUSED = 66;
 }

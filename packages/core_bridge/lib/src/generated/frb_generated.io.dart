@@ -8,6 +8,7 @@ import 'api/brain.dart';
 import 'api/feature_page.dart';
 import 'api/folds.dart';
 import 'api/pieces.dart';
+import 'api/planned.dart';
 import 'api/project.dart';
 import 'api/under_way.dart';
 import 'api/updates.dart';
@@ -58,6 +59,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   String dco_decode_String(dynamic raw);
+
+  @protected
+  AloneDto dco_decode_alone_dto(dynamic raw);
 
   @protected
   AnswerFailure dco_decode_answer_failure(dynamic raw);
@@ -300,6 +304,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   PlatformInt64 dco_decode_i_64(dynamic raw);
 
   @protected
+  IdeaLevelDto dco_decode_idea_level_dto(dynamic raw);
+
+  @protected
   ImageDto dco_decode_image_dto(dynamic raw);
 
   @protected
@@ -331,6 +338,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   List<String> dco_decode_list_String(dynamic raw);
+
+  @protected
+  List<AloneDto> dco_decode_list_alone_dto(dynamic raw);
 
   @protected
   List<AreaDto> dco_decode_list_area_dto(dynamic raw);
@@ -444,6 +454,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<PieceTickDto> dco_decode_list_piece_tick_dto(dynamic raw);
 
   @protected
+  List<PlannedFeatureDto> dco_decode_list_planned_feature_dto(dynamic raw);
+
+  @protected
+  List<PlannedIdeaDto> dco_decode_list_planned_idea_dto(dynamic raw);
+
+  @protected
   List<PlumeCraftDto> dco_decode_list_plume_craft_dto(dynamic raw);
 
   @protected
@@ -469,6 +485,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   List<QuestionDto> dco_decode_list_question_dto(dynamic raw);
+
+  @protected
+  List<RelatedDto> dco_decode_list_related_dto(dynamic raw);
 
   @protected
   List<ReworkDto> dco_decode_list_rework_dto(dynamic raw);
@@ -579,6 +598,24 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   PieceTickDto dco_decode_piece_tick_dto(dynamic raw);
 
   @protected
+  PlannedDto dco_decode_planned_dto(dynamic raw);
+
+  @protected
+  PlannedFailure dco_decode_planned_failure(dynamic raw);
+
+  @protected
+  PlannedFeatureDto dco_decode_planned_feature_dto(dynamic raw);
+
+  @protected
+  PlannedIdeaDto dco_decode_planned_idea_dto(dynamic raw);
+
+  @protected
+  PlannedProblem dco_decode_planned_problem(dynamic raw);
+
+  @protected
+  PlannedStandingDto dco_decode_planned_standing_dto(dynamic raw);
+
+  @protected
   PlumeActivityDto dco_decode_plume_activity_dto(dynamic raw);
 
   @protected
@@ -622,6 +659,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   QuestionsDto dco_decode_questions_dto(dynamic raw);
+
+  @protected
+  RelatedDto dco_decode_related_dto(dynamic raw);
 
   @protected
   ReworkDto dco_decode_rework_dto(dynamic raw);
@@ -750,6 +790,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   String sse_decode_String(SseDeserializer deserializer);
+
+  @protected
+  AloneDto sse_decode_alone_dto(SseDeserializer deserializer);
 
   @protected
   AnswerFailure sse_decode_answer_failure(SseDeserializer deserializer);
@@ -1014,6 +1057,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   PlatformInt64 sse_decode_i_64(SseDeserializer deserializer);
 
   @protected
+  IdeaLevelDto sse_decode_idea_level_dto(SseDeserializer deserializer);
+
+  @protected
   ImageDto sse_decode_image_dto(SseDeserializer deserializer);
 
   @protected
@@ -1049,6 +1095,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   List<String> sse_decode_list_String(SseDeserializer deserializer);
+
+  @protected
+  List<AloneDto> sse_decode_list_alone_dto(SseDeserializer deserializer);
 
   @protected
   List<AreaDto> sse_decode_list_area_dto(SseDeserializer deserializer);
@@ -1210,6 +1259,16 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  List<PlannedFeatureDto> sse_decode_list_planned_feature_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  List<PlannedIdeaDto> sse_decode_list_planned_idea_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   List<PlumeCraftDto> sse_decode_list_plume_craft_dto(
     SseDeserializer deserializer,
   );
@@ -1241,6 +1300,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   List<QuestionDto> sse_decode_list_question_dto(SseDeserializer deserializer);
+
+  @protected
+  List<RelatedDto> sse_decode_list_related_dto(SseDeserializer deserializer);
 
   @protected
   List<ReworkDto> sse_decode_list_rework_dto(SseDeserializer deserializer);
@@ -1379,6 +1441,28 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   PieceTickDto sse_decode_piece_tick_dto(SseDeserializer deserializer);
 
   @protected
+  PlannedDto sse_decode_planned_dto(SseDeserializer deserializer);
+
+  @protected
+  PlannedFailure sse_decode_planned_failure(SseDeserializer deserializer);
+
+  @protected
+  PlannedFeatureDto sse_decode_planned_feature_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  PlannedIdeaDto sse_decode_planned_idea_dto(SseDeserializer deserializer);
+
+  @protected
+  PlannedProblem sse_decode_planned_problem(SseDeserializer deserializer);
+
+  @protected
+  PlannedStandingDto sse_decode_planned_standing_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   PlumeActivityDto sse_decode_plume_activity_dto(SseDeserializer deserializer);
 
   @protected
@@ -1426,6 +1510,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   QuestionsDto sse_decode_questions_dto(SseDeserializer deserializer);
+
+  @protected
+  RelatedDto sse_decode_related_dto(SseDeserializer deserializer);
 
   @protected
   ReworkDto sse_decode_rework_dto(SseDeserializer deserializer);
@@ -1561,6 +1648,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_String(String self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_alone_dto(AloneDto self, SseSerializer serializer);
 
   @protected
   void sse_encode_answer_failure(AnswerFailure self, SseSerializer serializer);
@@ -1884,6 +1974,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_i_64(PlatformInt64 self, SseSerializer serializer);
 
   @protected
+  void sse_encode_idea_level_dto(IdeaLevelDto self, SseSerializer serializer);
+
+  @protected
   void sse_encode_image_dto(ImageDto self, SseSerializer serializer);
 
   @protected
@@ -1930,6 +2023,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_list_String(List<String> self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_list_alone_dto(List<AloneDto> self, SseSerializer serializer);
 
   @protected
   void sse_encode_list_area_dto(List<AreaDto> self, SseSerializer serializer);
@@ -2142,6 +2238,18 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_list_planned_feature_dto(
+    List<PlannedFeatureDto> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_planned_idea_dto(
+    List<PlannedIdeaDto> self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_list_plume_craft_dto(
     List<PlumeCraftDto> self,
     SseSerializer serializer,
@@ -2189,6 +2297,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_list_question_dto(
     List<QuestionDto> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_related_dto(
+    List<RelatedDto> self,
     SseSerializer serializer,
   );
 
@@ -2364,6 +2478,39 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_piece_tick_dto(PieceTickDto self, SseSerializer serializer);
 
   @protected
+  void sse_encode_planned_dto(PlannedDto self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_planned_failure(
+    PlannedFailure self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_planned_feature_dto(
+    PlannedFeatureDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_planned_idea_dto(
+    PlannedIdeaDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_planned_problem(
+    PlannedProblem self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_planned_standing_dto(
+    PlannedStandingDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_plume_activity_dto(
     PlumeActivityDto self,
     SseSerializer serializer,
@@ -2422,6 +2569,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_questions_dto(QuestionsDto self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_related_dto(RelatedDto self, SseSerializer serializer);
 
   @protected
   void sse_encode_rework_dto(ReworkDto self, SseSerializer serializer);

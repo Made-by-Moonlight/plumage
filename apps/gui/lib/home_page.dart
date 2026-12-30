@@ -641,6 +641,53 @@ class ClientBoardDesk implements BoardDesk {
   }
 
   @override
+  Future<PlannedOpened> openPlanned(String? only, String? aim) async {
+    final current = client();
+    if (current == null) {
+      return (
+        planned: null,
+        failure: const PlannedFailure(
+          problem: PlannedProblem.serverUnreachable,
+        ),
+      );
+    }
+    try {
+      return (
+        planned: await current.planned(only: only, aim: aim),
+        failure: null,
+      );
+    } on PlannedFailure catch (failure) {
+      return (planned: null, failure: failure);
+    }
+  }
+
+  @override
+  Future<CurateFailure?> aimFor(String name, bool on) =>
+      call((client) => client.aimFor(name: name, on_: on));
+
+  @override
+  Future<ProjectFailure?> setIdeaLevel(
+    String project,
+    int number,
+    IdeaLevelDto level,
+  ) async {
+    final current = client();
+    if (current == null) {
+      return const ProjectFailure(problem: ProjectProblem.serverUnreachable);
+    }
+    try {
+      await current.setIdeaLevel(
+        project: project,
+        number: number,
+        level: level,
+      );
+    } on ProjectFailure catch (failure) {
+      return failure;
+    }
+    return null;
+  }
+
+  @override
   Future<CurateFailure?> withdraw(String name, String reason) =>
       call((client) => client.withdraw(name: name, reason: reason));
 
