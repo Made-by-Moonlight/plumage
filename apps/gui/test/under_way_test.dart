@@ -436,6 +436,40 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets('a narrow window with work now keeps the tabs whole', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(800, 800);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    await tester.pumpWidget(
+      app(
+        underWay: underWayOf([
+          project('Plumage', [asking, moving, idle]),
+        ], working: 3),
+        workView: WorkView.underWay,
+      ),
+    );
+    await tester.pump();
+
+    expect(tester.takeException(), isNull);
+    for (final label in ['Planned', 'Under way']) {
+      expect(tester.getSize(tabFor(label)).height, 44);
+      expect(
+        tester.getSize(tabFor(label)).width,
+        tester
+                .getSize(
+                  find.descendant(
+                    of: tabFor(label),
+                    matching: find.byType(Text),
+                  ),
+                )
+                .width +
+            32,
+      );
+    }
+  });
+
   testWidgets('sixty features in five projects stay readable', (tester) async {
     final projects = [
       for (final name in ['Plumage', 'Ninox', 'Murmur', 'Website', 'Tap'])

@@ -517,50 +517,61 @@ class HeaderBar extends StatelessWidget {
           ),
           const SizedBox(width: 12),
           Expanded(
-            child: Align(
-              alignment: Alignment.centerRight,
-              child: ConstrainedBox(
-                constraints: const BoxConstraints(maxWidth: 380),
-                child: _SearchField(colors: colors),
-              ),
-            ),
-          ),
-          const SizedBox(width: 12),
-          Flexible(
-            child: Align(
-              alignment: Alignment.centerRight,
-              child: FittedBox(
-                fit: BoxFit.scaleDown,
-                alignment: Alignment.centerRight,
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    if (views case final tabs?) ...[
-                      tabs,
-                      const SizedBox(width: 12),
-                    ],
-                    if (plumesPresent != null) ...[
-                      Container(
-                        width: 8,
-                        height: 8,
-                        decoration: BoxDecoration(
-                          color: pausedWords == null
-                              ? colors.working
-                              : colors.attention,
-                          shape: BoxShape.circle,
+            child: LayoutBuilder(
+              builder: (context, box) => Row(
+                children: [
+                  Expanded(
+                    child: Align(
+                      alignment: Alignment.centerRight,
+                      child: ConstrainedBox(
+                        constraints: const BoxConstraints(maxWidth: 380),
+                        child: _SearchField(colors: colors),
+                      ),
+                    ),
+                  ),
+                  ConstrainedBox(
+                    constraints: BoxConstraints(maxWidth: box.maxWidth),
+                    child: Padding(
+                      padding: const EdgeInsets.only(left: 12),
+                      child: FittedBox(
+                        fit: BoxFit.scaleDown,
+                        alignment: Alignment.centerRight,
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            if (views case final tabs?) ...[
+                              tabs,
+                              const SizedBox(width: 12),
+                            ],
+                            if (plumesPresent != null) ...[
+                              Container(
+                                width: 8,
+                                height: 8,
+                                decoration: BoxDecoration(
+                                  color: pausedWords == null
+                                      ? colors.working
+                                      : colors.attention,
+                                  shape: BoxShape.circle,
+                                ),
+                              ),
+                              const SizedBox(width: 6),
+                              Text(
+                                pausedWords == null
+                                    ? '$plumesPresent ${plumesPresent == 1 ? 'plume' : 'plumes'} present'
+                                    : '$plumesPresent ${plumesPresent == 1 ? 'plume' : 'plumes'} paused',
+                                maxLines: 1,
+                                style: TextStyle(
+                                  color: colors.text2,
+                                  fontSize: 13,
+                                ),
+                              ),
+                            ],
+                          ],
                         ),
                       ),
-                      const SizedBox(width: 6),
-                      Text(
-                        pausedWords == null
-                            ? '$plumesPresent ${plumesPresent == 1 ? 'plume' : 'plumes'} present'
-                            : '$plumesPresent ${plumesPresent == 1 ? 'plume' : 'plumes'} paused',
-                        maxLines: 1,
-                        style: TextStyle(color: colors.text2, fontSize: 13),
-                      ),
-                    ],
-                  ],
-                ),
+                    ),
+                  ),
+                ],
               ),
             ),
           ),
