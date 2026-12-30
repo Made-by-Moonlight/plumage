@@ -167,6 +167,33 @@ pub struct Desk<P: RoostPorts> {
     pub(super) ledger: Arc<Ledger<P>>,
     pub(super) known: Arc<Mutex<Known<P>>>,
     signs: Arc<Mutex<Signs>>,
+    occupied: Arc<Mutex<Occupant>>,
+    by_tender: bool,
+}
+
+/// Who is using the plume's checkout folder, session trace and running session, none of which
+/// two can share.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+enum Occupant {
+    #[default]
+    Nobody,
+    Keeper,
+    Tender,
+}
+
+/// The keeper is at work in the plume's checkout.
+#[derive(Debug)]
+pub(super) struct KeeperAtWork;
+
+/// Held while the keeper or the tender has the plume's checkout and session to itself.
+pub(super) struct Occupying {
+    occupied: Arc<Mutex<Occupant>>,
+}
+
+impl Drop for Occupying {
+    fn drop(&mut self) {
+        *self.occupied.lock().unwrap_or_else(PoisonError::into_inner) = Occupant::Nobody;
+    }
 }
 
 impl<P: RoostPorts> Clone for Desk<P> {
@@ -176,11 +203,42 @@ impl<P: RoostPorts> Clone for Desk<P> {
             ledger: Arc::clone(&self.ledger),
             known: Arc::clone(&self.known),
             signs: Arc::clone(&self.signs),
+            occupied: Arc::clone(&self.occupied),
+            by_tender: self.by_tender,
         }
     }
 }
 
 impl<P: RoostPorts> Desk<P> {
+    /// The same desk, for the tender, which may not use the plume's checkout while its keeper
+    /// does.
+    pub(super) fn for_tender(mut self) -> Self {
+        self.by_tender = true;
+        self
+    }
+
+    /// Takes the plume's checkout and session for `who`, unless the other has them.
+    fn occupy(&self, who: Occupant) -> Option<Occupying> {
+        let mut occupied = self.occupied.lock().unwrap_or_else(PoisonError::into_inner);
+        if *occupied != Occupant::Nobody {
+            return None;
+        }
+        *occupied = who;
+        Some(Occupying {
+            occupied: Arc::clone(&self.occupied),
+        })
+    }
+
+    /// What the tender has to hold while it runs a command in the plume's checkout. The keeper
+    /// holds it for the whole of a step, so its own work is never asked to take it. `None`
+    /// where the keeper is at work.
+    pub(super) fn occupy_for_command(&self) -> Result<Option<Occupying>, KeeperAtWork> {
+        if !self.by_tender {
+            return Ok(None);
+        }
+        self.occupy(Occupant::Tender).map(Some).ok_or(KeeperAtWork)
+    }
+
     /// What sessions and checks started now find first on `PATH`, and the build jobs they may run
     /// at once while the machine is held to a limit.
     pub(super) fn toolchain(&self) -> Toolchain {
@@ -333,6 +391,8 @@ impl<P: RoostPorts> Keeper<P> {
                 ledger,
                 known,
                 signs: Arc::default(),
+                occupied: Arc::default(),
+                by_tender: false,
             },
             ask: Backoff::new(ask),
             retry: Backoff::new(retry),
@@ -398,7 +458,7 @@ impl<P: RoostPorts> Keeper<P> {
 
     /// Runs until asked to stop, and returns once nothing of the plume is running.
     pub async fn run(self) {
-        let tender = Tender::new(self.desk.clone());
+        let tender = Tender::new(self.desk.clone().for_tender());
         race(self.keep(), tender.run()).await;
     }
 
@@ -413,7 +473,10 @@ impl<P: RoostPorts> Keeper<P> {
                 Order::Pause => self.sit_out().await,
                 Order::Run => {
                     self.pause_ends = None;
-                    self.step().await
+                    match self.occupy(Occupant::Keeper) {
+                        Some(_turn) => self.step().await,
+                        None => Ok(Rest::For(self.ports.pace().pull_poll)),
+                    }
                 }
             };
             let rest = match stepped {

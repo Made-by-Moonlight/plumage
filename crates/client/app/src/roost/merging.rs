@@ -751,6 +751,9 @@ impl<P: RoostPorts> Desk<P> {
         if self.signs().ran.contains(&passed) {
             return Ok(None);
         }
+        let Ok(_turn) = self.occupy_for_command() else {
+            return Ok(Some(Landing::Waiting(Stage::Looking)));
+        };
         let plume = self.ledger.record().setup.plume;
         let order = CheckoutOrder {
             plume: plume.clone(),

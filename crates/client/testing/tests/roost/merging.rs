@@ -1803,6 +1803,36 @@ fn run_a_command_is_not_run_again_for_a_commit_it_passed_on() {
 }
 
 #[test]
+fn run_a_command_is_not_run_by_the_tender_while_the_keeper_works_on_other_work() {
+    let world = World::with_item("a");
+    in_project(&world, "gated", &[adds(command_gate("just gate"))]);
+    let commit = world.built_by_someone_else();
+    world.0.checks.on(
+        "just gate",
+        FakeCheck::Ends(CheckEnd::Exited(0), b"fine".to_vec()),
+    );
+    world.0.forge.report_ci(&commit, CiState::Pending);
+    world.verify_with(Verdict::Pass);
+    assert!(is_waiting_to_merge(&world, "a"));
+    world.add("b");
+    world.0.harnesses.every_agent(agent([
+        WHOAMI,
+        FakeStep::Write("feature", "half"),
+        FakeStep::Wait(HOUR * 4),
+    ]));
+    world.doing_after(MINUTE * 2);
+    assert!(matches!(&world.record().duty, Duty::Working { item, .. } if *item == name("b")));
+
+    assert_eq!(world.0.checks.ran(), [], "before ci passed");
+    world.0.forge.report_ci(&commit, CiState::Passed);
+    world.doing_after(MINUTE);
+
+    assert_eq!(world.0.checks.ran(), []);
+    assert_eq!(world.0.forge.merges(), []);
+    assert!(matches!(&world.record().duty, Duty::Working { item, .. } if *item == name("b")));
+}
+
+#[test]
 fn cost_limit_holds_work_that_cost_more_for_a_person_at_that_gate() {
     let world = World::with_item("a");
     in_project(
