@@ -571,6 +571,7 @@ mod tests {
     use plumage_kernel::{Line, RepoName};
 
     use super::{AfterMerge, BoardView, Card, CardState, ColumnKind, RepoGap};
+    use crate::BoardWork;
 
     const HOUR: i64 = 3_600_000;
 
@@ -605,6 +606,61 @@ mod tests {
             picked_up_at: None,
             priority: false,
         }
+    }
+
+    fn claimed(failed_tries: u32) -> CardState {
+        CardState::Claimed {
+            plume: PlumeName::parse("tawny").unwrap(),
+            renewed_at: UnixMillis::new(0),
+            paused: None,
+            failed_tries,
+            craft: None,
+        }
+    }
+
+    #[test]
+    fn board_work_is_under_way_waiting_or_stuck_by_the_card_alone() {
+        let under_way = BoardWork::of(&card("a", 0, claimed(0))).unwrap();
+        assert!(under_way.under_way && !under_way.waits_for_person && !under_way.stuck);
+
+        let failing = BoardWork::of(&card("b", 0, claimed(2))).unwrap();
+        assert!(failing.stuck);
+
+        let mut gapped = card("c", 0, CardState::Open);
+        gapped.repo_gap = Some(RepoGap::NamesNone);
+        assert!(BoardWork::of(&gapped).unwrap().stuck);
+
+        let mut gave_up = card("d", 0, CardState::Open);
+        gave_up.given_up.push(super::GaveUp {
+            plume: PlumeName::parse("tawny").unwrap(),
+            until: UnixMillis::new(5),
+        });
+        assert!(BoardWork::of(&gave_up).unwrap().stuck);
+
+        let mut behind_withdrawn = card("e", 0, CardState::Open);
+        behind_withdrawn.waits_on_withdrawn = vec![ItemName::parse("gone").unwrap()];
+        let behind = BoardWork::of(&behind_withdrawn).unwrap();
+        assert!(behind.stuck && behind.waits_for_person);
+
+        let mut allowed = card("f", 0, CardState::Open);
+        allowed.needs_person = true;
+        assert!(BoardWork::of(&allowed).unwrap().waits_for_person);
+
+        let mut withdrawn = card("g", 0, CardState::Open);
+        withdrawn.withdrawn = Some(Withdrawal {
+            by: PlumeName::parse("ana").unwrap(),
+            at: UnixMillis::new(0),
+            reason: Remark::parse("Not needed.").unwrap(),
+        });
+        assert_eq!(BoardWork::of(&withdrawn), None);
+
+        let done = CardState::Done {
+            plume: PlumeName::parse("tawny").unwrap(),
+            at: UnixMillis::new(0),
+            verdict: None,
+            craft: None,
+        };
+        assert_eq!(BoardWork::of(&card("h", 0, done)), None);
     }
 
     #[test]

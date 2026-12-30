@@ -320,6 +320,15 @@ impl FakeBoardApi {
         }
     }
 
+    pub fn change_card(&self, name: &ItemName, change: impl FnOnce(&mut Card)) {
+        for item in &mut self.state().items {
+            if &item.card.name == name {
+                change(&mut item.card);
+                return;
+            }
+        }
+    }
+
     pub fn suspend(&self, name: &ItemName, suspension: Option<&Suspension>) {
         for item in &mut self.state().items {
             if &item.card.name == name {
