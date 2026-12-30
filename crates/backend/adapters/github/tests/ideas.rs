@@ -4,7 +4,7 @@ mod ideas {
 
     use plumage_backend_app::{SeenIdeas, Tracker, TrackerError};
     use plumage_backend_github::GitHubTracker;
-    use plumage_kernel::{IdeaSource, TrackerName, UnixMillis};
+    use plumage_kernel::{IdeaHost, IdeaSource, TrackerName, UnixMillis};
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     use tokio::net::TcpListener;
 
@@ -96,7 +96,7 @@ mod ideas {
     fn source() -> IdeaSource {
         IdeaSource {
             project: "shop".parse().unwrap(),
-            tracker: plumage_kernel::IdeaTracker::GitHub,
+            host: IdeaHost::GitHub,
             owner: name("Moon"),
             repo: name("shop"),
             people: vec![name("ada")],

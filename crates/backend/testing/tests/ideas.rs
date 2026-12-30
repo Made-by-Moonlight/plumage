@@ -19,9 +19,9 @@ mod ideas {
         FixedClock, InMemoryItemStore, InMemoryTracker, idea_store_contract,
     };
     use plumage_kernel::{
-        Choices, CommitId, DecisionId, DraftItem, IdeaLevel, ItemName, Line, Outcome, PlumeName,
-        Project, ProjectId, Prose, RepoName, Ruling, Title, Told, TrackerName, UnixMillis, Verdict,
-        WorkId,
+        Choices, CommitId, DecisionId, DraftItem, IdeaHost, IdeaLevel, ItemName, Line, Outcome,
+        PlumeName, Project, ProjectId, Prose, RepoName, Ruling, Title, Told, TrackerName,
+        UnixMillis, Verdict, WorkId,
     };
 
     const LEASE: Lease = Lease {
@@ -51,11 +51,11 @@ mod ideas {
     }
 
     fn connected() -> (InMemoryItemStore, InMemoryTracker) {
-        connected_on(plumage_kernel::IdeaTracker::GitHub, "moon", "shop")
+        connected_on(IdeaHost::GitHub, "moon", "shop")
     }
 
     fn connected_on(
-        tracker: plumage_kernel::IdeaTracker,
+        host: IdeaHost,
         owner: &str,
         repo: &str,
     ) -> (InMemoryItemStore, InMemoryTracker) {
@@ -75,7 +75,7 @@ mod ideas {
             .run(
                 &ada(),
                 &project(),
-                tracker,
+                host,
                 &login(owner),
                 &login(repo),
                 &[login("Ada")],
@@ -386,7 +386,7 @@ mod ideas {
 
     #[test]
     fn linear_ideas_go_exactly_as_far_as_their_level_allows_and_no_further() {
-        let (store, tracker) = connected_on(plumage_kernel::IdeaTracker::Linear, "eng", "all");
+        let (store, tracker) = connected_on(IdeaHost::Linear, "eng", "all");
         tracker.set_open(labelled(1, "ada", IdeaLevel::Keep, "ada"));
         tracker.set_open(labelled(2, "ada", IdeaLevel::WorkItOut, "ada"));
         tracker.set_open(labelled(3, "ada", IdeaLevel::BuildIt, "ada"));
@@ -418,7 +418,7 @@ mod ideas {
 
     #[test]
     fn issues_open_when_a_linear_team_is_connected_come_in_as_keep() {
-        let (store, tracker) = connected_on(plumage_kernel::IdeaTracker::Linear, "eng", "all");
+        let (store, tracker) = connected_on(IdeaHost::Linear, "eng", "all");
         tracker.set_open(SeenIdea {
             created_at: UnixMillis::new(CONNECTED - 1),
             ..issue(5, "ada")
@@ -864,7 +864,7 @@ mod ideas {
                 .run(
                     &ada(),
                     &ProjectId::parse(project).unwrap(),
-                    plumage_kernel::IdeaTracker::GitHub,
+                    IdeaHost::GitHub,
                     &login("moon"),
                     &login("shop"),
                     people,
@@ -929,7 +929,7 @@ mod ideas {
                 .run(
                     &designer,
                     &project(),
-                    plumage_kernel::IdeaTracker::GitHub,
+                    IdeaHost::GitHub,
                     &login("moon"),
                     &login("shop"),
                     &[login("mallory")]
@@ -982,7 +982,7 @@ mod ideas {
                 .run(
                     &ada(),
                     &project(),
-                    plumage_kernel::IdeaTracker::GitHub,
+                    IdeaHost::GitHub,
                     &login("moon"),
                     &login("shop"),
                     &[login("ada")]

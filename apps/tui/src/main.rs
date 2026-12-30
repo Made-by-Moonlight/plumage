@@ -22,9 +22,9 @@ use plumage_client_api::GrpcBoardApi;
 use plumage_client_app::{ASKED_BY_VARIABLE, DESIGNER_VARIABLE, parse_dollars};
 use plumage_client_control::{RoostSocket, default_home};
 use plumage_kernel::{
-    AnswerText, CheckCommand, CommitId, DecisionId, IdeaLevel, IdeaTracker, ItemLevel, ItemName,
-    Line, Micros, Outcome, PlumeName, ProjectId, ProposalId, Prose, QuestionId, ReleaseReason,
-    Remark, RepoName, SpecCause, SpecLineId, Tag, TrackerName, Verdict, WorkId,
+    AnswerText, CheckCommand, CommitId, DecisionId, IdeaHost, IdeaLevel, ItemLevel, ItemName, Line,
+    Micros, Outcome, PlumeName, ProjectId, ProposalId, Prose, QuestionId, ReleaseReason, Remark,
+    RepoName, SpecCause, SpecLineId, Tag, TrackerName, Verdict, WorkId,
 };
 
 #[derive(Debug, Parser)]
@@ -562,27 +562,28 @@ enum IdeasCommand {
     )]
     Show { project: ProjectId },
     #[command(
-        about = "Name the GitHub repo a project's ideas come from. Only issues written or \
-                 approved with a level label by the people named come in, and issues open now \
-                 come in as Keep."
+        about = "Name the GitHub repo, GitLab project or Linear team or project a project's \
+                 ideas come from. Only issues written or approved with a level label by the \
+                 people named come in, and issues open now come in as Keep."
     )]
     Connect {
         project: ProjectId,
         #[arg(
-            help = "On GitHub the repo, as OWNER/REPO. On Linear a team's key, or TEAM/PROJECT \
-                    with the slug of one of its projects"
+            help = "The repo, as OWNER/REPO; on GitLab, GROUP/PROJECT or GROUP/SUBGROUP/PROJECT; \
+                    on Linear a team's key, or TEAM/PROJECT with the slug of one of its projects"
         )]
         repo: String,
         #[arg(
-            long,
+            long = "on",
             default_value = "github",
-            help = "Where the ideas live: github or linear"
+            help = "Where the issues are: github, gitlab (gitlab.com) or linear"
         )]
-        tracker: IdeaTracker,
+        host: IdeaHost,
         #[arg(
             long = "person",
-            help = "A login whose issues and labels count; repeat for more. On GitHub the \
-                    repo's owner if left out. On Linear the display name of a person; required"
+            help = "A login whose issues and labels count; repeat for more. The repo's owner if \
+                    left out, which on GitLab names a person only when the project is theirs. \
+                    On Linear the display name of a person; required"
         )]
         people: Vec<TrackerName>,
         #[arg(long = "as", help = AS_PERSON)]
@@ -743,7 +744,7 @@ enum ProjectCommand {
     Gates(GatesCommand),
     #[command(
         subcommand,
-        about = "Take a project's ideas in from the issues of a GitHub repo, and set how far each \
+        about = "Take a project's ideas in from the issues of a GitHub repo or GitLab project, and set how far each \
                  goes."
     )]
     Ideas(IdeasCommand),

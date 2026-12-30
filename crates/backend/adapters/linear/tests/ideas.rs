@@ -6,7 +6,7 @@ use axum::routing::post;
 use axum::{Json, Router};
 use plumage_backend_app::{SeenIdeas, Tracker, TrackerError};
 use plumage_backend_linear::{LinearSetupError, LinearTracker};
-use plumage_kernel::{IdeaSource, IdeaTracker, TrackerName, UnixMillis};
+use plumage_kernel::{IdeaHost, IdeaSource, TrackerName, UnixMillis};
 use serde_json::{Value, json};
 
 #[derive(Debug, thiserror::Error)]
@@ -95,7 +95,7 @@ async fn serve(replies: Vec<(&'static str, Value)>) -> Result<(LinearTracker, Se
 fn source(repo: &str) -> Result<IdeaSource, Failed> {
     Ok(IdeaSource {
         project: "shop".parse()?,
-        tracker: IdeaTracker::Linear,
+        host: IdeaHost::Linear,
         owner: TrackerName::parse("eng")?,
         repo: TrackerName::parse(repo)?,
         people: vec![TrackerName::parse("ada")?],

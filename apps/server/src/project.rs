@@ -20,7 +20,7 @@ use plumage_kernel::{
     ProposalId, Prose, QuestionId, RepoName, SentItem, SignOff, Tag, TextError, Title, Work,
     WorkId, WorkIdeas, WorkRef, WorkState, WorkWait,
 };
-use plumage_kernel::{Idea, IdeaLevel, IdeaSource, IdeaTracker, Told, TrackerName};
+use plumage_kernel::{Idea, IdeaHost, IdeaLevel, IdeaSource, Told, TrackerName};
 use plumage_protocol::project::v1 as pb;
 use plumage_protocol::project::v1::project_service_server::ProjectService;
 use tonic::{Request, Response, Status};
@@ -1298,24 +1298,21 @@ where
         let mut reader = Reader::default();
         let id = reader.one("project", ProjectId::parse(&request.project));
         let by = reader.one("by", PlumeName::parse(&request.by));
-        let owner = reader.one("owner", TrackerName::parse(&request.owner));
+        let host = idea_host(request.host());
+        let owner = reader.one(
+            "owner",
+            match host {
+                IdeaHost::GitLab => TrackerName::parse_namespace(&request.owner),
+                IdeaHost::GitHub | IdeaHost::Linear => TrackerName::parse(&request.owner),
+            },
+        );
         let repo = reader.one("repo", TrackerName::parse(&request.repo));
         let people: Vec<TrackerName> = request
             .people
             .iter()
             .filter_map(|login| reader.one("people", TrackerName::parse(login)))
             .collect();
-        let tracker = match pb::IdeaTracker::try_from(request.tracker) {
-            Ok(pb::IdeaTracker::Unspecified | pb::IdeaTracker::Github) => Some(IdeaTracker::GitHub),
-            Ok(pb::IdeaTracker::Linear) => Some(IdeaTracker::Linear),
-            Err(_) => {
-                reader.one("tracker", Err::<IdeaTracker, _>(request.tracker));
-                None
-            }
-        };
-        let (Some(id), Some(by), Some(owner), Some(repo), Some(tracker)) =
-            (id, by, owner, repo, tracker)
-        else {
+        let (Some(id), Some(by), Some(owner), Some(repo)) = (id, by, owner, repo) else {
             return Err(invalid(&reader));
         };
         if !reader.violations.is_empty() {
@@ -1325,7 +1322,7 @@ where
             store: &*self.store,
             clock: &*self.clock,
         }
-        .run(&by, &id, tracker, &owner, &repo, &people)
+        .run(&by, &id, host, &owner, &repo, &people)
         .await
         .map_err(|error| status::connect_ideas(&error))?;
         Ok(Response::new(pb::ConnectIdeasResponse {}))
@@ -1505,13 +1502,25 @@ fn wire_level(level: IdeaLevel) -> pb::IdeaLevel {
     }
 }
 
+fn idea_host(host: pb::IdeaHost) -> IdeaHost {
+    match host {
+        pb::IdeaHost::Unspecified | pb::IdeaHost::Github => IdeaHost::GitHub,
+        pb::IdeaHost::Gitlab => IdeaHost::GitLab,
+        pb::IdeaHost::Linear => IdeaHost::Linear,
+    }
+}
+
+fn wire_host(host: IdeaHost) -> pb::IdeaHost {
+    match host {
+        IdeaHost::GitHub => pb::IdeaHost::Github,
+        IdeaHost::GitLab => pb::IdeaHost::Gitlab,
+        IdeaHost::Linear => pb::IdeaHost::Linear,
+    }
+}
+
 fn wire_idea_source(source: &IdeaSource) -> pb::IdeaSource {
     pb::IdeaSource {
-        tracker: match source.tracker {
-            IdeaTracker::GitHub => pb::IdeaTracker::Github,
-            IdeaTracker::Linear => pb::IdeaTracker::Linear,
-        }
-        .into(),
+        host: wire_host(source.host).into(),
         owner: source.owner.to_string(),
         repo: source.repo.to_string(),
         people: source.people.iter().map(ToString::to_string).collect(),

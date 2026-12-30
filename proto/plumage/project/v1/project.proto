@@ -785,12 +785,6 @@ enum IdeaLevel {
   IDEA_LEVEL_BUILD_IT = 3;
 }
 
-enum IdeaTracker {
-  IDEA_TRACKER_UNSPECIFIED = 0;
-  IDEA_TRACKER_GITHUB = 1;
-  IDEA_TRACKER_LINEAR = 2;
-}
-
 enum IdeaTold {
   IDEA_TOLD_UNSPECIFIED = 0;
   IDEA_TOLD_NOTHING = 1;
@@ -799,16 +793,23 @@ enum IdeaTold {
   IDEA_TOLD_CLOSED = 4;
 }
 
+enum IdeaHost {
+  // Taken as GitHub, for callers from before there was a choice.
+  IDEA_HOST_UNSPECIFIED = 0;
+  IDEA_HOST_GITHUB = 1;
+  IDEA_HOST_GITLAB = 2;
+  IDEA_HOST_LINEAR = 3;
+}
+
 message ConnectIdeasRequest {
   string project = 1;
   string by = 2;
+  // A GitLab owner may be a group inside others, written as GROUP/SUBGROUP.
   string owner = 3;
   string repo = 4;
   // At least one.
   repeated string people = 5;
-  // Unspecified means GitHub. For Linear, owner is the team key and repo is the slug of one of
-  // its projects, or "all" for the whole team.
-  IdeaTracker tracker = 6;
+  IdeaHost host = 6;
 }
 
 message ConnectIdeasResponse {}
@@ -838,7 +839,7 @@ message IdeaSource {
   string repo = 2;
   repeated string people = 3;
   int64 connected_at_ms = 4;
-  IdeaTracker tracker = 5;
+  IdeaHost host = 5;
 }
 
 message Idea {

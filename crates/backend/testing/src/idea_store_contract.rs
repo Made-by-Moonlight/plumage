@@ -1,7 +1,7 @@
 use plumage_backend_app::{ChatStore, IdeaStore, UpdateError};
 use plumage_kernel::{
-    Idea, IdeaLevel, IdeaSource, IdeaText, IdeaTracker, Project, ProjectId, Title, Told,
-    TrackerName, UnixMillis, WorkId,
+    Idea, IdeaHost, IdeaLevel, IdeaSource, IdeaText, Project, ProjectId, Title, Told, TrackerName,
+    UnixMillis, WorkId,
 };
 
 pub use crate::item_store_contract::Breach;
@@ -30,8 +30,8 @@ async fn project<S: ChatStore>(store: &S, id: &str) -> Result<ProjectId, Breach>
 fn source(project: &ProjectId) -> Result<IdeaSource, Breach> {
     Ok(IdeaSource {
         project: project.clone(),
-        tracker: IdeaTracker::GitHub,
-        owner: valid(TrackerName::parse("moon"))?,
+        host: IdeaHost::GitLab,
+        owner: valid(TrackerName::parse_namespace("moon/tools"))?,
         repo: valid(TrackerName::parse("shop"))?,
         people: vec![
             valid(TrackerName::parse("ada"))?,
@@ -69,7 +69,7 @@ async fn keeps_a_source_for_a_known_project_only<S: IdeaStore + ChatStore>(
         "ghost",
     )?;
     let expected = IdeaSource {
-        tracker: IdeaTracker::Linear,
+        host: IdeaHost::Linear,
         owner: valid(TrackerName::parse("eng"))?,
         repo: valid(TrackerName::parse("all"))?,
         ..source(&shop)?

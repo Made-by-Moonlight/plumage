@@ -1,7 +1,7 @@
 use std::collections::BTreeSet;
 
 use plumage_backend_domain::{Item, Task};
-use plumage_kernel::{Fault, IdeaSource, IdeaTracker, IssueRef};
+use plumage_kernel::{Fault, IdeaHost, IdeaSource, IssueRef};
 
 use crate::{IdeaStore, ItemStore, ItemStoreError, TrackedIssue, Tracker, TrackerError};
 
@@ -103,9 +103,19 @@ fn idea_sources_of<'a>(
             sources
                 .iter()
                 .filter(|source| {
-                    source.tracker == IdeaTracker::GitHub
+                    source.host == IdeaHost::GitHub
                         && source.owner.as_str().eq_ignore_ascii_case(owner)
                         && source.repo.as_str().eq_ignore_ascii_case(repo)
+                })
+                .collect(),
+            *number,
+        ),
+        IssueRef::GitLab { project, number } => (
+            sources
+                .iter()
+                .filter(|source| {
+                    source.host == IdeaHost::GitLab
+                        && format!("{}/{}", source.owner, source.repo).eq_ignore_ascii_case(project)
                 })
                 .collect(),
             *number,
@@ -114,13 +124,12 @@ fn idea_sources_of<'a>(
             sources
                 .iter()
                 .filter(|source| {
-                    source.tracker == IdeaTracker::Linear
+                    source.host == IdeaHost::Linear
                         && source.owner.as_str().eq_ignore_ascii_case(team)
                 })
                 .collect(),
             *number,
         ),
-        IssueRef::GitLab { .. } => return None,
     };
     (!found.is_empty()).then_some((found, number))
 }

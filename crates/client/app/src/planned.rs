@@ -4,7 +4,7 @@ use plumage_client_domain::{
     Card, Home, ItemDetail, Planned, PlannedIdea, PlannedInput, features_under_way,
 };
 use plumage_kernel::{
-    Fault, IdeaLevel, IdeaTracker, ItemName, PlumeName, ProjectId, WorkRef, WorkWait,
+    Fault, IdeaHost, IdeaLevel, ItemName, PlumeName, ProjectId, WorkRef, WorkWait,
 };
 
 use crate::atlas::{Trouble, board_trouble};
@@ -193,11 +193,14 @@ impl<B: BoardApi, P: ProjectApi> PlannedActions<'_, B, P> {
                 title: idea.title,
                 level: idea.level,
                 url: idea.url,
-                source: match source.tracker {
-                    IdeaTracker::GitHub => {
+                source: match source.host {
+                    IdeaHost::GitHub => {
                         format!("GitHub {}/{} #{}", source.owner, source.repo, idea.number)
                     }
-                    IdeaTracker::Linear => format!(
+                    IdeaHost::GitLab => {
+                        format!("GitLab {}/{} #{}", source.owner, source.repo, idea.number)
+                    }
+                    IdeaHost::Linear => format!(
                         "Linear {}-{}",
                         source.owner.as_str().to_ascii_uppercase(),
                         idea.number

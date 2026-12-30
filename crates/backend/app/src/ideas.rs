@@ -2,8 +2,8 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use plumage_backend_domain::{Backlog, DefaultChecks, Item, Task, take_in, waiting_of};
 use plumage_kernel::{
-    Fault, Idea, IdeaLevel, IdeaSource, IdeaTracker, ItemName, PlumeName, ProjectId, Prose,
-    StepKind, Title, Told, TrackerName, Work, WorkId, WorkIdeas, WorkRef, WorkState, WorkWait,
+    Fault, Idea, IdeaHost, IdeaLevel, IdeaSource, ItemName, PlumeName, ProjectId, Prose, StepKind,
+    Title, Told, TrackerName, Work, WorkId, WorkIdeas, WorkRef, WorkState, WorkWait,
 };
 
 use crate::{
@@ -36,7 +36,8 @@ pub enum ConnectIdeasError {
     Unavailable(#[source] Fault),
 }
 
-/// Names the GitHub repo, or Linear team or project, a project's ideas come from, and the people whose word counts there.
+/// Names the GitHub repo, GitLab project, or Linear team or project, a project's ideas come from,
+/// and the people whose word counts there.
 /// Issues open now come in as Keep. Connecting again starts over.
 pub struct ConnectIdeas<'a, S, C> {
     pub store: &'a S,
@@ -48,7 +49,7 @@ impl<S: IdeaStore + PresenceStore, C: Clock> ConnectIdeas<'_, S, C> {
         &self,
         by: &PlumeName,
         project: &ProjectId,
-        tracker: IdeaTracker,
+        host: IdeaHost,
         owner: &TrackerName,
         repo: &TrackerName,
         people: &[TrackerName],
@@ -67,7 +68,7 @@ impl<S: IdeaStore + PresenceStore, C: Clock> ConnectIdeas<'_, S, C> {
         people.dedup();
         let source = IdeaSource {
             project: project.clone(),
-            tracker,
+            host,
             owner: owner.clone(),
             repo: repo.clone(),
             people,

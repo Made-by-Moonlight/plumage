@@ -1,11 +1,14 @@
+mod ideas;
+mod time;
+
 use std::fmt;
 use std::time::Duration;
 
 use http::Uri;
 use http::header::{ACCEPT, HeaderName, HeaderValue, InvalidHeaderValue, USER_AGENT};
 use percent_encoding::{AsciiSet, NON_ALPHANUMERIC, utf8_percent_encode};
-use plumage_backend_app::{TrackedIssue, Tracker, TrackerError};
-use plumage_kernel::IssueRef;
+use plumage_backend_app::{SeenIdeas, TrackedIssue, Tracker, TrackerError};
+use plumage_kernel::{IdeaSource, IssueRef};
 use reqwest::{Client, StatusCode, redirect};
 use serde::Deserialize;
 
@@ -145,6 +148,27 @@ impl Tracker for GitLabTracker {
         tokio::time::timeout(self.timeout, self.fetch(url))
             .await
             .map_err(to_unavailable)?
+    }
+
+    async fn ideas(
+        &self,
+        source: &IdeaSource,
+        tag: Option<&str>,
+    ) -> Result<SeenIdeas, TrackerError> {
+        self.open_ideas(source, tag).await
+    }
+
+    async fn comment(
+        &self,
+        source: &IdeaSource,
+        number: u64,
+        text: &str,
+    ) -> Result<(), TrackerError> {
+        self.write_comment(source, number, text).await
+    }
+
+    async fn close(&self, source: &IdeaSource, number: u64) -> Result<(), TrackerError> {
+        self.close_issue(source, number).await
     }
 }
 
