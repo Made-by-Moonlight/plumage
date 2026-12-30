@@ -10,8 +10,8 @@ mod planned_actions {
     use plumage_client_domain::{Brief, Links};
     use plumage_client_testing::{FakeBoardApi, FakeClock, FakeProjectApi, InjectedFault};
     use plumage_kernel::{
-        Fault, IdeaLevel, ItemLevel, ItemName, Outcome, PlumeName, Project, ProjectId, Title, Told,
-        TrackerName, UnixMillis,
+        Fault, IdeaHost, IdeaLevel, ItemLevel, ItemName, Outcome, PlumeName, Project, ProjectId,
+        Title, Told, TrackerName, UnixMillis,
     };
 
     const NOW: UnixMillis = UnixMillis::new(1_000_000);
@@ -109,6 +109,7 @@ mod planned_actions {
         block_on(screen.projects.connect_ideas(
             &person(),
             &id,
+            IdeaHost::GitHub,
             &TrackerName::parse("made").unwrap(),
             &TrackerName::parse("plumage").unwrap(),
             &[TrackerName::parse("slievr").unwrap()],
@@ -139,6 +140,47 @@ mod planned_actions {
             planned.ideas[0].url,
             "https://github.com/made/plumage/issues/122"
         );
+    }
+
+    #[test]
+    fn ideas_name_the_host_they_come_from() {
+        for (host, owner, label) in [
+            (IdeaHost::GitHub, "made", "GitHub made/plumage #5"),
+            (IdeaHost::GitLab, "made/sub", "GitLab made/sub/plumage #5"),
+        ] {
+            let screen = Screen::new();
+            let id = ProjectId::parse("plumage").unwrap();
+            screen.projects.start(Project {
+                id: id.clone(),
+                title: Title::parse("Plumage").unwrap(),
+                created_at: NOW,
+                suspended: None,
+            });
+            block_on(screen.projects.connect_ideas(
+                &person(),
+                &id,
+                host,
+                &TrackerName::parse_namespace(owner).unwrap(),
+                &TrackerName::parse("plumage").unwrap(),
+                &[TrackerName::parse("slievr").unwrap()],
+            ))
+            .unwrap();
+            screen.projects.add_idea(
+                &id,
+                IdeaView {
+                    number: 5,
+                    level: IdeaLevel::Keep,
+                    title: "An idea".to_owned(),
+                    held: false,
+                    work: None,
+                    told: Told::Nothing,
+                    blocked_by: Vec::new(),
+                    url: "https://example.test/5".to_owned(),
+                },
+            );
+            let planned = block_on(screen.actions().load(None, None)).unwrap();
+            assert_eq!(planned.ideas[0].source, label);
+        }
     }
 
     #[test]

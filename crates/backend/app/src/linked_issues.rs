@@ -1,7 +1,7 @@
 use std::collections::BTreeSet;
 
 use plumage_backend_domain::{Item, Task};
-use plumage_kernel::{Fault, IdeaSource, IssueRef};
+use plumage_kernel::{Fault, IdeaHost, IdeaSource, IssueRef};
 
 use crate::{IdeaStore, ItemStore, ItemStoreError, TrackedIssue, Tracker, TrackerError};
 
@@ -94,21 +94,28 @@ fn idea_source_of<'a>(
     issue: &IssueRef,
     sources: &'a [IdeaSource],
 ) -> Option<(&'a IdeaSource, u64)> {
-    let IssueRef::GitHub {
-        owner,
-        repo,
-        number,
-    } = issue
-    else {
-        return None;
-    };
-    sources
-        .iter()
-        .find(|source| {
-            source.owner.as_str().eq_ignore_ascii_case(owner)
-                && source.repo.as_str().eq_ignore_ascii_case(repo)
-        })
-        .map(|source| (source, *number))
+    match issue {
+        IssueRef::GitHub {
+            owner,
+            repo,
+            number,
+        } => sources
+            .iter()
+            .find(|source| {
+                source.host == IdeaHost::GitHub
+                    && source.owner.as_str().eq_ignore_ascii_case(owner)
+                    && source.repo.as_str().eq_ignore_ascii_case(repo)
+            })
+            .map(|source| (source, *number)),
+        IssueRef::GitLab { project, number } => sources
+            .iter()
+            .find(|source| {
+                source.host == IdeaHost::GitLab
+                    && format!("{}/{}", source.owner, source.repo).eq_ignore_ascii_case(project)
+            })
+            .map(|source| (source, *number)),
+        IssueRef::Linear { .. } => None,
+    }
 }
 
 impl<S: ItemStore + IdeaStore, T: Tracker> ReadLinkedIssues<'_, S, T> {
