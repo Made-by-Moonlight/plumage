@@ -14,6 +14,16 @@ pub enum Finding {
     },
 }
 
+/// A difference from the design that nothing depends on: nothing is missing, unreadable,
+/// misleading, out of reach by keyboard or cut off. It does not fail work.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SmallDifference {
+    /// The screen it is on.
+    pub screen: Line,
+    /// What differs, and what it should be.
+    pub what: Prose,
+}
+
 /// The finding about one point, by its number: the first point is 1.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PointResult {
@@ -64,6 +74,7 @@ fn listed(points: &[usize]) -> String {
 pub struct Results {
     points: Vec<PointResult>,
     other: Option<Prose>,
+    small: Vec<SmallDifference>,
 }
 
 impl Results {
@@ -77,7 +88,22 @@ impl Results {
         if let Some(point) = twice {
             return Err(ResultsError::PointTwice { point });
         }
-        Ok(Self { points, other })
+        Ok(Self {
+            points,
+            other,
+            small: Vec::new(),
+        })
+    }
+
+    /// The same results with small visual differences, which do not change the verdict.
+    #[must_use]
+    pub fn with_small(self, small: Vec<SmallDifference>) -> Self {
+        Self { small, ..self }
+    }
+
+    /// The small visual differences found, which a pass keeps and a fail passes on.
+    pub fn small(&self) -> &[SmallDifference] {
+        &self.small
     }
 
     pub fn points(&self) -> &[PointResult] {
@@ -142,8 +168,8 @@ impl Results {
 
 #[cfg(test)]
 mod tests {
-    use super::{Finding, PointResult, Results, ResultsError};
-    use crate::{Prose, Verdict};
+    use super::{Finding, PointResult, Results, ResultsError, SmallDifference};
+    use crate::{Line, Prose, Verdict};
 
     fn failed(point: usize) -> PointResult {
         PointResult {
@@ -181,6 +207,21 @@ mod tests {
         let other = Some(Prose::parse("the docs are stale").unwrap());
         assert_eq!(
             Results::new(vec![passed(1)], other).unwrap().verdict(),
+            Verdict::Fail
+        );
+    }
+
+    #[test]
+    fn small_differences_do_not_change_the_verdict() {
+        let small = vec![SmallDifference {
+            screen: Line::parse("Under way").unwrap(),
+            what: Prose::parse("The gap is 8, not 12").unwrap(),
+        }];
+        let passing = results(vec![passed(1)]).with_small(small.clone());
+        assert_eq!(passing.verdict(), Verdict::Pass);
+        assert_eq!(passing.small(), small.as_slice());
+        assert_eq!(
+            results(vec![failed(1)]).with_small(small).verdict(),
             Verdict::Fail
         );
     }
