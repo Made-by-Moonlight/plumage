@@ -6,7 +6,7 @@ mod plumes {
     use futures_executor::block_on;
     use plumage_client_app::{
         Clock as _, Doing, ListPlumesError, PlumeActivity, PlumeStatus, PlumesActions, PlumesView,
-        total_text,
+        RoostControl as _, WaitingWork, total_text,
     };
     use plumage_client_testing::{FakeBoardApi, FakeClock, FakeRoostControl};
     use plumage_kernel::{
@@ -19,6 +19,7 @@ mod plumes {
 
     fn status(name: &str, harness: &str, doing: Doing) -> PlumeStatus {
         PlumeStatus {
+            waiting: Vec::new(),
             plume: plume(name),
             harness: harness.to_owned(),
             repo: None,
@@ -26,6 +27,31 @@ mod plumes {
             identity: None,
             notices: Vec::new(),
         }
+    }
+
+    #[test]
+    fn a_plume_says_what_waits_beside_what_it_does() {
+        let merging = WaitingWork {
+            work: "tokens".parse().unwrap(),
+            words: "merging tokens: waiting for its checks".to_owned(),
+        };
+        let with_waiting = |doing: Doing| PlumeStatus {
+            waiting: vec![merging.clone()],
+            ..status("barn", "claude", doing)
+        };
+        let shown = |doing: Doing| {
+            let control = FakeRoostControl::with(vec![with_waiting(doing)]);
+            let roost = block_on(control.status()).unwrap();
+            let mut view = PlumesView::build(Some(&roost), &[], None, UnixMillis::new(0));
+            let board = plumage_client_app::BoardView::arrange(UnixMillis::new(0), Vec::new());
+            view.say_what_idle_plumes_wait_for(&board);
+            (view.plumes[0].doing.clone(), view.plumes[0].awaiting_work)
+        };
+        let words = "idle; merging tokens: waiting for its checks";
+        assert_eq!(shown(Doing::Idle), (words.to_owned(), false));
+        let item = "paint".parse().unwrap();
+        let words = "working on paint; merging tokens: waiting for its checks";
+        assert_eq!(shown(Doing::Working { item }), (words.to_owned(), false));
     }
 
     #[test]

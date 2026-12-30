@@ -197,6 +197,7 @@ mod forge {
                 branch: branch(),
                 head: commit("a"),
                 merged: false,
+                closed: false,
                 merge_commit: None,
                 url: "https://github.test/o/r/pull/17".to_owned(),
             }
@@ -281,6 +282,7 @@ mod forge {
                 branch: branch(),
                 head: commit("a"),
                 merged: true,
+                closed: false,
                 merge_commit: None,
                 url: "https://github.test/o/r/pull/12".to_owned(),
             }

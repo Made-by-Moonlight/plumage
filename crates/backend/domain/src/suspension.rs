@@ -18,7 +18,12 @@ impl Claim {
             Term::Leased { expires_at } => Term::Leased {
                 expires_at: expires_at.plus(by),
             },
-            Term::Paused { since, until } => Term::Paused {
+            Term::Paused {
+                since,
+                until,
+                for_checks,
+            } => Term::Paused {
+                for_checks,
                 since,
                 until: until.plus(by),
             },
@@ -218,6 +223,7 @@ mod tests {
         assert_eq!(
             claim.term,
             Term::Paused {
+                for_checks: false,
                 since: at(10),
                 until: at(50_900),
             }
