@@ -31,11 +31,11 @@ mod board {
     };
     use plumage_kernel::{
         ChatMessage, CheckCommand, Choice, Choices, CommitId, Craft, DecisionId, DraftItem,
-        EntryDraft, EntryKind, EntryName, Fault, IssueRef, ItemField, ItemName, Line, Micros,
-        Outcome, PastSuspension, PlumeName, PlumePresence, PlumeRole, Project, ProjectId,
-        ProposalId, Prose, Question, QuestionId, ReleaseReason, Remark, RepoName, Ruling,
-        SessionCost, Stage, Statement, Step, Suspension, Tag, Title, TokenUsage, UnixMillis,
-        Verdict, VerifyAgainReason, VerifyWhen, Work, WorkId,
+        EntryDraft, EntryKind, EntryName, Fault, Finding, IssueRef, ItemField, ItemName, Line,
+        Micros, Outcome, PastSuspension, PlumeName, PlumePresence, PlumeRole, PointResult, Project,
+        ProjectId, ProposalId, Prose, Question, QuestionId, ReleaseReason, Remark, RepoName,
+        Results, Ruling, SessionCost, Stage, Statement, Step, Suspension, Tag, Title, TokenUsage,
+        UnixMillis, Verdict, VerifyAgainReason, VerifyWhen, Work, WorkId,
     };
     use plumage_protocol::board::v1 as pb;
     use plumage_protocol::board::v1::board_service_client::BoardServiceClient;
@@ -579,6 +579,23 @@ mod board {
         Prose::parse(raw).unwrap()
     }
 
+    fn point_passed(point: usize) -> PointResult {
+        PointResult {
+            point,
+            finding: Finding::Passed,
+        }
+    }
+
+    fn point_failed(point: usize) -> PointResult {
+        PointResult {
+            point,
+            finding: Finding::Failed {
+                wrong: prose("Old tokens still work."),
+                to_do: prose("Revoke them."),
+            },
+        }
+    }
+
     fn commit(pair: &str) -> CommitId {
         CommitId::parse(&pair.repeat(20)).unwrap()
     }
@@ -638,6 +655,15 @@ mod board {
                 api,
                 url,
             }
+        }
+
+        async fn add_judging(&self, name: &str) {
+            let mut judging = draft(name, None);
+            judging.brief.judge = vec![
+                Line::parse("Old tokens stop working").unwrap(),
+                Line::parse("A new token lasts a day").unwrap(),
+            ];
+            self.api.add(&judging).await.unwrap();
         }
 
         async fn add(&self, name: &str, verifies: Option<&str>) -> Result<(), BoardApiError> {
@@ -879,10 +905,21 @@ mod board {
             plume: &str,
             verdict: Verdict,
         ) -> Result<Option<String>, BoardApiError> {
+            self.judge_by(name, plume, verdict, None).await
+        }
+
+        async fn judge_by(
+            &self,
+            name: &str,
+            plume: &str,
+            verdict: Verdict,
+            results: Option<Results>,
+        ) -> Result<Option<String>, BoardApiError> {
             let judgement = Judgement {
                 verdict,
                 reasons: prose("Old tokens still work."),
                 commit: None,
+                results,
             };
             let rework = self
                 .api
@@ -1857,7 +1894,10 @@ mod board {
         for (number, verifier) in [(1, "snowy"), (2, "barn")] {
             let verification = world.build(&work, "tawny").await;
             world.claim(&verification, verifier).await.unwrap();
-            let judged = world.judge(&verification, verifier, Verdict::Fail).await;
+            let results = Results::new(vec![point_failed(1), point_passed(2)], None).unwrap();
+            let judged = world
+                .judge_by(&verification, verifier, Verdict::Fail, Some(results))
+                .await;
             work = judged.unwrap().unwrap();
             assert_eq!(work, format!("work-rework-{number}"));
         }
@@ -1943,6 +1983,15 @@ mod board {
                 world.submit("work", "tawny", new).await.unwrap();
                 world.report("work", "tawny", old, &[]).await.map(|_| ())
             }
+            FinishingReason::ResultsRefused => {
+                let verification = world.build("work", "tawny").await;
+                world.claim(&verification, "snowy").await.unwrap();
+                let results = Results::new(vec![point_passed(1)], None).unwrap();
+                world
+                    .judge_by(&verification, "snowy", Verdict::Pass, Some(results))
+                    .await
+                    .map(|_| ())
+            }
             FinishingReason::ChecksOnVerification => {
                 let verification = world.build("work", "tawny").await;
                 world.claim(&verification, "snowy").await.unwrap();
@@ -1974,6 +2023,7 @@ mod board {
         MissingCommit,
         WorkNotBuilt,
         OtherCommit,
+        ResultsRefused,
         ChecksOnVerification,
         NotSubmitted,
         ChecksDiffer,
@@ -2378,6 +2428,7 @@ mod board {
             | ErrorReason::MissingCommit
             | ErrorReason::WorkNotBuilt
             | ErrorReason::OtherCommit
+            | ErrorReason::ResultsRefused
             | ErrorReason::ChecksOnVerification
             | ErrorReason::NotSubmitted
             | ErrorReason::ChecksDiffer
@@ -2456,6 +2507,7 @@ mod board {
             | ErrorReason::MissingCommit
             | ErrorReason::WorkNotBuilt
             | ErrorReason::OtherCommit
+            | ErrorReason::ResultsRefused
             | ErrorReason::ChecksOnVerification
             | ErrorReason::NotSubmitted
             | ErrorReason::ChecksDiffer
@@ -2552,6 +2604,7 @@ mod board {
             ErrorReason::MissingCommit => later(FinishingReason::MissingCommit).await,
             ErrorReason::WorkNotBuilt => later(FinishingReason::WorkNotBuilt).await,
             ErrorReason::OtherCommit => later(FinishingReason::OtherCommit).await,
+            ErrorReason::ResultsRefused => later(FinishingReason::ResultsRefused).await,
             ErrorReason::ChecksOnVerification => later(FinishingReason::ChecksOnVerification).await,
             ErrorReason::NotSubmitted => later(FinishingReason::NotSubmitted).await,
             ErrorReason::ChecksDiffer => later(FinishingReason::ChecksDiffer).await,
@@ -2601,6 +2654,7 @@ mod board {
             Err(BoardApiError::MissingCommit) => "MissingCommit".to_owned(),
             Err(BoardApiError::WorkNotBuilt) => "WorkNotBuilt".to_owned(),
             Err(BoardApiError::OtherCommit) => "OtherCommit".to_owned(),
+            Err(BoardApiError::ResultsRefused(_)) => "ResultsRefused".to_owned(),
             Err(BoardApiError::ChecksOnVerification) => "ChecksOnVerification".to_owned(),
             Err(BoardApiError::NotSubmitted) => "NotSubmitted".to_owned(),
             Err(BoardApiError::ChecksDiffer) => "ChecksDiffer".to_owned(),
@@ -2846,6 +2900,7 @@ mod board {
                 "ERROR_REASON_WORK_WAIT_LOOP -> Err(WorkWaitLoop(\"these links make Refresh tokens (plumage) wait on itself: Refresh tokens (plumage) -> Token lives (plumage) -> Refresh tokens (plumage)\"))",
                 "ERROR_REASON_BOUND_ELSEWHERE -> BoundElsewhere(work, finch)",
                 "ERROR_REASON_PROJECT_SUSPENDED -> Suspended(ana)",
+                "ERROR_REASON_RESULTS_REFUSED -> ResultsRefused",
             ]
         );
     }
@@ -3092,6 +3147,37 @@ mod board {
     }
 
     #[tokio::test]
+    async fn the_server_refuses_a_verdict_that_leaves_a_point_out_and_says_which() {
+        let world = World::start();
+        world.add_judging("work").await;
+        let verification = world.build("work", "tawny").await;
+        world.claim(&verification, "snowy").await.unwrap();
+
+        let results = Results::new(vec![point_passed(1)], None).unwrap();
+        let left_out = world
+            .judge_by(&verification, "snowy", Verdict::Pass, Some(results))
+            .await;
+        let results = Results::new(vec![point_passed(1), point_passed(2)], None).unwrap();
+        let against = world
+            .judge_by(&verification, "snowy", Verdict::Fail, Some(results))
+            .await;
+
+        assert!(matches!(
+            left_out,
+            Err(BoardApiError::ResultsRefused(message)) if message.contains("no result for point 2")
+        ));
+        assert!(matches!(
+            against,
+            Err(BoardApiError::ResultsRefused(message)) if message.contains("make the verdict pass")
+        ));
+        let results = Results::new(vec![point_passed(1), point_passed(2)], None).unwrap();
+        let judged = world
+            .judge_by(&verification, "snowy", Verdict::Pass, Some(results))
+            .await;
+        assert_eq!(judged.unwrap(), None);
+    }
+
+    #[tokio::test]
     async fn a_client_from_before_questions_sees_an_item_it_cannot_have() {
         let world = World::start();
         world.add("work", None).await.unwrap();
@@ -3115,9 +3201,9 @@ mod board {
     }
 
     #[tokio::test]
-    async fn an_item_that_failed_too_often_waits_for_a_person() {
+    async fn an_item_that_failed_the_same_point_again_waits_for_a_person() {
         let world = World::start();
-        world.add("work", None).await.unwrap();
+        world.add_judging("work").await;
         let stuck = fail_until_a_person_is_needed(&world).await;
         let actions = BoardActions { api: &world.api };
         let on_the_board = async || {
@@ -3333,6 +3419,7 @@ mod board {
             verdict,
             reasons: prose("Checked on main."),
             commit: Some(on.clone()),
+            results: None,
         };
         world.api.judge(verification, &by, &judgement).await
     }

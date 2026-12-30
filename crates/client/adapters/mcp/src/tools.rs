@@ -6,9 +6,9 @@ use plumage_client_app::{
 use plumage_client_domain::{Brief, Links};
 use plumage_kernel::{
     ChatFiling, CheckCommand, Choice, Choices, ChoicesError, CommitId, CommitIdError, DecisionId,
-    DraftItem, EntryKind, EntryName, ItemName, Line, NameError, Outcome, Phase, Prose,
-    QuestionText, Remark, RepoName, Ruling, Statement, StatusSource, Tag, TextError, Title,
-    TitleError, Verdict, WorkId,
+    DraftItem, EntryKind, EntryName, Finding, ItemName, Line, NameError, Outcome, Phase,
+    PointResult, Prose, QuestionText, Remark, RepoName, Results, ResultsError, Ruling, Statement,
+    StatusSource, Tag, TextError, Title, TitleError, Verdict, WorkId,
 };
 use rmcp::model::Tool;
 use serde::Deserialize;
@@ -44,6 +44,8 @@ const FILE_UNDER: &str = "file_under";
 const VERDICT: &str = "verdict";
 const CHOICES: &str = "choices";
 const POINTS: &str = "points";
+const RESULTS: &str = "results";
+const OTHER_FAULT: &str = "other_fault";
 
 const DEFAULT_RECALL_LIMIT: usize = 10;
 const MAX_RECALL_LIMIT: usize = 50;
@@ -86,6 +88,10 @@ pub(crate) enum CallProblem {
     NoDecision(String),
     #[error("`file_under` needs the `title` of the thread")]
     FileUnder,
+    #[error("`results` is wrong: {0}")]
+    Results(#[source] ResultsError),
+    #[error("`results` is wrong: point {0} failed, so it needs `wrong` and `to_do`")]
+    FailedWithoutWords(usize),
 }
 
 #[derive(Deserialize)]
@@ -112,6 +118,17 @@ struct SubmitArguments {
     commit: Option<String>,
     evidence: Option<String>,
     points: Option<Vec<PointArgument>>,
+    results: Option<Vec<ResultArgument>>,
+    other_fault: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ResultArgument {
+    point: usize,
+    passed: bool,
+    wrong: Option<String>,
+    to_do: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -597,6 +614,41 @@ fn status_tool() -> Tool {
     )
 }
 
+fn found(
+    results: Option<Vec<ResultArgument>>,
+    other_fault: Option<String>,
+) -> Result<Option<Results>, CallProblem> {
+    let other = optional("other_fault", other_fault)?;
+    let Some(given) = results else {
+        return other
+            .map(|other| Results::new(Vec::new(), Some(other)).map_err(CallProblem::Results))
+            .transpose();
+    };
+    let points = given
+        .into_iter()
+        .map(|result| {
+            let finding = if result.passed {
+                Finding::Passed
+            } else {
+                let said = |field, raw: Option<String>| {
+                    optional(field, raw)?.ok_or(CallProblem::FailedWithoutWords(result.point))
+                };
+                Finding::Failed {
+                    wrong: said("wrong", result.wrong)?,
+                    to_do: said("to_do", result.to_do)?,
+                }
+            };
+            Ok(PointResult {
+                point: result.point,
+                finding,
+            })
+        })
+        .collect::<Result<Vec<_>, CallProblem>>()?;
+    Results::new(points, other)
+        .map(Some)
+        .map_err(CallProblem::Results)
+}
+
 fn submit_call(arguments: Map<String, Value>) -> Result<AgentCall, CallProblem> {
     let SubmitArguments {
         summary,
@@ -604,7 +656,10 @@ fn submit_call(arguments: Map<String, Value>) -> Result<AgentCall, CallProblem> 
         commit,
         evidence,
         points,
+        results,
+        other_fault,
     } = read(arguments)?;
+    let results = found(results, other_fault)?;
     let points = points
         .unwrap_or_default()
         .iter()
@@ -617,6 +672,7 @@ fn submit_call(arguments: Map<String, Value>) -> Result<AgentCall, CallProblem> 
         })
         .collect::<Result<_, _>>()?;
     Ok(AgentCall::Submit {
+        results,
         points,
         evidence: optional("evidence", evidence)?,
         summary: prose("summary", &summary)?,
@@ -643,7 +699,8 @@ fn submit_tool() -> Tool {
         &[
             (
                 VERDICT,
-                "Verifier only, and then it must be given: whether the outcome is true. A \
+                "Verifier only, and then it must be given: whether the outcome is true. It \
+                     must be `pass` only if every point passed and no other fault is given. A \
                      builder leaves it out.",
             ),
             (
@@ -656,6 +713,17 @@ fn submit_tool() -> Tool {
                 "Builder only, when the default branch already makes the outcome true and you \
                      changed nothing: how you know, point by point. Without it, work that \
                      changes nothing is refused.",
+            ),
+            (
+                RESULTS,
+                "Verifier only: a result for each point under `Done when` or `The verifier will \
+                     judge`, by its number: `passed`, and for one that failed `wrong` (what is \
+                     wrong) and `to_do` (what the next builder is to do). A submit that leaves a \
+                     point out is refused.",
+            ),
+            (
+                OTHER_FAULT,
+                "Verifier only: a fault that belongs to no point. Any makes the verdict `fail`.",
             ),
             (
                 POINTS,
@@ -1033,6 +1101,63 @@ fn parts_schema(meaning: &str) -> Value {
     json!({"type": "array", "items": items, "description": meaning})
 }
 
+fn answers_schema(properties: &[(&str, Value)], required: &[&str], meaning: &str) -> Value {
+    let properties: Map<String, Value> = properties
+        .iter()
+        .map(|(name, schema)| ((*name).to_owned(), schema.clone()))
+        .collect();
+    let items = json!({
+        "type": "object",
+        "properties": properties,
+        "required": required,
+        "additionalProperties": false,
+    });
+    json!({"type": "array", "items": items, "description": meaning})
+}
+
+fn results_schema(meaning: &str) -> Value {
+    answers_schema(
+        &[
+            (
+                "point",
+                json!({"type": "integer", "description": "The point's number."}),
+            ),
+            ("passed", json!({"type": "boolean"})),
+            (
+                "wrong",
+                json!({"type": "string", "description": "What is wrong, when it failed."}),
+            ),
+            (
+                "to_do",
+                json!({"type": "string", "description": "What to do, when it failed."}),
+            ),
+        ],
+        &["point", "passed"],
+        meaning,
+    )
+}
+
+fn points_schema(meaning: &str) -> Value {
+    answers_schema(
+        &[
+            (
+                "point",
+                json!({"type": "integer", "description": "The point's number."}),
+            ),
+            (
+                "met",
+                json!({"type": "string", "description": "How the work meets it."}),
+            ),
+            (
+                "test",
+                json!({"type": "string", "description": "The test that shows it, or why there is none."}),
+            ),
+        ],
+        &["point", "met", "test"],
+        meaning,
+    )
+}
+
 fn field_schema(field: &str, meaning: &str) -> Value {
     match field {
         TAGS | READS | CHECKS | PATHS | OUT_OF_SCOPE | NEEDS => {
@@ -1057,22 +1182,8 @@ fn field_schema(field: &str, meaning: &str) -> Value {
             });
             json!({"type": "array", "items": items, "description": meaning})
         }
-        POINTS => {
-            let items = json!({
-                "type": "object",
-                "properties": {
-                    "point": {"type": "integer", "description": "The point's number."},
-                    "met": {"type": "string", "description": "How the work meets it."},
-                    "test": {
-                        "type": "string",
-                        "description": "The test that shows it, or why there is none.",
-                    },
-                },
-                "required": ["point", "met", "test"],
-                "additionalProperties": false,
-            });
-            json!({"type": "array", "items": items, "description": meaning})
-        }
+        RESULTS => results_schema(meaning),
+        POINTS => points_schema(meaning),
         PARTS => parts_schema(meaning),
         DECISION => {
             let lines = json!({"type": "array", "items": {"type": "string"}});
@@ -1374,6 +1485,8 @@ mod tests {
                 | CallProblem::Phase(_)
                 | CallProblem::Commit { .. }
                 | CallProblem::NoDecision(_)
+                | CallProblem::Results(_)
+                | CallProblem::FailedWithoutWords(_)
                 | CallProblem::FileUnder => "other",
             };
             assert_eq!(named, problem);
@@ -1503,6 +1616,75 @@ mod tests {
             panic!("expected a submit");
         };
         assert_eq!(points.len(), 0);
+    }
+
+    #[test]
+    fn a_submit_carries_a_result_for_each_point_and_a_fault_beside_them() {
+        let arguments = json!({
+            "summary": "x",
+            "verdict": "fail",
+            "results": [
+                {"point": 2, "passed": false, "wrong": "No clock.", "to_do": "Read it."},
+                {"point": 1, "passed": true},
+            ],
+            "other_fault": "The docs are stale.",
+        });
+        let AgentCall::Submit { results, .. } = parse("submit", object(arguments)).unwrap() else {
+            panic!("expected a submit");
+        };
+        let results = results.unwrap();
+        assert_eq!(results.failed(), [2]);
+        assert_eq!(results.points().len(), 2);
+        assert_eq!(
+            results.other().map(plumage_kernel::Prose::as_str),
+            Some("The docs are stale.")
+        );
+        let AgentCall::Submit { results, .. } =
+            parse("submit", object(json!({"summary": "x"}))).unwrap()
+        else {
+            panic!("expected a submit");
+        };
+        assert_eq!(results, None);
+        let AgentCall::Submit { results, .. } = parse(
+            "submit",
+            object(json!({"summary": "x", "other_fault": "Broken."})),
+        )
+        .unwrap() else {
+            panic!("expected a submit");
+        };
+        assert_eq!(results.unwrap().verdict(), Verdict::Fail);
+    }
+
+    #[test]
+    fn a_wrong_result_for_a_point_says_what_is_wrong() {
+        for (result, part) in [
+            (
+                json!({"point": 1, "passed": false}),
+                "point 1 failed, so it needs `wrong` and `to_do`",
+            ),
+            (
+                json!({"point": 1, "passed": false, "wrong": "x"}),
+                "point 1 failed, so it needs `wrong` and `to_do`",
+            ),
+            (
+                json!({"point": 1, "passed": false, "wrong": " ", "to_do": "y"}),
+                "point 1 failed",
+            ),
+            (json!({"point": 1}), "missing field `passed`"),
+        ] {
+            let arguments = json!({"summary": "x", "results": [result]});
+            let problem = parse("submit", object(arguments)).unwrap_err().to_string();
+            assert!(problem.contains(part), "{problem}");
+        }
+        let twice = json!({"summary": "x", "results": [
+            {"point": 1, "passed": true},
+            {"point": 1, "passed": true},
+        ]});
+        let problem = parse("submit", object(twice)).unwrap_err().to_string();
+        assert!(
+            problem.contains("point 1 has more than one result"),
+            "{problem}"
+        );
     }
 
     #[test]

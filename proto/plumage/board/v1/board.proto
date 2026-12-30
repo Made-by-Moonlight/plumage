@@ -868,6 +868,25 @@ message SubmitItemRequest {
   string final_commit = 4;
   // Needed for a verification, and refused for work.
   Verdict verdict = 5;
+  // What a verification found, point by point. Needed when the work has points to judge; each
+  // must have a result, and the verdict must be the one the results make. Refused for work.
+  Results results = 6;
+}
+
+// What a verification found about the points it judges, and a fault that belongs to no point.
+message Results {
+  repeated PointResult points = 1;
+  // A fault that belongs to no point. Empty when there is none.
+  string other = 2;
+}
+
+message PointResult {
+  // The number of the point in the item's list of points to judge; the first is 1.
+  int64 point = 1;
+  bool passed = 2;
+  // For a point that failed: what is wrong, and what the next builder is to do about it.
+  string wrong = 3;
+  string to_do = 4;
 }
 
 message SubmitItemResponse {

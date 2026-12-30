@@ -18,7 +18,9 @@ use plumage_kernel::{
     DesignWait, ItemName, Line, MergeWait, Outcome, Phase, PlumeName, ProjectId, Prose, QuestionId,
     QuestionText, Remark, RepoName, Tag, TextError, Title, UnixMillis, Verdict, VerifyWhen,
 };
-use plumage_kernel::{Craft, FieldChange, IssueRef, ItemEdit, ItemField};
+use plumage_kernel::{
+    Craft, FieldChange, Finding, IssueRef, ItemEdit, ItemField, PointResult, Results,
+};
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 #[error("item store contract `{check}` broken: {detail}")]
@@ -238,7 +240,43 @@ async fn replaces_results<S: ItemStore>(
         }),
         ..handed_in.clone()
     };
-    for recorded in [&result, handed_in, &empty, &result] {
+    let found = |point, passed| -> Result<PointResult, Breach> {
+        Ok(PointResult {
+            point,
+            finding: if passed {
+                Finding::Passed
+            } else {
+                Finding::Failed {
+                    wrong: text(Prose::parse("Nothing is printed."))?,
+                    to_do: text(Prose::parse("Print the table."))?,
+                }
+            },
+        })
+    };
+    let judged = |points, other: Option<&str>| -> Result<WorkResult, Breach> {
+        let other = other.map(|raw| text(Prose::parse(raw))).transpose()?;
+        Ok(WorkResult {
+            results: Some(must(Results::new(points, other), "fixture results")?),
+            ..handed_in.clone()
+        })
+    };
+    let by_points = judged(
+        vec![found(1, true)?, found(2, false)?],
+        Some("Docs are stale."),
+    )?;
+    let all_passed = judged(vec![found(1, true)?], None)?;
+    let nothing_to_say = judged(Vec::new(), None)?;
+    for recorded in [
+        &result,
+        handed_in,
+        &empty,
+        &by_points,
+        &all_passed,
+        &nothing_to_say,
+        &by_points,
+        handed_in,
+        &result,
+    ] {
         let check = "replaces the result";
         must(store.apply(&[with_result(item, recorded, at)]).await, check)?;
         let detail = detail_of(store, item, check).await?;
@@ -352,6 +390,7 @@ async fn keeps_history<S: ItemStore>(store: &S) -> Result<(), Breach> {
         summary: text(Prose::parse("Tokens now rotate."))?,
         final_commit: Some(commit()?),
         checked: None,
+        results: None,
     };
     let result = WorkResult {
         checked: Some(checked()?),
@@ -415,6 +454,7 @@ async fn applies_all_or_nothing<S: ItemStore>(store: &S) -> Result<(), Breach> {
         summary: text(Prose::parse("Built it."))?,
         final_commit: Some(commit()?),
         checked: Some(checked()?),
+        results: None,
     };
     let close = |at| Change {
         progress: None,
@@ -785,6 +825,7 @@ pub async fn reads_submissions_from_before_verdicts<S: ItemStore>(store: &S) -> 
             summary: text(Prose::parse(raw))?,
             final_commit: Some(commit()?),
             checked: None,
+            results: None,
         })
     };
     for (raw, summary) in [("old-claim", "Done."), ("old-verify", "PASS. All good.")] {
