@@ -182,6 +182,17 @@ impl Forge for Forges {
         }
     }
 
+    async fn find(
+        &self,
+        repo: &RepoSource,
+        branch: &BranchName,
+    ) -> Result<Option<PullRequest>, OpenPullRequestError> {
+        match self.kind_of(&repo.remote).await.map_err(no_opening)? {
+            Kind::GitHub => self.github.find(repo, branch).await,
+            Kind::GitLab => self.gitlab.find(repo, branch).await,
+        }
+    }
+
     async fn pull_state(
         &self,
         repo: &RepoSource,

@@ -251,6 +251,17 @@ pub struct Handoff {
     pub left: Option<Prose>,
 }
 
+/// A builder's answer for one point its work will be judged on.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PointAnswer {
+    /// The point's number in the list `The verifier will judge`, counted from 1.
+    pub point: usize,
+    /// How the work meets it.
+    pub met: Prose,
+    /// The test that shows it, or why there is none.
+    pub test: Prose,
+}
+
 /// How an agent breaks its item into smaller work items, and what it leaves for whoever carries on
 /// with the item once they are done.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -344,6 +355,9 @@ pub enum SubmitWorkError {
     /// Trying again will not help.
     #[error("the verdict was refused")]
     VerdictRefused(#[source] JudgeItemError),
+    /// The item has points the verifier will judge, and the builder gave no answer for some.
+    #[error("{} points to be judged have no answer", points.len())]
+    PointsMissing { points: Vec<(usize, Line)> },
     /// The work names no checks, so none of those its repo expects ever ran on it.
     #[error("the work ran none of its repo's checks, so it cannot pass")]
     Unchecked,
@@ -507,6 +521,7 @@ pub struct AgentSession<B, W> {
     unrecorded: Vec<Leftovers>,
     /// Set for a designer's session that answers in the chat of one piece of work.
     pub(super) chatting: Option<Box<WorkBrief>>,
+    pub(super) known: String,
     /// How current the folder a designer reads is.
     pub(super) freshness: Freshness,
     /// Tells a command a designer proposes as a check from a sentence. Unset, nothing is refused.
@@ -553,6 +568,7 @@ impl<B: BoardApi, W: Workspaces> AgentSession<B, W> {
             programs: None,
             watch: None,
             seen_entries: BTreeMap::new(),
+            known: String::new(),
         })
     }
 
@@ -577,7 +593,25 @@ impl<B: BoardApi, W: Workspaces> AgentSession<B, W> {
             programs: None,
             watch: None,
             seen_entries: BTreeMap::new(),
+            known: String::new(),
         }
+    }
+
+    /// Gives a designer's session what Plumage knows that fits the message and the project.
+    #[must_use]
+    pub fn knowing(mut self, known: String) -> Self {
+        self.known = known;
+        self
+    }
+
+    /// Records the brain entries a designer was told of, so that a fact it writes under one of
+    /// their names replaces that entry instead of being merged with it.
+    #[must_use]
+    pub fn seeing(mut self, entries: Vec<BrainEntry>) -> Self {
+        for entry in entries {
+            self.seen_entries.insert(entry.name.clone(), entry);
+        }
+        self
     }
 
     /// Tells a designer's session that its folder is not the latest default branch.
@@ -1324,6 +1358,37 @@ impl<B: BoardApi, W: Workspaces> AgentSession<B, W> {
         verdict: Option<Verdict>,
         subject: Option<&Line>,
     ) -> Result<(), SubmitWorkError> {
+        self.submit_answering(summary, verdict, subject, None, &[])
+            .await
+    }
+
+    /// Like [`submit`](Self::submit), and a builder may add the evidence that the default branch
+    /// already makes the item's outcome true. Work that changes nothing is handed in with it, as
+    /// the default branch's latest commit, and is checked and verified there like any other work.
+    /// Without it, work that changes nothing is refused.
+    pub async fn submit_or_deliver(
+        &mut self,
+        summary: Prose,
+        verdict: Option<Verdict>,
+        subject: Option<&Line>,
+        evidence: Option<Prose>,
+    ) -> Result<(), SubmitWorkError> {
+        self.submit_answering(summary, verdict, subject, evidence, &[])
+            .await
+    }
+
+    /// Like [`submit_or_deliver`](Self::submit_or_deliver), and a builder gives an answer for each point its work will
+    /// be judged on, which goes to the verifier in the summary as claims to test. A builder who
+    /// leaves a point out is refused, with the missing points named. An item with no points to judge
+    /// needs no answers.
+    pub async fn submit_answering(
+        &mut self,
+        summary: Prose,
+        verdict: Option<Verdict>,
+        subject: Option<&Line>,
+        evidence: Option<Prose>,
+        points: &[PointAnswer],
+    ) -> Result<(), SubmitWorkError> {
         let assignment = self.assignment().map_err(|missing| match missing {
             NoItem::Yet => SubmitWorkError::NoItemYet,
             NoItem::Anymore => SubmitWorkError::SessionOver,
@@ -1348,33 +1413,10 @@ impl<B: BoardApi, W: Workspaces> AgentSession<B, W> {
             }
             (Job::Verify { .. }, None) => Err(SubmitWorkError::VerdictMissing),
             (Job::Build { .. }, Some(_)) => Err(SubmitWorkError::VerdictNotYours),
-            (Job::Build { .. }, None) => self.hand_in(item, summary, subject, None).await,
-        }
-    }
-
-    /// Like [`submit`](Self::submit), and a builder may add the evidence that the default branch
-    /// already makes the item's outcome true. Work that changes nothing is handed in with it, as
-    /// the default branch's latest commit, and is checked and verified there like any other work.
-    /// Without it, work that changes nothing is refused.
-    pub async fn submit_or_deliver(
-        &mut self,
-        summary: Prose,
-        verdict: Option<Verdict>,
-        subject: Option<&Line>,
-        evidence: Option<Prose>,
-    ) -> Result<(), SubmitWorkError> {
-        let Some(evidence) = evidence else {
-            return self.submit(summary, verdict, subject).await;
-        };
-        let assignment = self.assignment().map_err(|missing| match missing {
-            NoItem::Yet => SubmitWorkError::NoItemYet,
-            NoItem::Anymore => SubmitWorkError::SessionOver,
-        })?;
-        let item = assignment.item.card.name.clone();
-        match (&assignment.job, verdict) {
-            (Job::Verify { .. }, verdict) => self.submit(summary, verdict, subject).await,
-            (Job::Build { .. }, Some(_)) => Err(SubmitWorkError::VerdictNotYours),
-            (Job::Build { .. }, None) => self.hand_in(item, summary, subject, Some(evidence)).await,
+            (Job::Build { .. }, None) => {
+                let summary = answered(&assignment.item.brief.judge, summary, points)?;
+                self.hand_in(item, summary, subject, evidence).await
+            }
         }
     }
 
@@ -1801,6 +1843,34 @@ fn repos_to_read(
         }
     }
     repos
+}
+
+fn answered(
+    judged: &[Line],
+    summary: Prose,
+    points: &[PointAnswer],
+) -> Result<Prose, SubmitWorkError> {
+    let missing: Vec<(usize, Line)> = judged
+        .iter()
+        .enumerate()
+        .map(|(index, point)| (index + 1, point.clone()))
+        .filter(|(number, _)| !points.iter().any(|answer| answer.point == *number))
+        .collect();
+    if !missing.is_empty() {
+        return Err(SubmitWorkError::PointsMissing { points: missing });
+    }
+    if judged.is_empty() {
+        return Ok(summary);
+    }
+    let given: Vec<(&Line, &Prose, &Prose)> = judged
+        .iter()
+        .enumerate()
+        .filter_map(|(index, point)| {
+            let answer = points.iter().find(|answer| answer.point == index + 1)?;
+            Some((point, &answer.met, &answer.test))
+        })
+        .collect();
+    Ok(Prose::answered_point_by_point(&summary, &given))
 }
 
 fn failed_commit(item: &ItemDetail) -> Option<&CommitId> {

@@ -1,5 +1,5 @@
 use plumage_client_app::{
-    CiState, FailedCheck, Judgement, MergeError, MergeMethod, ProjectApi as _, Tally,
+    Awaited, CiState, FailedCheck, Judgement, MergeError, MergeMethod, ProjectApi as _, Tally,
 };
 use plumage_client_domain::{AfterMerge, BoardView, CardState};
 use plumage_kernel::{
@@ -16,34 +16,41 @@ fn branch() -> BranchName {
     BranchName::for_item(&name("a"))
 }
 
-fn judges(verdict: Verdict) -> FakeAgent {
+pub(super) fn judges(verdict: Verdict) -> FakeAgent {
     let judge = FakeStep::Call(AgentCall::Submit {
         summary: prose("Seen it."),
         verdict: Some(verdict),
         commit: None,
         evidence: None,
+        points: Vec::new(),
     });
     agent([WHOAMI, judge])
 }
 
 impl World {
-    fn built_by_someone_else(&self) -> CommitId {
+    pub(super) fn built_by_someone_else(&self) -> CommitId {
+        self.built_elsewhere("a", "feature")
+    }
+
+    pub(super) fn built_elsewhere(&self, raw: &str, file: &str) -> CommitId {
         let commit = self
             .0
             .workspaces
-            .push_beside_default(&repo(), "elsewhere", "feature", "done")
+            .push_beside_default(&repo(), &format!("elsewhere-{raw}"), file, "done")
             .unwrap();
         let barn = plume("barn");
         let submission = Submission {
             summary: prose("Done."),
             final_commit: Some(commit.clone()),
         };
-        block_on(self.0.board.claim(&name("a"), &barn)).unwrap();
-        block_on(self.0.board.submit(&name("a"), &barn, &submission)).unwrap();
-        self.0.board.finish(&name("a"));
-        self.0.forge.push(&branch(), &commit);
+        block_on(self.0.board.claim(&name(raw), &barn)).unwrap();
+        block_on(self.0.board.submit(&name(raw), &barn, &submission)).unwrap();
+        self.0.board.finish(&name(raw));
+        self.0
+            .forge
+            .push(&BranchName::for_item(&name(raw)), &commit);
         self.0.forge.report_ci(&commit, CiState::Passed);
-        self.add_verification("verify-a", Some("a"));
+        self.add_verification(&format!("verify-{raw}"), Some(raw));
         commit
     }
 
@@ -69,6 +76,12 @@ impl World {
         self.0.harnesses.every_agent(judges(verdict));
         self.doing_after(HOUR)
     }
+}
+
+fn is_waiting_to_merge(world: &World, raw: &str) -> bool {
+    let record = world.record();
+    let to_merge = Awaited::Merge { work: name(raw) };
+    record.duty == Duty::Free && record.waiting.iter().any(|one| one.what == to_merge)
 }
 
 #[test]
@@ -256,10 +269,10 @@ fn checks_that_have_not_finished_hold_the_merge_until_they_have() {
     world.verify_with(Verdict::Pass);
 
     assert_eq!(world.0.forge.merges(), []);
-    assert!(matches!(world.record().duty, Duty::Merging { .. }));
+    assert!(is_waiting_to_merge(&world, "a"));
 }
 
-fn brought_up_to_date(world: &World, head: &CommitId, text: &str) -> CommitId {
+pub(super) fn brought_up_to_date(world: &World, head: &CommitId, text: &str) -> CommitId {
     let main = world
         .0
         .workspaces
@@ -287,7 +300,7 @@ fn a_branch_that_was_behind_waits_for_its_checks_at_the_updated_head() {
     world.verify_with(Verdict::Pass);
 
     assert_eq!(world.0.forge.merges(), []);
-    assert!(matches!(world.record().duty, Duty::Merging { .. }));
+    assert!(is_waiting_to_merge(&world, "a"));
     assert_eq!(world.record().notices, Vec::<String>::new());
 }
 
@@ -751,7 +764,7 @@ fn a_branch_brought_up_to_date_by_the_forge_is_merged_at_its_new_head_once_its_c
 
     world.verify_with(Verdict::Pass);
     assert_eq!(world.0.forge.merges(), []);
-    assert!(matches!(world.record().duty, Duty::Merging { .. }));
+    assert!(is_waiting_to_merge(&world, "a"));
 
     world.0.forge.report_ci(&updated, CiState::Passed);
     world.doing_after(HOUR);

@@ -130,13 +130,23 @@ impl GitlabForge {
             .collect())
     }
 
-    async fn find(
+    async fn find_or_retitle(
         &self,
         project: &Project,
         branch: &BranchName,
         title: &str,
     ) -> Result<Option<PullRequest>, GlabFailure> {
         let requests = self.requests_of(project, branch).await?;
+        self.live_one(project, branch, requests, title).await
+    }
+
+    async fn live_one(
+        &self,
+        project: &Project,
+        branch: &BranchName,
+        requests: Vec<MergeRequest>,
+        title: &str,
+    ) -> Result<Option<PullRequest>, GlabFailure> {
         if let Some(open) = requests.iter().find(|request| request.is_open()) {
             self.make_semantic(project, open, title).await?;
             let head = match self.branch_head(project, branch.as_str()).await {
@@ -248,7 +258,7 @@ impl GitlabForge {
                 .into_pull_request(head, None)
                 .map_err(open_unavailable),
             Err(taken) if taken.has_status(409) => self
-                .find(project, branch, title)
+                .find_or_retitle(project, branch, title)
                 .await
                 .map_err(opening)?
                 .ok_or_else(|| opening(taken)),
@@ -581,10 +591,33 @@ impl Forge for GitlabForge {
         title: &str,
     ) -> Result<PullRequest, OpenPullRequestError> {
         let project = Project::parse(&repo.remote).map_err(open_unavailable)?;
-        if let Some(found) = self.find(&project, branch, title).await.map_err(opening)? {
+        let found = self.find_or_retitle(&project, branch, title).await;
+        if let Some(found) = found.map_err(opening)? {
             return Ok(found);
         }
         self.open(&project, branch, title).await
+    }
+
+    async fn find(
+        &self,
+        repo: &RepoSource,
+        branch: &BranchName,
+    ) -> Result<Option<PullRequest>, OpenPullRequestError> {
+        let project = Project::parse(&repo.remote).map_err(open_unavailable)?;
+        let requests = self.requests_of(&project, branch).await.map_err(opening)?;
+        let closed = requests.first().cloned();
+        let live = self.live_one(&project, branch, requests, "").await;
+        if let Some(live) = live.map_err(opening)? {
+            return Ok(Some(live));
+        }
+        let Some(closed) = closed else {
+            return Ok(None);
+        };
+        let head = closed.head().map_err(open_unavailable)?;
+        closed
+            .into_pull_request(head, None)
+            .map(Some)
+            .map_err(open_unavailable)
     }
 
     async fn pull_state(

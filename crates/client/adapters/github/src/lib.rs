@@ -562,6 +562,21 @@ impl Forge for GithubForge {
         self.create_pull(&parsed, branch, &base, title).await
     }
 
+    async fn find(
+        &self,
+        repo: &RepoSource,
+        branch: &BranchName,
+    ) -> Result<Option<PullRequest>, OpenPullRequestError> {
+        let parsed = Repository::parse(&repo.remote).map_err(open_unavailable)?;
+        let mut pulls = self.pulls_of(&parsed, branch).await?;
+        pulls.sort_by_key(|pull| (!pull.is_open(), !pull.is_merged()));
+        let found = pulls.into_iter().next();
+        found
+            .map(PullRequestSummary::into_pull_request)
+            .transpose()
+            .map_err(open_unavailable)
+    }
+
     async fn pull_state(
         &self,
         repo: &RepoSource,

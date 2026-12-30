@@ -13,6 +13,7 @@ mod roost {
     mod removal;
     mod repos;
     mod suspended;
+    mod waiting;
     mod watch;
 
     use std::future::{Future, poll_fn};
@@ -92,6 +93,7 @@ mod roost {
             verdict: None,
             commit: None,
             evidence: None,
+            points: Vec::new(),
         })
     }
 
@@ -585,6 +587,7 @@ mod roost {
             verdict: Some(Verdict::Pass),
             commit: None,
             evidence: None,
+            points: Vec::new(),
         });
         agent([WHOAMI, verdict])
     }
@@ -771,6 +774,7 @@ mod roost {
                 verdict: Some(verdict),
                 commit: None,
                 evidence: None,
+                points: Vec::new(),
             });
             world.0.harnesses.next_agent(agent([WHOAMI, judge]));
             world.0.harnesses.next_agent(agent([

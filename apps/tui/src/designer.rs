@@ -110,6 +110,7 @@ impl Designer {
                     | IdeasCommand::Level { .. } => Err(Refusal::NotItsWork),
                 },
                 ProjectCommand::Projects { .. }
+                | ProjectCommand::Find { .. }
                 | ProjectCommand::StartProject { .. }
                 | ProjectCommand::Project { .. }
                 | ProjectCommand::Design { .. }
