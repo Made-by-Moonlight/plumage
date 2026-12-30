@@ -13,6 +13,7 @@ mod feature_page;
 mod folds;
 mod forge;
 mod harness;
+mod host_tokens;
 mod machine;
 mod pictures;
 mod pieces;
@@ -70,6 +71,7 @@ pub use harness::{
     SERVER_VARIABLE, SessionId, SessionLaunch, SessionMarker, SessionTrace, SessionWitness,
     StartSessionError, StopSessionError, ToolCall, ToolKind, ToolStatus, TurnEnd,
 };
+pub use host_tokens::tokens_withheld_from;
 pub use machine::{
     LocalServices, Machine, Program, QuitPlumageError, ServiceError, ServiceManager, ServiceState,
     StartPlumageError,
@@ -84,7 +86,7 @@ pub use plumage_client_domain::{
     DecisionGroup, DecisionNode, EntryKind, EventKind, FOCUS_REACH, Feature, FeatureEvent,
     FeatureLine, FeaturePage, FeaturePieces, Filter as BrainFilter, Focus, Footprint,
     Found as BrainFound, Freshness as BrainFreshness, GateStop, GaveUp, Graph as BrainGraph,
-    HeldBack, How as BrainHow, IssueReading, IssueText, ItemDetail, Layout as BrainLayout,
+    HeldBack, Home, How as BrainHow, IssueReading, IssueText, ItemDetail, Layout as BrainLayout,
     LineageGraph, LinkedIssue, Links, MOST_HOPS, MoneyError, Neighbour, Overlap, PLUME_PRESENT,
     Pausing, Piece, PieceLog, PieceRow, PieceSaid, PieceSpan, PieceStep, PieceTick, Planned,
     PlannedFeature, PlannedIdea, PlannedStanding, ProgressEntry, ProjectFeatures, QuestionNode,

@@ -63,6 +63,10 @@ abstract interface class ProjectDesk {
     String kind,
     bool allowed,
   );
+  Future<ProjectFailure?> suspendProject(
+    String project, {
+    required bool suspend,
+  });
   Future<ProjectFailure?> acceptProposal(String project, String proposal);
   Future<ProjectFailure?> discardProposal(String project, String proposal);
   Future<ProjectFailure?> removeProject(String project);

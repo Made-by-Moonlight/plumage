@@ -56,6 +56,7 @@ pub struct Feature {
 pub struct Home {
     pub id: ProjectId,
     pub title: String,
+    pub suspended_at: Option<UnixMillis>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
@@ -83,7 +84,16 @@ pub struct ProjectFeatures {
 }
 
 impl ProjectFeatures {
+    pub fn is_suspended(&self) -> bool {
+        self.home
+            .as_ref()
+            .is_some_and(|home| home.suspended_at.is_some())
+    }
+
     pub fn needing_you(&self) -> usize {
+        if self.is_suspended() {
+            return 0;
+        }
         self.features
             .iter()
             .filter(|feature| matches!(feature.attention, Attention::NeedsYou(_)))
@@ -148,6 +158,9 @@ impl UnderWay {
                 .or_default()
                 .push(feature(card, members, own, changed, unsigned, now));
         }
+        for home in homes.values().filter(|home| home.suspended_at.is_some()) {
+            grouped.entry(Some(home)).or_default();
+        }
         let mut projects: Vec<ProjectFeatures> = grouped
             .into_iter()
             .map(|(home, mut features)| {
@@ -165,6 +178,7 @@ impl UnderWay {
         projects.sort_by(|a, b| {
             let rank = |project: &ProjectFeatures| {
                 (
+                    project.is_suspended(),
                     project.home.is_none(),
                     std::cmp::Reverse(project.needing_you()),
                     project.home.as_ref().map(|home| home.title.clone()),
@@ -669,6 +683,7 @@ mod tests {
             Home {
                 id: plumage_kernel::ProjectId::parse("plumage").unwrap(),
                 title: "Plumage".to_owned(),
+                suspended_at: None,
             },
         );
         let shown = UnderWay::of(
@@ -698,6 +713,7 @@ mod tests {
             Home {
                 id: plumage_kernel::ProjectId::parse("plumage").unwrap(),
                 title: "Plumage".to_owned(),
+                suspended_at: None,
             },
         );
         let mut rewrites = BTreeMap::new();
@@ -857,6 +873,7 @@ mod tests {
         let home = Home {
             id: ProjectId::parse("plumage").unwrap(),
             title: "Plumage".to_owned(),
+            suspended_at: None,
         };
         let mut homes = BTreeMap::new();
         homes.insert(home.id.clone(), home.clone());
@@ -875,5 +892,102 @@ mod tests {
             UnixMillis::new(NOW),
         );
         assert_eq!(shown.projects[0].gates, Some(fewer));
+    }
+
+    fn homes_with_finch_suspended() -> BTreeMap<ProjectId, Home> {
+        let mut homes = BTreeMap::new();
+        for (id, title, suspended_at) in [
+            ("finch", "Finch", Some(UnixMillis::new(NOW - 5 * HOUR))),
+            ("plumage", "Plumage", None),
+        ] {
+            homes.insert(
+                ProjectId::parse(id).unwrap(),
+                Home {
+                    id: ProjectId::parse(id).unwrap(),
+                    title: title.to_owned(),
+                    suspended_at,
+                },
+            );
+        }
+        homes
+    }
+
+    fn in_project(mut card: Card, project: &str) -> Card {
+        card.project = Some(ProjectId::parse(project).unwrap());
+        card
+    }
+
+    #[test]
+    fn a_suspended_project_comes_last_even_after_work_of_no_project() {
+        let mut ask = in_project(claimed("ask"), "finch");
+        ask.needs_person = true;
+        let shown = UnderWay::of(
+            &[
+                ask,
+                in_project(claimed("song"), "plumage"),
+                claimed("loose"),
+            ],
+            &[],
+            &homes_with_finch_suspended(),
+            &BTreeMap::new(),
+            &BTreeMap::new(),
+            &BTreeMap::new(),
+            UnixMillis::new(NOW),
+        );
+        let order: Vec<Option<&str>> = shown
+            .projects
+            .iter()
+            .map(|project| project.home.as_ref().map(|home| home.title.as_str()))
+            .collect();
+        assert_eq!(order, [Some("Plumage"), None, Some("Finch")]);
+        assert!(shown.projects[2].is_suspended());
+        assert_eq!(
+            shown.projects[2]
+                .home
+                .as_ref()
+                .and_then(|home| home.suspended_at),
+            Some(UnixMillis::new(NOW - 5 * HOUR))
+        );
+    }
+
+    #[test]
+    fn what_waits_for_the_person_in_a_suspended_project_is_shown_but_not_counted() {
+        let mut ask = in_project(claimed("ask"), "finch");
+        ask.needs_person = true;
+        let mut asking = in_project(claimed("asking"), "plumage");
+        asking.needs_person = true;
+        let shown = UnderWay::of(
+            &[ask, asking],
+            &[],
+            &homes_with_finch_suspended(),
+            &BTreeMap::new(),
+            &BTreeMap::new(),
+            &BTreeMap::new(),
+            UnixMillis::new(NOW),
+        );
+        let finch = shown.projects.last().unwrap();
+        assert_eq!(finch.features.len(), 1);
+        assert!(matches!(
+            finch.features[0].attention,
+            Attention::NeedsYou(_)
+        ));
+        assert_eq!(finch.needing_you(), 0);
+        assert_eq!(shown.needing_you(), 1);
+    }
+
+    #[test]
+    fn a_suspended_project_with_nothing_under_way_is_still_listed_to_resume() {
+        let shown = UnderWay::of(
+            &[],
+            &[],
+            &homes_with_finch_suspended(),
+            &BTreeMap::new(),
+            &BTreeMap::new(),
+            &BTreeMap::new(),
+            UnixMillis::new(NOW),
+        );
+        assert_eq!(shown.projects.len(), 1);
+        assert!(shown.projects[0].is_suspended());
+        assert_eq!(shown.projects[0].features.len(), 0);
     }
 }

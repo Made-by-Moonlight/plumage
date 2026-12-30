@@ -191,6 +191,52 @@ mod under_way_actions {
     }
 
     #[test]
+    fn a_suspended_project_comes_last_says_since_when_and_resumes() {
+        use plumage_client_app::ProjectApi;
+        use plumage_kernel::PlumeName;
+
+        let mut screen = Screen::new();
+        let person = PlumeName::parse("tawny").unwrap();
+        let finch: ProjectId = "finch".parse().unwrap();
+        let plumage: ProjectId = "plumage".parse().unwrap();
+        for (id, title) in [(&finch, "Finch"), (&plumage, "Plumage")] {
+            screen.projects = screen.projects.with_project(Project {
+                id: id.clone(),
+                title: Title::parse(title).unwrap(),
+                created_at: NOW,
+                suspended: None,
+            });
+        }
+        screen.add_in("song", Some(&finch));
+        screen.add_in("tune", Some(&plumage));
+        block_on(screen.projects.suspend_project(&finch, &person, false)).unwrap();
+
+        let shown = block_on(screen.actions().load()).unwrap();
+        let titles: Vec<&str> = shown
+            .projects
+            .iter()
+            .filter_map(|project| project.home.as_ref())
+            .map(|home| home.title.as_str())
+            .collect();
+        assert_eq!(titles, ["Plumage", "Finch"]);
+        assert_eq!(
+            shown.projects[1].home.as_ref().unwrap().suspended_at,
+            Some(NOW)
+        );
+        assert!(shown.projects[1].is_suspended());
+        assert!(!shown.projects[0].is_suspended());
+
+        block_on(screen.projects.unsuspend_project(&finch, &person)).unwrap();
+        let resumed = block_on(screen.actions().load()).unwrap();
+        assert!(
+            resumed
+                .projects
+                .iter()
+                .all(|project| !project.is_suspended())
+        );
+    }
+
+    #[test]
     fn each_projects_aerie_acts_and_switches_come_with_its_features() {
         use plumage_client_app::ProjectApi;
         use plumage_kernel::{AerieAct, AerieKind, Line, PlumeName};

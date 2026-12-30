@@ -111,6 +111,7 @@ impl<B: BoardApi, P: ProjectApi> UnderWayActions<'_, B, P> {
                     Home {
                         id: open.project.id.clone(),
                         title: open.project.title.as_str().to_owned(),
+                        suspended_at: open.project.suspended.as_ref().map(|held| held.at),
                     },
                 );
             }

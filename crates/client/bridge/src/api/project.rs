@@ -420,6 +420,26 @@ impl BoardClient {
             .map(|_changed| ())
             .map_err(|error| api_failure(&error))
     }
+
+    pub fn suspend_project(&self, project: &str) -> Result<(), ProjectFailure> {
+        let project = project_id(project)?;
+        let runtime =
+            runtime().map_err(|_unstartable| failed(ProjectProblem::RuntimeUnavailable))?;
+        runtime
+            .block_on(self.api.suspend_project(&project, &person(), false))
+            .map(|_suspended| ())
+            .map_err(|error| api_failure(&error))
+    }
+
+    pub fn unsuspend_project(&self, project: &str) -> Result<(), ProjectFailure> {
+        let project = project_id(project)?;
+        let runtime =
+            runtime().map_err(|_unstartable| failed(ProjectProblem::RuntimeUnavailable))?;
+        runtime
+            .block_on(self.api.unsuspend_project(&project, &person()))
+            .map(|_ended| ())
+            .map_err(|error| api_failure(&error))
+    }
 }
 
 impl BoardClient {

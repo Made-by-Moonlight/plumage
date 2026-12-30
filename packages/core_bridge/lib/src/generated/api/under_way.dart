@@ -245,6 +245,7 @@ class ProjectFeaturesDto {
   final int needingYou;
   final int waiting;
   final Uint32List activity;
+  final PlatformInt64? suspendedAt;
 
   const ProjectFeaturesDto({
     this.id,
@@ -256,6 +257,7 @@ class ProjectFeaturesDto {
     required this.needingYou,
     required this.waiting,
     required this.activity,
+    this.suspendedAt,
   });
 
   @override
@@ -268,7 +270,8 @@ class ProjectFeaturesDto {
       aerie.hashCode ^
       needingYou.hashCode ^
       waiting.hashCode ^
-      activity.hashCode;
+      activity.hashCode ^
+      suspendedAt.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -283,7 +286,8 @@ class ProjectFeaturesDto {
           aerie == other.aerie &&
           needingYou == other.needingYou &&
           waiting == other.waiting &&
-          activity == other.activity;
+          activity == other.activity &&
+          suspendedAt == other.suspendedAt;
 }
 
 class SignOffDto {

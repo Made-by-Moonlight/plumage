@@ -103,7 +103,31 @@ String projectKey(ProjectFeaturesDto project) => project.id ?? '';
 
 String projectName(ProjectFeaturesDto project) => project.title ?? otherWork;
 
+const _months = [
+  'Jan',
+  'Feb',
+  'Mar',
+  'Apr',
+  'May',
+  'Jun',
+  'Jul',
+  'Aug',
+  'Sep',
+  'Oct',
+  'Nov',
+  'Dec',
+];
+
+String suspendedSince(int at) {
+  final day = DateTime.fromMillisecondsSinceEpoch(at);
+  return 'Suspended since ${day.day} ${_months[day.month - 1]}';
+}
+
 String projectNote(ProjectFeaturesDto project) {
+  final suspended = project.suspendedAt;
+  if (suspended != null) {
+    return suspendedSince(suspended);
+  }
   final need = project.needingYou;
   if (need > 0) {
     return need == 1 ? '1 needs you' : '$need need you';
@@ -116,6 +140,11 @@ typedef SignOffDesign = Future<ProjectFailure?> Function(
   String name,
   int version,
 );
+
+typedef SuspendProject = Future<ProjectFailure?> Function(
+  String project, {
+  required bool suspend,
+});
 
 enum WorkStageKind { feature, pieces, piece, session }
 
@@ -222,6 +251,7 @@ class WorkScreen extends StatelessWidget {
     required this.onSignOff,
     required this.onChangeGates,
     required this.onSetAerieAllowed,
+    required this.onSuspend,
     required this.onOpenChat,
     this.isPaused = false,
     this.today,
@@ -240,6 +270,7 @@ class WorkScreen extends StatelessWidget {
   final SignOffDesign onSignOff;
   final ChangeGates onChangeGates;
   final SetAerieAllowed onSetAerieAllowed;
+  final SuspendProject onSuspend;
   final VoidCallback onOpenChat;
   final bool isPaused;
   final DateTime? today;
@@ -293,6 +324,7 @@ class WorkScreen extends StatelessWidget {
       onSignOff: onSignOff,
       onChangeGates: onChangeGates,
       onSetAerieAllowed: onSetAerieAllowed,
+      onSuspend: onSuspend,
       onOpenFeature: onOpenFeature,
       isPaused: isPaused,
       today: today,
@@ -396,6 +428,7 @@ class UnderWayView extends StatefulWidget {
     required this.onSignOff,
     required this.onChangeGates,
     required this.onSetAerieAllowed,
+    required this.onSuspend,
     required this.onOpenFeature,
     this.isPaused = false,
     this.today,
@@ -408,6 +441,7 @@ class UnderWayView extends StatefulWidget {
   final SignOffDesign onSignOff;
   final ChangeGates onChangeGates;
   final SetAerieAllowed onSetAerieAllowed;
+  final SuspendProject onSuspend;
   final ValueChanged<String> onOpenFeature;
   final bool isPaused;
   final DateTime? today;
@@ -423,9 +457,12 @@ class _UnderWayViewState extends State<UnderWayView> {
   final Set<String> everything = {};
   final Set<String> editing = {};
 
-  bool isOpen(String key, int index, int matching) {
-    if (filter != WorkFilter.all) {
+  bool isOpen(String key, int index, int matching, {required bool suspended}) {
+    if (filter != WorkFilter.all && !suspended) {
       return matching > 0;
+    }
+    if (suspended) {
+      return opened.contains(key);
     }
     return opened.contains(key) || (index == 0 && !closed.contains(key));
   }
@@ -561,6 +598,15 @@ class _UnderWayViewState extends State<UnderWayView> {
     }
   }
 
+  Future<void> suspend(String project, {required bool suspend}) async {
+    final failure = await widget.onSuspend(project, suspend: suspend);
+    if (failure != null && mounted) {
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text(projectFailureMessage(failure))));
+    }
+  }
+
   Widget _projects(UnderWayDto shown, bool compact) {
     final busiest = shown.projects.fold<int>(
       0,
@@ -577,7 +623,15 @@ class _UnderWayViewState extends State<UnderWayView> {
       if (filter != WorkFilter.all && matching.isEmpty) {
         continue;
       }
-      final open = isOpen(key, index, matching.length);
+      if (filter == WorkFilter.needsYou && project.suspendedAt != null) {
+        continue;
+      }
+      final open = isOpen(
+        key,
+        index,
+        matching.length,
+        suspended: project.suspendedAt != null,
+      );
       sections.add(
         ProjectSection(
           project: project,
@@ -586,6 +640,7 @@ class _UnderWayViewState extends State<UnderWayView> {
           isOpen: open,
           showsAll: filter != WorkFilter.all || everything.contains(key),
           onToggle: () => toggle(key, open),
+          onSuspend: (value) => unawaited(suspend(key, suspend: value)),
           onShowAll: () => setState(() => everything.add(key)),
           onSignOff: (sign) => unawaited(signOff(sign)),
           isEditingGates: editing.contains(key),
@@ -729,6 +784,7 @@ class ProjectSection extends StatelessWidget {
     required this.isOpen,
     required this.showsAll,
     required this.onToggle,
+    required this.onSuspend,
     required this.onShowAll,
     required this.onSignOff,
     required this.isEditingGates,
@@ -744,6 +800,7 @@ class ProjectSection extends StatelessWidget {
   final bool isOpen;
   final bool showsAll;
   final VoidCallback onToggle;
+  final ValueChanged<bool> onSuspend;
   final VoidCallback onShowAll;
   final ValueChanged<SignOffDto> onSignOff;
   final bool isEditingGates;
@@ -761,6 +818,7 @@ class ProjectSection extends StatelessWidget {
     final hidden = rows.length - listed.length;
     final name = projectName(project);
     final needs = project.needingYou > 0;
+    final suspended = project.suspendedAt != null;
     return Container(
       decoration: BoxDecoration(
         border: Border(top: BorderSide(color: colors.line)),
@@ -768,80 +826,106 @@ class ProjectSection extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Semantics(
-            button: true,
-            focusable: true,
-            expanded: isOpen,
-            label:
-                '$name, ${featuresWords(project.features.length)}, '
-                '${projectNote(project)}',
-            excludeSemantics: true,
-            onTap: onToggle,
-            child: InkWell(
-              onTap: onToggle,
-              focusColor: colors.accent.withValues(alpha: 0.3),
-              child: ConstrainedBox(
-                constraints: const BoxConstraints(minHeight: 52),
-                child: Row(
-                  children: [
-                    SizedBox(
-                      width: 270,
-                      child: Row(
-                        children: [
-                          SizedBox(
-                            width: 20,
-                            child: Icon(
-                              isOpen
-                                  ? Icons.arrow_drop_down
-                                  : Icons.arrow_right,
-                              size: 20,
-                              color: colors.textMuted,
-                            ),
+          Stack(
+            children: [
+              Semantics(
+                button: true,
+                focusable: true,
+                expanded: isOpen,
+                label:
+                    '$name, ${featuresWords(project.features.length)}, '
+                    '${projectNote(project)}',
+                excludeSemantics: true,
+                onTap: onToggle,
+                child: InkWell(
+                  onTap: onToggle,
+                  focusColor: colors.accent.withValues(alpha: 0.3),
+                  child: ConstrainedBox(
+                    constraints: const BoxConstraints(minHeight: 52),
+                    child: Row(
+                      children: [
+                        SizedBox(
+                          width: 270,
+                          child: Row(
+                            children: [
+                              SizedBox(
+                                width: 20,
+                                child: Icon(
+                                  isOpen
+                                      ? Icons.arrow_drop_down
+                                      : Icons.arrow_right,
+                                  size: 20,
+                                  color: colors.textMuted,
+                                ),
+                              ),
+                              Flexible(
+                                child: Text(
+                                  name,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(
+                                    color: colors.text,
+                                    fontSize: 17,
+                                    fontWeight: FontWeight.w600,
+                                  ),
+                                ),
+                              ),
+                              const SizedBox(width: 10),
+                              Text(
+                                featuresWords(project.features.length),
+                                style: TextStyle(
+                                  color: colors.textMuted,
+                                  fontSize: 13,
+                                ),
+                              ),
+                            ],
                           ),
-                          Flexible(
+                        ),
+                        const SizedBox(width: 16),
+                        Expanded(
+                          child: ActivityBars(
+                            activity: project.activity,
+                            scale: busiest,
+                          ),
+                        ),
+                        const SizedBox(width: 16),
+                        SizedBox(
+                          width: 236,
+                          child: Padding(
+                            padding: EdgeInsets.only(
+                              right: project.id != null ? 96 : 0,
+                            ),
                             child: Text(
-                              name,
-                              overflow: TextOverflow.ellipsis,
+                              projectNote(project),
                               style: TextStyle(
-                                color: colors.text,
-                                fontSize: 17,
-                                fontWeight: FontWeight.w600,
+                                color: needs
+                                    ? colors.attention
+                                    : colors.textMuted,
+                                fontSize: 13,
                               ),
                             ),
                           ),
-                          const SizedBox(width: 10),
-                          Text(
-                            featuresWords(project.features.length),
-                            style: TextStyle(
-                              color: colors.textMuted,
-                              fontSize: 13,
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                    const SizedBox(width: 16),
-                    Expanded(
-                      child: ActivityBars(
-                        activity: project.activity,
-                        scale: busiest,
-                      ),
-                    ),
-                    const SizedBox(width: 16),
-                    SizedBox(
-                      width: 236,
-                      child: Text(
-                        projectNote(project),
-                        style: TextStyle(
-                          color: needs ? colors.attention : colors.textMuted,
-                          fontSize: 13,
                         ),
-                      ),
+                      ],
                     ),
-                  ],
+                  ),
                 ),
               ),
-            ),
+              if (project.id != null)
+                Positioned(
+                  right: 0,
+                  top: 0,
+                  bottom: 0,
+                  child: Center(
+                    child: SizedBox(
+                      width: 96,
+                      child: TextButton(
+                        onPressed: () => onSuspend(!suspended),
+                        child: Text(suspended ? 'Resume' : 'Suspend'),
+                      ),
+                    ),
+                  ),
+                ),
+            ],
           ),
           if (isOpen) ...[
             if (project.gates.isNotEmpty)
