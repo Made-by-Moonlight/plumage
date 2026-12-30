@@ -108,6 +108,7 @@ async fn ensure_home_project<S: ChatStore>(
         id: ProjectId::from_title(title.as_str(), 1),
         title,
         created_at: now,
+        suspended: None,
     };
     match store.add_project(&project).await {
         Ok(()) | Err(ChatWriteError::AlreadyExists) => Ok(project),

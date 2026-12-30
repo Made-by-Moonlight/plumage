@@ -12,6 +12,7 @@ mod roost {
     mod pull_request;
     mod removal;
     mod repos;
+    mod suspended;
     mod watch;
 
     use std::future::{Future, poll_fn};

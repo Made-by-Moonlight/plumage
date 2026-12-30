@@ -1,7 +1,7 @@
 use plumage_backend_domain::{Backlog, Item, ItemState, RepoGap};
 use std::collections::{BTreeMap, BTreeSet};
 
-use plumage_kernel::{Fault, ItemName, RepoName, UnixMillis};
+use plumage_kernel::{Fault, ItemName, ProjectId, RepoName, UnixMillis};
 
 use crate::signed_designs::signed_off_designs;
 use crate::{ChatStore, Clock, ItemStore, ItemStoreError};
@@ -15,6 +15,9 @@ pub struct Board {
     /// For each item that needs work that was withdrawn, or whose rework was, those withdrawn items.
     /// Such an item waits until a person decides what to do.
     pub waits_on_withdrawn: BTreeMap<ItemName, Vec<ItemName>>,
+    /// For each item of a project that goes on, the work it needs that will not start because its
+    /// project is suspended, with that project.
+    pub waits_on_suspended: BTreeMap<ItemName, Vec<(ItemName, ProjectId)>>,
     /// Every work item with a passing verification.
     pub verified: BTreeSet<ItemName>,
     /// For each open item no plume can be offered for want of a repo, what is missing: it names no
@@ -84,6 +87,13 @@ impl<S: ItemStore + ChatStore, C: Clock> ListBoard<'_, S, C> {
                 (!gone.is_empty()).then(|| (item.name.clone(), gone))
             })
             .collect();
+        let waits_on_suspended = items
+            .iter()
+            .filter_map(|item| {
+                let behind = suspended_behind(&backlog, item);
+                (!behind.is_empty()).then(|| (item.name.clone(), behind))
+            })
+            .collect();
         let verified: BTreeSet<ItemName> = items
             .iter()
             .filter(|item| backlog.has_passed_verification(&item.name))
@@ -103,9 +113,18 @@ impl<S: ItemStore + ChatStore, C: Clock> ListBoard<'_, S, C> {
             awaiting_design,
             items,
             waits_on_withdrawn,
+            waits_on_suspended,
             verified,
             repo_gaps,
             in_progress: backlog.in_progress(),
         })
     }
+}
+
+pub(crate) fn suspended_behind(backlog: &Backlog<'_>, item: &Item) -> Vec<(ItemName, ProjectId)> {
+    backlog
+        .suspended_behind(item)
+        .into_iter()
+        .map(|(name, project)| (name.clone(), project.clone()))
+        .collect()
 }

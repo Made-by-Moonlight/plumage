@@ -185,6 +185,7 @@ mod designer {
             id: project(),
             title: Title::parse("Plumage").unwrap(),
             created_at: UnixMillis::new(1),
+            suspended: None,
         };
         ports.projects = ports
             .projects
@@ -349,6 +350,36 @@ mod designer {
                 asked_by: Some(sam()),
             })
         );
+    }
+
+    #[test]
+    fn a_chat_designer_is_told_to_recall_first_and_to_write_small_linked_facts() {
+        let ports = chat_ports();
+        said(&ports, "store");
+        let brief = block_on(ports.projects.take_chat_reply(&designer()))
+            .unwrap()
+            .unwrap();
+        let mut session = AgentSession::chatting(
+            ports.board.clone(),
+            FakeWorkspaces::new(),
+            seat(),
+            "/checks/owl/plumage".into(),
+            brief,
+        );
+        let text = block_on(session.answer(AgentCall::Whoami)).text;
+        for told in [
+            "before you search this machine or GitHub for a repo, or read one you do not know, `recall` it",
+            "a `repo` entry saying what the repo is for",
+            "where to start reading or which repo it goes with",
+            "answer about one the brain has no entry for",
+            "a preference or how projects relate",
+            "A decision you record is kept already: do not copy it",
+            "One fact per entry, in a sentence or two",
+            "never a summary",
+            "Do not write what the code or git history already says, or a rule a check can enforce",
+        ] {
+            assert!(text.contains(told), "{told:?} missing from {text}");
+        }
     }
 
     #[test]

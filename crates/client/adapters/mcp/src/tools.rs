@@ -842,8 +842,9 @@ fn recall_tool() -> Tool {
     Tool::new(
         RECALL,
         "Search the project brain for lasting knowledge: decisions, features, lessons and repos. \
-         Exact repo, tag and path matches rank first, then keywords and meaning. Does not end \
-         your work.",
+         Use it before exploring code or a repo you do not know, even if your brief listed no \
+         entries. Exact repo, tag and path matches rank first, then keywords and meaning. Does \
+         not end your work.",
         Arc::new(schema),
     )
 }
@@ -915,9 +916,11 @@ fn learn_tool() -> Tool {
     ]);
     Tool::new(
         LEARN,
-        "Add a new entry to the brain or update/fix an existing one (such as a stale entry your \
-         work touches). Keep each entry to one topic of at most 600 characters. Does not end your \
-         work.",
+        "Write one small fact to the brain, in a sentence or two, linked to related entries; \
+         several facts are several entries, never a summary. Update the entry that holds a fact \
+         instead of adding another. Use it for what the next session would otherwise find out \
+         again, not for progress or what the code already says. 600 characters is a ceiling. Does \
+         not end your work.",
         Arc::new(schema),
     )
 }
@@ -1182,6 +1185,33 @@ mod tests {
                     Err(CallProblem::Arguments(_))
                 ));
             }
+        }
+    }
+
+    #[test]
+    fn recall_and_learn_say_when_to_use_them_and_ask_for_one_small_fact() {
+        let described = |name: &str| {
+            definitions()
+                .into_iter()
+                .find(|tool| tool.name == name)
+                .unwrap()
+                .description
+                .unwrap()
+                .to_string()
+        };
+        let recall = described("recall");
+        assert!(
+            recall.contains("before exploring code or a repo you do not know"),
+            "{recall}"
+        );
+        let learn = described("learn");
+        for told in [
+            "one small fact",
+            "never a summary",
+            "Update the entry that holds a fact",
+            "600 characters is a ceiling",
+        ] {
+            assert!(learn.contains(told), "{told:?} missing from {learn}");
         }
     }
 

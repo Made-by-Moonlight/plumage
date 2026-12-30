@@ -161,13 +161,17 @@ pub enum WorkspaceProblem {
 }
 
 impl WorkspaceProblem {
-    /// What the repo's server said, if that is all that was in the way.
+    /// Why the item's files could not be fetched, if that is all that was in the way.
     pub fn unreachable_remote(&self) -> Option<&str> {
         match self {
-            Self::NotPrepared(PrepareError::RemoteUnreachable(why))
-            | Self::NotReviewable(ReviewError::RemoteUnreachable(why))
+            Self::NotPrepared(
+                PrepareError::RemoteUnreachable(why) | PrepareError::LargeFiles(why),
+            )
+            | Self::NotReviewable(
+                ReviewError::RemoteUnreachable(why) | ReviewError::LargeFiles(why),
+            )
             | Self::NotReadable {
-                source: CheckoutError::RemoteUnreachable(why),
+                source: CheckoutError::RemoteUnreachable(why) | CheckoutError::LargeFiles(why),
                 ..
             } => Some(why),
             Self::NotPrepared(_)
@@ -1139,6 +1143,7 @@ impl<B: BoardApi, W: Workspaces> AgentSession<B, W> {
                     Err(
                         error @ (PrepareError::NotSaved(_)
                         | PrepareError::RemoteUnreachable(_)
+                        | PrepareError::LargeFiles(_)
                         | PrepareError::NoDefaultBranch
                         | PrepareError::UnknownCommit(_)
                         | PrepareError::Busy
@@ -1661,11 +1666,14 @@ impl<B: BoardApi, W: Workspaces> AgentSession<B, W> {
 
     /// Puts an item on the board that no plume takes until a person allows it. The plume keeps its
     /// own item and goes on with it.
-    pub async fn suggest(&mut self, draft: Draft) -> Result<ItemName, SuggestWorkError> {
-        self.assignment().map_err(|missing| match missing {
+    ///
+    /// Left without a project, a suggestion in the item's own repo is in the item's project.
+    pub async fn suggest(&mut self, mut draft: Draft) -> Result<ItemName, SuggestWorkError> {
+        let assignment = self.assignment().map_err(|missing| match missing {
             NoItem::Yet => SuggestWorkError::NoItemYet,
             NoItem::Anymore => SuggestWorkError::SessionOver,
         })?;
+        place_beside(&assignment.item, &mut draft);
         let suggested = BoardActions { api: &self.board }.suggest(&draft).await;
         self.heard(
             suggested
@@ -1678,6 +1686,8 @@ impl<B: BoardApi, W: Workspaces> AgentSession<B, W> {
             Err(
                 error @ (AddItemError::MissingOutcome
                 | AddItemError::UnknownLinkedItem(_)
+                | AddItemError::UnknownProject
+                | AddItemError::BoundElsewhere { .. }
                 | AddItemError::AlreadyExists
                 | AddItemError::UnknownVerifiedItem
                 | AddItemError::VerifiesAVerification
@@ -1953,6 +1963,15 @@ fn server_failed_a_split(error: &SplitItemError) -> bool {
     }
 }
 
+fn place_beside(held: &ItemDetail, draft: &mut Draft) {
+    let is_bound =
+        draft.verifies.is_some() || draft.links.reworks.is_some() || draft.links.parent.is_some();
+    let is_same_repo = draft.brief.repo.is_none() || draft.brief.repo == held.brief.repo;
+    if draft.links.project.is_none() && !is_bound && is_same_repo {
+        draft.links.project.clone_from(&held.card.project);
+    }
+}
+
 fn server_failed_a_suggestion(error: &AddItemError) -> bool {
     match error {
         AddItemError::ServerUnreachable(_)
@@ -1960,6 +1979,8 @@ fn server_failed_a_suggestion(error: &AddItemError) -> bool {
         | AddItemError::ServerMisbehaved(_) => true,
         AddItemError::MissingOutcome
         | AddItemError::UnknownLinkedItem(_)
+        | AddItemError::UnknownProject
+        | AddItemError::BoundElsewhere { .. }
         | AddItemError::AlreadyExists
         | AddItemError::UnknownVerifiedItem
         | AddItemError::VerifiesAVerification

@@ -58,6 +58,8 @@ pub enum Ending {
     Quiet,
     RanTooLong,
     ClaimLost,
+    /// The item's project was suspended, and its sessions are to end at once.
+    Suspended,
 }
 
 #[derive(Default)]
@@ -382,10 +384,12 @@ impl<P: RoostPorts> Keeper<P> {
                 && renewed.is_none_or(|at| now.since(at) >= pace.renew)
             {
                 renewed = Some(now);
-                if let Duty::Working { item, .. } = self.ledger.record().duty
-                    && matches!(self.keep_hold(&item).await, Ok(Hold::Done | Hold::Lost))
-                {
-                    return Ending::ClaimLost;
+                if let Duty::Working { item, .. } = self.ledger.record().duty {
+                    match self.keep_hold(&item).await {
+                        Ok(Hold::Ours) | Err(_) => {}
+                        Ok(Hold::OursToEnd) => return Ending::Suspended,
+                        Ok(Hold::Done | Hold::Lost) => return Ending::ClaimLost,
+                    }
                 }
                 if !self.keep_designer_holds().await {
                     return Ending::ClaimLost;

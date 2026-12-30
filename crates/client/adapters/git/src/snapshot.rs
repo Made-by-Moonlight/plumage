@@ -159,7 +159,7 @@ impl<'a> Snapshot<'a> {
             .submitted_work(&view, &head, &files.tree, subject)
             .await?;
         view.offer(&commit).await?;
-        self.mirror.receive(&view.dir, self.plume).await?;
+        view.hand_over(self.mirror, self.plume).await?;
         if !self.mirror.is_on_remote(&commit).await? {
             self.mirror.keep_submitted(&commit).await?;
         }
@@ -278,7 +278,7 @@ impl<'a> Snapshot<'a> {
         for (commit, _kind) in &wanted {
             view.offer(commit).await?;
         }
-        self.mirror.receive(&view.dir, self.plume).await?;
+        view.hand_over(self.mirror, self.plume).await?;
 
         let mut saved = Vec::new();
         for (commit, kind) in wanted {
@@ -344,6 +344,21 @@ impl<'a> Snapshot<'a> {
         }
     }
 
+    async fn known_index(&self, view: &View<'a>, index: &Path) -> Result<Option<Entries>, Trouble> {
+        if !disk::copy_with_its_time(&disk::index_beside(self.tree), index)? {
+            return Ok(None);
+        }
+        let listed = self
+            .git
+            .ask(view.call(&["ls-files", "--stage", "-z"]).with_index(index))
+            .await?;
+        let known = listed.success.then(|| entries(&listed.output)).flatten();
+        if known.is_none() {
+            disk::remove(index)?;
+        }
+        Ok(known)
+    }
+
     async fn has_conflicts(&self, view: &View<'a>) -> Result<bool, Trouble> {
         let unmerged = view
             .call(&["ls-files", "--unmerged", "-z"])
@@ -383,7 +398,21 @@ impl<'a> Snapshot<'a> {
         let plain = indexed
             .iter()
             .filter(|(_, entry)| entry.mode != LINK_TO_REPO);
-        self.fill(view, &index, index_lines(plain)).await?;
+        let mut filling = index_lines(plain.clone());
+        if let Some(known) = self.known_index(view, &index).await? {
+            let gone = Entry {
+                mode: "0".to_owned(),
+                id: "0".repeat(self.held.start.as_str().len()),
+            };
+            let absent = known
+                .keys()
+                .filter(|path| !indexed.contains_key(*path))
+                .map(|path| (path, &gone));
+            filling = index_lines(
+                absent.chain(plain.filter(|(path, entry)| known.get(*path) != Some(*entry))),
+            );
+        }
+        self.fill(view, &index, filling).await?;
 
         let mut chosen = b".\0".to_vec();
         let mut holds_repos = false;

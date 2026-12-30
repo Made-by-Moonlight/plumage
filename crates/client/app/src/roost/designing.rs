@@ -302,5 +302,6 @@ fn unwritten_because(ending: &Ending) -> String {
         Ending::Lingered | Ending::RanTooLong => "ran for too long".to_owned(),
         Ending::Quiet => "went quiet".to_owned(),
         Ending::ClaimLost => "lost the reply to another plume".to_owned(),
+        Ending::Suspended => "ended because the project was suspended".to_owned(),
     }
 }

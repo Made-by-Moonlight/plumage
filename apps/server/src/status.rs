@@ -3,7 +3,8 @@ use plumage_backend_app::{
     JoinWorkError, KeepChatReplyError, KeepPreviewError, ListDesignsError, ListPreviewedError,
     ListProjectsError, ListSignOffsError, ReadDesignError, ReadPreviewError, ReadProjectError,
     ReadWorkBriefError, RemoveProjectError, RestoreWorkError, SayInProjectError,
-    SignOffDesignError, StartProjectError, TakeWorkError,
+    SignOffDesignError, StartProjectError, SuspendProjectError, TakeWorkError,
+    UnsuspendProjectError,
 };
 use plumage_backend_app::{
     ActOnClaimError, AddItemError, AllowItemError, AnswerQuestionError, AskQuestionError,
@@ -297,6 +298,16 @@ pub fn add(error: &AddItemError) -> Status {
             message,
             vec![("item".to_owned(), item.to_string())],
         ),
+        AddItemError::UnknownProject(_) => no_project(message),
+        AddItemError::BoundElsewhere { item, project } => status_with(
+            Code::FailedPrecondition,
+            ErrorReason::BoundElsewhere,
+            message,
+            vec![
+                ("item".to_owned(), item.to_string()),
+                ("project".to_owned(), project.to_string()),
+            ],
+        ),
         AddItemError::AlreadyExists => {
             status(Code::AlreadyExists, ErrorReason::ItemAlreadyExists, message)
         }
@@ -333,6 +344,7 @@ pub fn claim(error: &ClaimItemError) -> Status {
         }
         ClaimItemError::AwaitsAnswer { question } => awaits_answer(question, message),
         ClaimItemError::Withdrawn { by } => withdrawn_by(by, message),
+        ClaimItemError::Suspended { by } => settled_by(ErrorReason::ProjectSuspended, by, message),
         ClaimItemError::Contended => status(Code::Aborted, ErrorReason::Contended, message),
         ClaimItemError::Unavailable(fault) => unavailable(fault),
     }
@@ -555,6 +567,7 @@ pub fn edit_item(error: &EditItemError) -> Status {
             message,
             vec![("item".to_owned(), item.to_string())],
         ),
+        EditItemError::UnknownProject(_) => no_project(message),
         EditItemError::ChecksOnVerification => status(
             Code::InvalidArgument,
             ErrorReason::ChecksOnVerification,
@@ -1088,6 +1101,35 @@ pub fn change_merge_gates(error: &ChangeMergeGatesError) -> Status {
     }
 }
 
+fn only_a_person(by: &PlumeName, message: String) -> Status {
+    status_with(
+        Code::PermissionDenied,
+        ErrorReason::NotAPerson,
+        message,
+        vec![("by".to_owned(), by.to_string())],
+    )
+}
+
+pub fn suspend_project(error: &SuspendProjectError) -> Status {
+    let message = error.to_string();
+    match error {
+        SuspendProjectError::UnknownProject => no_project(message),
+        SuspendProjectError::NotAPersonOrDesigner { by } => only_a_person(by, message),
+        SuspendProjectError::Contended => contended(message),
+        SuspendProjectError::Unavailable(fault) => unavailable(fault),
+    }
+}
+
+pub fn unsuspend_project(error: &UnsuspendProjectError) -> Status {
+    let message = error.to_string();
+    match error {
+        UnsuspendProjectError::UnknownProject => no_project(message),
+        UnsuspendProjectError::NotAPersonOrDesigner { by } => only_a_person(by, message),
+        UnsuspendProjectError::Contended => contended(message),
+        UnsuspendProjectError::Unavailable(fault) => unavailable(fault),
+    }
+}
+
 pub fn list_sign_offs(error: &ListSignOffsError) -> Status {
     let message = error.to_string();
     match error {
@@ -1238,8 +1280,8 @@ mod tests {
         ListBoardError, ListPlumeCostsError, ListPlumesError, ListPricesError, ListQuestionsError,
         OfferAgainError, OpenReworkError, ReportChecksError, ReportDesignUsageError,
         ReportMergeError, ReportStatusError, ReportUsageError, RequestContextError,
-        SaveProgressError, SetPriceError, SplitItemError, SubmitItemError, VerifyAgainError,
-        WithdrawItemError, WithdrawQuestionError,
+        SaveProgressError, SetPriceError, SplitItemError, SubmitItemError, SuspendProjectError,
+        UnsuspendProjectError, VerifyAgainError, WithdrawItemError, WithdrawQuestionError,
     };
     use plumage_backend_domain::LinkError;
     use plumage_kernel::{Fault, ItemName, PlumeName, QuestionId};
@@ -1276,6 +1318,36 @@ mod tests {
 
     fn first_question() -> QuestionId {
         QuestionId::of(&ItemName::parse("x").unwrap(), 1)
+    }
+
+    #[test]
+    fn suspending_and_taking_up_again_answer_with_their_own_reasons() {
+        let refused = |status: &Status| {
+            let details = status.get_error_details();
+            details.error_info().unwrap().reason.clone()
+        };
+        let suspending = [
+            SuspendProjectError::UnknownProject,
+            SuspendProjectError::NotAPersonOrDesigner { by: tawny() },
+            SuspendProjectError::Contended,
+            SuspendProjectError::Unavailable(fault()),
+        ];
+        let taking_up = [
+            UnsuspendProjectError::UnknownProject,
+            UnsuspendProjectError::NotAPersonOrDesigner { by: tawny() },
+            UnsuspendProjectError::Contended,
+            UnsuspendProjectError::Unavailable(fault()),
+        ];
+        let reasons = [
+            "ERROR_REASON_PROJECT_NOT_FOUND",
+            "ERROR_REASON_NOT_A_PERSON",
+            "ERROR_REASON_CONTENDED",
+            "ERROR_REASON_BOARD_UNAVAILABLE",
+        ];
+        let first = suspending.map(|error| refused(&super::suspend_project(&error)));
+        let second = taking_up.map(|error| refused(&super::unsuspend_project(&error)));
+        assert_eq!(first, reasons);
+        assert_eq!(second, reasons);
     }
 
     #[test]
@@ -1577,6 +1649,17 @@ mod tests {
                 super::add(&AddItemError::MissingOutcome)
             ),
             (
+                "AddItemError::UnknownProject",
+                super::add(&AddItemError::UnknownProject("finch".parse().unwrap(),)),
+            ),
+            (
+                "AddItemError::BoundElsewhere",
+                super::add(&AddItemError::BoundElsewhere {
+                    item: ItemName::parse("built").unwrap(),
+                    project: "finch".parse().unwrap(),
+                }),
+            ),
+            (
                 "AddItemError::UnknownLinkedItem",
                 super::add(&AddItemError::UnknownLinkedItem(
                     ItemName::parse("x").unwrap()
@@ -1631,6 +1714,10 @@ mod tests {
             (
                 "ClaimItemError::Withdrawn",
                 super::claim(&ClaimItemError::Withdrawn { by: tawny() })
+            ),
+            (
+                "ClaimItemError::Suspended",
+                super::claim(&ClaimItemError::Suspended { by: tawny() })
             ),
             (
                 "ClaimItemError::Contended",
@@ -2034,6 +2121,10 @@ mod tests {
                 super::edit_item(&EditItemError::UnknownLinkedItem(
                     ItemName::parse("ghost").unwrap()
                 ))
+            ),
+            (
+                "EditItemError::UnknownProject",
+                super::edit_item(&EditItemError::UnknownProject("finch".parse().unwrap(),)),
             ),
             (
                 "EditItemError::ChecksOnVerification",

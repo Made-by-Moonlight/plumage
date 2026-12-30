@@ -6,15 +6,15 @@ use std::time::Duration;
 use plumage_client_app::{
     Accepted, Archival, Assignee, Clock as _, IdeaSourceView, IdeaView, OpenWork, OtherWork,
     ProjectApi, ProjectApiError, ProjectGates, ProjectIdeas, ProjectList, ProjectOpen, ProjectView,
-    Proposing, WorkBrief,
+    Proposing, Suspended, WorkBrief,
 };
 use plumage_kernel::{
     Awaited, BuiltDifferently, ChatFiling, ChatImage, ChatMessage, ChatProposal, Decision,
     DesignPreview, DesignVersion, DraftItem, Fault, GateChange, GateRecord, Handled, IdeaLevel,
     ItemName, KeptDesign, Line, MergeGates, NamedWork, PlumeName, Previewed, Project, ProjectId,
     ProposalId, Prose, Recorded, ReplyHold, SentItem, Settlement, SignOff, Spec, SpecCause,
-    SpecLine, SpecLineId, SpecWording, Title, TrackerName, Work, WorkId, WorkIdeas, WorkRef,
-    WorkState, WorkWait, WorkWaits,
+    SpecLine, SpecLineId, SpecWording, Suspension, Title, TrackerName, Work, WorkId, WorkIdeas,
+    WorkRef, WorkState, WorkWait, WorkWaits,
 };
 
 use crate::FakeClock;
@@ -44,6 +44,13 @@ impl State {
     fn project(&self, id: &ProjectId) -> Result<&Project, ProjectApiError> {
         self.projects
             .iter()
+            .find(|project| &project.id == id)
+            .ok_or(ProjectApiError::UnknownProject)
+    }
+
+    fn project_mut(&mut self, id: &ProjectId) -> Result<&mut Project, ProjectApiError> {
+        self.projects
+            .iter_mut()
             .find(|project| &project.id == id)
             .ok_or(ProjectApiError::UnknownProject)
     }
@@ -526,6 +533,7 @@ impl FakeProjectApi {
             id,
             title: title.clone(),
             created_at: state.clock.now(),
+            suspended: None,
         };
         state.projects.push(project.clone());
         Ok(project)
@@ -1468,6 +1476,42 @@ impl ProjectApi for FakeProjectApi {
             Self::gates_view(&state, project)
         });
         std::future::ready(done)
+    }
+
+    fn suspend_project(
+        &self,
+        project: &ProjectId,
+        by: &PlumeName,
+        ends_sessions: bool,
+    ) -> impl Future<Output = Result<Suspended, ProjectApiError>> + Send {
+        let mut state = self.state();
+        let at = state.clock.now();
+        let done = state.project_mut(project).map(|project| {
+            let began = project.suspended.is_none();
+            let suspension = project.suspended.get_or_insert_with(|| Suspension {
+                by: by.clone(),
+                at,
+                ends_sessions,
+            });
+            suspension.ends_sessions |= ends_sessions;
+            Suspended {
+                suspension: suspension.clone(),
+                began,
+            }
+        });
+        std::future::ready(done)
+    }
+
+    fn unsuspend_project(
+        &self,
+        project: &ProjectId,
+        _by: &PlumeName,
+    ) -> impl Future<Output = Result<Option<Suspension>, ProjectApiError>> + Send {
+        let mut state = self.state();
+        let ended = state
+            .project_mut(project)
+            .map(|project| project.suspended.take());
+        std::future::ready(ended)
     }
 
     fn item_merge_gates(

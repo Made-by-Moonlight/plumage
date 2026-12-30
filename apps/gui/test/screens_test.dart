@@ -1,0 +1,110 @@
+import 'package:core_bridge/core_bridge.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:plumage_gui/rail.dart';
+import 'package:plumage_gui/work_screen.dart';
+
+import 'design_samples.dart';
+import 'pictures.dart';
+import 'samples.dart';
+
+void main() {
+  screen('UnderWay', const Size(1440, 1000), (tester, colors) async {
+    await tester.pumpWidget(
+      app(
+        underWay: underWayDesign,
+        workView: WorkView.underWay,
+        today: DateTime(2026, 12, 28),
+        colors: colors,
+      ),
+    );
+    await tester.pumpAndSettle();
+  });
+
+  screen('Feature', const Size(1440, 1120), (tester, colors) async {
+    await tester.pumpWidget(
+      app(
+        underWay: underWayDesign,
+        workView: WorkView.underWay,
+        colors: colors,
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Withdrawn section on the board'));
+    await tester.pumpAndSettle();
+  });
+
+  screen('Chat', const Size(1440, 900), (tester, colors) async {
+    await tester.pumpWidget(app(projectDesk: chatDesign, colors: colors));
+    await tester.tap(
+      find.byWidgetPredicate(
+        (one) => one is RailLink && one.section == Section.design,
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('project-plumage')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('3 replies'));
+    await tester.pumpAndSettle();
+  });
+
+  screen('PlumeWatch', const Size(1440, 900), (tester, colors) async {
+    final desk = FakePlumeWatchDesk(
+      entries: const [
+        WatchEntryDto(
+          plume: 'wren',
+          title: 'Show both lines in the app',
+          doing: 'Running the tests',
+          isQuiet: false,
+          isPaused: false,
+          here: true,
+        ),
+        WatchEntryDto(
+          plume: 'kite',
+          title: 'Package the tray for macOS',
+          doing: 'Thinking',
+          isQuiet: false,
+          isPaused: false,
+          here: true,
+        ),
+        WatchEntryDto(
+          plume: 'finch',
+          title: 'Search the brain',
+          doing: 'Quiet for 34 min',
+          isQuiet: true,
+          isPaused: false,
+          here: true,
+        ),
+      ],
+      sessions: {'wren': watchDesign},
+    );
+    await tester.pumpWidget(
+      app(
+        plumes: const PlumesDto(
+          here: true,
+          plumes: [
+            PlumeRowDto(
+              plume: 'wren',
+              activity: PlumeActivityDto.working,
+              doing: 'working on token-rotation',
+              runningOn: 'claude',
+              today: r'$3.40',
+            ),
+          ],
+        ),
+        watchDesk: desk,
+        colors: colors,
+      ),
+    );
+    await tester.tap(
+      find.byWidgetPredicate(
+        (one) => one is RailLink && one.section == Section.settings,
+      ),
+    );
+    await tester.pump();
+    await tester.tap(find.text('Plumes on this computer'));
+    await tester.pump();
+    await tester.tap(find.byKey(const Key('watch-wren')));
+    await tester.pumpAndSettle();
+  });
+}

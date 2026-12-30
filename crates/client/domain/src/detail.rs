@@ -4,8 +4,8 @@ use std::time::Duration;
 use plumage_kernel::ItemCost;
 use plumage_kernel::{
     BranchName, CheckCommand, CheckOutput, CommitId, Decision, DecisionId, DesignWait, Giver,
-    IssueRef, ItemEdit, ItemName, Line, Outcome, Phase, PlumeName, Prose, Question, QuestionId,
-    RepoName, SessionCost, StepKind, TokenUsage, UnixMillis, VerifyWhen, WorkId,
+    IssueRef, ItemEdit, ItemName, Line, Outcome, Phase, PlumeName, ProjectId, Prose, Question,
+    QuestionId, RepoName, SessionCost, StepKind, TokenUsage, UnixMillis, VerifyWhen, WorkId,
 };
 
 use crate::{Card, CardState, RepoGap, age_label, span_label};
@@ -31,6 +31,7 @@ pub struct Links {
     pub reworks: Option<ItemName>,
     pub decision: Option<Line>,
     pub decided_in: Option<DecisionId>,
+    pub project: Option<ProjectId>,
     pub issues: BTreeSet<IssueRef>,
     pub design: Option<DesignWait>,
 }
@@ -383,10 +384,13 @@ mod tests {
                 to_explain: None,
                 withdrawn: None,
                 waits_on_withdrawn: Vec::new(),
+                suspended: None,
+                waits_on_suspended: Vec::new(),
                 repo_gap: None,
                 needs: Vec::new(),
                 reworks: None,
                 decided_in: None,
+                project: None,
                 decision: None,
                 claimed_before: false,
                 picked_up_at: None,

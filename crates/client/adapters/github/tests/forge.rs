@@ -5,8 +5,8 @@ mod forge {
     use std::time::Duration;
 
     use plumage_client_app::{
-        CiState, Forge, MergeError, MergeMethod, OpenPullRequestError, PullRequest, PullState,
-        ReadCiError, RemoteAddress, RepoSource,
+        CiState, Forge, HostLogin, MergeError, MergeMethod, OpenPullRequestError, PullRequest,
+        PullState, ReadCiError, RemoteAddress, RepoSource,
     };
     use plumage_client_github::GithubForge;
     use plumage_client_testing::forge_contract::{
@@ -1503,7 +1503,10 @@ mod forge {
         assert!(GithubForge::is_home("github.com"));
         assert!(!GithubForge::is_home("gitlab.com"));
         let named = FakeGh::replaying(&[RecordedReply::ok("someone\n")]);
-        assert!(named.forge.is_logged_in("github.example.com").await);
+        assert_eq!(
+            named.forge.login_to("github.example.com").await,
+            HostLogin::LoggedIn
+        );
         assert_eq!(
             named.calls(),
             [["config", "get", "user", "--host", "github.example.com"]]
@@ -1512,13 +1515,31 @@ mod forge {
             RecordedReply::err(1, "", "could not find key"),
             RecordedReply::ok(""),
         ]);
-        assert!(by_token.forge.is_logged_in("github.example.com").await);
-        let other = FakeGh::replaying(&[
-            RecordedReply::err(1, "", "could not find key"),
-            RecordedReply::err(1, "", "You are not logged into any accounts"),
-        ]);
-        assert!(!other.forge.is_logged_in("git.example.com").await);
+        assert_eq!(
+            by_token.forge.login_to("github.example.com").await,
+            HostLogin::LoggedIn
+        );
+        for (said, expected) in [
+            (
+                "You are not logged into any accounts on git.example.com",
+                HostLogin::NotLoggedIn,
+            ),
+            (
+                "error connecting to git.example.com",
+                HostLogin::Unreachable("error connecting to git.example.com".to_owned()),
+            ),
+            ("it broke", HostLogin::Failed("it broke".to_owned())),
+        ] {
+            let fake = FakeGh::replaying(&[
+                RecordedReply::err(1, "", "could not find key"),
+                RecordedReply::err(1, "", said),
+            ]);
+            assert_eq!(fake.forge.login_to("git.example.com").await, expected);
+        }
         let missing = GithubForge::with_program("/nowhere/gh");
-        assert!(!missing.is_logged_in("git.example.com").await);
+        assert_eq!(
+            missing.login_to("git.example.com").await,
+            HostLogin::NoProgram
+        );
     }
 }

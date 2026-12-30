@@ -58,7 +58,7 @@ impl<P: RoostPorts> Keeper<P> {
             Duty::Working { item, repo, .. } => Some((item, repo)),
             Duty::Submitted { item, repo } => match self.keep_hold(item).await {
                 Ok(Hold::Done) => None,
-                Ok(Hold::Ours | Hold::Lost) | Err(_) => Some((item, repo)),
+                Ok(Hold::Ours | Hold::OursToEnd | Hold::Lost) | Err(_) => Some((item, repo)),
             },
         };
         let chosen = record.removal.map(|removal| removal.unsaved);
@@ -146,7 +146,7 @@ impl<P: RoostPorts> Keeper<P> {
         let plume = self.ledger.record().setup.plume;
         for name in self.held_items().await? {
             let left = packed.and_then(|all| all.iter().rev().find(|left| left.item == name));
-            if self.keep_hold(&name).await? != Hold::Ours {
+            if !self.keep_hold(&name).await?.is_ours() {
                 if let Some(left) = left {
                     self.say_if_unknown(left).await?;
                 }

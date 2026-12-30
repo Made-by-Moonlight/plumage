@@ -1,16 +1,16 @@
 use plumage_backend_app::{
     Change, ChatStore, ChatWriteError, Detail, IdeaStore, IdeasWrite, InsertError, ItemStore,
-    ItemStoreError, PresenceStore, Revision, SpecStore, Stored, TakeError, UpdateError, UsageStore,
-    WorkAsked, WorkWaitStore,
+    ItemStoreError, PresenceStore, Revision, SpecStore, Stored, SuspensionWrite, TakeError,
+    UpdateError, UsageStore, WorkAsked, WorkWaitStore,
 };
 use plumage_backend_domain::{DesignUsage, Item, MarkedStep, ModelPrice, Question, SessionUsage};
 use plumage_backend_postgres::PgItemStore;
 use plumage_backend_sqlite::SqliteItemStore;
 use plumage_kernel::{
     Awaited, BuiltDifferently, ChatMessage, Design, DesignPreview, DesignVersion, GateRecord, Idea,
-    IdeaSource, ItemName, KeptDesign, Line, MergeGates, PlumeName, PlumePresence, Previewed,
-    Project, ProjectId, QuestionId, SignOff, SpecLine, SpecLineId, SpecWording, StepKind,
-    UnixMillis, Work, WorkId, WorkIdeas, WorkWait,
+    IdeaSource, ItemName, KeptDesign, Line, MergeGates, PastSuspension, PlumeName, PlumePresence,
+    Previewed, Project, ProjectId, QuestionId, SignOff, SpecLine, SpecLineId, SpecWording,
+    StepKind, Suspension, UnixMillis, Work, WorkId, WorkIdeas, WorkWait,
 };
 
 pub enum AnyStore {
@@ -584,6 +584,37 @@ impl ChatStore for AnyStore {
         }
     }
 
+    async fn suspensions(
+        &self,
+        project: &ProjectId,
+    ) -> Result<Vec<PastSuspension>, ItemStoreError> {
+        match self {
+            AnyStore::Sqlite(store) => store.suspensions(project).await,
+            AnyStore::Postgres(store) => store.suspensions(project).await,
+        }
+    }
+
+    async fn write_suspension(
+        &self,
+        project: &ProjectId,
+        expected: Option<&Suspension>,
+        write: &SuspensionWrite,
+        items: &[Change],
+    ) -> Result<(), ChatWriteError> {
+        match self {
+            AnyStore::Sqlite(store) => {
+                store
+                    .write_suspension(project, expected, write, items)
+                    .await
+            }
+            AnyStore::Postgres(store) => {
+                store
+                    .write_suspension(project, expected, write, items)
+                    .await
+            }
+        }
+    }
+
     async fn merge_gate_changes(
         &self,
         project: &ProjectId,
@@ -591,13 +622,6 @@ impl ChatStore for AnyStore {
         match self {
             AnyStore::Sqlite(store) => store.merge_gate_changes(project).await,
             AnyStore::Postgres(store) => store.merge_gate_changes(project).await,
-        }
-    }
-
-    async fn project_of_item(&self, item: &ItemName) -> Result<Option<ProjectId>, ItemStoreError> {
-        match self {
-            AnyStore::Sqlite(store) => store.project_of_item(item).await,
-            AnyStore::Postgres(store) => store.project_of_item(item).await,
         }
     }
 

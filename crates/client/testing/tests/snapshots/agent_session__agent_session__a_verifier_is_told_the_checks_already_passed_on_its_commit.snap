@@ -8,6 +8,8 @@ Folder: <folder>
 Commit: <commit>
 The files are exactly that commit. They were put there just now, after you started, so read them again. Nothing you change there is kept.
 
+Before you explore code or a repo you do not know, `recall` what the brain holds about it.
+
 Do this:
 1. Find out for yourself whether the outcome of a is true. Do not rely on what its builder says. Where it answers each point, take every answer as a claim to test, not as proof: find the test it names, and see that it fails without the change.
 2. Plumage already ran the checks of a on this exact commit, in a clean copy of it, and every one passed. They are listed below, under `Checks Plumage ran`. Do not run them again. Judge the work against its outcome and every point listed for the verifier. Where your harness allows it, you may run narrower commands of your own, such as a single test, to see something for yourself.

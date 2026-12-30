@@ -91,7 +91,10 @@ impl<S: ItemStore + UsageStore + ChatStore, C: Clock> ActOnClaim<'_, S, C> {
                     follow(self.store, now, Some(&stored.item), &changed)
                         .await
                         .map_err(unavailable)?;
-                    return Ok(changed);
+                    return Ok(Item {
+                        state: changed.state_at(now),
+                        ..changed
+                    });
                 }
                 Err(UpdateError::Stale) => {}
                 Err(UpdateError::Unavailable(fault)) => {

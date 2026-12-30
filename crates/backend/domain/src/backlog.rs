@@ -2,8 +2,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::time::Duration;
 
 use plumage_kernel::{
-    CommitId, Craft, DesignWait, ItemName, MOST_REWORKS_TO_LAND, PlumeName, Prose, ROOST_SILENT,
-    RepoName, ReworkReason, ReworkStuck, Tag, Title, UnixMillis, Verdict, VerifyAgainReason,
+    CommitId, Craft, DesignWait, ItemName, MOST_REWORKS_TO_LAND, PlumeName, ProjectId, Prose,
+    ROOST_SILENT, RepoName, ReworkReason, ReworkStuck, Tag, Title, UnixMillis, Verdict,
+    VerifyAgainReason,
 };
 
 use crate::hold::{Stuck, first_fault, why_not_fixed_again};
@@ -175,6 +176,7 @@ impl<'a> Backlog<'a> {
                 | ClaimError::NeedsPerson
                 | ClaimError::AwaitsAnswer { .. }
                 | ClaimError::Withdrawn { .. }
+                | ClaimError::Suspended { .. }
                 | ClaimError::ClaimedByOther { .. },
             ) => None,
         }
@@ -197,6 +199,7 @@ impl<'a> Backlog<'a> {
 
     fn skip_after_giving_up(&self, item: &Item, plume: &PlumeName) -> Option<UnixMillis> {
         let gave_up_at = *item.given_up_by.get(plume)?;
+        let gave_up_at = gave_up_at.plus(item.stood_still(gave_up_at, self.now));
         let until = gave_up_at.plus(GIVING_UP_LASTS);
         let needs_moved = item
             .links
@@ -208,6 +211,7 @@ impl<'a> Backlog<'a> {
 
     fn skip_after_holding_back(&self, item: &Item, plume: &PlumeName) -> Option<UnixMillis> {
         let held_at = *item.held_back_by.get(plume)?;
+        let held_at = held_at.plus(item.stood_still(held_at, self.now));
         let until = held_at.plus(HELD_BACK_LASTS);
         let work_ended = self
             .items
@@ -229,8 +233,14 @@ impl<'a> Backlog<'a> {
     pub fn as_skipping(&self, item: &Item) -> Item {
         let mut given_up_by = item.given_up_by.clone();
         given_up_by.retain(|plume, _| self.skip_after_giving_up(item, plume).is_some());
+        for at in given_up_by.values_mut() {
+            *at = at.plus(item.stood_still(*at, self.now));
+        }
         let mut held_back_by = item.held_back_by.clone();
         held_back_by.retain(|plume, _| self.skip_after_holding_back(item, plume).is_some());
+        for at in held_back_by.values_mut() {
+            *at = at.plus(item.stood_still(*at, self.now));
+        }
         Item {
             given_up_by,
             held_back_by,
@@ -414,6 +424,27 @@ impl<'a> Backlog<'a> {
             .collect()
     }
 
+    pub fn suspended_behind(&self, item: &Item) -> BTreeSet<(&'a ItemName, &'a ProjectId)> {
+        if item.suspended.is_some() {
+            return BTreeSet::new();
+        }
+        item.links
+            .needs
+            .iter()
+            .filter(|need| !self.has_landed(need))
+            .flat_map(|need| self.with_what_followed(need))
+            .filter_map(|name| {
+                let behind = self.items.get(name).copied()?;
+                let idle = match behind.state_at(self.now) {
+                    ItemState::Open | ItemState::Waiting(_) => behind.withdrawn.is_none(),
+                    ItemState::Claimed(_) | ItemState::Done(_) => false,
+                };
+                (behind.suspended.is_some() && idle)
+                    .then_some((name, behind.links.project.as_ref()?))
+            })
+            .collect()
+    }
+
     pub fn has_passed_verification(&self, work: &ItemName) -> bool {
         self.items.get_key_value(work).is_some_and(|(name, _)| {
             self.verifications_of(name)
@@ -465,7 +496,10 @@ impl<'a> Backlog<'a> {
                 reads: built.brief.reads.clone(),
                 ..Brief::default()
             },
-            links: Links::default(),
+            links: Links {
+                project: built.links.project.clone(),
+                ..Links::default()
+            },
             added_at: self.now,
             state: ItemState::Open,
             given_up_by: BTreeMap::new(),
@@ -478,6 +512,7 @@ impl<'a> Backlog<'a> {
             first_claimed_at: None,
             worked: Some(Duration::ZERO),
             merge_wait: None,
+            suspended: None,
         }
     }
 
@@ -579,6 +614,7 @@ impl<'a> Backlog<'a> {
             first_claimed_at: None,
             worked: Some(Duration::ZERO),
             merge_wait: None,
+            suspended: None,
         };
         (rework, reworks_so_far)
     }
