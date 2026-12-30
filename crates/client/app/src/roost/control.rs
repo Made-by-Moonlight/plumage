@@ -1,5 +1,6 @@
 use std::future::Future;
 use std::num::NonZeroU32;
+use std::path::Path;
 
 use plumage_kernel::{CheckCommand, Fault, ItemName, PlumeName, RepoName, UnixMillis, WorkId};
 
@@ -496,6 +497,15 @@ pub trait RoostControl: Send + Sync {
         &self,
         repo: &RepoSource,
     ) -> impl Future<Output = Result<(), RoostControlError>> + Send;
+
+    /// What is missing before work in the repo can start, one line each, found against the remote
+    /// and its host. `near` is a folder in a checkout of the same remote on this machine, if one
+    /// is at hand. Nothing is added or pushed. An empty list means nothing is missing.
+    fn check_repo(
+        &self,
+        repo: &RepoSource,
+        near: Option<&Path>,
+    ) -> impl Future<Output = Result<Vec<String>, RoostControlError>> + Send;
 
     /// Gives every item in the repo that names no checks of its own these, from its next claim on.
     /// Empty gives none.

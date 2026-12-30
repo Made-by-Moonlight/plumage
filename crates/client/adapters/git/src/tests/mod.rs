@@ -4,6 +4,7 @@ mod checkout;
 mod cleaning;
 mod craft;
 mod identity;
+mod inspecting;
 mod large;
 mod leaving;
 mod leftovers;
