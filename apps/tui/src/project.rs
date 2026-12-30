@@ -6,10 +6,10 @@ use plumage_client_app::{
     ShownDesign, Suspended, age_label, chat_notice, find_lines, read_in_full_hint, show_designs,
 };
 use plumage_kernel::{
-    AerieKind, BuiltDifferently, ChatMessage, ChatProposal, GateChange, GateKind, Given, Line,
-    NamedWork, PlumeName, Preview, Project, ProjectId, ProposalId, Prose, SentItem, Settlement,
-    Spec, SpecCause, SpecLine, SpecLineId, Title, Told, TrackerName, UnixMillis, WorkId, WorkIdeas,
-    WorkRef, WorkState, WorkWait, WorkWaits,
+    AerieKind, BuiltDifferently, ChatMessage, ChatProposal, GateChange, GateKind, Given, IdeaHost,
+    Line, NamedWork, PlumeName, Preview, Project, ProjectId, ProposalId, Prose, SentItem,
+    Settlement, Spec, SpecCause, SpecLine, SpecLineId, Title, Told, TrackerName, UnixMillis,
+    WorkId, WorkIdeas, WorkRef, WorkState, WorkWait, WorkWaits,
 };
 
 use crate::commands::{named, print, say};
@@ -180,15 +180,21 @@ fn age_stamp(at: UnixMillis) -> String {
     )
 }
 
+fn place(host: IdeaHost, owner: &TrackerName, repo: &TrackerName) -> String {
+    match host {
+        IdeaHost::GitHub => format!("github.com/{owner}/{repo}"),
+        IdeaHost::GitLab => format!("gitlab.com/{owner}/{repo}"),
+    }
+}
+
 fn ideas_text(project: &ProjectId, shown: &ProjectIdeas) -> String {
     let Some(source) = &shown.source else {
         return format!("{project} takes no ideas in\n");
     };
     let people: Vec<&str> = source.people.iter().map(TrackerName::as_str).collect();
     let mut text = format!(
-        "{project} takes its ideas from github.com/{}/{}, counting {}\n",
-        source.owner,
-        source.repo,
+        "{project} takes its ideas from {}, counting {}\n",
+        place(source.host, &source.owner, &source.repo),
         people.join(", ")
     );
     let lines: Vec<String> = shown
@@ -234,14 +240,19 @@ async fn ideas_command<A: ProjectApi>(api: &A, command: IdeasCommand) -> ExitCod
         IdeasCommand::Connect {
             project,
             repo,
+            host,
             people,
             person,
         } => {
-            let Some((owner, name)) = repo.split_once('/') else {
+            let Some((owner, name)) = repo.rsplit_once('/') else {
                 eprintln!("plumage: repo: {repo:?} is not OWNER/REPO");
                 return ExitCode::FAILURE;
             };
-            let (owner, name) = match (TrackerName::parse(owner), TrackerName::parse(name)) {
+            let owner = match host {
+                IdeaHost::GitHub => TrackerName::parse(owner),
+                IdeaHost::GitLab => TrackerName::parse_namespace(owner),
+            };
+            let (owner, name) = match (owner, TrackerName::parse(name)) {
                 (Ok(owner), Ok(name)) => (owner, name),
                 (Err(error), _) | (_, Err(error)) => {
                     eprintln!("plumage: repo: {error}");
@@ -249,14 +260,26 @@ async fn ideas_command<A: ProjectApi>(api: &A, command: IdeasCommand) -> ExitCod
                 }
             };
             let people = if people.is_empty() {
-                vec![owner.clone()]
+                let first = owner.as_str().split('/').next().unwrap_or_default();
+                match TrackerName::parse(first) {
+                    Ok(person) => vec![person],
+                    Err(error) => {
+                        eprintln!("plumage: repo: {error}");
+                        return ExitCode::FAILURE;
+                    }
+                }
             } else {
                 people
             };
             say(api
-                .connect_ideas(&named(person), &project, &owner, &name, &people)
+                .connect_ideas(&named(person), &project, host, &owner, &name, &people)
                 .await
-                .map(|()| format!("{project} takes its ideas from github.com/{owner}/{name}\n")))
+                .map(|()| {
+                    format!(
+                        "{project} takes its ideas from {}\n",
+                        place(host, &owner, &name)
+                    )
+                }))
         }
         IdeasCommand::Disconnect { project, person } => say(api
             .disconnect_ideas(&named(person), &project)
@@ -1670,15 +1693,89 @@ mod tests {
         );
     }
 
+    #[tokio::test]
+    async fn a_gitlab_project_inside_groups_is_connected_and_named_by_where_it_lives() {
+        use std::process::ExitCode;
+        use std::time::Duration;
+
+        use plumage_client_app::ProjectApi;
+        use plumage_client_testing::{FakeClock, FakeProjectApi};
+        use plumage_kernel::IdeaHost;
+
+        use super::ideas_command;
+        use crate::IdeasCommand;
+
+        let project: ProjectId = "shop".parse().unwrap();
+        let api = FakeProjectApi::new(&FakeClock::at(UnixMillis::new(5)), Duration::from_secs(60))
+            .with_project(Project {
+                id: project.clone(),
+                title: Title::parse("Shop").unwrap(),
+                created_at: UnixMillis::new(1),
+                suspended: None,
+            });
+
+        let code = ideas_command(
+            &api,
+            IdeasCommand::Connect {
+                project: project.clone(),
+                repo: "Moon/Tools/Shop".to_owned(),
+                host: IdeaHost::GitLab,
+                people: Vec::new(),
+                person: None,
+            },
+        )
+        .await;
+
+        assert_eq!(code, ExitCode::SUCCESS);
+        let source = api.read_ideas(&project).await.unwrap().source.unwrap();
+        assert_eq!(
+            (
+                source.host,
+                source.owner.as_str(),
+                source.repo.as_str(),
+                source
+                    .people
+                    .iter()
+                    .map(ToString::to_string)
+                    .collect::<Vec<_>>()
+            ),
+            (
+                IdeaHost::GitLab,
+                "moon/tools",
+                "shop",
+                vec!["moon".to_owned()]
+            )
+        );
+        let text = ideas_text(&project, &api.read_ideas(&project).await.unwrap());
+        assert!(
+            text.starts_with(
+                "shop takes its ideas from gitlab.com/moon/tools/shop, counting moon\n"
+            )
+        );
+        let bare = ideas_command(
+            &api,
+            IdeasCommand::Connect {
+                project,
+                repo: "shop".to_owned(),
+                host: IdeaHost::GitLab,
+                people: Vec::new(),
+                person: None,
+            },
+        )
+        .await;
+        assert_eq!(bare, ExitCode::FAILURE);
+    }
+
     #[test]
     fn ideas_are_listed_with_their_level_and_what_is_held_back() {
         use plumage_client_app::{IdeaSourceView, IdeaView, ProjectIdeas};
-        use plumage_kernel::{IdeaLevel, Told, TrackerName};
+        use plumage_kernel::{IdeaHost, IdeaLevel, Told, TrackerName};
 
         let project = "shop".parse().unwrap();
         let name = |raw: &str| TrackerName::parse(raw).unwrap();
         let shown = ProjectIdeas {
             source: Some(IdeaSourceView {
+                host: IdeaHost::GitHub,
                 owner: name("moon"),
                 repo: name("shop"),
                 people: vec![name("ada")],

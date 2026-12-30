@@ -6,10 +6,10 @@ use crate::Assignee;
 use plumage_kernel::{
     AerieAct, AerieKind, AerieSwitches, BuiltDifferently, ChatFiling, ChatImage, ChatMessage,
     Decision, DesignPreview, DesignVersion, DraftItem, Fault, FeatureItem, GateChange, GateRecord,
-    IdeaLevel, ItemName, KeptDesign, Line, MergeGates, PlumeName, Previewed, Project, ProjectId,
-    ProposalId, Prose, Question, QuestionId, Ruling, Settlement, SignOff, Spec, SpecCause,
-    SpecLine, SpecLineId, Suspension, Title, Told, TrackerName, UnixMillis, Work, WorkId,
-    WorkIdeas, WorkRef, WorkWait, WorkWaits,
+    IdeaHost, IdeaLevel, ItemName, KeptDesign, Line, MergeGates, PlumeName, Previewed, Project,
+    ProjectId, ProposalId, Prose, Question, QuestionId, Ruling, Settlement, SignOff, Spec,
+    SpecCause, SpecLine, SpecLineId, Suspension, Title, Told, TrackerName, UnixMillis, Work,
+    WorkId, WorkIdeas, WorkRef, WorkWait, WorkWaits,
 };
 
 /// A piece of work that is not done, with the question of a plume that waits on a person for it.
@@ -127,6 +127,7 @@ pub struct IdeaView {
 /// Where a project's ideas come from.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct IdeaSourceView {
+    pub host: IdeaHost,
     pub owner: TrackerName,
     pub repo: TrackerName,
     pub people: Vec<TrackerName>,
@@ -435,13 +436,14 @@ pub trait ProjectApi: Send + Sync {
         wait: &WorkWait,
     ) -> impl Future<Output = Result<(), ProjectApiError>> + Send;
 
-    /// Names the GitHub repo the project's ideas come from and the people whose issues and labels
+    /// Names the GitHub repo or GitLab project the project's ideas come from and the people whose issues and labels
     /// count there. Issues open now come in as Keep. Refused with `NotAPerson` for a plume or a
     /// designer, and with `InvalidFields` for no people.
     fn connect_ideas(
         &self,
         by: &PlumeName,
         project: &ProjectId,
+        host: IdeaHost,
         owner: &TrackerName,
         repo: &TrackerName,
         people: &[TrackerName],

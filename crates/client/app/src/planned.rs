@@ -3,7 +3,9 @@ use std::collections::BTreeMap;
 use plumage_client_domain::{
     Card, Home, ItemDetail, Planned, PlannedIdea, PlannedInput, features_under_way,
 };
-use plumage_kernel::{Fault, IdeaLevel, ItemName, PlumeName, ProjectId, WorkRef, WorkWait};
+use plumage_kernel::{
+    Fault, IdeaHost, IdeaLevel, ItemName, PlumeName, ProjectId, WorkRef, WorkWait,
+};
 
 use crate::atlas::{Trouble, board_trouble};
 use crate::{
@@ -182,6 +184,10 @@ impl<B: BoardApi, P: ProjectApi> PlannedActions<'_, B, P> {
         let Some(source) = read.source else {
             return Vec::new();
         };
+        let host = match source.host {
+            IdeaHost::GitHub => "GitHub",
+            IdeaHost::GitLab => "GitLab",
+        };
         read.ideas
             .into_iter()
             .filter(|idea| !idea.held && !idea.title.is_empty())
@@ -192,7 +198,7 @@ impl<B: BoardApi, P: ProjectApi> PlannedActions<'_, B, P> {
                 title: idea.title,
                 level: idea.level,
                 url: idea.url,
-                source: format!("GitHub {}/{} #{}", source.owner, source.repo, idea.number),
+                source: format!("{host} {}/{} #{}", source.owner, source.repo, idea.number),
             })
             .collect()
     }
