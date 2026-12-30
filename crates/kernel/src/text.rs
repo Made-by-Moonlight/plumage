@@ -2,8 +2,8 @@ use std::fmt;
 use std::str::FromStr;
 
 use crate::{
-    CommitId, DecisionId, Finding, ItemName, PointResult, QuestionId, ReworkReason, StillFailing,
-    VerifyAgainReason,
+    CommitId, DecisionId, Finding, ItemName, PointResult, QuestionId, ReworkReason,
+    SmallDifference, StillFailing, VerifyAgainReason,
 };
 
 /// Why a piece of text cannot be kept on an item.
@@ -421,6 +421,7 @@ impl Prose {
         summary: &Prose,
         points: &[(&Line, &PointResult)],
         other: Option<&Prose>,
+        small: &[SmallDifference],
     ) -> Self {
         let share = MOST_OF_FINDINGS / points.len().max(1) / 3;
         let mut lines = vec![
@@ -445,6 +446,17 @@ impl Prose {
                 "Another fault, which belongs to no point: {}",
                 shortened(other.as_str(), MOST_OF_A_FAULT * 4)
             ));
+        }
+        if !small.is_empty() {
+            lines.push("Small visual differences, which are not faults:".to_owned());
+            let share = MOST_OF_SMALL_DIFFERENCES / small.len();
+            for difference in small {
+                lines.push(format!(
+                    "- {}: {}",
+                    shortened(difference.screen.as_str(), MOST_OF_A_FAULT / 2),
+                    shortened(difference.what.as_str(), share)
+                ));
+            }
         }
         Self(lines.join("\n"))
     }
@@ -510,6 +522,7 @@ const MOST_OF_A_SUMMARY: usize = 2_000;
 const MOST_OF_ANSWERS: usize = 6_000;
 const MOST_OF_FINDINGS: usize = 4_000;
 const MOST_OF_A_FAULT: usize = 200;
+const MOST_OF_SMALL_DIFFERENCES: usize = 1_000;
 const MOST_OF_WHAT_WAS_SAID: usize = 3_000;
 const MOST_OF_A_VERDICT_WITH_HISTORY: usize = 6_000;
 
@@ -746,7 +759,9 @@ mod tests {
         AnswerText, BranchName, CheckCommand, CheckOutput, Choice, Choices, ChoicesError, Line,
         Outcome, Prose, QuestionText, Remark, RepoName, TextError,
     };
-    use crate::{DecisionId, Finding, ItemName, PointResult, QuestionId, Said, StillFailing};
+    use crate::{
+        DecisionId, Finding, ItemName, PointResult, QuestionId, Said, SmallDifference, StillFailing,
+    };
 
     #[test]
     fn a_failed_verdict_note_is_known_and_others_are_not() {
@@ -795,6 +810,7 @@ mod tests {
             &summary,
             &[(&first, &passed), (&second, &failed)],
             Some(&other),
+            &[],
         );
 
         let told = told.as_str();
@@ -803,6 +819,28 @@ mod tests {
         assert!(told.contains("Wrong: Nothing is printed"));
         assert!(told.contains("To do: Print the table"));
         assert!(told.contains("belongs to no point: The docs are stale"));
+    }
+
+    #[test]
+    fn a_verdict_lists_small_differences_apart_from_faults() {
+        let summary = Prose::parse("Looks right").unwrap();
+        let first = Line::parse("It parses").unwrap();
+        let passed = PointResult {
+            point: 1,
+            finding: Finding::Passed,
+        };
+        let small = [SmallDifference {
+            screen: Line::parse("Under way").unwrap(),
+            what: Prose::parse("The gap is 8, not 12").unwrap(),
+        }];
+
+        let told = Prose::judged_point_by_point(&summary, &[(&first, &passed)], None, &small);
+
+        assert!(
+            told.as_str()
+                .contains("Small visual differences, which are not faults:")
+        );
+        assert!(told.as_str().contains("- Under way: The gap is 8, not 12"));
     }
 
     #[test]
@@ -819,7 +857,7 @@ mod tests {
         };
         let points: Vec<_> = (0..60).map(|_| (&point, &failed)).collect();
 
-        let told = Prose::judged_point_by_point(&summary, &points, Some(&long));
+        let told = Prose::judged_point_by_point(&summary, &points, Some(&long), &[]);
 
         assert_eq!(Prose::parse(told.as_str()), Ok(told));
     }
