@@ -3,16 +3,16 @@ use std::collections::BTreeMap;
 use plumage_client_domain::{Card, CardState};
 use plumage_kernel::{BranchName, ItemName, Remark};
 
-use super::keeper::Keeper;
+use super::keeper::Desk;
 use super::pulling::opened;
 use super::trouble::Trouble;
 use crate::{Forge as _, PullState, RepoSource, RoostPorts};
 
-impl<P: RoostPorts> Keeper<P> {
+impl<P: RoostPorts> Desk<P> {
     /// Closes the open pull requests of work that was withdrawn, and of every attempt a merged
     /// rework replaces. Each item is looked at until its pull request has settled, and branches
     /// are left as they are.
-    pub(super) async fn close_pulls_after_a_merge(&mut self) -> Result<(), Trouble> {
+    pub(super) async fn close_pulls_after_a_merge(&self) -> Result<(), Trouble> {
         let cards = self
             .board()
             .cards()
@@ -22,14 +22,14 @@ impl<P: RoostPorts> Keeper<P> {
     }
 
     pub(super) async fn close_pulls_of_withdrawn_and_replaced(
-        &mut self,
+        &self,
         cards: &[Card],
     ) -> Result<(), Trouble> {
         let by_name: BTreeMap<&ItemName, &Card> =
             cards.iter().map(|card| (&card.name, card)).collect();
         let closed = Remark::pull_request_closed();
         for card in cards {
-            if self.pulls_swept.contains(&card.name) {
+            if self.signs().pulls_swept.contains(&card.name) {
                 continue;
             }
             match &card.withdrawn {
@@ -42,18 +42,18 @@ impl<P: RoostPorts> Keeper<P> {
         Ok(())
     }
 
-    async fn close_withdrawn(&mut self, work: &ItemName) -> Result<(), Trouble> {
+    async fn close_withdrawn(&self, work: &ItemName) -> Result<(), Trouble> {
         let Some(source) = self.source_of(work).await? else {
             return Ok(());
         };
         let comment = format!("Plumage closed this because {work} was withdrawn.");
         self.close_pull(&source, work, &comment).await?;
-        self.pulls_swept.insert(work.clone());
+        self.signs().pulls_swept.insert(work.clone());
         Ok(())
     }
 
     async fn close_replaced(
-        &mut self,
+        &self,
         rework: &Card,
         by_name: &BTreeMap<&ItemName, &Card>,
     ) -> Result<(), Trouble> {
@@ -88,7 +88,7 @@ impl<P: RoostPorts> Keeper<P> {
                 }
             }
         }
-        self.pulls_swept.insert(rework.name.clone());
+        self.signs().pulls_swept.insert(rework.name.clone());
         Ok(())
     }
 

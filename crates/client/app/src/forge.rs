@@ -2,7 +2,7 @@ use std::future::Future;
 
 use plumage_kernel::{BranchName, CommitId, Fault};
 
-use crate::RepoSource;
+use crate::{RepoSource, Toolchain};
 
 /// A pull request on the forge, as it is right now.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -14,6 +14,8 @@ pub struct PullRequest {
     /// The commit the branch is at.
     pub head: CommitId,
     pub merged: bool,
+    /// Somebody closed it without a merge.
+    pub closed: bool,
     /// The commit the merge put on the default branch, once the pull request is merged.
     pub merge_commit: Option<CommitId>,
     /// Where a person sees the pull request, such as its page on the forge.
@@ -116,10 +118,27 @@ pub enum MergeError {
     Unavailable(#[source] Fault),
 }
 
+/// What a forge's own program says about its login to a host.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum HostLogin {
+    LoggedIn,
+    NotLoggedIn,
+    /// The program is in none of the folders that are looked in.
+    NoProgram,
+    /// The host did not answer the program, so ask again later.
+    Unreachable(String),
+    /// The program failed in another way, in its own words.
+    Failed(String),
+}
+
 /// The forge a repo's pull requests live on. Implemented in `client/adapters/github` and
 /// `client/adapters/gitlab`, where a pull request is a merge request. Every call asks the forge
 /// what is true now, so a roost that restarts mid-way can go on.
 pub trait Forge: Send + Sync {
+    /// Looks for the forge's program in this toolchain's folders before the roost's own `PATH`,
+    /// from the next call on.
+    fn use_toolchain(&self, toolchain: &Toolchain);
+
     /// The pull request for a pushed branch, which is opened if there is none. Calling it again
     /// returns the same pull request. An open one gets this title if the title is a semantic commit
     /// subject and its own is not.
@@ -129,6 +148,14 @@ pub trait Forge: Send + Sync {
         branch: &BranchName,
         title: &str,
     ) -> impl Future<Output = Result<PullRequest, OpenPullRequestError>> + Send;
+
+    /// The pull request for a branch if there is one, without opening any: the open one before a
+    /// merged one, and a merged one before one that was closed.
+    fn find(
+        &self,
+        repo: &RepoSource,
+        branch: &BranchName,
+    ) -> impl Future<Output = Result<Option<PullRequest>, OpenPullRequestError>> + Send;
 
     /// Where the branch's pull request stands now: open, merged, closed without a merge, or none.
     fn pull_state(

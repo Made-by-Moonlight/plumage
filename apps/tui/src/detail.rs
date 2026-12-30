@@ -116,7 +116,7 @@ fn scope_text(card: &Card, brief: &plumage_client_app::Brief) -> String {
     )
 }
 
-pub fn item_text(item: &ItemDetail) -> String {
+pub fn item_text(item: &ItemDetail, happening: Option<&str>) -> String {
     let ItemDetail {
         now,
         card,
@@ -144,6 +144,9 @@ pub fn item_text(item: &ItemDetail) -> String {
             card.name,
             state(card, *now)
         ),
+        happening
+            .map(|words| format!("{words}\n"))
+            .unwrap_or_default(),
         withdrawn_text(card),
         waiting_text(item),
         status_text(item),
@@ -293,17 +296,30 @@ fn status_text(item: &ItemDetail) -> String {
 }
 
 fn waiting_text(item: &ItemDetail) -> String {
+    let suspended = suspended_text(&item.card, item.now);
     let waits = item.waits_for_repos();
     let person = item.needs_person_reason();
     section(
         "Waiting",
         [
             row("needs a person", person.as_ref()),
+            row("why", suspended.as_ref()),
             row("why", waits.as_ref()),
             rows("given back", &item.given_back()),
             rows("held back", &item.held_back()),
         ],
     )
+}
+
+fn suspended_text(card: &Card, now: UnixMillis) -> Option<String> {
+    let reason = card.suspended_reason()?;
+    Some(match &card.suspended {
+        Some(suspension) => format!(
+            "{reason} {} ago; no plume takes it until `plumage unsuspend`",
+            age_label(now, suspension.at)
+        ),
+        None => reason,
+    })
 }
 
 fn withdrawn_text(card: &Card) -> String {
@@ -370,8 +386,8 @@ mod tests {
     use plumage_kernel::ItemCost;
     use plumage_kernel::{
         CommitId, Craft, Decision, FieldChange, ItemEdit, ItemField, ItemKind, ItemLevel, ItemName,
-        Micros, PlumeName, Recorded, Ruling, SessionCost, Tag, Title, TokenUsage, UnixMillis,
-        VerifyWhen, Withdrawal, WorkId,
+        Micros, PlumeName, Recorded, Ruling, SessionCost, Suspension, Tag, Title, TokenUsage,
+        UnixMillis, VerifyWhen, Withdrawal, WorkId,
     };
 
     use plumage_client_app::ShownStatus;
@@ -406,6 +422,8 @@ mod tests {
                 to_explain: None,
                 withdrawn: None,
                 waits_on_withdrawn: Vec::new(),
+                suspended: None,
+                waits_on_suspended: Vec::new(),
                 repo_gap: None,
                 needs: Vec::new(),
                 reworks: None,
@@ -454,7 +472,7 @@ mod tests {
         item.reported = Some(said(Phase::Building, "Writing the job.", None, 90));
         item.observed = Some(said(Phase::Stuck, "in a tool", Some("gone quiet"), 5));
 
-        let text = item_text(&item);
+        let text = item_text(&item, None);
 
         assert!(text.contains("Status\n"));
         assert!(text.contains("reported       building: Writing the job., 1 min ago"));
@@ -467,11 +485,11 @@ mod tests {
         let mut item = bare();
         item.observed = Some(said(Phase::Reading, "between tool calls", None, 2));
 
-        let text = item_text(&item);
+        let text = item_text(&item, None);
 
         assert!(text.contains("observed       reading: between tool calls, 2 s ago"));
         assert!(!text.contains("reported"));
-        assert!(!item_text(&bare()).contains("Status"));
+        assert!(!item_text(&bare(), None).contains("Status"));
     }
 
     #[test]
@@ -500,7 +518,7 @@ mod tests {
             not_reported: 1,
         };
 
-        let text = item_text(&item);
+        let text = item_text(&item, None);
 
         assert!(text.contains("\nCost\n"));
         assert!(text.contains("wren, claude, claude-sonnet-5-5: tokens 41k, cost $0.09"));
@@ -525,7 +543,7 @@ mod tests {
             },
         }];
 
-        let text = item_text(&item);
+        let text = item_text(&item, None);
 
         assert!(text.contains("\nCost\n"));
         assert!(text.contains("design, shared with 3 items (not in the total): $0.12 + 1 not reported, on work plume-identity"));
@@ -543,7 +561,7 @@ mod tests {
             wait: wait.clone(),
             signed_off: false,
         }));
-        assert!(item_text(&item).contains(
+        assert!(item_text(&item, None).contains(
             "waits for design: checkout in shop, held at the gate Design sign-off until a person signs it off"
         ));
 
@@ -551,12 +569,35 @@ mod tests {
             wait,
             signed_off: true,
         }));
-        assert!(item_text(&item).contains("checkout in shop, it no longer holds the work"));
+        assert!(item_text(&item, None).contains("checkout in shop, it no longer holds the work"));
+    }
+
+    #[test]
+    fn says_that_the_project_is_suspended_or_which_suspended_work_it_needs() {
+        let mut item = bare();
+        item.now = UnixMillis::new(120_000);
+        item.card.state = CardState::Open;
+        item.card.waits_on_suspended =
+            vec![(ItemName::parse("song").unwrap(), "finch".parse().unwrap())];
+        assert!(item_text(&item, None).contains("Waits on song in finch, which is suspended"));
+        item.card.project = Some("wren".parse().unwrap());
+        item.card.suspended = Some(Box::new(Suspension {
+            by: PlumeName::parse("ana").unwrap(),
+            at: UnixMillis::new(0),
+            ends_sessions: false,
+        }));
+        assert!(
+            item_text(&item, None).contains(
+                "wren was suspended by ana 2 min ago; no plume takes it until `plumage unsuspend`"
+            ),
+            "{}",
+            item_text(&item, None)
+        );
     }
 
     #[test]
     fn prints_no_cost_for_an_item_no_session_worked_on() {
-        assert!(!item_text(&bare()).contains("Cost"));
+        assert!(!item_text(&bare(), None).contains("Cost"));
     }
 
     #[test]
@@ -588,7 +629,7 @@ mod tests {
             ],
         }];
         item.card.level = ItemLevel::Deep;
-        insta::assert_snapshot!(item_text(&item));
+        insta::assert_snapshot!(item_text(&item, None));
     }
 
     #[test]
@@ -598,12 +639,26 @@ mod tests {
             plume: PlumeName::parse("wren").unwrap(),
             until: UnixMillis::new(120_000 + 30 * 60_000),
         }];
-        insta::assert_snapshot!(item_text(&item), @r"
+        insta::assert_snapshot!(item_text(&item, None), @r"
         Rotate plume tokens daily (token-rotation)
         unclaimed, added 2 min ago
 
         Waiting
           given back     A plume that gave it up is not offered it for 30 min more, unless it changes first
+
+        Scope
+          level          standard
+          project        none
+        ");
+    }
+
+    #[test]
+    fn says_what_happens_to_work_no_plume_is_at() {
+        let merging = "merging token-rotation: waiting for its checks";
+        insta::assert_snapshot!(item_text(&bare(), Some(merging)), @"
+        Rotate plume tokens daily (token-rotation)
+        unclaimed, added 2 min ago
+        merging token-rotation: waiting for its checks
 
         Scope
           level          standard
@@ -619,7 +674,7 @@ mod tests {
             until: UnixMillis::new(120_000 + 4 * 60_000),
             behind: vec![ItemName::parse("other").unwrap()],
         }];
-        insta::assert_snapshot!(item_text(&item), @r"
+        insta::assert_snapshot!(item_text(&item, None), @r"
         Rotate plume tokens daily (token-rotation)
         unclaimed, waits for other to end
 
@@ -647,7 +702,7 @@ mod tests {
                 asked_at: None,
             },
         ];
-        insta::assert_snapshot!(item_text(&item), @r"
+        insta::assert_snapshot!(item_text(&item, None), @r"
         Rotate plume tokens daily (token-rotation)
         unclaimed, added 2 min ago
 
@@ -664,7 +719,7 @@ mod tests {
 
     #[test]
     fn prints_an_item_from_before_briefs() {
-        insta::assert_snapshot!(item_text(&bare()));
+        insta::assert_snapshot!(item_text(&bare(), None));
     }
 
     #[test]
@@ -739,7 +794,7 @@ mod tests {
 
         item.questions = vec![answered("token-rotation", 1)];
 
-        insta::assert_snapshot!(item_text(&item));
+        insta::assert_snapshot!(item_text(&item, None));
     }
 
     #[test]
@@ -747,7 +802,7 @@ mod tests {
         use plumage_kernel::{Giver, QuestionId};
         let mut item = bare();
         item.questions = vec![answered("token-rotation", 1)];
-        assert!(!item_text(&item).contains("answered by"));
+        assert!(!item_text(&item, None).contains("answered by"));
         let question = QuestionId::of(&ItemName::parse("token-rotation").unwrap(), 1);
         item.answered_by = vec![(
             question,
@@ -756,6 +811,6 @@ mod tests {
                 for_person: Some(PlumeName::parse("tawny").unwrap()),
             },
         )];
-        assert!(item_text(&item).contains("answered by    kite, an agent, for tawny"));
+        assert!(item_text(&item, None).contains("answered by    kite, an agent, for tawny"));
     }
 }

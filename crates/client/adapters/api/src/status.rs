@@ -171,6 +171,10 @@ fn board_reason(
             Ok(by) => BoardApiError::Withdrawn { by },
             Err(error) => bad(error),
         },
+        ErrorReason::ProjectSuspended => match named(info, "by", wire::plume) {
+            Ok(by) => BoardApiError::Suspended { by },
+            Err(error) => bad(error),
+        },
         ErrorReason::NeedsItself => BoardApiError::NeedsItself,
         ErrorReason::ProjectNotFound => BoardApiError::UnknownProject,
         ErrorReason::BoundElsewhere => bound_elsewhere(info),
@@ -280,6 +284,7 @@ pub fn into_project_error(status: Status) -> ProjectApiError {
         | ErrorReason::NotClaimed
         | ErrorReason::LeaseExpired
         | ErrorReason::ItemWithdrawn
+        | ErrorReason::ProjectSuspended
         | ErrorReason::NeedsItself
         | ErrorReason::BoundElsewhere
         | ErrorReason::OutcomeOnVerification
@@ -358,6 +363,7 @@ pub fn into_brain_error(status: Status) -> BrainApiError {
         | ErrorReason::LeaseExpired
         | ErrorReason::Contended
         | ErrorReason::ItemWithdrawn
+        | ErrorReason::ProjectSuspended
         | ErrorReason::NeedsItself
         | ErrorReason::BoundElsewhere
         | ErrorReason::OutcomeOnVerification

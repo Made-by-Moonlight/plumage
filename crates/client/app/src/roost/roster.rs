@@ -8,7 +8,8 @@ use super::ledger::Ledger;
 use super::signal::{Asks, Farewell, First, Rest, race};
 use super::trouble::Trouble;
 use crate::{
-    ChosenIdentity, Enforcement, GitIdentity, ResourceChoice, ResourceGovernor as _, ResourceLimit,
+    ChosenIdentity, Enforcement, Forge as _, GitIdentity, ResourceChoice, ResourceGovernor as _,
+    ResourceLimit,
 };
 use crate::{
     Clock as _, Doing, Harnesses as _, Keeper, LoadRecordError, PlumeRecord, PlumeRecords as _,
@@ -51,6 +52,12 @@ pub struct Known<P> {
     /// The remotes that could not be reached or refused the login when last tried, whichever
     /// plume tried. Only the roost's watcher takes one off, once it answers again.
     pub cut_off: Vec<RemoteAddress>,
+    /// The work at the head of each repo's line, while the forge is asked to merge it.
+    pub landing: BTreeMap<RepoName, ItemName>,
+    /// Handed in items that are merged before they are verified, and whose checks are green.
+    pub ready: BTreeSet<ItemName>,
+    /// What waits and met trouble when it was last looked at.
+    pub stumbled: BTreeSet<ItemName>,
     /// Harnesses at their account's usage limit, with when each is tried again and what it said.
     pub limited: BTreeMap<String, (UnixMillis, String)>,
     /// Harnesses that did not work when last tried.
@@ -152,6 +159,7 @@ impl<P: RoostPorts> Roost<P> {
         let paused = ports.records().paused_since()?;
         let toolchain = ports.records().toolchain()?;
         ports.workspaces().use_toolchain(&toolchain);
+        ports.forge().use_toolchain(&toolchain);
         let identity = ports.records().identity()?;
         let machine = ports.workspaces().machine_identity().await;
         let records = ports.records().load()?;
@@ -199,6 +207,9 @@ impl<P: RoostPorts> Roost<P> {
             enforcement: None,
             asking: BTreeSet::new(),
             cut_off: Vec::new(),
+            landing: BTreeMap::new(),
+            ready: BTreeSet::new(),
+            stumbled: BTreeSet::new(),
             limited: BTreeMap::new(),
             set_aside: BTreeMap::new(),
         }));
@@ -491,10 +502,17 @@ impl<P: RoostPorts> Roost<P> {
         let holding: Vec<(PlumeName, ItemName)> = known
             .plumes
             .values()
-            .filter_map(|ledger| {
+            .flat_map(|ledger| {
                 let record = ledger.record();
-                let (item, repo) = record.duty.holding()?;
-                (repo == name).then(|| (record.setup.plume.clone(), item.clone()))
+                let waiting = record.waiting.iter().map(|one| (&one.item, &one.repo));
+                record
+                    .duty
+                    .holding()
+                    .into_iter()
+                    .chain(waiting)
+                    .filter(|(_, repo)| *repo == name)
+                    .map(|(item, _)| (record.setup.plume.clone(), item.clone()))
+                    .collect::<Vec<_>>()
             })
             .collect();
         if !holding.is_empty() {
@@ -524,6 +542,7 @@ impl<P: RoostPorts> Roost<P> {
             .map_err(|error| RoostControlError::NotRecorded(full_reason(&error)))?;
         known.toolchain = toolchain.clone();
         self.ports.workspaces().use_toolchain(toolchain);
+        self.ports.forge().use_toolchain(toolchain);
         Ok(())
     }
 
@@ -748,6 +767,7 @@ impl<P: RoostPorts> Roost<P> {
         known.set_aside.clear();
         drop(known);
         ledger.asks.try_again();
+        ledger.tending.try_again();
         Ok(())
     }
 
@@ -804,6 +824,7 @@ impl<P: RoostPorts> Roost<P> {
                     | Doing::Answering { .. }
                     | Doing::AwaitingCheck { .. }
                     | Doing::Checking { .. }
+                    | Doing::Merging { .. }
                     | Doing::Paused { .. }
                     | Doing::WaitingForUpdate
                     | Doing::WaitingForPlace { .. }

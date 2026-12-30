@@ -22,7 +22,7 @@ fn handoff() -> FakeStep {
 }
 
 impl World {
-    fn with_check() -> Self {
+    pub(super) fn with_check() -> Self {
         let world = Self::new();
         world.add_checked("a", &[CHECK]);
         let check = FakeCheck::Expects("feature", "done");
@@ -712,6 +712,7 @@ fn a_verifier_without_a_verdict_is_asked_and_then_bounded() {
         verdict: Some(Verdict::Pass),
         commit: None,
         evidence: None,
+        points: Vec::new(),
     });
     for answer in [Some(judge), None] {
         let world = World::with_item("a");
@@ -861,7 +862,9 @@ fn the_roosts_toolchain_reaches_every_session_and_check_and_outlives_a_restart()
         roost.set_toolchain(&shims).unwrap();
         assert_eq!(roost.status().toolchain, shims);
         assert_eq!(world.0.workspaces.toolchain(), shims);
+        assert_eq!(world.0.forge.toolchain(), shims);
         Workspaces::use_toolchain(&world.0.workspaces, &Toolchain::default());
+        plumage_client_app::Forge::use_toolchain(&world.0.forge, &Toolchain::default());
     }
     let status = world.doing_after(HOUR);
     world.has_finished("a", &status.doing);
@@ -872,6 +875,7 @@ fn the_roosts_toolchain_reaches_every_session_and_check_and_outlives_a_restart()
     assert_eq!(ran.len(), 1);
     assert_eq!(ran[0].toolchain, shims);
     assert_eq!(world.0.workspaces.toolchain(), shims);
+    assert_eq!(world.0.forge.toolchain(), shims);
 
     world.0.records.fail_next_writes(1);
     let (roost, _) = block_on(Roost::open(world.0.clone())).unwrap();

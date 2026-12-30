@@ -30,6 +30,7 @@ fn project(raw: &str, at: i64) -> Result<Project, Breach> {
         id: project_id(raw)?,
         title: valid(Title::parse("Plumage, the whole of it"))?,
         created_at: UnixMillis::new(at),
+        suspended: None,
     })
 }
 

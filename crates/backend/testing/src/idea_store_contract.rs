@@ -19,6 +19,7 @@ async fn project<S: ChatStore>(store: &S, id: &str) -> Result<ProjectId, Breach>
                 id: id.clone(),
                 title: valid(Title::parse("Idea project"))?,
                 created_at: UnixMillis::new(1),
+                suspended: None,
             })
             .await,
         "a project is added",

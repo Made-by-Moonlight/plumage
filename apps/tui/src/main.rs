@@ -620,8 +620,39 @@ enum ProjectCommand {
         #[arg(long, help = "Include archived work")]
         archived: bool,
     },
+    #[command(
+        about = "Search the messages, decisions and work of every project, or of one, and print \
+                 one short line for each match, at most ten, newest first."
+    )]
+    Find {
+        #[arg(required = true, help = "Every word must be in a match")]
+        words: Vec<String>,
+        #[arg(long, help = "Look only in this project")]
+        project: Option<ProjectId>,
+    },
     #[command(about = "Start a project from a title, which gives it its id.")]
     StartProject { title: String },
+    #[command(
+        about = "Put a project aside so that the plumes work in others. What is being done is \
+                 finished and handed in first; work that passed its check still merges."
+    )]
+    Suspend {
+        project: ProjectId,
+        #[arg(
+            long,
+            help = "End the sessions working in it at once; their work is saved and goes back to \
+                    the board"
+        )]
+        now: bool,
+        #[arg(long = "as", help = AS_PERSON)]
+        person: Option<PlumeName>,
+    },
+    #[command(about = "Take a suspended project up again where it stopped.")]
+    Unsuspend {
+        project: ProjectId,
+        #[arg(long = "as", help = AS_PERSON)]
+        person: Option<PlumeName>,
+    },
     #[command(
         about = "Print a project's open work with the questions waiting, and its chat, whole or \
                  of one piece of work."
@@ -1071,6 +1102,12 @@ fn start(mut args: Args) -> Result<ExitCode, StartError> {
     let api = GrpcBoardApi::new(&args.server).map_err(StartError::Server)?;
     Ok(match board {
         None => interactive::run(&runtime, &api, &args.server),
-        Some(command) => runtime.block_on(commands::run(&api, command)),
+        Some(command) => {
+            let home = args
+                .home
+                .or_else(|| default_home(|name| std::env::var_os(name).map(PathBuf::from)));
+            let roost = home.map(|home| RoostSocket::of(&home));
+            runtime.block_on(commands::run(&api, roost.as_ref(), command))
+        }
     })
 }

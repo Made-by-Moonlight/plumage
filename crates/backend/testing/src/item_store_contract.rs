@@ -593,6 +593,23 @@ async fn keeps_pauses<S: ItemStore>(store: &S) -> Result<(), Breach> {
         &second,
     )?;
 
+    let waiting = must(paused.await_checks(&barn, last, limit), "fixture wait")?;
+    must(
+        store.update(&waiting, revision.next().next()).await,
+        "updates at the expected revision",
+    )?;
+    read_back(store, &waiting, "keeps that a claim waits for checks").await?;
+    let (other, other_revision) = taken(store, "race-one", "barn", last.get()).await?;
+    must(
+        store.take(&other, &barn, last, other_revision).await,
+        "handed in work that waits for its checks does not count as holding",
+    )?;
+    must(
+        store.update(&paused, revision.next().next().next()).await,
+        "updates at the expected revision",
+    )?;
+    reopen_one(store, "race-one").await?;
+
     let over = paused_at.plus(limit.most);
     let (other, other_revision) = taken(store, "race-one", "barn", over.get()).await?;
     must(
@@ -602,7 +619,9 @@ async fn keeps_pauses<S: ItemStore>(store: &S) -> Result<(), Breach> {
 
     let renewed = must(paused.renew(&barn, last, LEASE), "fixture renewal")?;
     must(
-        store.update(&renewed, revision.next().next()).await,
+        store
+            .update(&renewed, revision.next().next().next().next())
+            .await,
         "updates at the expected revision",
     )?;
     read_back(store, &renewed, "forgets a pause that was ended")
@@ -613,19 +632,23 @@ async fn keeps_pauses<S: ItemStore>(store: &S) -> Result<(), Breach> {
 const RACES: usize = 25;
 
 async fn reopen<S: ItemStore>(store: &S) -> Result<(), Breach> {
-    let check = "fixture reopening";
     for raw in ["race-one", "race-two"] {
-        let stored = must(store.get(&name(raw)?).await, check)?.ok_or(Breach {
-            check,
-            detail: "item missing".to_owned(),
-        })?;
-        let open = Item {
-            state: ItemState::Open,
-            ..stored.item
-        };
-        must(store.update(&open, stored.revision).await, check)?;
+        reopen_one(store, raw).await?;
     }
     Ok(())
+}
+
+async fn reopen_one<S: ItemStore>(store: &S, raw: &str) -> Result<(), Breach> {
+    let check = "fixture reopening";
+    let stored = must(store.get(&name(raw)?).await, check)?.ok_or(Breach {
+        check,
+        detail: "item missing".to_owned(),
+    })?;
+    let open = Item {
+        state: ItemState::Open,
+        ..stored.item
+    };
+    must(store.update(&open, stored.revision).await, check)
 }
 
 async fn settles_races<S: ItemStore>(store: &S) -> Result<(), Breach> {
@@ -943,6 +966,7 @@ async fn keeps_merge_waits<S: ItemStore>(store: &S) -> Result<(), Breach> {
     let stored = read_back(store, &waiting, check).await?;
     let settled = Item {
         merge_wait: None,
+        suspended: None,
         ..waiting
     };
     must(store.update(&settled, stored.revision).await, check)?;

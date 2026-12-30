@@ -178,6 +178,9 @@ pub enum ClaimAction {
     /// Keeps the item although nobody works on it, up to the server's limit. Renewing or claiming
     /// it again ends the pause; pausing again does not extend it.
     Pause,
+    /// Keeps handed in work while its checks run elsewhere, as long as a pause. The plume may take
+    /// other work meanwhile.
+    AwaitChecks,
     /// Giving up keeps the item from being assigned to the plume again.
     Release(ReleaseReason),
 }
@@ -329,6 +332,8 @@ pub enum BoardApiError {
     SplitRefused(String),
     #[error("{by} withdrew this item")]
     Withdrawn { by: PlumeName },
+    #[error("its project was suspended by {by}")]
+    Suspended { by: PlumeName },
     #[error("an item cannot need itself")]
     NeedsItself,
     #[error("there is no project with this id")]

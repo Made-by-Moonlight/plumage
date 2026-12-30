@@ -23,7 +23,7 @@ use plumage_client_app::{
     LocalServices, Machine, ModelPrice, Pace, PlumeActivity, PlumeRow, PlumesActions, PlumesView,
     PriceChange, Pulse, QuestionsView, RequestContextError, RoostControl as _, RoostControlError,
     ServiceState, WatchActions, WatchedPlume, WatchedWhat, age_label, date_label, full_reason,
-    price_dollars, span_label, took_words, total_text,
+    price_dollars, span_label, took_words, total_text, waiting_work,
 };
 use plumage_client_control::{RoostSocket, default_home};
 use plumage_client_systemd::SystemdUnits;
@@ -801,7 +801,12 @@ impl BoardClient {
         let detail = curate_runtime()?
             .block_on(BoardActions { api: &self.api }.show(&name))
             .map_err(|error| curate_refused(&error))?;
-        Ok(item_dto(&detail))
+        let happening = curate_runtime()?.block_on(waiting_work(self.roost.as_ref(), &name));
+        let mut dto = item_dto(&detail);
+        if let Some(words) = happening {
+            dto.state = format!("{}; {words}", dto.state);
+        }
+        Ok(dto)
     }
 
     pub fn withdraw(&self, name: &str, reason: &str) -> Result<(), CurateFailure> {
@@ -1254,6 +1259,7 @@ fn waiting_section(detail: &ItemDetail) -> Option<SectionDto> {
                 detail
                     .needs_person_reason()
                     .map(|why| row("needs a person", why)),
+                detail.card.suspended_reason().map(|why| row("why", why)),
                 detail.waits_for_repos().map(|why| row("why", why)),
             ],
             many(each_row("given back", &detail.given_back())),
@@ -2052,6 +2058,8 @@ mod tests {
                 to_explain: None,
                 withdrawn: None,
                 waits_on_withdrawn: Vec::new(),
+                suspended: None,
+                waits_on_suspended: Vec::new(),
                 repo_gap: None,
                 needs: Vec::new(),
                 reworks: None,

@@ -3,7 +3,8 @@ use std::process::ExitCode;
 
 use plumage_client_app::{
     BoardActions, BoardApi, BoardView, Brief, Card, CardLinks, CheckReport, ClaimAction, Draft,
-    ItemChanges, Judgement, Links, ModelPrice, PriceChange, Submission, date_label, price_dollars,
+    ItemChanges, Judgement, Links, ModelPrice, PriceChange, RoostControl, Submission, date_label,
+    price_dollars, waiting_work,
 };
 use plumage_kernel::{
     AnswerText, CommitId, DesignWait, ItemEdit, ItemField, ItemName, PlumeName, Prose, QuestionId,
@@ -248,7 +249,11 @@ async fn judge<A: BoardApi>(
     }))
 }
 
-pub async fn run<A: BoardApi>(api: &A, command: BoardCommand) -> ExitCode {
+pub async fn run<A: BoardApi, R: RoostControl>(
+    api: &A,
+    roost: Option<&R>,
+    command: BoardCommand,
+) -> ExitCode {
     let actions = BoardActions { api };
     match command {
         BoardCommand::Board { withdrawn } => print(
@@ -258,7 +263,9 @@ pub async fn run<A: BoardApi>(api: &A, command: BoardCommand) -> ExitCode {
                 .map(|view| board_text(&view, withdrawn)),
         ),
         BoardCommand::Show { name } => {
-            print(actions.show(&name).await.map(|item| item_text(&item)))
+            let happening = waiting_work(roost, &name).await;
+            let shown = actions.show(&name).await;
+            print(shown.map(|item| item_text(&item, happening.as_deref())))
         }
         BoardCommand::Add(args) => match Title::parse(&args.title) {
             Ok(title) => say(actions

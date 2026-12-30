@@ -424,13 +424,16 @@ where
                 .items
                 .iter()
                 .map(|item| {
-                    wire::waiting(
-                        item,
-                        board.waits_on_withdrawn.get(&item.name),
-                        board.verified.contains(&item.name),
-                        board.repo_gaps.get(&item.name),
-                        &board.in_progress,
-                        board.awaiting_design.contains(&item.name),
+                    wire::behind_suspended(
+                        wire::waiting(
+                            item,
+                            board.waits_on_withdrawn.get(&item.name),
+                            board.verified.contains(&item.name),
+                            board.repo_gaps.get(&item.name),
+                            &board.in_progress,
+                            board.awaiting_design.contains(&item.name),
+                        ),
+                        board.waits_on_suspended.get(&item.name),
                     )
                 })
                 .collect(),
@@ -614,8 +617,17 @@ where
         &self,
         request: Request<pb::PauseClaimRequest>,
     ) -> Result<Response<pb::PauseClaimResponse>, Status> {
-        let pb::PauseClaimRequest { name, plume } = request.get_ref();
-        let item = self.act(name, plume, ClaimAction::Pause).await?;
+        let pb::PauseClaimRequest {
+            name,
+            plume,
+            awaits_checks,
+        } = request.get_ref();
+        let action = if *awaits_checks {
+            ClaimAction::AwaitChecks
+        } else {
+            ClaimAction::Pause
+        };
+        let item = self.act(name, plume, action).await?;
         Ok(Response::new(pb::PauseClaimResponse {
             item: Some(wire::item(&item)),
         }))

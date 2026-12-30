@@ -1,3 +1,4 @@
+use std::collections::BTreeSet;
 use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
@@ -13,8 +14,9 @@ use tokio::process::{Child, Command};
 use tokio::time::timeout;
 
 use crate::disk::{self, Lock};
+use crate::large::filter_settings;
 use crate::logins::{GITHUB_TOKENS, Host, Logins, TOKENS_OF_ANY_HOST, wants_a_login};
-use crate::programs::shell_quoted;
+use crate::programs::{Program, shell_quoted};
 use crate::steps::Steps;
 use crate::trouble::{Broken, Trouble};
 use crate::{Identity, Limits};
@@ -73,6 +75,8 @@ const REACHES_THE_REMOTE: [&str; 10] = [
     "GIT_SSL_KEY",
 ];
 
+const FILTER_FAILED: [&str; 2] = ["filter lfs failed", "filter 'lfs' failed"];
+
 const ERROR_OUTPUT_GRACE: Duration = Duration::from_millis(300);
 const LONGEST_REASON: usize = 2_000;
 
@@ -93,6 +97,10 @@ pub struct Call<'a> {
     input: Option<Vec<u8>>,
     remote: Option<&'a RemoteAddress>,
     login_for: Option<Host>,
+    program: Option<Program>,
+    files: Option<PathBuf>,
+    leaves_pointers: bool,
+    carries_large_files: bool,
     brief: bool,
 }
 
@@ -107,6 +115,14 @@ pub struct Answer {
 
 impl Answer {
     pub fn failure(self) -> Trouble {
+        if FILTER_FAILED.iter().any(|sign| self.errors.contains(sign)) {
+            return Trouble::LargeFiles(format!(
+                "git-lfs could not turn a pointer into its large file, or a large file into its \
+                 pointer; it has to be on this machine (`brew install git-lfs`, or name its \
+                 folder with `plumage toolchain --path DIR`): {}",
+                self.errors
+            ));
+        }
         Trouble::Broken(Broken::Git {
             command: self.command,
             reason: self.errors,
@@ -142,6 +158,10 @@ impl<'a> Call<'a> {
             input: None,
             remote: None,
             login_for: None,
+            program: None,
+            files: None,
+            leaves_pointers: false,
+            carries_large_files: false,
             brief: false,
         }
     }
@@ -151,6 +171,10 @@ impl<'a> Call<'a> {
         self
     }
 
+    pub fn args<const N: usize>(self, args: [&str; N]) -> Self {
+        args.into_iter().fold(self, Self::arg)
+    }
+
     pub fn in_repo(mut self, git_dir: &Path) -> Self {
         self.env.push(("GIT_DIR", git_dir.into()));
         self
@@ -158,6 +182,22 @@ impl<'a> Call<'a> {
 
     pub fn on_files(mut self, work_tree: &Path) -> Self {
         self.env.push(("GIT_WORK_TREE", work_tree.into()));
+        self.files = Some(work_tree.to_owned());
+        self
+    }
+
+    pub fn leaving_pointers(mut self) -> Self {
+        self.leaves_pointers = true;
+        self
+    }
+
+    pub fn by(mut self, program: Program) -> Self {
+        self.program = Some(program);
+        self
+    }
+
+    pub fn carrying_large_files(mut self) -> Self {
+        self.carries_large_files = true;
         self
     }
 
@@ -205,9 +245,15 @@ impl<'a> Call<'a> {
     }
 
     fn name(&self) -> String {
-        self.args
+        let first = self
+            .args
             .first()
-            .map_or_else(Default::default, |arg| arg.to_string_lossy().into_owned())
+            .map_or_else(Default::default, |arg| arg.to_string_lossy().into_owned());
+        if self.program.is_some() {
+            format!("lfs {first}")
+        } else {
+            first
+        }
     }
 }
 
@@ -353,6 +399,8 @@ impl Git {
         let command = call.name();
         let limit = if call.brief {
             self.limits.first_answer
+        } else if call.carries_large_files {
+            self.limits.large_files
         } else if call.remote.is_some() {
             self.limits.network
         } else {
@@ -375,10 +423,21 @@ impl Git {
                 source,
             })
         };
-        let mut command = Command::new("git");
+        let mut command = match &call.program {
+            Some(program) => {
+                let mut command = Command::new(program.file());
+                command.env("PATH", program.path());
+                command
+            }
+            None => Command::new("git"),
+        };
         command
             .args(&call.args)
-            .current_dir(call.lock.folder())
+            .current_dir(if call.program.is_some() {
+                Path::new("/")
+            } else {
+                call.lock.folder()
+            })
             .stdin(if call.input.is_some() {
                 Stdio::piped()
             } else {
@@ -422,7 +481,10 @@ impl Git {
                 Ok(_) | Err(_) => {}
             }
         }
-        let errors = errors.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut errors = errors.lock().unwrap_or_else(PoisonError::into_inner);
+        if call.program.is_some() {
+            errors.extend_from_slice(&output);
+        }
         Ok(Answer {
             command: name.to_owned(),
             success: status.success(),
@@ -471,6 +533,9 @@ impl Git {
         for (name, value) in &call.env {
             command.env(name, value);
         }
+        let large = call.files.as_ref().map_or_else(Vec::new, |tree| {
+            filter_settings(&self.logins.programs, tree, call.leaves_pointers)
+        });
         let nowhere = [
             ("core.attributesFile", "/dev/null"),
             ("core.excludesFile", "/dev/null"),
@@ -479,6 +544,7 @@ impl Git {
             .iter()
             .chain(&nowhere)
             .map(|(key, value)| ((*key).to_owned(), OsString::from(value)))
+            .chain(large.into_iter().map(|(key, value)| (key, value.into())))
             .chain(call.config.iter().cloned());
         let mut count = 0_usize;
         for (key, value) in settings {
@@ -524,7 +590,13 @@ fn reason(errors: &[u8], remote: Option<&RemoteAddress>) -> String {
         Some(remote) if !remote.as_str().is_empty() => text.replace(remote.as_str(), "the remote"),
         Some(_) | None => text.into_owned(),
     };
-    let text = text.trim();
+    let mut said = BTreeSet::new();
+    let text: Vec<&str> = text
+        .trim()
+        .lines()
+        .filter(|line| said.insert(*line))
+        .collect();
+    let text = text.join("\n");
     let skipped = text.chars().count().saturating_sub(LONGEST_REASON);
     text.chars().skip(skipped).collect()
 }
@@ -533,4 +605,39 @@ pub fn join(folder: &Path, parts: &[&str]) -> PathBuf {
     parts
         .iter()
         .fold(folder.to_owned(), |path, part| path.join(part))
+}
+
+#[cfg(test)]
+mod tests {
+    use plumage_client_app::RemoteAddress;
+
+    use super::{LONGEST_REASON, reason};
+    use crate::logins::wants_a_login;
+
+    const REMOTE: &str = "https://git.test/x.git";
+    const ASKED: &str = "fatal: could not read Username for 'https://git.test'";
+
+    #[test]
+    fn a_complaint_made_for_every_batch_of_large_files_is_told_once() {
+        let refused = format!("batch response: Git credentials for {REMOTE} not found.\n");
+        let errors = format!("{ASKED}\n{}", refused.repeat(100));
+        let remote = RemoteAddress::new(REMOTE);
+        let told = reason(errors.as_bytes(), Some(&remote));
+        assert_eq!(
+            told,
+            format!("{ASKED}\nbatch response: Git credentials for the remote not found.")
+        );
+    }
+
+    #[test]
+    fn a_login_is_wanted_even_if_only_the_end_of_the_complaints_is_left() {
+        let others: Vec<String> = (0..LONGEST_REASON).map(|one| one.to_string()).collect();
+        let errors = format!(
+            "{ASKED}\n{}\nbatch response: Git credentials for {REMOTE} not found.",
+            others.join("\n")
+        );
+        let told = reason(errors.as_bytes(), Some(&RemoteAddress::new(REMOTE)));
+        assert!(!told.contains(ASKED));
+        assert!(wants_a_login(&told), "{told}");
+    }
 }

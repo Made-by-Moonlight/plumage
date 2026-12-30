@@ -78,6 +78,7 @@ mod under_way_actions {
             id: finch.clone(),
             title: Title::parse("Finch").unwrap(),
             created_at: NOW,
+            suspended: None,
         });
         screen.add("loose");
         screen.add_in("tokens", Some(&finch));
@@ -141,6 +142,7 @@ mod under_way_actions {
                 id: id.clone(),
                 title: Title::parse("Plumage").unwrap(),
                 created_at: NOW,
+                suspended: None,
             })
             .with_work(Work {
                 id: tokens.clone(),

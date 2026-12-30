@@ -186,6 +186,27 @@ message Item {
   // The id of the project the item belongs to, whether or not a decision of it sent the item. Empty
   // for an item of no project.
   string project = 29;
+  // Set while the item's project is suspended: no plume is offered the item. A claim on it is kept,
+  // and ends at once if `ends_sessions` says so.
+  Suspension suspended = 30;
+  // The work this item needs that nobody will start, because its project is suspended. Only set
+  // where the server lists the board or one item.
+  repeated SuspendedWork waits_on_suspended = 31;
+}
+
+// A project put aside by a person, so that the plumes work in others.
+message Suspension {
+  // The name a person goes by.
+  string by = 1;
+  int64 at_ms = 2;
+  // True if the sessions working in it end at once, saving their work, and not when it is handed in.
+  bool ends_sessions = 3;
+}
+
+message SuspendedWork {
+  string item = 1;
+  // The id of the suspended project.
+  string project = 2;
 }
 
 message MergeWait {
@@ -290,6 +311,8 @@ message Claimed {
   uint32 failed_tries = 6;
   // What the plume worked with when it was assigned the item. Not set if it did not say.
   Craft craft = 7;
+  // Whether a paused claim is on handed in work whose checks run elsewhere.
+  bool awaits_checks = 8;
 }
 
 // The harness, model and effort behind a piece of work. Empty strings mean the harness's own choice.
@@ -743,6 +766,8 @@ message RenewClaimResponse {
 message PauseClaimRequest {
   string name = 1;
   string plume = 2;
+  // The item is handed in and its checks run elsewhere, so the plume may take other work meanwhile.
+  bool awaits_checks = 3;
 }
 
 message PauseClaimResponse {
@@ -769,6 +794,8 @@ enum ReleaseReason {
   // it is about. Like giving up, it keeps AssignItem from giving the item to that plume again for
   // a while, so that the plume takes other work.
   RELEASE_REASON_OVERLAPPING = 7;
+  // The item's project was suspended and its sessions were to end at once.
+  RELEASE_REASON_PROJECT_SUSPENDED = 8;
 }
 
 message ReleaseClaimRequest {

@@ -24,6 +24,7 @@ async fn add_work<S: ChatStore>(
                     id: project.clone(),
                     title: valid(Title::parse("Wait project"))?,
                     created_at: UnixMillis::new(1),
+                    suspended: None,
                 })
                 .await,
             check,

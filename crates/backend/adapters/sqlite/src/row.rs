@@ -9,13 +9,16 @@ use plumage_backend_domain::{
 use plumage_kernel::{
     CheckCommand, ChoicesError, CommitId, CommitIdError, DecisionId, DesignWait, ImageError,
     IssueRef, IssueRefError, ItemLevel, ItemName, Line, NameError, Outcome, PlumeName, ProjectId,
-    Prose, Remark, RepoName, Tag, TextError, Title, TitleError, UnixMillis, Verdict, VerifyWhen,
+    Prose, Remark, RepoName, Suspension, Tag, TextError, Title, TitleError, UnixMillis, Verdict,
+    VerifyWhen,
 };
 use plumage_kernel::{
     Craft, EffortLevel, GateKind, MergeWait, ModelName, PlumePresence, PlumeRole, Withdrawal,
 };
 
 use crate::question::OpenQuestions;
+
+const FOR_CHECKS: &str = "checks";
 
 #[derive(Debug, sqlx::FromRow)]
 pub struct ItemRow {
@@ -48,6 +51,7 @@ pub struct ItemRow {
     revision: i64,
     given_up_by: String,
     paused_at: Option<i64>,
+    paused_for: Option<String>,
     built_by: String,
     needs_person: bool,
     failed_tries: i64,
@@ -65,6 +69,9 @@ pub struct ItemRow {
     design_name: Option<String>,
     merge_gate: Option<String>,
     project: Option<String>,
+    suspended_by: Option<String>,
+    suspended_at: Option<i64>,
+    ends_sessions: Option<bool>,
     harness: Option<String>,
     model: Option<String>,
     effort: Option<String>,
@@ -229,6 +236,7 @@ pub struct Columns<'a> {
     pub done_at: Option<i64>,
     pub given_up_by: String,
     pub paused_at: Option<i64>,
+    pub paused_for: Option<&'static str>,
     pub built_by: String,
     pub needs_person: bool,
     pub failed_tries: i64,
@@ -304,6 +312,7 @@ impl<'a> Columns<'a> {
             design_project: links.design.as_ref().map(|wait| wait.project.as_str()),
             design_name: links.design.as_ref().map(|wait| wait.name.as_str()),
             paused_at: None,
+            paused_for: None,
             built_by: joined(item.built_by.iter().map(PlumeName::as_str), " "),
             needs_person: item.needs_person,
             failed_tries: 0,
@@ -313,9 +322,7 @@ impl<'a> Columns<'a> {
             withdrawn_reason: item.withdrawn.as_ref().map(|w| w.reason.as_str()),
             claimed_before: item.claimed_before,
             first_claimed_at: item.first_claimed_at.map(UnixMillis::get),
-            worked_ms: item
-                .worked
-                .map(|spent| i64::try_from(spent.as_millis()).unwrap_or(i64::MAX)),
+            worked_ms: item.worked.map(whole_ms),
             merge_why: item.merge_wait.as_ref().map(|wait| wait.why.as_str()),
             merge_gate: held_at(item),
             project: links.project.as_ref().map(ProjectId::as_str),
@@ -341,6 +348,7 @@ impl<'a> Columns<'a> {
                     Term::Leased { .. } => None,
                     Term::Paused { since, .. } => Some(since.get()),
                 },
+                paused_for: (!claim.keeps_from_other_work()).then_some(FOR_CHECKS),
                 failed_tries: i64::from(claim.failed_tries),
                 harness: claim.craft.as_ref().map(|craft| craft.harness.as_str()),
                 model: claim
@@ -371,6 +379,10 @@ impl<'a> Columns<'a> {
             },
         }
     }
+}
+
+fn whole_ms(spent: Duration) -> i64 {
+    i64::try_from(spent.as_millis()).unwrap_or(i64::MAX)
 }
 
 pub fn craft_of(
@@ -538,6 +550,7 @@ impl ItemRow {
                     .worked_ms
                     .map(|spent| Duration::from_millis(u64::try_from(spent).unwrap_or(0))),
                 merge_wait: self.merge_wait()?,
+                suspended: self.suspension()?,
             },
             revision: Revision(revision),
         })
@@ -590,6 +603,17 @@ impl ItemRow {
                 })
                 .transpose()?,
         })))
+    }
+
+    fn suspension(&self) -> Result<Option<Suspension>, CorruptRow> {
+        let (Some(by), Some(at)) = (self.suspended_by.as_deref(), self.suspended_at) else {
+            return Ok(None);
+        };
+        Ok(Some(Suspension {
+            by: PlumeName::parse(by).map_err(bad_name(&self.name, "suspended_by"))?,
+            at: UnixMillis::new(at),
+            ends_sessions: self.ends_sessions.unwrap_or_default(),
+        }))
     }
 
     fn withdrawal(&self) -> Result<Option<Withdrawal>, CorruptRow> {
@@ -685,6 +709,7 @@ impl ItemRow {
                         Some(since) => Term::Paused {
                             since,
                             until: lapses_at,
+                            for_checks: self.paused_for.as_deref() == Some(FOR_CHECKS),
                         },
                     }
                 },

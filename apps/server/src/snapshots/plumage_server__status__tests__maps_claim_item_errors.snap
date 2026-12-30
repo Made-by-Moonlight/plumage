@@ -7,5 +7,6 @@ ClaimItemError::AlreadyDone            FailedPrecondition   ERROR_REASON_ITEM_DO
 ClaimItemError::NeedsPerson            FailedPrecondition   ERROR_REASON_NEEDS_PERSON              []
 ClaimItemError::AwaitsAnswer           FailedPrecondition   ERROR_REASON_NEEDS_PERSON              [("question", "x-q1")]
 ClaimItemError::Withdrawn              FailedPrecondition   ERROR_REASON_ITEM_WITHDRAWN            [("by", "tawny")]
+ClaimItemError::Suspended              FailedPrecondition   ERROR_REASON_PROJECT_SUSPENDED         [("by", "tawny")]
 ClaimItemError::Contended              Aborted              ERROR_REASON_CONTENDED                 []
 ClaimItemError::Unavailable            Unavailable          ERROR_REASON_BOARD_UNAVAILABLE         []

@@ -37,6 +37,8 @@ pub enum Broken {
     #[error("the list of running processes could not be read")]
     Processes,
     #[error("{0}")]
+    LargeFiles(String),
+    #[error("{0}")]
     Unexpected(String),
 }
 
@@ -46,6 +48,7 @@ pub enum Trouble {
     InUse(Vec<u32>),
     Damaged(String),
     Remote(String),
+    LargeFiles(String),
     Refused(String),
     RemoteMoved(Option<CommitId>),
     NoDefaultBranch,
@@ -72,12 +75,17 @@ fn fault(broken: Broken) -> Fault {
     Fault::new(broken)
 }
 
+fn no_large_files(reason: String) -> Fault {
+    fault(Broken::LargeFiles(reason))
+}
+
 fn unexpected(trouble: &Trouble) -> Fault {
     Fault::new(Broken::Unexpected(format!("{trouble:?}")))
 }
 
 pub fn saving(trouble: Trouble) -> SaveError {
     match trouble {
+        Trouble::LargeFiles(reason) => SaveError::Unavailable(no_large_files(reason)),
         Trouble::Busy => SaveError::Busy,
         Trouble::InUse(pids) => SaveError::InUse(pids),
         Trouble::Damaged(what) => SaveError::Damaged(what),
@@ -98,6 +106,7 @@ pub fn saving(trouble: Trouble) -> SaveError {
 
 pub fn preparing(trouble: Trouble) -> PrepareError {
     match trouble {
+        Trouble::LargeFiles(reason) => PrepareError::LargeFiles(reason),
         Trouble::Busy => PrepareError::Busy,
         Trouble::Remote(reason) => PrepareError::RemoteUnreachable(reason),
         Trouble::NoDefaultBranch => PrepareError::NoDefaultBranch,
@@ -119,6 +128,7 @@ pub fn preparing(trouble: Trouble) -> PrepareError {
 
 pub fn resuming(trouble: Trouble) -> ResumeError {
     match trouble {
+        Trouble::LargeFiles(reason) => ResumeError::Unavailable(no_large_files(reason)),
         Trouble::Busy => ResumeError::Busy,
         Trouble::InUse(pids) => ResumeError::InUse(pids),
         Trouble::Damaged(what) => ResumeError::Damaged(what),
@@ -145,7 +155,9 @@ pub fn publishing(trouble: Trouble) -> PublishError {
         Trouble::UnknownBranch(branch) => PublishError::UnknownBranch(branch),
         Trouble::RemoteMoved(_) => PublishError::RemoteMoved,
         Trouble::Refused(reason) => PublishError::Refused(reason),
-        Trouble::Remote(reason) => PublishError::RemoteUnreachable(reason),
+        Trouble::Remote(reason) | Trouble::LargeFiles(reason) => {
+            PublishError::RemoteUnreachable(reason)
+        }
         Trouble::Broken(broken) => PublishError::Unavailable(fault(broken)),
         other @ (Trouble::Unrelated(..)
         | Trouble::Conflicted(_)
@@ -159,6 +171,7 @@ pub fn publishing(trouble: Trouble) -> PublishError {
 
 pub fn deleting(trouble: Trouble) -> DeleteBranchError {
     match trouble {
+        Trouble::LargeFiles(reason) => DeleteBranchError::Unavailable(no_large_files(reason)),
         Trouble::Busy => DeleteBranchError::Busy,
         Trouble::RemoteMoved(Some(now_at)) => DeleteBranchError::RemoteMoved { now_at },
         Trouble::Refused(reason) => DeleteBranchError::Refused(reason),
@@ -180,6 +193,7 @@ pub fn deleting(trouble: Trouble) -> DeleteBranchError {
 
 pub fn reviewing(trouble: Trouble) -> ReviewError {
     match trouble {
+        Trouble::LargeFiles(reason) => ReviewError::LargeFiles(reason),
         Trouble::Busy => ReviewError::Busy,
         Trouble::UnknownCommit(commit) => ReviewError::UnknownCommit(commit),
         Trouble::Remote(reason) => ReviewError::RemoteUnreachable(reason),
@@ -201,6 +215,7 @@ pub fn reviewing(trouble: Trouble) -> ReviewError {
 
 pub fn reaching(trouble: Trouble) -> ReachError {
     match trouble {
+        Trouble::LargeFiles(reason) => ReachError::Unavailable(no_large_files(reason)),
         Trouble::Busy => ReachError::Busy,
         Trouble::Damaged(what) => ReachError::Damaged(what),
         Trouble::Remote(reason) => ReachError::RemoteUnreachable(reason),
@@ -221,6 +236,7 @@ pub fn reaching(trouble: Trouble) -> ReachError {
 
 pub fn checking_out(trouble: Trouble) -> CheckoutError {
     match trouble {
+        Trouble::LargeFiles(reason) => CheckoutError::LargeFiles(reason),
         Trouble::Busy => CheckoutError::Busy,
         Trouble::UnknownCommit(commit) => CheckoutError::UnknownCommit(commit),
         Trouble::Remote(reason) => CheckoutError::RemoteUnreachable(reason),
@@ -241,6 +257,7 @@ pub fn checking_out(trouble: Trouble) -> CheckoutError {
 
 pub fn merging(trouble: Trouble) -> MergeabilityError {
     match trouble {
+        Trouble::LargeFiles(reason) => MergeabilityError::Unavailable(no_large_files(reason)),
         Trouble::Busy => MergeabilityError::Busy,
         Trouble::UnknownCommit(commit) => MergeabilityError::UnknownCommit(commit),
         Trouble::Remote(reason) => MergeabilityError::RemoteUnreachable(reason),
@@ -261,6 +278,7 @@ pub fn merging(trouble: Trouble) -> MergeabilityError {
 
 pub fn discarding(trouble: Trouble) -> DiscardError {
     match trouble {
+        Trouble::LargeFiles(reason) => DiscardError::Unavailable(no_large_files(reason)),
         Trouble::Busy => DiscardError::Busy,
         Trouble::InUse(pids) => DiscardError::InUse(pids),
         Trouble::Damaged(what) => DiscardError::Damaged(what),
@@ -281,6 +299,7 @@ pub fn discarding(trouble: Trouble) -> DiscardError {
 
 pub fn cleaning(trouble: Trouble) -> CleanError {
     match trouble {
+        Trouble::LargeFiles(reason) => CleanError::Unavailable(no_large_files(reason)),
         Trouble::Busy => CleanError::Busy,
         Trouble::InUse(pids) => CleanError::InUse(pids),
         Trouble::Broken(broken) => CleanError::Unavailable(fault(broken)),
@@ -301,6 +320,7 @@ pub fn cleaning(trouble: Trouble) -> CleanError {
 
 pub fn replaying(trouble: Trouble) -> ReplayError {
     match trouble {
+        Trouble::LargeFiles(reason) => ReplayError::Unavailable(no_large_files(reason)),
         Trouble::Busy => ReplayError::Busy,
         Trouble::UnknownCommit(commit) => ReplayError::UnknownCommit(commit),
         Trouble::Unrelated(needed, tip) => ReplayError::Unrelated { needed, tip },

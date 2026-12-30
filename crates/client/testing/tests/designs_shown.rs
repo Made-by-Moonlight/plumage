@@ -30,6 +30,7 @@ mod designs_shown {
             id: project(),
             title: Title::parse("Plumage").unwrap(),
             created_at: UnixMillis::new(0),
+            suspended: None,
         })
     }
 

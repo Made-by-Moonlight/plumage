@@ -19,8 +19,8 @@ use plumage_kernel::{
     ItemLevel, ItemName, Line, MergeWait, Micros, NameError, Opening, Outcome, Phase, PlumeName,
     PlumePresence, PlumeRole, ProjectId, Prose, Question, QuestionId, QuestionText, Recorded,
     ReleaseReason, Remark, RepoName, ReworkReason, Ruling, SessionCost, Stage, Statement,
-    StatusSource, Step, StepKind, Tag, TextError, Title, TitleError, TokenUsage, Turn, UnixMillis,
-    Verdict, VerifyAgainReason, VerifyWhen, Withdrawal, WorkId,
+    StatusSource, Step, StepKind, Suspension, Tag, TextError, Title, TitleError, TokenUsage, Turn,
+    UnixMillis, Verdict, VerifyAgainReason, VerifyWhen, Withdrawal, WorkId,
 };
 use plumage_protocol::board::v1 as pb;
 
@@ -28,6 +28,8 @@ use plumage_protocol::board::v1 as pb;
 pub enum WireError {
     #[error("the response has no item")]
     MissingItem,
+    #[error("the response does not say how the project is suspended")]
+    MissingSuspension,
     #[error("`{field}` holds an invalid name on a tracker")]
     BadTrackerName {
         field: &'static str,
@@ -462,6 +464,7 @@ fn claimed_state(claim: &pb::Claimed) -> Result<CardState, WireError> {
         paused: claim.paused_at_ms.map(|since| Pausing {
             since: UnixMillis::new(since),
             until: UnixMillis::new(claim.expires_at_ms),
+            for_checks: claim.awaits_checks,
         }),
         failed_tries: claim.failed_tries,
         craft: claim.craft.as_ref().map(craft_of).transpose()?,
@@ -475,6 +478,25 @@ fn done_state(done: &pb::Done) -> Result<CardState, WireError> {
         verdict: verdict(done.verdict)?,
         craft: done.craft.as_ref().map(craft_of).transpose()?,
     })
+}
+
+pub fn suspension(sent: &pb::Suspension) -> Result<Suspension, WireError> {
+    Ok(Suspension {
+        by: plume("suspended.by", &sent.by)?,
+        at: UnixMillis::new(sent.at_ms),
+        ends_sessions: sent.ends_sessions,
+    })
+}
+
+fn suspended_needs(sent: &[pb::SuspendedWork]) -> Result<Vec<(ItemName, ProjectId)>, WireError> {
+    sent.iter()
+        .map(|work| {
+            Ok((
+                name("waits_on_suspended.item", &work.item)?,
+                project_id(&work.project)?,
+            ))
+        })
+        .collect()
 }
 
 pub fn card(item: pb::Item) -> Result<Card, WireError> {
@@ -523,6 +545,13 @@ pub fn card(item: pb::Item) -> Result<Card, WireError> {
         waits_on_withdrawn: each(&item.waits_on_withdrawn, |raw| {
             name("waits_on_withdrawn", raw)
         })?,
+        suspended: item
+            .suspended
+            .as_ref()
+            .map(suspension)
+            .transpose()?
+            .map(Box::new),
+        waits_on_suspended: suspended_needs(&item.waits_on_suspended)?,
         repo_gap: repo_gap(item.names_no_repo, &item.unserved_repos)?,
         needs: each(&item.needs, |raw| name("needs", raw))?,
         reworks: given(&item.reworks, |raw| name("reworks", raw))?,
@@ -1121,6 +1150,7 @@ pub fn release_reason(reason: ReleaseReason) -> pb::ReleaseReason {
         ReleaseReason::PausedTooLong => pb::ReleaseReason::PausedTooLong,
         ReleaseReason::PlumeRemoved => pb::ReleaseReason::PlumeRemoved,
         ReleaseReason::Overlapping => pb::ReleaseReason::Overlapping,
+        ReleaseReason::ProjectSuspended => pb::ReleaseReason::ProjectSuspended,
     }
 }
 
@@ -1278,6 +1308,8 @@ mod tests {
             question: None,
             withdrawn: None,
             waits_on_withdrawn: Vec::new(),
+            suspended: None,
+            waits_on_suspended: Vec::new(),
             names_no_repo: false,
             unserved_repos: Vec::new(),
             needs: Vec::new(),
@@ -1475,6 +1507,7 @@ mod tests {
             renewed_at_ms: 2,
             expires_at_ms: 3,
             paused_at_ms: None,
+            awaits_checks: false,
             failed_tries: 2,
         }))))
         .unwrap();
@@ -1557,6 +1590,7 @@ mod tests {
             renewed_at_ms: 2,
             expires_at_ms: 3,
             paused_at_ms: None,
+            awaits_checks: false,
             failed_tries: 0,
             craft: Some(sent),
         }))))

@@ -1,11 +1,12 @@
 use std::num::{NonZeroU32, NonZeroU64};
 
 use plumage_client_app::{
-    Conversation, Duty, GitIdentity, KnownProcess, Offered, PlumeRecord, PlumeRecords, PlumeSetup,
-    RemoteAddress, Removal, RepoSource, ResourceChoice, ResourceLimit, Role, SessionId,
-    SessionMarker, SessionTrace, Submission, Tally, Toolchain, ToolchainVariable, UnsavedWork,
+    Awaited, CheckRun, Conversation, Duty, GitIdentity, KnownProcess, Offered, PlumeRecord,
+    PlumeRecords, PlumeSetup, RemoteAddress, Removal, RepoSource, ResourceChoice, ResourceLimit,
+    Role, SessionId, SessionMarker, SessionTrace, Submission, Tally, Toolchain, ToolchainVariable,
+    UnsavedWork, Waiting,
 };
-use plumage_kernel::{ItemName, NameError, TextError, UnixMillis};
+use plumage_kernel::{CommitId, ItemName, NameError, TextError, UnixMillis};
 use std::path::PathBuf;
 
 pub use crate::contract::Breach;
@@ -30,10 +31,51 @@ fn repo(name: &str, remote: &str) -> Result<RepoSource, Breach> {
     })
 }
 
+fn every_wait(item: &ItemName, commit: &CommitId) -> Result<Vec<Waiting>, Breach> {
+    let conversation = Conversation {
+        session: SessionId::new("sess-0"),
+        item: item.clone(),
+        submitted: true,
+    };
+    let run = CheckRun {
+        command: must("just check".parse(), "a check is a command")?,
+        passed: true,
+        output: Some(must("All \"well\".\n".parse(), "a check has output")?),
+    };
+    let repo = repo("made-by-moonlight/plumage", "")?.name;
+    let kinds = [
+        Awaited::Checks {
+            commit: commit.clone(),
+            runs: vec![run],
+            failed_checks: 1,
+            conversation: Some(conversation.clone()),
+        },
+        Awaited::PutRight {
+            facts: vec!["It conflicts.\nIn \"src\".".to_owned()],
+            failed_checks: 2,
+            conversation: Some(conversation),
+        },
+        Awaited::Merge { work: item.clone() },
+        Awaited::Rework,
+    ];
+    Ok(kinds
+        .into_iter()
+        .zip(1..)
+        .map(|(what, updates)| Waiting {
+            item: item.clone(),
+            repo: repo.clone(),
+            since: UnixMillis::new(1_800_000_000_000),
+            priority: updates == 3,
+            updates,
+            what,
+        })
+        .collect())
+}
+
 fn full(name: &str) -> Result<PlumeRecord, Breach> {
     let item = must::<ItemName, NameError>("token-rotation".parse(), "an item has a name")?;
     let summary = must::<_, TextError>("Done.\n\"Twice\".".parse(), "a summary has text")?;
-    let commit = must::<_, _>("a1".repeat(20).parse(), "a commit has an id")?;
+    let commit: CommitId = must::<_, _>("a1".repeat(20).parse(), "a commit has an id")?;
     Ok(PlumeRecord {
         setup: PlumeSetup {
             role: Role::Designer,
@@ -51,6 +93,7 @@ fn full(name: &str) -> Result<PlumeRecord, Breach> {
             item: item.clone(),
             submitted: true,
         }),
+        waiting: every_wait(&item, &commit)?,
         duty: Duty::Working {
             item,
             repo: repo("made-by-moonlight/plumage", "")?.name,
