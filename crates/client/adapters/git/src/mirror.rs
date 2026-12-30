@@ -255,40 +255,16 @@ impl<'a> Mirror<'a> {
         verified: &CommitId,
         head: &CommitId,
     ) -> Result<bool, Trouble> {
-        let before = self.own_changes(tip, verified).await?;
-        let after = self.own_changes(tip, head).await?;
-        Ok(!before.is_empty() && before == after)
-    }
-
-    async fn own_changes(&self, tip: &CommitId, commit: &CommitId) -> Result<Vec<String>, Trouble> {
-        let range = format!("{tip}...{commit}");
-        let diffed = self
-            .git
-            .ask(self.call(&[
-                "diff",
-                "--binary",
-                "--no-ext-diff",
-                "--no-renames",
-                "--unified=0",
-                "--end-of-options",
-                &range,
-            ]))
-            .await?;
-        if !diffed.success {
-            return Err(diffed.failure());
+        let Some(base) = self.fork_point(tip, head).await? else {
+            return Ok(false);
+        };
+        let Some(old_base) = self.fork_point(tip, verified).await? else {
+            return Ok(false);
+        };
+        if &base == head || !self.is_ancestor(&old_base, &base).await? {
+            return Ok(false);
         }
-        Ok(diffed
-            .text()
-            .lines()
-            .filter(|line| !line.starts_with("index "))
-            .map(|line| {
-                if line.starts_with("@@") {
-                    "@@".to_owned()
-                } else {
-                    line.to_owned()
-                }
-            })
-            .collect())
+        self.is_merge_of(head, verified, &base).await
     }
 
     async fn is_merge_of(
