@@ -220,6 +220,7 @@ ProjectFeaturesDto _closed(
     needingYou: attention == AttentionDto.needsYou ? count : 0,
     waiting: attention == AttentionDto.waiting ? count : 0,
     activity: designActivity(from, busiest),
+    suspendedAt: null,
   );
 }
 
@@ -234,6 +235,7 @@ final underWayDesign = UnderWayDto(
       needingYou: 3,
       waiting: 1,
       activity: designActivity(4, 34),
+      suspendedAt: null,
     ),
     _closed('Ninox', 18, AttentionDto.needsYou, 1, 30, 4),
     _closed('Murmur', 11, AttentionDto.waiting, 9, 24, 2),
@@ -1147,6 +1149,7 @@ PlannedDto designPlanned() {
         what: _planned[id]!.$3,
         standing: standing(id),
         note: note(id),
+        held: false,
         column: columns[id]!,
         row: rows[id]!,
         needs: needsOf(id),
