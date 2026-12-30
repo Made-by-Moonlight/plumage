@@ -594,13 +594,6 @@ impl ChatStore for AnyStore {
         }
     }
 
-    async fn project_of_item(&self, item: &ItemName) -> Result<Option<ProjectId>, ItemStoreError> {
-        match self {
-            AnyStore::Sqlite(store) => store.project_of_item(item).await,
-            AnyStore::Postgres(store) => store.project_of_item(item).await,
-        }
-    }
-
     async fn refile_work(
         &self,
         project: &ProjectId,

@@ -8,7 +8,9 @@ mod feature_page_actions {
     };
     use plumage_client_domain::{Brief, Links};
     use plumage_client_testing::{FakeBoardApi, FakeClock, FakeProjectApi, InjectedFault};
-    use plumage_kernel::{Fault, ItemLevel, ItemName, Outcome, Title, UnixMillis};
+    use plumage_kernel::{
+        Fault, ItemLevel, ItemName, Outcome, Project, ProjectId, Title, UnixMillis,
+    };
 
     const NOW: UnixMillis = UnixMillis::new(1_000_000);
 
@@ -28,6 +30,10 @@ mod feature_page_actions {
         }
 
         fn add(&self, raw: &str) {
+            self.add_in(raw, None);
+        }
+
+        fn add_in(&self, raw: &str, project: Option<&ProjectId>) {
             let draft = Draft {
                 name: ItemName::parse(raw).unwrap(),
                 title: Title::parse("Rotate plume tokens daily").unwrap(),
@@ -38,7 +44,10 @@ mod feature_page_actions {
                     outcome: Some(Outcome::parse("No token lives longer than a day.").unwrap()),
                     ..Brief::default()
                 },
-                links: Links::default(),
+                links: Links {
+                    project: project.cloned(),
+                    ..Links::default()
+                },
             };
             block_on(BoardActions { api: &self.board }.add(&draft)).unwrap();
         }
@@ -66,6 +75,21 @@ mod feature_page_actions {
             Some("No token lives longer than a day.")
         );
         assert!(page.project.is_none());
+        assert!(!page.has_spec);
+    }
+
+    #[test]
+    fn a_feature_without_a_decision_names_the_project_it_belongs_to() {
+        let mut screen = Screen::new();
+        let finch: ProjectId = "finch".parse().unwrap();
+        screen.projects = screen.projects.with_project(Project {
+            id: finch.clone(),
+            title: Title::parse("Finch").unwrap(),
+            created_at: NOW,
+        });
+        screen.add_in("tokens", Some(&finch));
+        let page = block_on(screen.actions().load(&tokens())).unwrap();
+        assert_eq!(page.project.as_deref(), Some("Finch"));
         assert!(!page.has_spec);
     }
 

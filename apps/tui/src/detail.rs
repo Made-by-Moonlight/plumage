@@ -96,11 +96,16 @@ fn run_rows(run: &CheckRun) -> [Option<String>; 2] {
 }
 
 fn scope_text(card: &Card, brief: &plumage_client_app::Brief) -> String {
+    let project = card
+        .project
+        .as_ref()
+        .map_or_else(|| "none".to_owned(), ToString::to_string);
     section(
         "Scope",
         [
             row("level", Some(&card.level)),
             row("priority", card.priority.then_some(&"yes")),
+            row("project", Some(&project)),
             row("repo", brief.repo.as_ref()),
             rows("reads", &brief.reads),
             row("base commit", brief.base_commit.as_ref()),
@@ -405,6 +410,7 @@ mod tests {
                 needs: Vec::new(),
                 reworks: None,
                 decided_in: None,
+                project: None,
                 decision: None,
                 claimed_before: false,
                 picked_up_at: None,
@@ -601,6 +607,7 @@ mod tests {
 
         Scope
           level          standard
+          project        none
         ");
     }
 
@@ -621,6 +628,7 @@ mod tests {
 
         Scope
           level          standard
+          project        none
         ");
     }
 
@@ -648,6 +656,7 @@ mod tests {
 
         Scope
           level          standard
+          project        none
           repo           plumage
           reads          design
         ");
@@ -685,12 +694,14 @@ mod tests {
                 reason: "The install trial runs on main".parse().unwrap(),
             },
         };
+        item.card.project = Some("finch".parse().unwrap());
         item.links = Links {
             parent: Some("auth-overhaul".parse().unwrap()),
             needs: vec!["clock-port".parse().unwrap()],
             reworks: Some("old-rotation".parse().unwrap()),
             decision: Some("docs/repo-design.md".parse().unwrap()),
             decided_in: Some("token-lives-d1".parse().unwrap()),
+            project: Some("finch".parse().unwrap()),
             issues: std::collections::BTreeSet::default(),
             design: None,
         };

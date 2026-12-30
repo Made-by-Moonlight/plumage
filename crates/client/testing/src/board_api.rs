@@ -159,6 +159,7 @@ impl State {
             needs: Vec::new(),
             reworks: draft.links.reworks.clone(),
             decided_in: None,
+            project: draft.links.project.clone(),
             decision: None,
             claimed_before: false,
             picked_up_at: None,
@@ -618,6 +619,22 @@ impl FakeBoardApi {
         Ok(card.clone())
     }
 
+    fn can_need(
+        state: &State,
+        name: &ItemName,
+        changes: &ItemChanges,
+    ) -> Result<(), BoardApiError> {
+        for need in changes.needs.iter().flatten() {
+            if need == name {
+                return Err(BoardApiError::NeedsItself);
+            }
+            if !state.items.iter().any(|item| &item.card.name == need) {
+                return Err(BoardApiError::UnknownLinkedItem(need.clone()));
+            }
+        }
+        Ok(())
+    }
+
     fn edit_now(
         &self,
         name: &ItemName,
@@ -632,14 +649,7 @@ impl FakeBoardApi {
             Err(_) if Self::holder_gives_checks(&state, name, by, changes) => false,
             Err(refusal) => return Err(refusal),
         };
-        for need in changes.needs.iter().flatten() {
-            if need == name {
-                return Err(BoardApiError::NeedsItself);
-            }
-            if !state.items.iter().any(|item| &item.card.name == need) {
-                return Err(BoardApiError::UnknownLinkedItem(need.clone()));
-            }
-        }
+        Self::can_need(&state, name, changes)?;
         let now = state.clock.now();
         let item = state
             .items
@@ -695,6 +705,15 @@ impl FakeBoardApi {
                 ItemField::Repo,
                 was.iter().map(ToString::to_string).collect(),
                 vec![repo.to_string()],
+            );
+        }
+        if let Some(project) = &changes.project {
+            let was = item.links.project.replace(project.clone());
+            item.card.project = Some(project.clone());
+            note(
+                ItemField::Project,
+                was.iter().map(ToString::to_string).collect(),
+                vec![project.to_string()],
             );
         }
         if let Some(level) = changes.level {

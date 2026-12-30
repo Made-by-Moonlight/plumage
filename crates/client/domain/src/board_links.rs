@@ -1,6 +1,6 @@
 use std::collections::{BTreeMap, BTreeSet};
 
-use plumage_kernel::{DecisionId, ItemName, Line, Verdict};
+use plumage_kernel::{DecisionId, ItemName, Line, ProjectId, Verdict};
 
 use crate::{Card, CardState};
 
@@ -21,6 +21,7 @@ pub struct Need {
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct CardLinks {
+    pub project: Option<ProjectId>,
     pub waits_on: Vec<Need>,
     pub holds_up: Vec<ItemName>,
     pub held_up_blocked: bool,
@@ -33,6 +34,9 @@ pub struct CardLinks {
 impl CardLinks {
     pub fn lines(&self) -> Vec<String> {
         let mut lines = Vec::new();
+        if let Some(project) = &self.project {
+            lines.push(format!("in {project}"));
+        }
         for need in &self.waits_on {
             lines.push(match need.state {
                 NeedState::Pending => format!("waits on {}", need.name),
@@ -89,6 +93,7 @@ pub struct TreeRow {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DecisionGroup {
+    pub project: Option<ProjectId>,
     pub decision: Option<DecisionId>,
     pub wording: Option<Line>,
     pub rows: Vec<TreeRow>,
@@ -129,6 +134,7 @@ pub fn links_of(cards: &[Card]) -> BTreeMap<ItemName, CardLinks> {
         links.insert(
             card.name.clone(),
             CardLinks {
+                project: card.project.clone(),
                 waits_on,
                 holds_up,
                 held_up_blocked: card.withdrawn.is_some(),
@@ -281,22 +287,31 @@ fn dependents<'a>(
 }
 
 pub fn decision_groups(cards: &[&Card]) -> Vec<DecisionGroup> {
-    let mut grouped: BTreeMap<Option<&DecisionId>, Vec<&Card>> = BTreeMap::new();
+    type Origin<'a> = (Option<&'a ProjectId>, Option<&'a DecisionId>);
+    let mut grouped: BTreeMap<Origin, Vec<&Card>> = BTreeMap::new();
     for card in cards {
         grouped
-            .entry(card.decided_in.as_ref())
+            .entry((card.project.as_ref(), card.decided_in.as_ref()))
             .or_default()
             .push(card);
     }
     let mut groups: Vec<DecisionGroup> = grouped
         .into_iter()
-        .map(|(decision, members)| DecisionGroup {
+        .map(|((project, decision), members)| DecisionGroup {
+            project: project.cloned(),
             decision: decision.cloned(),
             wording: members.iter().find_map(|card| card.decision.clone()),
             rows: tree_rows(&members),
         })
         .collect();
-    groups.sort_by_key(|group| (group.decision.is_none(), group.decision.clone()));
+    groups.sort_by_key(|group| {
+        (
+            group.project.is_none(),
+            group.project.clone(),
+            group.decision.is_none(),
+            group.decision.clone(),
+        )
+    });
     groups
 }
 
@@ -355,8 +370,8 @@ fn place(
 #[cfg(test)]
 mod tests {
     use plumage_kernel::{
-        DecisionId, ItemKind, ItemName, Line, PlumeName, Remark, Title, UnixMillis, Verdict,
-        Withdrawal, WorkId,
+        DecisionId, ItemKind, ItemName, Line, PlumeName, ProjectId, Remark, Title, UnixMillis,
+        Verdict, Withdrawal, WorkId,
     };
 
     use super::NeedState;
@@ -386,6 +401,7 @@ mod tests {
             needs: needs.iter().map(|need| item(need)).collect(),
             reworks: None,
             decided_in: None,
+            project: None,
             decision: None,
             claimed_before: false,
             picked_up_at: None,
@@ -589,6 +605,7 @@ mod tests {
         let second = DecisionId::of(&work, 2);
         let decided = |card: Card, id: &DecisionId| Card {
             decided_in: Some(id.clone()),
+            project: None,
             ..card
         };
         let view = view(vec![
@@ -627,6 +644,47 @@ mod tests {
                 (None, vec!["loose@0".to_owned()]),
             ]
         );
+    }
+
+    #[test]
+    fn each_project_groups_its_own_items_and_names_itself_on_them() {
+        let work = WorkId::parse("merging").unwrap();
+        let first = DecisionId::of(&work, 1);
+        let within = |card: Card, project: &str, decided: Option<&DecisionId>| Card {
+            decided_in: decided.cloned(),
+            project: Some(ProjectId::parse(project).unwrap()),
+            ..card
+        };
+        let view = view(vec![
+            card("loose", &[]),
+            within(card("song", &[]), "wren", Some(&first)),
+            within(card("nest", &[]), "finch", Some(&first)),
+            within(card("perch", &[]), "finch", None),
+        ]);
+
+        let shape: Vec<(Option<&str>, bool, &str)> = view
+            .decisions
+            .iter()
+            .map(|group| {
+                (
+                    group.project.as_ref().map(ProjectId::as_str),
+                    group.decision.is_some(),
+                    group.rows[0].name.as_str(),
+                )
+            })
+            .collect();
+
+        assert_eq!(
+            shape,
+            [
+                (Some("finch"), true, "nest"),
+                (Some("finch"), false, "perch"),
+                (Some("wren"), true, "song"),
+                (None, false, "loose"),
+            ]
+        );
+        assert_eq!(view.links[&item("nest")].lines(), ["in finch"]);
+        assert_eq!(view.links[&item("loose")].lines(), Vec::<String>::new());
     }
 
     #[test]

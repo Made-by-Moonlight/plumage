@@ -503,12 +503,6 @@ pub trait ChatStore: Send + Sync {
         project: &ProjectId,
     ) -> impl Future<Output = Result<Vec<GateRecord>, ItemStoreError>> + Send;
 
-    /// The project whose chat sent the item, if one did.
-    fn project_of_item(
-        &self,
-        item: &ItemName,
-    ) -> impl Future<Output = Result<Option<ProjectId>, ItemStoreError>> + Send;
-
     /// Files every message of the work `from` under the new work `into` and deletes `from`, in
     /// one transaction. Fails with `Changed` and stores nothing if the project already has work
     /// `into`: messages are never moved into existing work.
@@ -559,6 +553,7 @@ pub trait ChatStore: Send + Sync {
     ) -> impl Future<Output = Result<(), ChatWriteError>> + Send;
 
     /// Deletes the project with its work, messages, decisions and proposals, in one transaction.
+    /// Its items stay on the board and belong to no project any more.
     fn remove_project(
         &self,
         project: &ProjectId,

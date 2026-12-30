@@ -1,5 +1,5 @@
-use plumage_client_domain::{FeaturePage, ItemDetail, family_names};
-use plumage_kernel::{Fault, ItemKind, ItemName, Spec, WorkId};
+use plumage_client_domain::{FeaturePage, ItemDetail, Thread, family_names};
+use plumage_kernel::{Fault, ItemKind, ItemName, ProjectId, Spec};
 
 use crate::atlas::{Trouble, board_trouble};
 use crate::{BoardApi, BoardApiError, ProjectApi, UnderWayActions};
@@ -41,12 +41,11 @@ impl<B: BoardApi, P: ProjectApi> FeaturePageActions<'_, B, P> {
                 Err(error) => return Err(failed(error)),
             }
         }
-        let work = details
-            .iter()
-            .find(|detail| &detail.card.name == name)
-            .and_then(|detail| detail.card.decided_in.as_ref())
-            .map(|decision| decision.work().clone());
-        let (spec, project) = self.spec_of(work.as_ref()).await;
+        let own = snapshot.cards.iter().find(|card| &card.name == name);
+        let project = self
+            .title_of(own.and_then(|card| card.project.as_ref()))
+            .await;
+        let spec = self.spec_of(own.and_then(Thread::of)).await;
         FeaturePage::of(
             name,
             &snapshot.cards,
@@ -58,25 +57,25 @@ impl<B: BoardApi, P: ProjectApi> FeaturePageActions<'_, B, P> {
         .ok_or(LoadFeatureError::NoSuchFeature)
     }
 
-    async fn spec_of(&self, work: Option<&WorkId>) -> (Spec, Option<String>) {
-        let Some(work) = work else {
-            return (no_spec(), None);
-        };
+    async fn title_of(&self, project: Option<&ProjectId>) -> Option<String> {
+        let project = project?;
         let (homes, _unsigned) = UnderWayActions {
             board: self.board,
             projects: self.projects,
         }
         .homes()
         .await;
-        let Some(home) = homes.get(work) else {
-            return (no_spec(), None);
+        homes.get(project).map(|home| home.title.clone())
+    }
+
+    async fn spec_of(&self, thread: Option<Thread>) -> Spec {
+        let Some(thread) = thread else {
+            return no_spec();
         };
-        let spec = self
-            .projects
-            .read_spec(&home.id, work)
+        self.projects
+            .read_spec(&thread.project, &thread.work)
             .await
-            .unwrap_or_else(|_unread| no_spec());
-        (spec, Some(home.title.clone()))
+            .unwrap_or_else(|_unread| no_spec())
     }
 }
 
