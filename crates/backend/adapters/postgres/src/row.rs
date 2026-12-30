@@ -4,7 +4,7 @@ use std::time::Duration;
 
 use plumage_backend_app::{Revision, Stored};
 use plumage_backend_domain::{
-    Brief, CheckRunsError, Claim, Completion, Item, ItemState, Links, Stage, Task, Term,
+    Brief, CheckRunsError, Claim, Completion, Item, ItemState, Links, Listing, Stage, Task, Term,
 };
 use plumage_kernel::{
     CheckCommand, ChoicesError, CommitId, CommitIdError, DecisionId, DesignWait, ImageError,
@@ -72,6 +72,7 @@ pub struct ItemRow {
     suspended_by: Option<String>,
     suspended_at: Option<i64>,
     ends_sessions: Option<bool>,
+    listing: String,
     harness: Option<String>,
     model: Option<String>,
     effort: Option<String>,
@@ -166,6 +167,8 @@ pub enum CorruptRow {
     },
     #[error("stored item {row:?} has unknown verdict {verdict:?}")]
     Verdict { row: String, verdict: String },
+    #[error("stored item {row:?} has unknown listing {listing:?}")]
+    Listing { row: String, listing: String },
     #[error("stored item {row:?} has unknown level {level:?}")]
     Level { row: String, level: String },
     #[error("stored item {row:?} has an impossible number of failed tries")]
@@ -268,6 +271,7 @@ pub struct Columns<'a> {
     pub design_name: Option<&'a str>,
     pub merge_gate: Option<&'a str>,
     pub project: Option<&'a str>,
+    pub listing: &'static str,
     pub harness: Option<&'a str>,
     pub model: Option<&'a str>,
     pub effort: Option<&'a str>,
@@ -293,6 +297,7 @@ pub fn joined<'t>(parts: impl Iterator<Item = &'t str>, separator: &str) -> Stri
 impl<'a> Columns<'a> {
     pub fn of(item: &'a Item) -> Self {
         let Item { brief, links, .. } = item;
+        let merge = item.merge_wait.as_ref();
         let base = Columns {
             name: item.name.as_str(),
             title: item.title.as_str(),
@@ -337,13 +342,11 @@ impl<'a> Columns<'a> {
             claimed_before: item.claimed_before,
             first_claimed_at: item.first_claimed_at.map(UnixMillis::get),
             worked_ms: item.worked.map(whole_ms),
-            merge_why: item.merge_wait.as_ref().map(|wait| wait.why.as_str()),
+            merge_why: merge.map(|wait| wait.why.as_str()),
             merge_gate: held_at(item),
             project: links.project.as_ref().map(ProjectId::as_str),
-            merge_pull: item
-                .merge_wait
-                .as_ref()
-                .map(|wait| wait.pull_request.as_str()),
+            merge_pull: merge.map(|wait| wait.pull_request.as_str()),
+            listing: item.listing.as_str(),
             harness: None,
             model: None,
             effort: None,
@@ -535,6 +538,10 @@ impl ItemRow {
             row: row.to_owned(),
             level: self.level.clone(),
         })?;
+        let listing = Listing::parse(&self.listing).ok_or_else(|| CorruptRow::Listing {
+            row: row.to_owned(),
+            listing: self.listing.clone(),
+        })?;
         let revision = u64::try_from(self.revision).map_err(|source| CorruptRow::Revision {
             row: row.to_owned(),
             source,
@@ -559,6 +566,7 @@ impl ItemRow {
                 to_explain,
                 withdrawn: self.withdrawal()?,
                 claimed_before: self.claimed_before,
+                listing,
                 first_claimed_at: self.first_claimed_at.map(UnixMillis::new),
                 worked: self
                     .worked_ms

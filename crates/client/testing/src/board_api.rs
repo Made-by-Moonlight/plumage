@@ -105,6 +105,7 @@ struct State {
     lost_questions: usize,
     given_up: Vec<(ItemName, PlumeName)>,
     items: Vec<ItemDetail>,
+    removed: Vec<ItemDetail>,
     issues: BTreeMap<ItemName, Vec<LinkedIssue>>,
     planned: VecDeque<Option<BoardApiError>>,
     heard: VecDeque<Result<(), BoardApiError>>,
@@ -473,6 +474,17 @@ impl FakeBoardApi {
                 .iter()
                 .map(|item| state.as_seen(&item.card))
                 .collect(),
+            removed_after_closed_pull: state
+                .removed
+                .iter()
+                .filter(|item| {
+                    matches!(item.card.state, CardState::Done { .. })
+                        && item.card.withdrawn.as_ref().is_some_and(|withdrawal| {
+                            withdrawal.reason == Remark::pull_request_closed()
+                        })
+                })
+                .map(|item| item.card.name.clone())
+                .collect(),
         })
     }
 
@@ -483,6 +495,7 @@ impl FakeBoardApi {
         let item = state
             .items
             .iter()
+            .chain(&state.removed)
             .find(|item| &item.card.name == name)
             .ok_or(BoardApiError::NotFound)?;
         let own = item.brief.repo.clone().or_else(|| {
@@ -859,7 +872,8 @@ impl FakeBoardApi {
                 .iter()
                 .find(|item| &item.card.name == name)
                 .ok_or(BoardApiError::NotFound)?;
-            if item.card.claimed_before || item.card.state != CardState::Open {
+            let kept = item.card.withdrawn.is_none();
+            if kept && (item.card.claimed_before || item.card.state != CardState::Open) {
                 return Err(BoardApiError::HasHistory { item: name.clone() });
             }
             let by: Vec<ItemName> = state
@@ -877,7 +891,14 @@ impl FakeBoardApi {
                 });
             }
         }
-        state.items.retain(|item| !names.contains(&item.card.name));
+        let (gone, kept): (Vec<ItemDetail>, Vec<ItemDetail>) = std::mem::take(&mut state.items)
+            .into_iter()
+            .partition(|item| names.contains(&item.card.name));
+        state.items = kept;
+        state.removed.extend(gone.into_iter().filter(|item| {
+            item.card.withdrawn.is_some()
+                && (item.card.claimed_before || item.card.state != CardState::Open)
+        }));
         Ok(())
     }
 
@@ -1684,6 +1705,15 @@ impl BoardApi for FakeBoardApi {
         self.answering().await;
         let mut state = self.state();
         state.called("report_merge")?;
+        if wait.is_some()
+            && let Some(at) = state
+                .removed
+                .iter()
+                .position(|item| &item.card.name == work)
+        {
+            let item = state.removed.remove(at);
+            state.items.push(item);
+        }
         let item = state
             .items
             .iter_mut()

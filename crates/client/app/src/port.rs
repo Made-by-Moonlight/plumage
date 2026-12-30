@@ -19,6 +19,9 @@ use plumage_kernel::{
 pub struct Snapshot {
     pub now: UnixMillis,
     pub cards: Vec<Card>,
+    /// Finished work taken off the board after its pull request was closed, which a reopened pull
+    /// request puts back.
+    pub removed_after_closed_pull: Vec<ItemName>,
 }
 
 /// One run of a harness session on an item, as its roost tells the board.

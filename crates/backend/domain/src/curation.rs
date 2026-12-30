@@ -1,11 +1,11 @@
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use plumage_kernel::{
     CheckCommand, FieldChange, ItemEdit, ItemField, ItemLevel, ItemName, Line, Outcome, PlumeName,
     ProjectId, QuestionId, Remark, RepoName, Tag, UnixMillis, Withdrawal,
 };
 
-use crate::{Item, ItemState, Task};
+use crate::{Item, ItemState, Listing, Task};
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ItemChanges {
@@ -326,6 +326,14 @@ impl Item {
             })
     }
 
+    #[must_use]
+    pub fn removed_from_board(&self) -> Item {
+        Item {
+            listing: Listing::Removed,
+            ..self.clone()
+        }
+    }
+
     pub fn has_history(&self) -> bool {
         self.claimed_before
             || !self.built_by.is_empty()
@@ -351,24 +359,48 @@ fn texts<'a>(all: impl Iterator<Item = &'a str>) -> Vec<String> {
     all.map(ToOwned::to_owned).collect()
 }
 
-pub fn deletable<'a>(
+pub fn removal<'a>(
     doomed: &[&'a Item],
     board: impl IntoIterator<Item = &'a Item>,
-) -> Result<(), DeleteError> {
-    if let Some(item) = doomed.iter().find(|item| item.has_history()) {
+) -> Result<BTreeSet<ItemName>, DeleteError> {
+    if let Some(item) = doomed
+        .iter()
+        .find(|item| item.has_history() && item.withdrawn.is_none())
+    {
         return Err(DeleteError::HasHistory {
             item: item.name.clone(),
         });
     }
-    let going: BTreeSet<&ItemName> = doomed.iter().map(|item| &item.name).collect();
-    let staying: Vec<&Item> = board
-        .into_iter()
-        .filter(|item| !going.contains(&item.name))
-        .collect();
-    for item in doomed {
-        let by: Vec<ItemName> = staying
+    let board: Vec<&Item> = board.into_iter().collect();
+    let mut going: BTreeMap<&ItemName, &Item> =
+        doomed.iter().map(|item| (&item.name, *item)).collect();
+    loop {
+        let finished_checks: Vec<&Item> = board
             .iter()
-            .filter(|other| other.links_to(&item.name))
+            .copied()
+            .filter(|other| {
+                other.listing == Listing::Listed
+                    && matches!(other.state, ItemState::Done(_))
+                    && !going.contains_key(&other.name)
+                    && going.values().any(|item| {
+                        item.has_history() && other.task == Task::Verify(item.name.clone())
+                    })
+            })
+            .collect();
+        if finished_checks.is_empty() {
+            break;
+        }
+        going.extend(finished_checks.into_iter().map(|item| (&item.name, item)));
+    }
+    for item in going.values() {
+        let by: Vec<ItemName> = board
+            .iter()
+            .filter(|other| !going.contains_key(&other.name) && other.links_to(&item.name))
+            .filter(|other| {
+                !item.has_history()
+                    || (other.listing == Listing::Listed
+                        && !matches!(other.state, ItemState::Done(_)))
+            })
             .map(|other| other.name.clone())
             .collect();
         if !by.is_empty() {
@@ -378,7 +410,7 @@ pub fn deletable<'a>(
             });
         }
     }
-    Ok(())
+    Ok(going.into_keys().cloned().collect())
 }
 
 #[cfg(test)]
@@ -392,10 +424,11 @@ mod tests {
     };
 
     use super::{
-        CurateError, DeleteError, FieldChange, ItemChanges, ItemField, TakenError, deletable,
+        CurateError, DeleteError, FieldChange, ItemChanges, ItemField, TakenError, removal,
     };
     use crate::{
-        Assignee, Backlog, Brief, ClaimError, Completion, Item, ItemState, Lease, Links, Task,
+        Assignee, Backlog, Brief, ClaimError, Completion, Item, ItemState, Lease, Links, Listing,
+        Task,
     };
 
     const LEASE: Lease = Lease {
@@ -495,6 +528,27 @@ mod tests {
         );
         let back = withdrawn.waiting_to_merge(waiting.merge_wait.map(|wait| *wait).unwrap());
         assert_eq!(back.unwrap().withdrawn, None);
+    }
+
+    #[test]
+    fn work_whose_pull_request_is_reopened_is_listed_again_though_it_was_removed() {
+        let waiting = done(&work("greet", &[]))
+            .waiting_to_merge(plumage_kernel::MergeWait {
+                why: "guarded".parse().unwrap(),
+                pull_request: "https://forge.test/pull/1".parse().unwrap(),
+                gate: None,
+            })
+            .unwrap();
+        let removed = waiting
+            .withdraw_item(&plume("kit"), at(3), &reason())
+            .unwrap()
+            .removed_from_board();
+        assert_eq!(removed.listing, Listing::Removed);
+        let reopened = removed
+            .waiting_to_merge(waiting.merge_wait.map(|wait| *wait).unwrap())
+            .unwrap();
+        assert_eq!(reopened.listing, Listing::Listed);
+        assert!(reopened.merge_wait.is_some());
     }
 
     #[test]
@@ -755,31 +809,98 @@ mod tests {
         let second = work("second", &["first"]);
         let board = [first.clone(), second.clone()];
         assert_eq!(
-            deletable(&[&first], &board),
+            removal(&[&first], &board),
             Err(DeleteError::NeededBy {
                 item: name("first"),
                 by: vec![name("second")],
             })
         );
-        assert_eq!(deletable(&[&first, &second], &board), Ok(()));
-        assert_eq!(deletable(&[&second], &board), Ok(()));
+        assert_eq!(
+            removal(&[&first, &second], &board),
+            Ok([name("first"), name("second")].into())
+        );
+        assert_eq!(removal(&[&second], &board), Ok([name("second")].into()));
         let given_back = claimed(&second)
             .release(&plume("tawny"), at(2), ReleaseReason::WorkspaceFailed)
             .unwrap();
         assert_eq!(given_back.state, ItemState::Open);
         assert_eq!(
-            deletable(&[&given_back], &board),
+            removal(&[&given_back], &board),
             Err(DeleteError::HasHistory {
                 item: name("second"),
             })
         );
+        let withdrawn = given_back
+            .withdraw_item(&plume("kit"), at(3), &Remark::parse("Not needed.").unwrap())
+            .unwrap();
+        assert_eq!(removal(&[&withdrawn], &board), Ok([name("second")].into()));
+        assert_eq!(withdrawn.removed_from_board().listing, Listing::Removed);
         let verification = Item {
             task: Task::Verify(name("first")),
             ..work("verify-first", &[])
         };
         let checked = [first.clone(), verification];
         assert!(matches!(
-            deletable(&[&first], &checked),
+            removal(&[&first], &checked),
+            Err(DeleteError::NeededBy { .. })
+        ));
+    }
+
+    fn withdrawn_after_claim(raw: &str, needs: &[&str]) -> Item {
+        claimed(&work(raw, needs))
+            .release(&plume("tawny"), at(2), ReleaseReason::WorkspaceFailed)
+            .unwrap()
+            .withdraw_item(&plume("kit"), at(3), &reason())
+            .unwrap()
+    }
+
+    #[test]
+    fn what_was_already_removed_never_stops_an_item_with_history_from_going() {
+        let first = withdrawn_after_claim("first", &[]);
+        let second = withdrawn_after_claim("second", &["first"]).removed_from_board();
+        assert_eq!(
+            removal(&[&first], [&first, &second]),
+            Ok([name("first")].into())
+        );
+        let listed = withdrawn_after_claim("second", &["first"]);
+        assert_eq!(
+            removal(&[&first], [&first, &listed]),
+            Err(DeleteError::NeededBy {
+                item: name("first"),
+                by: vec![name("second")],
+            })
+        );
+    }
+
+    #[test]
+    fn finished_items_never_stop_an_item_with_history_and_a_finished_check_goes_with_it() {
+        let first = withdrawn_after_claim("first", &[]);
+        let check = done(&Item {
+            task: Task::Verify(name("first")),
+            ..work("verify-first", &[])
+        });
+        let rework = done(&work("first-rework", &["first"]));
+        let board = [first.clone(), check, rework];
+        assert_eq!(
+            removal(&[&first], &board),
+            Ok([name("first"), name("verify-first")].into())
+        );
+        let open_check = Item {
+            task: Task::Verify(name("first")),
+            ..work("verify-first", &[])
+        };
+        assert!(matches!(
+            removal(&[&first], [&first, &open_check]),
+            Err(DeleteError::NeededBy { .. })
+        ));
+    }
+
+    #[test]
+    fn an_item_deleted_outright_is_still_needed_by_what_was_removed() {
+        let first = work("first", &[]);
+        let second = withdrawn_after_claim("second", &["first"]).removed_from_board();
+        assert!(matches!(
+            removal(&[&first], [&first, &second]),
             Err(DeleteError::NeededBy { .. })
         ));
     }
