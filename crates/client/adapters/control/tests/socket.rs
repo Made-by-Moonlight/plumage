@@ -2,13 +2,14 @@
 mod socket {
     use std::future::{Future, ready};
     use std::num::{NonZeroU32, NonZeroU64};
+    use std::path::Path;
     use std::sync::{Arc, Mutex};
 
     use plumage_client_app::{
         ChosenIdentity, Doing, Enforcement, GitIdentity, HarnessMissing, IdentitySource,
         PlumeSetup, PlumeStatus, RemoteAddress, Removed, RepoSource, ResourceLimit, Role,
         RoostControl, RoostControlError, RoostStatus, ToolCall, ToolKind, ToolStatus, Toolchain,
-        Transcript, UnsavedWork, full_reason,
+        Transcript, UnsavedWork, WaitingWork, full_reason,
     };
     use plumage_client_control::{RoostSocket, SOCKET, run_folder, serve};
     use plumage_client_testing::InjectedFault;
@@ -60,6 +61,7 @@ mod socket {
                 work: "tokens".parse().unwrap(),
             },
             Doing::AwaitingCheck { item: item() },
+            Doing::Merging { work: item() },
             Doing::Checking {
                 item: item(),
                 check: "just test".parse().unwrap(),
@@ -83,6 +85,10 @@ mod socket {
         .into_iter()
         .enumerate()
         .map(|(number, doing)| PlumeStatus {
+            waiting: vec![WaitingWork {
+                work: item(),
+                words: "merging a: waiting for its checks".to_owned(),
+            }],
             plume: "tawny".parse().unwrap(),
             harness: "claude".to_owned(),
             repo: (number % 2 == 0).then(|| "plumage".parse().unwrap()),
@@ -154,6 +160,15 @@ mod socket {
         ) -> impl Future<Output = Result<(), RoostControlError>> {
             let said = format!("add {} {}", repo.name, repo.remote.as_str());
             ready(self.answer(said, ()))
+        }
+
+        fn check_repo(
+            &self,
+            repo: &RepoSource,
+            near: Option<&Path>,
+        ) -> impl Future<Output = Result<Vec<String>, RoostControlError>> {
+            let said = format!("check {} {near:?}", repo.name);
+            ready(self.answer(said, vec!["the remote cannot be read".to_owned()]))
         }
 
         fn remove_repo(
@@ -315,6 +330,23 @@ mod socket {
         tokio::spawn(serve(listener, Arc::clone(&roost)));
         let socket = RoostSocket::of(home.path());
         (home, roost, socket)
+    }
+
+    #[tokio::test]
+    async fn what_is_missing_in_a_repo_comes_back_a_line_each() {
+        let (_home, roost, socket) = start();
+        let lines = socket
+            .check_repo(
+                &repo("design", "/srv/design.git"),
+                Some(Path::new("/work/design")),
+            )
+            .await
+            .unwrap();
+        assert_eq!(lines, ["the remote cannot be read"]);
+        assert_eq!(
+            *roost.asked.lock().unwrap(),
+            ["check design Some(\"/work/design\")"]
+        );
     }
 
     #[tokio::test]
@@ -544,6 +576,6 @@ mod socket {
             assert!(answer.contains("makes no sense"), "{answer}");
         }
         drop(UnixStream::connect(&path).await.unwrap());
-        assert_eq!(socket.status().await.unwrap().plumes.len(), 16);
+        assert_eq!(socket.status().await.unwrap().plumes.len(), 17);
     }
 }

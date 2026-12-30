@@ -17,6 +17,9 @@ pub struct ChatJob {
     pub repos: Vec<RepoSource>,
     /// How current the folder is.
     pub freshness: Freshness,
+    /// A few brain facts that match the message and a few lines on how the project stands, worked
+    /// out without a model. At most `CONTEXT_LIMIT` characters.
+    pub known: String,
 }
 
 impl<B: BoardApi, W: Workspaces> AgentSession<B, W> {
@@ -37,6 +40,7 @@ impl<B: BoardApi, W: Workspaces> AgentSession<B, W> {
             brief,
             repos: self.seat.repos.clone(),
             freshness: self.freshness.clone(),
+            known: self.known.clone(),
         }))
     }
 

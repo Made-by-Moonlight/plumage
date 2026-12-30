@@ -1,6 +1,8 @@
 use plumage_kernel::{Line, PlumeName, TextError};
 
-use crate::{BoardCommand, Command, CurateCommand, ProjectCommand};
+use crate::{
+    BoardCommand, Command, CurateCommand, GatesCommand, IdeasCommand, ProjectCommand, SpecCommand,
+};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Designer {
@@ -85,14 +87,37 @@ impl Designer {
                 }
                 ProjectCommand::AcceptProposal { person, .. }
                 | ProjectCommand::DiscardProposal { person, .. }
+                | ProjectCommand::Suspend { person, .. }
+                | ProjectCommand::Unsuspend { person, .. }
                 | ProjectCommand::SignOff { person, .. } => fill(person),
+                ProjectCommand::Spec(spec) => match spec {
+                    SpecCommand::Write { person, .. } | SpecCommand::Rewrite { person, .. } => {
+                        fill(person)
+                    }
+                    SpecCommand::BuiltDifferently { .. } => Err(Refusal::NotItsWork),
+                    SpecCommand::Show { .. } => Ok(()),
+                },
+                ProjectCommand::Gates(gates) => match gates {
+                    GatesCommand::Add { person, .. }
+                    | GatesCommand::Remove { person, .. }
+                    | GatesCommand::Move { person, .. } => fill(person),
+                    GatesCommand::List { .. } => Ok(()),
+                },
+                ProjectCommand::Ideas(ideas) => match ideas {
+                    IdeasCommand::Show { .. } => Ok(()),
+                    IdeasCommand::Connect { .. }
+                    | IdeasCommand::Disconnect { .. }
+                    | IdeasCommand::Level { .. } => Err(Refusal::NotItsWork),
+                },
                 ProjectCommand::Projects { .. }
+                | ProjectCommand::Find { .. }
                 | ProjectCommand::StartProject { .. }
                 | ProjectCommand::Project { .. }
                 | ProjectCommand::Design { .. }
                 | ProjectCommand::ArchiveWork { .. }
                 | ProjectCommand::RestoreWork { .. }
                 | ProjectCommand::JoinWork { .. }
+                | ProjectCommand::Waits(_)
                 | ProjectCommand::RemoveWork { .. }
                 | ProjectCommand::RemoveProject { .. } => Ok(()),
             },
@@ -106,7 +131,9 @@ mod tests {
     use clap::Parser;
 
     use super::{Designer, Refusal};
-    use crate::{Args, BoardCommand, Command, CurateCommand};
+    use crate::{
+        Args, BoardCommand, Command, CurateCommand, GatesCommand, ProjectCommand, SpecCommand,
+    };
 
     fn kite() -> Designer {
         Designer {
@@ -153,6 +180,106 @@ mod tests {
     }
 
     #[test]
+    fn a_designers_spec_lines_are_written_under_its_name_for_the_person_who_asked() {
+        for args in [
+            vec![
+                "spec",
+                "write",
+                "plumage",
+                "tokens",
+                "Tokens live a day",
+                "--agreed",
+                "tokens-d1",
+            ],
+            vec![
+                "spec",
+                "rewrite",
+                "plumage",
+                "tokens-s1",
+                "Tokens live an hour",
+                "--answered",
+                "tokens-build-q1",
+            ],
+        ] {
+            let mut spec = command(&args);
+            kite().prepare(&mut spec).unwrap();
+            let Command::Project(ProjectCommand::Spec(
+                SpecCommand::Write { person, .. } | SpecCommand::Rewrite { person, .. },
+            )) = spec
+            else {
+                panic!("{spec:?}");
+            };
+            assert_eq!(person.unwrap().as_str(), "kite-for-tawny");
+        }
+        let mut own = command(&[
+            "spec",
+            "write",
+            "plumage",
+            "tokens",
+            "Tokens live a day",
+            "--agreed",
+            "tokens-d1",
+            "--as",
+            "tawny",
+        ]);
+        assert_eq!(kite().prepare(&mut own), Err(Refusal::NotAsAnother));
+    }
+
+    #[test]
+    fn a_designer_reads_a_spec_but_never_says_it_built_something_differently() {
+        let mut read = command(&["spec", "show", "plumage", "tokens"]);
+        assert_eq!(kite().prepare(&mut read), Ok(()));
+        let mut built = command(&[
+            "spec",
+            "built-differently",
+            "plumage",
+            "tokens-build",
+            "tokens-s1",
+            "Tokens live ten minutes",
+            "--agreed",
+            "tokens-d1",
+            "--as",
+            "owl",
+        ]);
+        assert_eq!(kite().prepare(&mut built), Err(Refusal::NotItsWork));
+    }
+
+    #[test]
+    fn a_spec_line_needs_exactly_one_cause_and_a_built_note_one_settlement() {
+        let parse = |args: &[&str]| {
+            Args::try_parse_from(std::iter::once("plumage").chain(args.iter().copied()))
+        };
+        assert!(parse(&["spec", "write", "plumage", "tokens", "Tokens live a day"]).is_err());
+        assert!(
+            parse(&[
+                "spec",
+                "write",
+                "plumage",
+                "tokens",
+                "Tokens live a day",
+                "--agreed",
+                "tokens-d1",
+                "--answered",
+                "tokens-build-q1",
+            ])
+            .is_err()
+        );
+        let built = [
+            "spec",
+            "built-differently",
+            "plumage",
+            "tokens-build",
+            "tokens-s1",
+            "Ten",
+            "--as",
+            "owl",
+        ];
+        assert!(parse(&built).is_err());
+        let asked = [&built[..], &["--asked", "tokens-build-q1"]].concat();
+        assert!(parse(&asked).is_ok());
+    }
+
+    #[test]
     fn a_designers_new_item_says_who_asked_for_it_and_who_added_it() {
         let mut add = command(&["add", "draft", "--title", "Write the draft"]);
         kite().prepare(&mut add).unwrap();
@@ -163,6 +290,78 @@ mod tests {
             args.decision.unwrap().as_str(),
             "tawny asked for it in a project's chat; the designer kite added it"
         );
+    }
+
+    #[test]
+    fn a_designer_suspends_a_project_under_its_name_for_the_person_who_asked() {
+        for args in [
+            vec!["suspend", "finch", "--now"],
+            vec!["unsuspend", "finch"],
+        ] {
+            let mut change = command(&args);
+            kite().prepare(&mut change).unwrap();
+            let Command::Project(
+                ProjectCommand::Suspend { person, .. } | ProjectCommand::Unsuspend { person, .. },
+            ) = change
+            else {
+                panic!("{change:?}");
+            };
+            assert_eq!(person.unwrap().as_str(), "kite-for-tawny", "{args:?}");
+        }
+    }
+
+    #[test]
+    fn a_designers_change_to_the_gates_is_recorded_under_its_name_for_the_person_who_asked() {
+        for args in [
+            vec!["gates", "add", "careful", "your-approval"],
+            vec!["gates", "remove", "careful", "your-approval"],
+            vec!["gates", "move", "careful", "your-approval", "4"],
+        ] {
+            let mut change = command(&args);
+            kite().prepare(&mut change).unwrap();
+            let Command::Project(ProjectCommand::Gates(
+                GatesCommand::Add { person, .. }
+                | GatesCommand::Remove { person, .. }
+                | GatesCommand::Move { person, .. },
+            )) = change
+            else {
+                panic!("{change:?}");
+            };
+            assert_eq!(person.unwrap().as_str(), "kite-for-tawny", "{args:?}");
+        }
+    }
+
+    #[test]
+    fn a_designer_cannot_say_whose_word_counts_or_how_far_an_idea_goes_and_may_read_them() {
+        for args in [
+            vec!["ideas", "connect", "shop", "moon/shop"],
+            vec!["ideas", "disconnect", "shop"],
+            vec!["ideas", "level", "shop", "7", "build-it"],
+        ] {
+            let mut change = command(&args);
+            assert_eq!(
+                kite().prepare(&mut change),
+                Err(Refusal::NotItsWork),
+                "{args:?}"
+            );
+        }
+        let mut show = command(&["ideas", "show", "shop"]);
+        assert_eq!(kite().prepare(&mut show), Ok(()));
+    }
+
+    #[test]
+    fn a_designer_cannot_change_the_gates_as_another_and_may_read_them() {
+        let mut as_another = command(&[
+            "gates",
+            "remove",
+            "careful",
+            "your-approval",
+            "--as",
+            "tawny",
+        ]);
+        assert_eq!(kite().prepare(&mut as_another), Err(Refusal::NotAsAnother));
+        let mut list = command(&["gates", "list", "careful"]);
+        assert_eq!(kite().prepare(&mut list), Ok(()));
     }
 
     #[test]
@@ -201,6 +400,22 @@ mod tests {
         for (args, refusal) in refused {
             let mut parsed = command(&args);
             assert_eq!(kite().prepare(&mut parsed), Err(refusal), "{args:?}");
+        }
+    }
+
+    #[test]
+    fn a_designer_reads_and_changes_what_features_wait_on() {
+        for args in [
+            vec!["waits", "show", "shop", "cart"],
+            vec!["waits", "add", "shop", "cart", "accounts", "login"],
+            vec!["waits", "remove", "shop", "cart", "accounts", "login"],
+        ] {
+            let mut waits = command(&args);
+            assert_eq!(kite().prepare(&mut waits), Ok(()), "{args:?}");
+            assert!(
+                matches!(waits, Command::Project(ProjectCommand::Waits(_))),
+                "{waits:?}"
+            );
         }
     }
 }

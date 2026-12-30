@@ -74,6 +74,7 @@ impl<S: ChatStore + ItemStore + UsageStore, C: Clock> AcceptChatProposal<'_, S, 
             }
             let board = on_board(self.store).await.map_err(unavailable)?;
             let accepted = accept_ideas(
+                project,
                 &ideas,
                 id,
                 by,

@@ -13,12 +13,12 @@ mod project {
     };
     use plumage_backend_testing::{FixedClock, InMemoryItemStore};
     use plumage_client_api::GrpcBoardApi;
-    use plumage_client_app::{Archival, BoardApi, ProjectApi, ProjectApiError};
+    use plumage_client_app::{Archival, BoardApi, BrainApi, ProjectApi, ProjectApiError};
     use plumage_kernel::{
-        ChatImage, ChatProposal, Choice, Choices, CommitId, DecisionId, DraftItem, Handled,
-        ItemLevel, ItemName, Line, Outcome, PlumeName, Project, ProjectId, ProposalId, Prose,
-        QuestionText, RepoName, Ruling, SentItem, Statement, Title, UnixMillis, Work, WorkId,
-        WorkState,
+        ChatImage, ChatProposal, Choice, Choices, CommitId, Decision, DecisionId, DraftItem,
+        Handled, ItemLevel, ItemName, Line, Outcome, PlumeName, Project, ProjectId, ProposalId,
+        Prose, QuestionText, Recorded, RepoName, Ruling, SentItem, Statement, Title, UnixMillis,
+        Work, WorkId, WorkState,
     };
     use plumage_protocol::project::v1 as pb;
     use plumage_protocol::project::v1::project_service_client::ProjectServiceClient;
@@ -74,6 +74,7 @@ mod project {
             summary: prose("Done."),
             final_commit: Some(commit.clone()),
             verdict: None,
+            results: None,
         };
         SubmitItem {
             store,
@@ -89,6 +90,59 @@ mod project {
         .run(&item, &wren(), Some(&commit), &CheckRuns::default(), None)
         .await
         .unwrap();
+    }
+
+    async fn decided_in_chat(store: &InMemoryItemStore, from: &str, decided: &str) {
+        let ruling = Ruling {
+            decided: Line::parse(decided).unwrap(),
+            why: prose("Simplicity."),
+            considered: Vec::new(),
+        };
+        let proposal = ProposalId::of(&work(from), 1);
+        let at = UnixMillis::new(2);
+        store
+            .write_ideas(
+                &project(),
+                &work(from),
+                &IdeasWrite::Propose(ChatProposal {
+                    id: proposal.clone(),
+                    by: wren(),
+                    at,
+                    ruling: Some(ruling.clone()),
+                    drafts: Vec::new(),
+                    handled: None,
+                }),
+                &[],
+            )
+            .await
+            .unwrap();
+        store
+            .write_ideas(
+                &project(),
+                &work(from),
+                &IdeasWrite::Accept {
+                    proposal,
+                    decision: Some(Decision {
+                        id: DecisionId::of(&work(from), 1),
+                        answers: None,
+                        first: Recorded {
+                            by: wren(),
+                            at,
+                            ruling,
+                        },
+                        edits: Vec::new(),
+                    }),
+                    sent: Vec::new(),
+                    handled: Handled {
+                        by: PlumeName::parse("ana").unwrap(),
+                        at,
+                        accepted: true,
+                    },
+                },
+                &[],
+            )
+            .await
+            .unwrap();
     }
 
     fn serve(store: InMemoryItemStore) -> GrpcBoardApi {
@@ -115,12 +169,17 @@ mod project {
     }
 
     async fn served() -> GrpcBoardApi {
+        serve(stocked().await)
+    }
+
+    async fn stocked() -> InMemoryItemStore {
         let store = InMemoryItemStore::new();
         store
             .add_project(&Project {
                 id: project(),
                 title: Title::parse("Plumage").unwrap(),
                 created_at: UnixMillis::new(1),
+                suspended: None,
             })
             .await
             .unwrap();
@@ -139,7 +198,7 @@ mod project {
                 .unwrap();
         }
         merged(&store).await;
-        serve(store)
+        store
     }
 
     fn prose(raw: &str) -> Prose {
@@ -248,7 +307,9 @@ mod project {
 
     #[tokio::test]
     async fn removing_work_and_then_the_project_deletes_them() {
-        let api = served().await;
+        let store = stocked().await;
+        decided_in_chat(&store, "store", "Tokens rotate daily").await;
+        let api = serve(store);
         api.say_in_project(
             &project(),
             Some(&work("store")),
@@ -268,6 +329,27 @@ mod project {
             api.read_project(&project(), None, false).await,
             Err(ProjectApiError::UnknownProject)
         ));
+
+        let kept = api.list_brain().await.unwrap();
+        let names: Vec<String> = kept
+            .entries
+            .iter()
+            .map(|entry| entry.name.to_string())
+            .collect();
+        assert_eq!(
+            names,
+            ["plumage-store-summary", "plumage-summary", "store-d1"]
+        );
+        for entry in &kept.entries {
+            assert_eq!(
+                entry.repos,
+                [RepoName::parse("made-by-moonlight/plumage").unwrap()]
+            );
+            assert_eq!(
+                entry.confirmed_at,
+                Some(CommitId::parse(&"a".repeat(40)).unwrap())
+            );
+        }
     }
 
     #[tokio::test]
@@ -354,22 +436,47 @@ mod project {
     }
 
     #[tokio::test]
-    async fn removing_without_merged_work_is_refused_and_removes_nothing() {
+    async fn removing_with_no_repo_and_no_merged_work_still_removes_and_keeps_decisions_unfiled() {
         let store = InMemoryItemStore::new();
         store
             .add_project(&Project {
                 id: project(),
                 title: Title::parse("Plumage").unwrap(),
                 created_at: UnixMillis::new(1),
+                suspended: None,
             })
             .await
             .unwrap();
+        store
+            .add_work(&Work {
+                id: work("store"),
+                project: project(),
+                label: Title::parse("store").unwrap(),
+                state: WorkState::Open,
+                waiting: None,
+                archived: false,
+                awaited: None,
+            })
+            .await
+            .unwrap();
+        decided_in_chat(&store, "store", "Tokens rotate daily").await;
         let api = serve(store);
-        assert!(matches!(
-            api.remove_project(&project()).await,
-            Err(ProjectApiError::BrainRefused)
-        ));
-        assert_eq!(api.list_projects(false).await.unwrap().projects.len(), 1);
+        api.remove_project(&project()).await.unwrap();
+        assert_eq!(api.list_projects(false).await.unwrap().projects.len(), 0);
+
+        let kept = api.list_brain().await.unwrap();
+        assert_eq!(kept.entries.len(), 2);
+        for entry in &kept.entries {
+            assert_eq!(entry.repos, []);
+            assert_eq!(entry.confirmed_at, None);
+        }
+        let found = api.search_brain("Tokens rotate daily", 5).await.unwrap();
+        assert!(
+            found
+                .hits
+                .iter()
+                .any(|hit| hit.entry.name.as_str() == "store-d1" && hit.entry.repos.is_empty())
+        );
     }
 
     async fn asked(store: &InMemoryItemStore, raw: &str, text: &str) {
@@ -524,6 +631,7 @@ mod project {
                 id: project(),
                 title: Title::parse("Plumage").unwrap(),
                 created_at: UnixMillis::new(1),
+                suspended: None,
             })
             .await
             .unwrap();
@@ -601,6 +709,7 @@ mod project {
                 id: project(),
                 title: Title::parse("Plumage").unwrap(),
                 created_at: UnixMillis::new(1),
+                suspended: None,
             })
             .await
             .unwrap();
@@ -657,6 +766,7 @@ mod project {
                 id: project(),
                 title: Title::parse("Plumage").unwrap(),
                 created_at: UnixMillis::new(1),
+                suspended: None,
             })
             .await
             .unwrap();
@@ -874,6 +984,243 @@ mod project {
     }
 
     #[tokio::test]
+    async fn a_project_without_the_design_gate_offers_an_item_that_waits_for_a_design() {
+        let (mut chat, api) = designer_chat().await;
+        wait_for_the_designer(&mut chat, &api).await;
+        chat.answer_chat_reply(reply(vec![design("login", "<p>one</p>")]))
+            .await
+            .unwrap();
+        let login = Line::parse("login").unwrap();
+        let waiting = plumage_client_app::Draft {
+            name: ItemName::parse("build-login").unwrap(),
+            title: Title::parse("Build the login").unwrap(),
+            verifies: None,
+            level: ItemLevel::Standard,
+            tags: Vec::new(),
+            brief: plumage_client_app::Brief {
+                outcome: Some(Outcome::parse("The login works as drawn.").unwrap()),
+                repo: Some(RepoName::parse("plumage").unwrap()),
+                ..plumage_client_app::Brief::default()
+            },
+            links: plumage_client_app::Links {
+                design: Some(plumage_kernel::DesignWait {
+                    project: project(),
+                    name: login.clone(),
+                }),
+                ..plumage_client_app::Links::default()
+            },
+        };
+        api.add(&waiting).await.unwrap();
+        let assignee = plumage_client_app::Assignee {
+            plume: PlumeName::parse("tawny").unwrap(),
+            repos: vec![RepoName::parse("plumage").unwrap()],
+            tags: Vec::new(),
+            craft: None,
+        };
+
+        assert!(api.assign_item(&assignee).await.unwrap().is_none());
+        api.change_merge_gates(
+            &project(),
+            plumage_kernel::GateChange::Remove(plumage_kernel::GateKind::DesignSignOff),
+            &PlumeName::parse("sam").unwrap(),
+        )
+        .await
+        .unwrap();
+
+        let offered = api.assign_item(&assignee).await.unwrap().unwrap();
+        assert_eq!(offered.card.name.as_str(), "build-login");
+    }
+
+    fn sam() -> PlumeName {
+        PlumeName::parse("sam").unwrap()
+    }
+
+    fn login(raw: &str) -> plumage_kernel::TrackerName {
+        plumage_kernel::TrackerName::parse(raw).unwrap()
+    }
+
+    async fn ideas_served() -> GrpcBoardApi {
+        use plumage_backend_app::{ConnectIdeas, SyncIdeas};
+        use plumage_backend_domain::SeenIdea;
+        use plumage_backend_testing::InMemoryTracker;
+
+        let store = stocked().await;
+        let clock = FixedClock::at(UnixMillis::new(10));
+        ConnectIdeas {
+            store: &store,
+            clock: &clock,
+        }
+        .run(
+            &sam(),
+            &project(),
+            &login("moon"),
+            &login("plumage"),
+            &[login("sam")],
+        )
+        .await
+        .unwrap();
+        let tracker = InMemoryTracker::new();
+        for (number, author) in [(1, "sam"), (2, "mallory")] {
+            tracker.set_open(SeenIdea {
+                number,
+                title: format!("Idea {number}"),
+                body: "Please.".into(),
+                author: Some(login(author)),
+                created_at: UnixMillis::new(20),
+                edits: Vec::new(),
+                labels: Vec::new(),
+                blocked_by: Vec::new(),
+            });
+        }
+        SyncIdeas {
+            store: &store,
+            tracker: &tracker,
+            clock: &clock,
+            default_checks: &DefaultChecks::default(),
+        }
+        .run()
+        .await
+        .unwrap();
+        serve(store)
+    }
+
+    #[tokio::test]
+    async fn ideas_come_in_from_the_tracker_and_a_person_reads_and_sets_them_over_the_wire() {
+        use plumage_kernel::IdeaLevel;
+
+        let api = ideas_served().await;
+
+        let read = api.read_ideas(&project()).await.unwrap();
+        let source = read.source.unwrap();
+        assert_eq!(
+            (source.owner.as_str(), source.repo.as_str()),
+            ("moon", "plumage")
+        );
+        let ideas: Vec<_> = read
+            .ideas
+            .iter()
+            .map(|idea| (idea.number, idea.level, idea.held, idea.title.as_str()))
+            .collect();
+        assert_eq!(
+            ideas,
+            [
+                (1, IdeaLevel::WorkItOut, false, "Idea 1"),
+                (2, IdeaLevel::WorkItOut, true, "")
+            ]
+        );
+        assert_eq!(
+            read.ideas[0].url,
+            "https://github.com/moon/plumage/issues/1"
+        );
+        assert_eq!(
+            read.ideas[0].work.as_ref().map(ToString::to_string),
+            Some("idea-1".to_owned())
+        );
+        assert_eq!(read.ideas[1].work, None);
+
+        api.set_idea_level(&sam(), &project(), 1, IdeaLevel::BuildIt)
+            .await
+            .unwrap();
+        assert_eq!(
+            api.read_ideas(&project()).await.unwrap().ideas[0].level,
+            IdeaLevel::BuildIt
+        );
+        assert!(matches!(
+            api.read_ideas(&ProjectId::parse("ghost").unwrap()).await,
+            Err(ProjectApiError::UnknownProject)
+        ));
+    }
+
+    #[tokio::test]
+    async fn only_a_person_changes_where_ideas_come_from_or_how_far_one_goes() {
+        use plumage_kernel::IdeaLevel;
+
+        let api = ideas_served().await;
+        let designer = PlumeName::parse("wren-for-sam").unwrap();
+
+        assert!(matches!(
+            api.set_idea_level(&sam(), &project(), 9, IdeaLevel::Keep)
+                .await,
+            Err(ProjectApiError::InvalidFields(_))
+        ));
+        assert!(matches!(
+            api.set_idea_level(&designer, &project(), 1, IdeaLevel::BuildIt)
+                .await,
+            Err(ProjectApiError::NotAPerson { .. })
+        ));
+        assert!(matches!(
+            api.connect_ideas(
+                &designer,
+                &project(),
+                &login("moon"),
+                &login("x"),
+                &[login("eve")]
+            )
+            .await,
+            Err(ProjectApiError::NotAPerson { .. })
+        ));
+        assert!(matches!(
+            api.disconnect_ideas(&designer, &project()).await,
+            Err(ProjectApiError::NotAPerson { .. })
+        ));
+        assert!(matches!(
+            api.connect_ideas(&sam(), &project(), &login("moon"), &login("x"), &[])
+                .await,
+            Err(ProjectApiError::InvalidFields(_))
+        ));
+        let kept = api.read_ideas(&project()).await.unwrap();
+        assert_eq!(kept.source.unwrap().people, [login("sam")]);
+        assert_eq!(kept.ideas[0].level, IdeaLevel::WorkItOut);
+
+        api.disconnect_ideas(&sam(), &project()).await.unwrap();
+        let gone = api.read_ideas(&project()).await.unwrap();
+        assert_eq!((gone.source, gone.ideas.len()), (None, 0));
+        assert!(matches!(
+            api.disconnect_ideas(&sam(), &project()).await,
+            Err(ProjectApiError::InvalidFields(_))
+        ));
+    }
+
+    #[tokio::test]
+    async fn a_person_changes_a_projects_gates_over_the_wire_and_each_change_is_kept() {
+        let (_chat, api) = designer_chat().await;
+        let sam = PlumeName::parse("sam").unwrap();
+
+        let start = api.merge_gates(&project()).await.unwrap();
+        assert_eq!(start.gates.in_order(), plumage_kernel::GateKind::ALL);
+        assert_eq!(start.changes, []);
+
+        let changed = api
+            .change_merge_gates(
+                &project(),
+                plumage_kernel::GateChange::Remove(plumage_kernel::GateKind::YourApproval),
+                &sam,
+            )
+            .await
+            .unwrap();
+        assert!(!changed.gates.has(plumage_kernel::GateKind::YourApproval));
+        assert_eq!(changed.changes.len(), 1);
+        assert_eq!(changed.changes[0].by, sam);
+        assert_eq!(changed.changes[0].what.as_str(), "removed Your approval");
+        assert_eq!(api.merge_gates(&project()).await.unwrap(), changed);
+
+        let refused = api
+            .change_merge_gates(
+                &project(),
+                plumage_kernel::GateChange::Remove(plumage_kernel::GateKind::FitsOnMain),
+                &sam,
+            )
+            .await
+            .unwrap_err();
+        assert!(matches!(refused, ProjectApiError::InvalidFields(_)));
+        let loose = api
+            .item_merge_gates(&ItemName::parse("no-project-sent-this").unwrap())
+            .await
+            .unwrap();
+        assert_eq!(loose.in_order(), plumage_kernel::GateKind::ALL);
+    }
+
+    #[tokio::test]
     async fn the_roost_reads_designs_and_uploads_a_picture_or_why_there_is_none() {
         let (mut chat, api) = designer_chat().await;
         wait_for_the_designer(&mut chat, &api).await;
@@ -960,5 +1307,336 @@ mod project {
             api.keep_design_preview(&project(), &unknown).await,
             Err(ProjectApiError::InvalidFields(fields)) if fields == ["preview"]
         ));
+    }
+
+    async fn decided(store: &InMemoryItemStore, in_work: &str) {
+        let proposal = ProposalId::of(&work(in_work), 1);
+        let ruling = Ruling {
+            decided: Line::parse("Tokens live a day").unwrap(),
+            why: prose("It limits a leak."),
+            considered: Vec::new(),
+        };
+        store
+            .write_ideas(
+                &project(),
+                &work(in_work),
+                &IdeasWrite::Propose(ChatProposal {
+                    id: proposal.clone(),
+                    by: wren(),
+                    at: UnixMillis::new(2),
+                    ruling: Some(ruling.clone()),
+                    drafts: Vec::new(),
+                    handled: None,
+                }),
+                &[],
+            )
+            .await
+            .unwrap();
+        store
+            .write_ideas(
+                &project(),
+                &work(in_work),
+                &IdeasWrite::Accept {
+                    proposal,
+                    decision: Some(plumage_kernel::Decision {
+                        id: DecisionId::of(&work(in_work), 1),
+                        answers: None,
+                        first: plumage_kernel::Recorded {
+                            by: PlumeName::parse("ana").unwrap(),
+                            at: UnixMillis::new(3),
+                            ruling,
+                        },
+                        edits: Vec::new(),
+                    }),
+                    sent: Vec::new(),
+                    handled: Handled {
+                        by: PlumeName::parse("ana").unwrap(),
+                        at: UnixMillis::new(4),
+                        accepted: true,
+                    },
+                },
+                &[],
+            )
+            .await
+            .unwrap();
+    }
+
+    async fn spec_store() -> InMemoryItemStore {
+        let store = InMemoryItemStore::new();
+        for id in ["plumage", "elsewhere"] {
+            store
+                .add_project(&Project {
+                    id: ProjectId::parse(id).unwrap(),
+                    title: Title::parse(id).unwrap(),
+                    created_at: UnixMillis::new(1),
+                    suspended: None,
+                })
+                .await
+                .unwrap();
+            store
+                .add_work(&Work {
+                    id: work("tokens"),
+                    project: ProjectId::parse(id).unwrap(),
+                    label: Title::parse("Tokens").unwrap(),
+                    state: WorkState::Open,
+                    waiting: None,
+                    archived: false,
+                    awaited: None,
+                })
+                .await
+                .unwrap();
+        }
+        decided(&store, "tokens").await;
+        asked(&store, "tokens-build", "How long should a token live?").await;
+        store
+    }
+
+    #[tokio::test]
+    async fn a_spec_is_written_rewritten_and_read_over_the_wire_with_who_answered() {
+        use plumage_kernel::{AnswerText, Giver, Settlement, SpecCause, SpecLineId};
+        let api = serve(spec_store().await);
+        let aerie = PlumeName::parse("aerie-for-tawny").unwrap();
+        let agreed = SpecCause::Agreed(DecisionId::of(&work("tokens"), 1));
+        let first = api
+            .write_spec_line(
+                &project(),
+                &work("tokens"),
+                &aerie,
+                &Line::parse("Tokens live a day").unwrap(),
+                &agreed,
+            )
+            .await
+            .unwrap();
+        assert_eq!(first.id, SpecLineId::of(&work("tokens"), 1));
+
+        let question = plumage_kernel::QuestionId::of(&ItemName::parse("tokens-build").unwrap(), 1);
+        let cause = SpecCause::Answered(question.clone());
+        let unanswered = api
+            .rewrite_spec_line(
+                &project(),
+                &first.id,
+                &aerie,
+                &Line::parse("Tokens live an hour").unwrap(),
+                &cause,
+            )
+            .await;
+        assert!(matches!(unanswered, Err(ProjectApiError::InvalidFields(_))));
+        api.answer(
+            &question,
+            &PlumeName::parse("kite-for-tawny").unwrap(),
+            &AnswerText::parse("An hour.").unwrap(),
+        )
+        .await
+        .unwrap();
+        let rewritten = api
+            .rewrite_spec_line(
+                &project(),
+                &first.id,
+                &aerie,
+                &Line::parse("Tokens live an hour").unwrap(),
+                &cause,
+            )
+            .await
+            .unwrap();
+        assert_eq!(rewritten.first.text.as_str(), "Tokens live a day");
+        assert_eq!(rewritten.latest().cause, cause);
+        let same = api
+            .rewrite_spec_line(
+                &project(),
+                &first.id,
+                &aerie,
+                &Line::parse("Tokens live an hour").unwrap(),
+                &cause,
+            )
+            .await;
+        assert!(matches!(same, Err(ProjectApiError::InvalidFields(_))));
+
+        let settled = Settlement::Asked(question.clone());
+        let item = ItemName::parse("tokens-build").unwrap();
+        let kept = api
+            .report_built_differently(
+                &project(),
+                &item,
+                &wren(),
+                &first.id,
+                &Line::parse("Tokens live ten minutes").unwrap(),
+                &settled,
+            )
+            .await
+            .unwrap();
+        assert_eq!(kept.settled, settled);
+
+        let spec = api.read_spec(&project(), &work("tokens")).await.unwrap();
+        assert_eq!(spec.lines, vec![rewritten]);
+        assert_eq!(spec.built_differently, vec![kept]);
+        let [given] = spec.answers.as_slice() else {
+            panic!("one answer behind the rewrite");
+        };
+        assert_eq!(
+            given.giver,
+            Giver::Agent {
+                plume: PlumeName::parse("kite").unwrap(),
+                for_person: Some(PlumeName::parse("tawny").unwrap()),
+            }
+        );
+
+        let elsewhere = ProjectId::parse("elsewhere").unwrap();
+        let other = api.read_spec(&elsewhere, &work("tokens")).await.unwrap();
+        assert!(other.lines.is_empty() && other.built_differently.is_empty());
+        let missing = api.read_spec(&project(), &work("nowhere")).await;
+        assert!(matches!(missing, Err(ProjectApiError::UnknownWork)));
+    }
+
+    fn feature(project: &str, work: &str) -> pb::WorkRef {
+        pb::WorkRef {
+            project: project.to_owned(),
+            work: work.to_owned(),
+        }
+    }
+
+    async fn two_projects_of_features() -> ProjectServiceClient<tonic::transport::Channel> {
+        let store = InMemoryItemStore::new();
+        for (project, work, label) in [
+            ("shop", "cart", "Shopping cart"),
+            ("shop", "pay", "Paying"),
+            ("accounts", "login", "Logging in"),
+        ] {
+            let project = ProjectId::parse(project).unwrap();
+            if !store
+                .projects()
+                .await
+                .unwrap()
+                .iter()
+                .any(|held| held.id == project)
+            {
+                store
+                    .add_project(&Project {
+                        id: project.clone(),
+                        title: Title::parse("A project").unwrap(),
+                        created_at: UnixMillis::new(1),
+                        suspended: None,
+                    })
+                    .await
+                    .unwrap();
+            }
+            store
+                .add_work(&Work {
+                    id: WorkId::parse(work).unwrap(),
+                    project,
+                    label: Title::parse(label).unwrap(),
+                    state: WorkState::Open,
+                    waiting: None,
+                    archived: false,
+                    awaited: None,
+                })
+                .await
+                .unwrap();
+        }
+        ProjectServiceClient::connect(serve_url(store))
+            .await
+            .unwrap()
+    }
+
+    #[tokio::test]
+    async fn features_wait_on_each_other_across_projects_and_a_loop_is_refused_naming_them() {
+        let mut chat = two_projects_of_features().await;
+        let link = |work: pb::WorkRef, needs: pb::WorkRef| pb::AddWorkWaitRequest {
+            work: Some(work),
+            needs: Some(needs),
+        };
+        chat.add_work_wait(link(feature("shop", "cart"), feature("accounts", "login")))
+            .await
+            .unwrap();
+        chat.add_work_wait(link(feature("accounts", "login"), feature("shop", "pay")))
+            .await
+            .unwrap();
+
+        let read = chat
+            .read_work_waits(pb::ReadWorkWaitsRequest {
+                work: Some(feature("accounts", "login")),
+            })
+            .await
+            .unwrap()
+            .into_inner();
+        let labels = |named: &[pb::NamedWorkRef]| -> Vec<String> {
+            named.iter().map(|named| named.label.clone()).collect()
+        };
+        assert_eq!(labels(&read.needs), ["Paying"]);
+        assert_eq!(labels(&read.needed_by), ["Shopping cart"]);
+
+        let refused = chat
+            .add_work_wait(link(feature("shop", "pay"), feature("shop", "cart")))
+            .await
+            .unwrap_err();
+        assert_eq!(refused.code(), tonic::Code::FailedPrecondition);
+        for named in [
+            "Paying (shop)",
+            "Shopping cart (shop)",
+            "Logging in (accounts)",
+        ] {
+            assert!(refused.message().contains(named), "{}", refused.message());
+        }
+
+        chat.remove_work_wait(pb::RemoveWorkWaitRequest {
+            work: Some(feature("shop", "cart")),
+            needs: Some(feature("accounts", "login")),
+        })
+        .await
+        .unwrap();
+        chat.add_work_wait(link(feature("shop", "pay"), feature("shop", "cart")))
+            .await
+            .unwrap();
+        let gone = chat
+            .remove_work_wait(pb::RemoveWorkWaitRequest {
+                work: Some(feature("shop", "cart")),
+                needs: Some(feature("accounts", "login")),
+            })
+            .await
+            .unwrap_err();
+        assert_eq!(gone.code(), tonic::Code::InvalidArgument);
+        let unknown = chat
+            .read_work_waits(pb::ReadWorkWaitsRequest {
+                work: Some(feature("shop", "nowhere")),
+            })
+            .await
+            .unwrap_err();
+        assert_eq!(unknown.code(), tonic::Code::NotFound);
+    }
+
+    #[tokio::test]
+    async fn joining_features_that_wait_through_another_project_is_refused_naming_them() {
+        let mut chat = two_projects_of_features().await;
+        let link = |work: pb::WorkRef, needs: pb::WorkRef| pb::AddWorkWaitRequest {
+            work: Some(work),
+            needs: Some(needs),
+        };
+        chat.add_work_wait(link(feature("shop", "pay"), feature("accounts", "login")))
+            .await
+            .unwrap();
+        chat.add_work_wait(link(feature("accounts", "login"), feature("shop", "cart")))
+            .await
+            .unwrap();
+
+        let refused = chat
+            .join_work(pb::JoinWorkRequest {
+                project: "shop".to_owned(),
+                from: "cart".to_owned(),
+                into: "pay".to_owned(),
+            })
+            .await
+            .unwrap_err();
+
+        assert_eq!(refused.code(), tonic::Code::FailedPrecondition);
+        for named in ["Paying (shop)", "Logging in (accounts)"] {
+            assert!(refused.message().contains(named), "{}", refused.message());
+        }
+        let read = chat
+            .read_work_waits(pb::ReadWorkWaitsRequest {
+                work: Some(feature("shop", "cart")),
+            })
+            .await
+            .unwrap()
+            .into_inner();
+        assert_eq!(read.needed_by.len(), 1);
     }
 }

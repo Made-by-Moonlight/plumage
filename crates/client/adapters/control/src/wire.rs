@@ -8,7 +8,7 @@ use plumage_client_app::{
     ChosenIdentity, Doing, Enforcement, GitIdentity, HarnessMissing, IdentityError, IdentitySource,
     PlumeSetup, PlumeStatus, RemoteAddress, Removed, RepoSource, ResourceLimit, Role,
     RoostControlError, ToolCall, ToolKind, ToolStatus, Toolchain, ToolchainError,
-    ToolchainVariable, Transcript, UnsavedWork, full_reason,
+    ToolchainVariable, Transcript, UnsavedWork, WaitingWork, full_reason,
 };
 use plumage_client_app::{Heard, Moment};
 use plumage_kernel::{CheckCommand, PlumeName, RepoName, UnixMillis};
@@ -34,6 +34,11 @@ pub enum WireError {
 #[serde(tag = "ask", rename_all = "snake_case")]
 pub enum Request {
     Spawn(Spawning),
+    RepoCheck {
+        repo: WireRepo,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        near: Option<String>,
+    },
     Plumes,
     Watch {
         plume: String,
@@ -204,6 +209,9 @@ pub enum Reply {
         enforcement: Option<WireEnforcement>,
     },
     Enforcement(WireEnforcement),
+    Findings {
+        lines: Vec<String>,
+    },
     Watching {
         moments: Vec<WireMoment>,
     },
@@ -229,6 +237,14 @@ pub struct Plume {
     #[serde(default)]
     identity: Option<WireChosen>,
     notices: Vec<String>,
+    #[serde(default)]
+    waiting: Vec<WireWaiting>,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+pub struct WireWaiting {
+    work: String,
+    words: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -307,6 +323,7 @@ enum State {
     Working(String),
     Answering(String),
     AwaitingCheck(String),
+    Merging(String),
     Checking {
         item: String,
         check: String,
@@ -654,6 +671,7 @@ impl Plume {
                 Doing::Working { item } => State::Working(item.to_string()),
                 Doing::Answering { work } => State::Answering(work.to_string()),
                 Doing::AwaitingCheck { item } => State::AwaitingCheck(item.to_string()),
+                Doing::Merging { work } => State::Merging(work.to_string()),
                 Doing::Checking {
                     item,
                     check,
@@ -681,12 +699,30 @@ impl Plume {
             },
             identity: status.identity.as_ref().map(WireChosen::of),
             notices: status.notices,
+            waiting: status
+                .waiting
+                .into_iter()
+                .map(|one| WireWaiting {
+                    work: one.work.to_string(),
+                    words: one.words,
+                })
+                .collect(),
         }
     }
 
     pub fn parse(self) -> Result<PlumeStatus, WireError> {
         Ok(PlumeStatus {
             plume: parse("plume", &self.name)?,
+            waiting: self
+                .waiting
+                .into_iter()
+                .map(|one| {
+                    Ok(WaitingWork {
+                        work: parse("work", &one.work)?,
+                        words: one.words,
+                    })
+                })
+                .collect::<Result<_, WireError>>()?,
             harness: self.harness,
             repo: match self.repo.as_deref() {
                 None | Some("") => None,
@@ -707,6 +743,9 @@ impl Plume {
                 },
                 State::AwaitingCheck(item) => Doing::AwaitingCheck {
                     item: parse("item", &item)?,
+                },
+                State::Merging(work) => Doing::Merging {
+                    work: parse("work", &work)?,
                 },
                 State::Checking {
                     item,

@@ -5,11 +5,12 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use plumage_client_app::{
     Changes, CheckoutError, CheckoutOrder, CleanError, DeleteBranchError, DesignOrder,
-    DiscardError, Freshness, GitIdentity, Leftovers, Mergeability, MergeabilityError, Opening,
-    Picture, Place, PrepareError, Prepared, PublishError, Published, Reach, ReachError, ReadOrder,
-    Reading, ReadingOrder, RemoteAddress, ReplayError, ReplayOrder, Replayed, RepoSource,
-    ResumeError, Resumed, Review, ReviewError, ReviewOrder, SaveError, Saved, SavedKind, SavedWork,
-    SharedCopy, StartFrom, Submitted, Trimmed, UnsavedWork, WorkOrder, Workspaces,
+    DiscardError, Freshness, GitIdentity, InspectError, Leftovers, Mergeability, MergeabilityError,
+    Opening, Picture, Place, PrepareError, Prepared, PublishError, Published, Reach, ReachError,
+    ReadOrder, Reading, ReadingOrder, RemoteAddress, ReplayError, ReplayOrder, Replayed,
+    RepoProblem, RepoSource, ResumeError, Resumed, Review, ReviewError, ReviewOrder, SaveError,
+    Saved, SavedKind, SavedWork, SharedCopy, StartFrom, Submitted, Toolchain, Trimmed, UnsavedWork,
+    WorkOrder, Workspaces,
 };
 use plumage_kernel::{BranchName, CommitId, Craft, Fault, ItemName, Line, PlumeName, RepoName};
 
@@ -101,6 +102,10 @@ struct World {
     machine: Option<GitIdentity>,
     identities: HashMap<PlumeName, GitIdentity>,
     crafts: HashMap<PlumeName, Craft>,
+    toolchain: Toolchain,
+    problems: Vec<RepoProblem>,
+    inspections: Vec<(RepoName, Option<PathBuf>)>,
+    inspect_failures: VecDeque<InspectError>,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -420,6 +425,22 @@ impl FakeWorkspaces {
         self.world().identities.get(plume).cloned()
     }
 
+    pub fn finds_in_repos(&self, problems: Vec<RepoProblem>) {
+        self.world().problems = problems;
+    }
+
+    pub fn fail_inspecting(&self, error: InspectError) {
+        self.world().inspect_failures.push_back(error);
+    }
+
+    pub fn inspections(&self) -> Vec<(RepoName, Option<PathBuf>)> {
+        self.world().inspections.clone()
+    }
+
+    pub fn toolchain(&self) -> Toolchain {
+        self.world().toolchain.clone()
+    }
+
     pub fn craft_of(&self, plume: &PlumeName) -> Option<Craft> {
         self.world().crafts.get(plume).cloned()
     }
@@ -661,6 +682,18 @@ impl FakeWorkspaces {
         let world = self.world();
         let tip = world.repos.get(repo)?.saved.get(branch)?;
         world.files(tip).get(file).cloned()
+    }
+
+    pub fn published_file(
+        &self,
+        repo: &RepoName,
+        branch: &BranchName,
+        file: &str,
+    ) -> Option<String> {
+        let tip = self.remote_head(branch)?;
+        let world = self.world();
+        world.repos.get(repo)?;
+        world.files(&tip).get(file).cloned()
     }
 
     pub fn pictures(&self, place: &Place) -> Vec<Picture> {
@@ -1399,6 +1432,23 @@ impl FakeWorkspaces {
 }
 
 impl Workspaces for FakeWorkspaces {
+    fn inspect(
+        &self,
+        repo: &RepoSource,
+        near: Option<&Path>,
+    ) -> impl Future<Output = Result<Vec<RepoProblem>, InspectError>> + Send {
+        let mut world = self.world();
+        world.calls.push("inspect");
+        world
+            .inspections
+            .push((repo.name.clone(), near.map(Path::to_path_buf)));
+        let answer = match world.inspect_failures.pop_front() {
+            Some(error) => Err(error),
+            None => Ok(world.problems.clone()),
+        };
+        ready(answer)
+    }
+
     fn clear_build_output(
         &self,
         place: &Place,
@@ -1434,6 +1484,10 @@ impl Workspaces for FakeWorkspaces {
 
     fn machine_identity(&self) -> impl Future<Output = Option<GitIdentity>> + Send {
         ready(self.world().machine.clone())
+    }
+
+    fn use_toolchain(&self, toolchain: &Toolchain) {
+        self.world().toolchain = toolchain.clone();
     }
 
     fn use_craft(&self, plume: &PlumeName, craft: &Craft) {

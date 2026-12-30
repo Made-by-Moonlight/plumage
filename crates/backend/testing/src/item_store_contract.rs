@@ -18,7 +18,9 @@ use plumage_kernel::{
     DesignWait, ItemName, Line, MergeWait, Outcome, Phase, PlumeName, ProjectId, Prose, QuestionId,
     QuestionText, Remark, RepoName, Tag, TextError, Title, UnixMillis, Verdict, VerifyWhen,
 };
-use plumage_kernel::{Craft, FieldChange, IssueRef, ItemEdit, ItemField};
+use plumage_kernel::{
+    Craft, FieldChange, Finding, IssueRef, ItemEdit, ItemField, PointResult, Results,
+};
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 #[error("item store contract `{check}` broken: {detail}")]
@@ -104,6 +106,7 @@ fn links() -> Result<Links, Breach> {
             "fixture ids are valid",
         )?),
         issues: issue_refs()?,
+        project: Some(must(ProjectId::parse("shop"), "fixture ids are valid")?),
         design: Some(DesignWait {
             project: must(ProjectId::parse("shop"), "fixture ids are valid")?,
             name: text(Line::parse("checkout"))?,
@@ -237,7 +240,43 @@ async fn replaces_results<S: ItemStore>(
         }),
         ..handed_in.clone()
     };
-    for recorded in [&result, handed_in, &empty, &result] {
+    let found = |point, passed| -> Result<PointResult, Breach> {
+        Ok(PointResult {
+            point,
+            finding: if passed {
+                Finding::Passed
+            } else {
+                Finding::Failed {
+                    wrong: text(Prose::parse("Nothing is printed."))?,
+                    to_do: text(Prose::parse("Print the table."))?,
+                }
+            },
+        })
+    };
+    let judged = |points, other: Option<&str>| -> Result<WorkResult, Breach> {
+        let other = other.map(|raw| text(Prose::parse(raw))).transpose()?;
+        Ok(WorkResult {
+            results: Some(must(Results::new(points, other), "fixture results")?),
+            ..handed_in.clone()
+        })
+    };
+    let by_points = judged(
+        vec![found(1, true)?, found(2, false)?],
+        Some("Docs are stale."),
+    )?;
+    let all_passed = judged(vec![found(1, true)?], None)?;
+    let nothing_to_say = judged(Vec::new(), None)?;
+    for recorded in [
+        &result,
+        handed_in,
+        &empty,
+        &by_points,
+        &all_passed,
+        &nothing_to_say,
+        &by_points,
+        handed_in,
+        &result,
+    ] {
         let check = "replaces the result";
         must(store.apply(&[with_result(item, recorded, at)]).await, check)?;
         let detail = detail_of(store, item, check).await?;
@@ -351,6 +390,7 @@ async fn keeps_history<S: ItemStore>(store: &S) -> Result<(), Breach> {
         summary: text(Prose::parse("Tokens now rotate."))?,
         final_commit: Some(commit()?),
         checked: None,
+        results: None,
     };
     let result = WorkResult {
         checked: Some(checked()?),
@@ -414,6 +454,7 @@ async fn applies_all_or_nothing<S: ItemStore>(store: &S) -> Result<(), Breach> {
         summary: text(Prose::parse("Built it."))?,
         final_commit: Some(commit()?),
         checked: Some(checked()?),
+        results: None,
     };
     let close = |at| Change {
         progress: None,
@@ -592,6 +633,23 @@ async fn keeps_pauses<S: ItemStore>(store: &S) -> Result<(), Breach> {
         &second,
     )?;
 
+    let waiting = must(paused.await_checks(&barn, last, limit), "fixture wait")?;
+    must(
+        store.update(&waiting, revision.next().next()).await,
+        "updates at the expected revision",
+    )?;
+    read_back(store, &waiting, "keeps that a claim waits for checks").await?;
+    let (other, other_revision) = taken(store, "race-one", "barn", last.get()).await?;
+    must(
+        store.take(&other, &barn, last, other_revision).await,
+        "handed in work that waits for its checks does not count as holding",
+    )?;
+    must(
+        store.update(&paused, revision.next().next().next()).await,
+        "updates at the expected revision",
+    )?;
+    reopen_one(store, "race-one").await?;
+
     let over = paused_at.plus(limit.most);
     let (other, other_revision) = taken(store, "race-one", "barn", over.get()).await?;
     must(
@@ -601,7 +659,9 @@ async fn keeps_pauses<S: ItemStore>(store: &S) -> Result<(), Breach> {
 
     let renewed = must(paused.renew(&barn, last, LEASE), "fixture renewal")?;
     must(
-        store.update(&renewed, revision.next().next()).await,
+        store
+            .update(&renewed, revision.next().next().next().next())
+            .await,
         "updates at the expected revision",
     )?;
     read_back(store, &renewed, "forgets a pause that was ended")
@@ -612,19 +672,23 @@ async fn keeps_pauses<S: ItemStore>(store: &S) -> Result<(), Breach> {
 const RACES: usize = 25;
 
 async fn reopen<S: ItemStore>(store: &S) -> Result<(), Breach> {
-    let check = "fixture reopening";
     for raw in ["race-one", "race-two"] {
-        let stored = must(store.get(&name(raw)?).await, check)?.ok_or(Breach {
-            check,
-            detail: "item missing".to_owned(),
-        })?;
-        let open = Item {
-            state: ItemState::Open,
-            ..stored.item
-        };
-        must(store.update(&open, stored.revision).await, check)?;
+        reopen_one(store, raw).await?;
     }
     Ok(())
+}
+
+async fn reopen_one<S: ItemStore>(store: &S, raw: &str) -> Result<(), Breach> {
+    let check = "fixture reopening";
+    let stored = must(store.get(&name(raw)?).await, check)?.ok_or(Breach {
+        check,
+        detail: "item missing".to_owned(),
+    })?;
+    let open = Item {
+        state: ItemState::Open,
+        ..stored.item
+    };
+    must(store.update(&open, stored.revision).await, check)
 }
 
 async fn settles_races<S: ItemStore>(store: &S) -> Result<(), Breach> {
@@ -761,6 +825,7 @@ pub async fn reads_submissions_from_before_verdicts<S: ItemStore>(store: &S) -> 
             summary: text(Prose::parse(raw))?,
             final_commit: Some(commit()?),
             checked: None,
+            results: None,
         })
     };
     for (raw, summary) in [("old-claim", "Done."), ("old-verify", "PASS. All good.")] {
@@ -934,6 +999,7 @@ async fn keeps_merge_waits<S: ItemStore>(store: &S) -> Result<(), Breach> {
         merge_wait: Some(Box::new(MergeWait {
             why: text(Line::parse("it changes guarded files: Cargo.toml"))?,
             pull_request: text(Line::parse("https://example.test/pull/7"))?,
+            gate: Some(plumage_kernel::GateKind::YourApproval),
         })),
         ..plain
     };
@@ -941,6 +1007,7 @@ async fn keeps_merge_waits<S: ItemStore>(store: &S) -> Result<(), Breach> {
     let stored = read_back(store, &waiting, check).await?;
     let settled = Item {
         merge_wait: None,
+        suspended: None,
         ..waiting
     };
     must(store.update(&settled, stored.revision).await, check)?;
@@ -1069,6 +1136,10 @@ fn edit(by: &str, at: i64, was: &[&str]) -> Result<ItemEdit, Breach> {
             FieldChange {
                 field: ItemField::Priority,
                 was: vec!["ordinary".to_owned()],
+            },
+            FieldChange {
+                field: ItemField::Project,
+                was: vec!["shop".to_owned()],
             },
         ],
     })

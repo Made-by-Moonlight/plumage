@@ -55,13 +55,13 @@ pub enum LoadLineageError {
     ServerMisbehaved(#[source] Option<Fault>),
 }
 
-enum Trouble {
+pub(crate) enum Trouble {
     Unreachable(Fault),
     Unavailable,
     Misbehaved(Option<Fault>),
 }
 
-fn board_trouble(error: BoardApiError) -> Trouble {
+pub(crate) fn board_trouble(error: BoardApiError) -> Trouble {
     match error {
         BoardApiError::Unreachable(fault) => Trouble::Unreachable(fault),
         BoardApiError::BoardUnavailable => Trouble::Unavailable,
@@ -84,6 +84,7 @@ fn board_trouble(error: BoardApiError) -> Trouble {
         | BoardApiError::MissingCommit
         | BoardApiError::WorkNotBuilt
         | BoardApiError::OtherCommit
+        | BoardApiError::ResultsRefused(_)
         | BoardApiError::ChecksOnVerification
         | BoardApiError::NotSubmitted
         | BoardApiError::SplitRefused(_)
@@ -96,7 +97,10 @@ fn board_trouble(error: BoardApiError) -> Trouble {
         | BoardApiError::QuestionWithdrawn { .. }
         | BoardApiError::ContextAlreadyWanted { .. }
         | BoardApiError::Withdrawn { .. }
+        | BoardApiError::Suspended { .. }
         | BoardApiError::NeedsItself
+        | BoardApiError::UnknownProject
+        | BoardApiError::BoundElsewhere { .. }
         | BoardApiError::OutcomeOnVerification
         | BoardApiError::HasHistory { .. }
         | BoardApiError::NeededBy { .. }

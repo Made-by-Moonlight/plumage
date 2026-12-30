@@ -9,6 +9,7 @@ import 'atlas_screen.dart';
 import 'brain_desk.dart';
 import 'brain_screen.dart';
 import 'failures.dart';
+import 'feature_page.dart';
 import 'item_sheet.dart';
 import 'project_screen.dart';
 import 'plume_watch_screen.dart';
@@ -36,6 +37,8 @@ class _HomePageState extends State<HomePage> {
   BoardClient? client;
   BoardDto? board;
   BoardFailure? boardFailure;
+  UnderWayDto? underWay;
+  BoardFailure? underWayFailure;
   QuestionsDto? questions;
   int designSignOffs = 0;
   BoardFailure? designFailure;
@@ -96,6 +99,7 @@ class _HomePageState extends State<HomePage> {
           designFailure = connectFailure;
           atlasFailure = connectFailure;
           plumesFailure = connectFailure;
+          underWayFailure = connectFailure;
         });
       }
       return;
@@ -120,6 +124,7 @@ class _HomePageState extends State<HomePage> {
         isStale = false;
         await Future.wait([
           loadBoard(current),
+          loadUnderWay(current),
           loadQuestions(current),
           loadSignOffs(current),
           loadAtlas(current),
@@ -152,6 +157,24 @@ class _HomePageState extends State<HomePage> {
           boardFailure = failure;
           serverHere = here;
         });
+      }
+    }
+  }
+
+  Future<void> loadUnderWay(BoardClient current) async {
+    try {
+      final loaded = await current.underWay();
+      if (mounted) {
+        setState(() {
+          underWay = loaded;
+          underWayFailure = null;
+        });
+      }
+    } on UnderWayFailure catch (failure) {
+      if (mounted) {
+        setState(
+          () => underWayFailure = boardFailureOfUnderWay(failure.problem),
+        );
       }
     }
   }
@@ -251,6 +274,8 @@ class _HomePageState extends State<HomePage> {
       server: widget.server,
       board: board,
       boardFailure: boardFailure,
+      underWay: underWay,
+      underWayFailure: underWayFailure,
       questions: questions,
       designSignOffs: designSignOffs,
       designFailure: designFailure,
@@ -457,6 +482,21 @@ class ClientProjectDesk implements ProjectDesk {
   );
 
   @override
+  Future<ProjectFailure?> changeMergeGates(
+    String project,
+    GateOperation operation,
+    String gate,
+    int place,
+  ) => call(
+    (client) => client.changeMergeGates(
+      project: project,
+      operation: operation,
+      gate: gate,
+      place: place,
+    ),
+  );
+
+  @override
   Future<ProjectFailure?> acceptProposal(String project, String proposal) =>
       call(
         (client) =>
@@ -513,6 +553,71 @@ class ClientBoardDesk implements BoardDesk {
     } on CurateFailure catch (failure) {
       return (item: null, failure: failure);
     }
+  }
+
+  @override
+  Future<FeatureOpened> openFeature(String name) async {
+    final current = client();
+    if (current == null) {
+      return (
+        page: null,
+        failure: const FeaturePageFailure(
+          problem: FeaturePageProblem.serverUnreachable,
+        ),
+      );
+    }
+    try {
+      return (page: await current.featurePage(name: name), failure: null);
+    } on FeaturePageFailure catch (failure) {
+      return (page: null, failure: failure);
+    }
+  }
+
+  @override
+  Future<PlannedOpened> openPlanned(String? only, String? aim) async {
+    final current = client();
+    if (current == null) {
+      return (
+        planned: null,
+        failure: const PlannedFailure(
+          problem: PlannedProblem.serverUnreachable,
+        ),
+      );
+    }
+    try {
+      return (
+        planned: await current.planned(only: only, aim: aim),
+        failure: null,
+      );
+    } on PlannedFailure catch (failure) {
+      return (planned: null, failure: failure);
+    }
+  }
+
+  @override
+  Future<CurateFailure?> aimFor(String name, bool on) =>
+      call((client) => client.aimFor(name: name, on_: on));
+
+  @override
+  Future<ProjectFailure?> setIdeaLevel(
+    String project,
+    int number,
+    IdeaLevelDto level,
+  ) async {
+    final current = client();
+    if (current == null) {
+      return const ProjectFailure(problem: ProjectProblem.serverUnreachable);
+    }
+    try {
+      await current.setIdeaLevel(
+        project: project,
+        number: number,
+        level: level,
+      );
+    } on ProjectFailure catch (failure) {
+      return failure;
+    }
+    return null;
   }
 
   @override

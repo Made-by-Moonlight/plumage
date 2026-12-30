@@ -1,5 +1,6 @@
 use crate::{
-    AnswerText, Choices, ItemName, PlumeName, Prose, QuestionId, QuestionText, Remark, UnixMillis,
+    AnswerText, Choices, Given, Giver, ItemName, PlumeName, Prose, QuestionId, QuestionText,
+    Remark, UnixMillis,
 };
 
 /// A question for somebody who has not seen the code.
@@ -99,6 +100,19 @@ impl Question {
             Step::Answered(_) => Stage::Settled(Settled::Answered { by }),
             Step::Withdrawn(_) => Stage::Settled(Settled::Withdrawn { by }),
         }
+    }
+
+    /// The answer, with who gave it, if the question was answered.
+    pub fn given(&self, agents: &[PlumeName]) -> Option<Given> {
+        self.later.last().and_then(|turn| match &turn.step {
+            Step::Answered(text) => Some(Given {
+                question: self.id.clone(),
+                giver: Giver::of(&turn.by, agents),
+                at: turn.at,
+                text: text.clone(),
+            }),
+            Step::Stated(_) | Step::MoreWanted(_) | Step::Withdrawn(_) => None,
+        })
     }
 
     pub fn settled_at(&self) -> Option<UnixMillis> {
@@ -209,5 +223,15 @@ mod tests {
             assert_eq!(over.still_open(), Err(settled));
             assert_eq!(over.settled_at(), Some(UnixMillis::new(4)));
         }
+        assert_eq!(explained.given(&[]), None);
+        let agent = PlumeName::parse("kite-for-tawny").unwrap();
+        let answered = explained.followed_by(
+            &agent,
+            UnixMillis::new(5),
+            Step::Answered("Hello.".parse().unwrap()),
+        );
+        let given = answered.given(&[]).unwrap();
+        assert!(given.giver.is_agent());
+        assert_eq!(given.at, UnixMillis::new(5));
     }
 }

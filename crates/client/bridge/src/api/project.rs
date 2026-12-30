@@ -3,8 +3,9 @@ use plumage_client_app::{
     ShownDesign, chat_notice, show_designs,
 };
 use plumage_kernel::{
-    ChatImage, ChatMessage, ChatProposal, DraftItem, ImageError, Line, PICTURES_ONLY, Preview,
-    ProjectId, ProposalId, Prose, QuestionId, SentItem, TextError, Title, WorkId,
+    ChatImage, ChatMessage, ChatProposal, DraftItem, GateChange, GateKind, ImageError, Line,
+    PICTURES_ONLY, Preview, ProjectId, ProposalId, Prose, QuestionId, SentItem, TextError, Title,
+    WorkId,
 };
 
 use super::{BoardClient, StatementDto, ago, clock, day_label, person, runtime, statement_dto};
@@ -67,6 +68,7 @@ fn api_failure(error: &ProjectApiError) -> ProjectFailure {
         ProjectApiError::NotAPerson { .. } => ProjectProblem::NotAPerson,
         ProjectApiError::Unreachable(_) => ProjectProblem::ServerUnreachable,
         ProjectApiError::Contended
+        | ProjectApiError::WorkWaitLoop(_)
         | ProjectApiError::NotHeld { .. }
         | ProjectApiError::Unimplemented
         | ProjectApiError::BadResponse(_) => ProjectProblem::ServerMisbehaved,
@@ -379,6 +381,46 @@ fn project_dto(view: &ProjectView, designs: &[ShownDesign], notice: Option<&str>
     }
 }
 
+fn gate_change(operation: GateOperation, slug: &str, place: u32) -> Option<GateChange> {
+    let gate = GateKind::from_slug(slug)?;
+    let place = usize::try_from(place).unwrap_or(usize::MAX);
+    Some(match operation {
+        GateOperation::Add => GateChange::Add {
+            gate,
+            place: Some(place).filter(|place| *place > 0),
+        },
+        GateOperation::Remove => GateChange::Remove(gate),
+        GateOperation::Move => GateChange::Move { gate, place },
+    })
+}
+
+#[derive(Clone, Copy)]
+pub enum GateOperation {
+    Add,
+    Remove,
+    Move,
+}
+
+impl BoardClient {
+    pub fn change_merge_gates(
+        &self,
+        project: &str,
+        operation: GateOperation,
+        gate: &str,
+        place: u32,
+    ) -> Result<(), ProjectFailure> {
+        let project = project_id(project)?;
+        let change =
+            gate_change(operation, gate, place).ok_or_else(|| failed(ProjectProblem::BadInput))?;
+        let runtime =
+            runtime().map_err(|_unstartable| failed(ProjectProblem::RuntimeUnavailable))?;
+        runtime
+            .block_on(self.api.change_merge_gates(&project, change, &person()))
+            .map(|_changed| ())
+            .map_err(|error| api_failure(&error))
+    }
+}
+
 fn project_id(raw: &str) -> Result<ProjectId, ProjectFailure> {
     ProjectId::parse(raw).map_err(|_bad| failed(ProjectProblem::BadInput))
 }
@@ -600,5 +642,29 @@ impl BoardClient {
         runtime
             .block_on(self.api.remove_project(&project))
             .map_err(|error| api_failure(&error))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_gate_change_needs_a_known_gate() {
+        assert!(gate_change(GateOperation::Remove, "no-such-gate", 0).is_none());
+        assert_eq!(
+            gate_change(GateOperation::Add, "your-approval", 0),
+            Some(GateChange::Add {
+                gate: GateKind::YourApproval,
+                place: None
+            })
+        );
+        assert_eq!(
+            gate_change(GateOperation::Move, "your-approval", 4),
+            Some(GateChange::Move {
+                gate: GateKind::YourApproval,
+                place: 4
+            })
+        );
     }
 }

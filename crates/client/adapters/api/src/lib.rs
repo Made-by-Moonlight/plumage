@@ -151,6 +151,7 @@ fn design_unread(error: ProjectApiError) -> BoardApiError {
         | ProjectApiError::ProposalNotFound
         | ProjectApiError::ProposalHandled { .. }
         | ProjectApiError::ProposalRefused(_)
+        | ProjectApiError::WorkWaitLoop(_)
         | ProjectApiError::NotAPerson { .. }
         | ProjectApiError::Contended
         | ProjectApiError::NotHeld { .. }
@@ -328,8 +329,12 @@ impl BoardApi for GrpcBoardApi {
                 .renew_claim(pb::RenewClaimRequest { name, plume })
                 .await
                 .map(|response| response.into_inner().item),
-            ClaimAction::Pause => client
-                .pause_claim(pb::PauseClaimRequest { name, plume })
+            ClaimAction::Pause | ClaimAction::AwaitChecks => client
+                .pause_claim(pb::PauseClaimRequest {
+                    name,
+                    plume,
+                    awaits_checks: action == ClaimAction::AwaitChecks,
+                })
                 .await
                 .map(|response| response.into_inner().item),
             ClaimAction::Release(reason) => client
@@ -388,6 +393,7 @@ impl BoardApi for GrpcBoardApi {
                 summary: submission.summary.to_string(),
                 final_commit: wire::sent(submission.final_commit.as_ref()),
                 verdict: pb::Verdict::Unspecified.into(),
+                results: None,
             })
             .await
             .map(|_recorded| ())
@@ -410,6 +416,7 @@ impl BoardApi for GrpcBoardApi {
                 summary: judgement.reasons.to_string(),
                 final_commit: wire::sent(judgement.commit.as_ref()),
                 verdict: wire::verdict_request(judgement.verdict).into(),
+                results: judgement.results.as_ref().map(wire::results_request),
             })
             .await
             .map_err(status::into_api_error)?;

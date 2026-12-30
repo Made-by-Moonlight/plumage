@@ -4,14 +4,17 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use plumage_client_app::{
-    Accepted, Archival, Assignee, Clock as _, OpenWork, OtherWork, ProjectApi, ProjectApiError,
-    ProjectList, ProjectOpen, ProjectView, Proposing, WorkBrief,
+    Accepted, Archival, Assignee, Clock as _, IdeaSourceView, IdeaView, OpenWork, OtherWork,
+    ProjectApi, ProjectApiError, ProjectGates, ProjectIdeas, ProjectList, ProjectOpen, ProjectView,
+    Proposing, Suspended, WorkBrief,
 };
 use plumage_kernel::{
-    Awaited, ChatFiling, ChatImage, ChatMessage, ChatProposal, Decision, DesignPreview,
-    DesignVersion, DraftItem, Fault, Handled, KeptDesign, Line, PlumeName, Previewed, Project,
-    ProjectId, ProposalId, Prose, Recorded, ReplyHold, SentItem, SignOff, Title, Work, WorkId,
-    WorkIdeas, WorkState,
+    Awaited, BuiltDifferently, ChatFiling, ChatImage, ChatMessage, ChatProposal, Decision,
+    DesignPreview, DesignVersion, DraftItem, Fault, GateChange, GateRecord, Handled, IdeaLevel,
+    ItemName, KeptDesign, Line, MergeGates, NamedWork, PlumeName, Previewed, Project, ProjectId,
+    ProposalId, Prose, Recorded, ReplyHold, SentItem, Settlement, SignOff, Spec, SpecCause,
+    SpecLine, SpecLineId, SpecWording, Suspension, Title, TrackerName, Work, WorkId, WorkIdeas,
+    WorkRef, WorkState, WorkWait, WorkWaits,
 };
 
 use crate::FakeClock;
@@ -27,6 +30,14 @@ struct State {
     designs: Vec<(ProjectId, KeptDesign)>,
     previews: Vec<(ProjectId, DesignPreview)>,
     sign_offs: Vec<(ProjectId, SignOff)>,
+    specs: Vec<(ProjectId, SpecLine)>,
+    built: Vec<(ProjectId, BuiltDifferently)>,
+    gates: Vec<(ProjectId, MergeGates)>,
+    gate_changes: Vec<(ProjectId, GateRecord)>,
+    item_projects: Vec<(ItemName, ProjectId)>,
+    waits: Vec<WorkWait>,
+    idea_sources: Vec<(ProjectId, IdeaSourceView)>,
+    idea_views: Vec<(ProjectId, IdeaView)>,
 }
 
 impl State {
@@ -35,6 +46,58 @@ impl State {
             .iter()
             .find(|project| &project.id == id)
             .ok_or(ProjectApiError::UnknownProject)
+    }
+
+    fn project_mut(&mut self, id: &ProjectId) -> Result<&mut Project, ProjectApiError> {
+        self.projects
+            .iter_mut()
+            .find(|project| &project.id == id)
+            .ok_or(ProjectApiError::UnknownProject)
+    }
+
+    fn confirm_cause(
+        &self,
+        project: &ProjectId,
+        work: &WorkId,
+        cause: &SpecCause,
+    ) -> Result<(), ProjectApiError> {
+        let SpecCause::Agreed(decision) = cause else {
+            return Ok(());
+        };
+        let agreed = self.ideas.iter().any(|(of, ideas)| {
+            of == project
+                && &ideas.work == work
+                && ideas.decisions.iter().any(|known| &known.id == decision)
+        });
+        if agreed {
+            Ok(())
+        } else {
+            Err(ProjectApiError::InvalidFields(vec!["cause".to_owned()]))
+        }
+    }
+
+    fn known_feature(&self, feature: &WorkRef) -> Result<(), ProjectApiError> {
+        self.project(&feature.project)?;
+        self.work
+            .iter()
+            .any(|work| work.project == feature.project && work.id == feature.work)
+            .then_some(())
+            .ok_or(ProjectApiError::UnknownWork)
+    }
+
+    fn named_feature(&self, feature: &WorkRef) -> NamedWork {
+        let label = self
+            .work
+            .iter()
+            .find(|work| work.project == feature.project && work.id == feature.work)
+            .map_or_else(
+                || feature.work.to_string(),
+                |work| work.label.as_str().to_owned(),
+            );
+        NamedWork {
+            work: feature.clone(),
+            label,
+        }
     }
 
     fn work_mut(&mut self, project: &ProjectId, id: &WorkId) -> Result<&mut Work, ProjectApiError> {
@@ -226,11 +289,53 @@ impl FakeProjectApi {
             designs: Vec::new(),
             previews: Vec::new(),
             sign_offs: Vec::new(),
+            specs: Vec::new(),
+            built: Vec::new(),
+            gates: Vec::new(),
+            gate_changes: Vec::new(),
+            item_projects: Vec::new(),
+            waits: Vec::new(),
+            idea_sources: Vec::new(),
+            idea_views: Vec::new(),
         })))
     }
 
     fn state(&self) -> MutexGuard<'_, State> {
         self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    pub fn add_idea(&self, project: &ProjectId, idea: IdeaView) {
+        self.state().idea_views.push((project.clone(), idea));
+    }
+
+    pub fn item_sent_by(&self, item: &ItemName, project: &ProjectId) {
+        self.state()
+            .item_projects
+            .push((item.clone(), project.clone()));
+    }
+
+    pub fn start(&self, project: Project) {
+        self.state().projects.push(project);
+    }
+
+    fn gates_of(state: &State, project: &ProjectId) -> MergeGates {
+        state
+            .gates
+            .iter()
+            .find(|(of, _)| of == project)
+            .map_or_else(MergeGates::standard, |(_, gates)| gates.clone())
+    }
+
+    fn gates_view(state: &State, project: &ProjectId) -> ProjectGates {
+        ProjectGates {
+            gates: Self::gates_of(state, project),
+            changes: state
+                .gate_changes
+                .iter()
+                .filter(|(of, _)| of == project)
+                .map(|(_, record)| record.clone())
+                .collect(),
+        }
     }
 
     #[must_use]
@@ -428,6 +533,7 @@ impl FakeProjectApi {
             id,
             title: title.clone(),
             created_at: state.clock.now(),
+            suspended: None,
         };
         state.projects.push(project.clone());
         Ok(project)
@@ -442,6 +548,12 @@ impl FakeProjectApi {
         state
             .messages
             .retain(|(owner, message)| !(owner == project && &message.work == work));
+        state
+            .specs
+            .retain(|(owner, line)| !(owner == project && line.id.work() == work));
+        state
+            .built
+            .retain(|(owner, note)| !(owner == project && note.line.work() == work));
         Ok(())
     }
 
@@ -457,6 +569,8 @@ impl FakeProjectApi {
         if from == into {
             return Err(ProjectApiError::InvalidFields(vec!["into".to_owned()]));
         }
+        state.waits = WorkWait::joined(&state.waits, project, from, into)
+            .map_err(|error| ProjectApiError::WorkWaitLoop(error.to_string()))?;
         state
             .work
             .retain(|found| !(&found.project == project && &found.id == from));
@@ -494,6 +608,8 @@ impl FakeProjectApi {
         state.projects.retain(|found| &found.id != project);
         state.work.retain(|found| &found.project != project);
         state.messages.retain(|(owner, _)| owner != project);
+        state.specs.retain(|(owner, _)| owner != project);
+        state.built.retain(|(owner, _)| owner != project);
         Ok(())
     }
 
@@ -1011,6 +1127,156 @@ impl ProjectApi for FakeProjectApi {
         std::future::ready(signed)
     }
 
+    fn write_spec_line(
+        &self,
+        project: &ProjectId,
+        work: &WorkId,
+        by: &PlumeName,
+        text: &Line,
+        cause: &SpecCause,
+    ) -> impl Future<Output = Result<SpecLine, ProjectApiError>> + Send {
+        let mut state = self.state();
+        let written = state.work_mut(project, work).map(|_| ()).and_then(|()| {
+            state.confirm_cause(project, work, cause)?;
+            let number = state
+                .specs
+                .iter()
+                .filter(|(of, line)| of == project && line.id.work() == work)
+                .map(|(_, line)| line.id.number())
+                .max()
+                .unwrap_or(0)
+                .saturating_add(1);
+            Ok(SpecLine {
+                id: SpecLineId::of(work, number),
+                first: SpecWording {
+                    by: by.clone(),
+                    at: state.clock.now(),
+                    text: text.clone(),
+                    cause: cause.clone(),
+                },
+                rewrites: Vec::new(),
+            })
+        });
+        if let Ok(line) = &written {
+            state.specs.push((project.clone(), line.clone()));
+        }
+        std::future::ready(written)
+    }
+
+    fn rewrite_spec_line(
+        &self,
+        project: &ProjectId,
+        line: &SpecLineId,
+        by: &PlumeName,
+        text: &Line,
+        cause: &SpecCause,
+    ) -> impl Future<Output = Result<SpecLine, ProjectApiError>> + Send {
+        let mut state = self.state();
+        let now = state.clock.now();
+        let rewritten = state.project(project).map(|_| ()).and_then(|()| {
+            state.confirm_cause(project, line.work(), cause)?;
+            let held = state
+                .specs
+                .iter_mut()
+                .find(|(of, held)| of == project && &held.id == line)
+                .map(|(_, held)| held)
+                .ok_or_else(|| ProjectApiError::InvalidFields(vec!["line".to_owned()]))?;
+            let wording = SpecWording {
+                by: by.clone(),
+                at: now,
+                text: text.clone(),
+                cause: cause.clone(),
+            };
+            *held = held
+                .rewritten(wording)
+                .map_err(|_same| ProjectApiError::InvalidFields(vec!["text".to_owned()]))?;
+            Ok(held.clone())
+        });
+        std::future::ready(rewritten)
+    }
+
+    fn read_spec(
+        &self,
+        project: &ProjectId,
+        work: &WorkId,
+    ) -> impl Future<Output = Result<Spec, ProjectApiError>> + Send {
+        let mut state = self.state();
+        let read = state.work_mut(project, work).map(|_| ()).map(|()| {
+            let mut lines: Vec<SpecLine> = state
+                .specs
+                .iter()
+                .filter(|(of, line)| of == project && line.id.work() == work)
+                .map(|(_, line)| line.clone())
+                .collect();
+            lines.sort_by_key(|line| line.id.number());
+            Spec {
+                lines,
+                answers: Vec::new(),
+                built_differently: state
+                    .built
+                    .iter()
+                    .filter(|(of, note)| of == project && note.line.work() == work)
+                    .map(|(_, note)| note.clone())
+                    .collect(),
+            }
+        });
+        std::future::ready(read)
+    }
+
+    fn report_built_differently(
+        &self,
+        project: &ProjectId,
+        item: &ItemName,
+        by: &PlumeName,
+        line: &SpecLineId,
+        how: &Line,
+        settled: &Settlement,
+    ) -> impl Future<Output = Result<BuiltDifferently, ProjectApiError>> + Send {
+        let mut state = self.state();
+        let now = state.clock.now();
+        let kept = state
+            .work_mut(project, line.work())
+            .map(|_| ())
+            .and_then(|()| {
+                if !state
+                    .specs
+                    .iter()
+                    .any(|(of, held)| of == project && &held.id == line)
+                {
+                    return Err(ProjectApiError::InvalidFields(vec!["line".to_owned()]));
+                }
+                if let Settlement::Agreed(decision) = settled {
+                    state.confirm_cause(
+                        project,
+                        line.work(),
+                        &SpecCause::Agreed(decision.clone()),
+                    )?;
+                }
+                Ok(BuiltDifferently {
+                    line: line.clone(),
+                    item: item.clone(),
+                    by: by.clone(),
+                    at: now,
+                    how: how.clone(),
+                    settled: settled.clone(),
+                })
+            });
+        let kept = kept.map(|note| {
+            let taken = state
+                .built
+                .iter()
+                .find(|(of, held)| {
+                    of == project && held.line == note.line && held.item == note.item
+                })
+                .map(|(_, held)| held.clone());
+            taken.unwrap_or_else(|| {
+                state.built.push((project.clone(), note.clone()));
+                note
+            })
+        });
+        std::future::ready(kept)
+    }
+
     fn list_sign_offs(
         &self,
         project: &ProjectId,
@@ -1026,6 +1292,241 @@ impl ProjectApi for FakeProjectApi {
             found.sort_by(|a, b| a.name.as_str().cmp(b.name.as_str()));
             found
         }))
+    }
+
+    fn add_work_wait(
+        &self,
+        wait: &WorkWait,
+    ) -> impl Future<Output = Result<(), ProjectApiError>> + Send {
+        let mut state = self.state();
+        let added = state.known_feature(&wait.work).and_then(|()| {
+            state.known_feature(&wait.needs)?;
+            if state.waits.contains(wait) {
+                return Ok(());
+            }
+            wait.allowed_beside(&state.waits)
+                .map_err(|error| ProjectApiError::WorkWaitLoop(error.to_string()))?;
+            state.waits.push(wait.clone());
+            Ok(())
+        });
+        std::future::ready(added)
+    }
+
+    fn remove_work_wait(
+        &self,
+        wait: &WorkWait,
+    ) -> impl Future<Output = Result<(), ProjectApiError>> + Send {
+        let mut state = self.state();
+        let before = state.waits.len();
+        state.waits.retain(|kept| kept != wait);
+        let removed = if state.waits.len() < before {
+            Ok(())
+        } else {
+            Err(ProjectApiError::InvalidFields(vec!["needs".to_owned()]))
+        };
+        std::future::ready(removed)
+    }
+
+    fn connect_ideas(
+        &self,
+        by: &PlumeName,
+        project: &ProjectId,
+        owner: &TrackerName,
+        repo: &TrackerName,
+        people: &[TrackerName],
+    ) -> impl Future<Output = Result<(), ProjectApiError>> + Send {
+        let mut state = self.state();
+        let connected = state.project(project).map(drop).and_then(|()| {
+            if by.is_acting_for() {
+                Err(ProjectApiError::NotAPerson { by: by.clone() })
+            } else if people.is_empty() {
+                Err(ProjectApiError::InvalidFields(vec!["people".to_owned()]))
+            } else {
+                Ok(())
+            }
+        });
+        if connected.is_ok() {
+            let source = IdeaSourceView {
+                owner: owner.clone(),
+                repo: repo.clone(),
+                people: people.to_vec(),
+                connected_at: state.clock.now(),
+            };
+            state.idea_sources.retain(|(of, _)| of != project);
+            state.idea_views.retain(|(of, _)| of != project);
+            state.idea_sources.push((project.clone(), source));
+        }
+        std::future::ready(connected)
+    }
+
+    fn disconnect_ideas(
+        &self,
+        by: &PlumeName,
+        project: &ProjectId,
+    ) -> impl Future<Output = Result<(), ProjectApiError>> + Send {
+        let mut state = self.state();
+        let before = state.idea_sources.len();
+        let done = if by.is_acting_for() {
+            Err(ProjectApiError::NotAPerson { by: by.clone() })
+        } else {
+            state.idea_sources.retain(|(of, _)| of != project);
+            state.idea_views.retain(|(of, _)| of != project);
+            if state.idea_sources.len() < before {
+                Ok(())
+            } else {
+                Err(ProjectApiError::InvalidFields(vec!["project".to_owned()]))
+            }
+        };
+        std::future::ready(done)
+    }
+
+    fn set_idea_level(
+        &self,
+        by: &PlumeName,
+        project: &ProjectId,
+        number: u64,
+        level: IdeaLevel,
+    ) -> impl Future<Output = Result<(), ProjectApiError>> + Send {
+        let mut state = self.state();
+        let done = if by.is_acting_for() {
+            Err(ProjectApiError::NotAPerson { by: by.clone() })
+        } else {
+            state
+                .idea_views
+                .iter_mut()
+                .find(|(of, idea)| of == project && idea.number == number)
+                .map(|(_, idea)| idea.level = level)
+                .ok_or_else(|| ProjectApiError::InvalidFields(vec!["number".to_owned()]))
+        };
+        std::future::ready(done)
+    }
+
+    fn read_ideas(
+        &self,
+        project: &ProjectId,
+    ) -> impl Future<Output = Result<ProjectIdeas, ProjectApiError>> + Send {
+        let state = self.state();
+        let read = state.project(project).map(|_| ProjectIdeas {
+            source: state
+                .idea_sources
+                .iter()
+                .find(|(of, _)| of == project)
+                .map(|(_, source)| source.clone()),
+            ideas: state
+                .idea_views
+                .iter()
+                .filter(|(of, _)| of == project)
+                .map(|(_, idea)| idea.clone())
+                .collect(),
+        });
+        std::future::ready(read)
+    }
+
+    fn read_work_waits(
+        &self,
+        feature: &WorkRef,
+    ) -> impl Future<Output = Result<WorkWaits, ProjectApiError>> + Send {
+        let state = self.state();
+        let read = state.known_feature(feature).map(|()| {
+            let mut held = state.waits.clone();
+            held.sort();
+            let mut waits = WorkWaits::default();
+            for link in &held {
+                if &link.work == feature {
+                    waits.needs.push(state.named_feature(&link.needs));
+                }
+                if &link.needs == feature {
+                    waits.needed_by.push(state.named_feature(&link.work));
+                }
+            }
+            waits
+        });
+        std::future::ready(read)
+    }
+
+    fn merge_gates(
+        &self,
+        project: &ProjectId,
+    ) -> impl Future<Output = Result<ProjectGates, ProjectApiError>> + Send {
+        let state = self.state();
+        std::future::ready(
+            state
+                .project(project)
+                .map(|_| Self::gates_view(&state, project)),
+        )
+    }
+
+    fn change_merge_gates(
+        &self,
+        project: &ProjectId,
+        change: GateChange,
+        by: &PlumeName,
+    ) -> impl Future<Output = Result<ProjectGates, ProjectApiError>> + Send {
+        let mut state = self.state();
+        let changed = state.project(project).and_then(|_| {
+            Self::gates_of(&state, project)
+                .changed(change)
+                .map_err(|_refused| ProjectApiError::InvalidFields(vec!["gate".to_owned()]))
+        });
+        let done = changed.map(|gates| {
+            let record = GateRecord::of(change, by.clone(), state.clock.now());
+            state.gates.retain(|(of, _)| of != project);
+            state.gates.push((project.clone(), gates));
+            state.gate_changes.push((project.clone(), record));
+            Self::gates_view(&state, project)
+        });
+        std::future::ready(done)
+    }
+
+    fn suspend_project(
+        &self,
+        project: &ProjectId,
+        by: &PlumeName,
+        ends_sessions: bool,
+    ) -> impl Future<Output = Result<Suspended, ProjectApiError>> + Send {
+        let mut state = self.state();
+        let at = state.clock.now();
+        let done = state.project_mut(project).map(|project| {
+            let began = project.suspended.is_none();
+            let suspension = project.suspended.get_or_insert_with(|| Suspension {
+                by: by.clone(),
+                at,
+                ends_sessions,
+            });
+            suspension.ends_sessions |= ends_sessions;
+            Suspended {
+                suspension: suspension.clone(),
+                began,
+            }
+        });
+        std::future::ready(done)
+    }
+
+    fn unsuspend_project(
+        &self,
+        project: &ProjectId,
+        _by: &PlumeName,
+    ) -> impl Future<Output = Result<Option<Suspension>, ProjectApiError>> + Send {
+        let mut state = self.state();
+        let ended = state
+            .project_mut(project)
+            .map(|project| project.suspended.take());
+        std::future::ready(ended)
+    }
+
+    fn item_merge_gates(
+        &self,
+        item: &ItemName,
+    ) -> impl Future<Output = Result<MergeGates, ProjectApiError>> + Send {
+        let state = self.state();
+        let gates = state
+            .item_projects
+            .iter()
+            .find(|(sent, _)| sent == item)
+            .map_or_else(MergeGates::standard, |(_, project)| {
+                Self::gates_of(&state, project)
+            });
+        std::future::ready(Ok(gates))
     }
 }
 

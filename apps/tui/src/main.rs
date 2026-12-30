@@ -22,9 +22,9 @@ use plumage_client_api::GrpcBoardApi;
 use plumage_client_app::{ASKED_BY_VARIABLE, DESIGNER_VARIABLE, parse_dollars};
 use plumage_client_control::{RoostSocket, default_home};
 use plumage_kernel::{
-    AnswerText, CheckCommand, CommitId, ItemLevel, ItemName, Line, Micros, Outcome, PlumeName,
-    ProjectId, ProposalId, Prose, QuestionId, ReleaseReason, Remark, RepoName, Tag, Verdict,
-    WorkId,
+    AnswerText, CheckCommand, CommitId, DecisionId, IdeaLevel, ItemLevel, ItemName, Line, Micros,
+    Outcome, PlumeName, ProjectId, ProposalId, Prose, QuestionId, ReleaseReason, Remark, RepoName,
+    SpecCause, SpecLineId, Tag, TrackerName, Verdict, WorkId,
 };
 
 #[derive(Debug, Parser)]
@@ -86,6 +86,13 @@ struct AddArgs {
         help = "The repo it is about, named as the server's default checks name it"
     )]
     repo: Option<RepoName>,
+    #[arg(
+        long,
+        value_name = "PROJECT",
+        help = "The project it belongs to; left out, that of the item it checks, reworks or is part \
+                of, or else the only project whose work uses the repo"
+    )]
+    project: Option<ProjectId>,
     #[arg(
         long = "read",
         help = "Another repo to read beside it, checked out apart; repeat for more"
@@ -384,6 +391,31 @@ enum RepoCommand {
         name: RepoName,
         #[arg(help = "Where git fetches it from and pushes to")]
         remote: String,
+        #[arg(
+            long,
+            help = "Add it even though what is missing for work in it is said"
+        )]
+        anyway: bool,
+        #[arg(
+            long,
+            help = "A folder in a checkout of the same remote on this machine, to say if it is \
+                    ahead; the folder you are in if left out"
+        )]
+        near: Option<std::path::PathBuf>,
+    },
+    #[command(
+        about = "Say, in a line each, what is missing before work in a repo the roost has can \
+                 start."
+    )]
+    Check {
+        #[arg(help = "The repo, named as items name it")]
+        name: RepoName,
+        #[arg(
+            long,
+            help = "A folder in a checkout of the same remote on this machine, to say if it is \
+                    ahead; the folder you are in if left out"
+        )]
+        near: Option<std::path::PathBuf>,
     },
     #[command(about = "Print the repos plumes on this machine work on.")]
     List,
@@ -408,6 +440,202 @@ enum RepoCommand {
 
 const AS_PERSON: &str = "The name to write under; made from your login name if left out";
 
+#[derive(Debug, clap::Args)]
+#[group(required = true, multiple = false)]
+struct SpecCauseArgs {
+    #[arg(long, help = "A decision of the work agreed to it")]
+    agreed: Option<DecisionId>,
+    #[arg(long, help = "The answer to this question changed it")]
+    answered: Option<QuestionId>,
+    #[arg(long, help = "This item failed a check, so what is built differs")]
+    failed_check: Option<ItemName>,
+}
+
+impl SpecCauseArgs {
+    fn cause(self) -> Option<SpecCause> {
+        let Self {
+            agreed,
+            answered,
+            failed_check,
+        } = self;
+        agreed
+            .map(SpecCause::Agreed)
+            .or_else(|| answered.map(SpecCause::Answered))
+            .or_else(|| failed_check.map(SpecCause::FailedCheck))
+    }
+}
+
+#[derive(Debug, Subcommand)]
+enum SpecCommand {
+    #[command(
+        about = "Print a piece of work's spec: each line as it is now, every wording it had and \
+                 what caused each, who gave the answers behind the rewrites, and what was built \
+                 differently."
+    )]
+    Show { project: ProjectId, work: WorkId },
+    #[command(
+        about = "Add a line to a piece of work's spec, saying what caused it: a decision of the \
+                 work, an answered question or an item that failed a check."
+    )]
+    Write {
+        project: ProjectId,
+        work: WorkId,
+        text: Line,
+        #[command(flatten)]
+        cause: SpecCauseArgs,
+        #[arg(long = "as", help = AS_PERSON)]
+        person: Option<PlumeName>,
+    },
+    #[command(
+        about = "Rewrite a spec line because an answer or a failed check changed what is built. \
+                 The old wording is kept and the new one links its cause."
+    )]
+    Rewrite {
+        project: ProjectId,
+        line: SpecLineId,
+        text: Line,
+        #[command(flatten)]
+        cause: SpecCauseArgs,
+        #[arg(long = "as", help = AS_PERSON)]
+        person: Option<PlumeName>,
+    },
+    #[command(
+        about = "Say that you built a spec line differently from what it says. It needs the \
+                 decision that agreed to it, or the question you asked a person about it."
+    )]
+    BuiltDifferently {
+        project: ProjectId,
+        item: ItemName,
+        line: SpecLineId,
+        #[arg(help = "What you built instead")]
+        how: Line,
+        #[arg(
+            long,
+            help = "The decision of the work that agreed to it",
+            conflicts_with = "asked",
+            required_unless_present = "asked"
+        )]
+        agreed: Option<DecisionId>,
+        #[arg(long, help = "The question you asked a person about it")]
+        asked: Option<QuestionId>,
+        #[arg(long = "as", help = "The plume that built it")]
+        plume: PlumeName,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+enum WaitsCommand {
+    #[command(
+        about = "Print what a feature waits on and what waits on it, in any project, by the name a \
+                 person knows each by."
+    )]
+    Show { project: ProjectId, work: WorkId },
+    #[command(
+        about = "Say that a feature waits for another to merge first, in the same project or \
+                 another. A link that would make a feature wait on itself, through others, is \
+                 refused with the features of the loop named."
+    )]
+    Add {
+        project: ProjectId,
+        work: WorkId,
+        #[arg(help = "The project of the feature it waits for")]
+        needs_project: ProjectId,
+        #[arg(help = "The feature it waits for")]
+        needs: WorkId,
+    },
+    #[command(about = "Say that a feature no longer waits for another.")]
+    Remove {
+        project: ProjectId,
+        work: WorkId,
+        #[arg(help = "The project of the feature it waited for")]
+        needs_project: ProjectId,
+        #[arg(help = "The feature it waited for")]
+        needs: WorkId,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+enum IdeasCommand {
+    #[command(
+        about = "Show where a project's ideas come from and each idea: its level, whether its \
+                 text is held back, the feature it became and what Plumage last told the issue."
+    )]
+    Show { project: ProjectId },
+    #[command(
+        about = "Name the GitHub repo a project's ideas come from. Only issues written or \
+                 approved with a level label by the people named come in, and issues open now \
+                 come in as Keep."
+    )]
+    Connect {
+        project: ProjectId,
+        #[arg(help = "The repo, as OWNER/REPO")]
+        repo: String,
+        #[arg(
+            long = "person",
+            help = "A GitHub login whose issues and labels count; repeat for more. The repo's \
+                    owner if left out"
+        )]
+        people: Vec<TrackerName>,
+        #[arg(long = "as", help = AS_PERSON)]
+        person: Option<PlumeName>,
+    },
+    #[command(about = "Stop a project taking ideas in, and forget the ones it had.")]
+    Disconnect {
+        project: ProjectId,
+        #[arg(long = "as", help = AS_PERSON)]
+        person: Option<PlumeName>,
+    },
+    #[command(
+        about = "Set how far an idea goes: keep (nothing happens), work-it-out (the designer \
+                 writes the spec, then waits for you) or build-it (the same, then it is built \
+                 and merged by the gates). A level label a listed person puts on the issue later \
+                 sets it again."
+    )]
+    Level {
+        project: ProjectId,
+        #[arg(help = "The number of the issue")]
+        number: u64,
+        level: IdeaLevel,
+        #[arg(long = "as", help = AS_PERSON)]
+        person: Option<PlumeName>,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+enum GatesCommand {
+    #[command(
+        about = "Show the gates in order, and every change made to them with who made it and when."
+    )]
+    List { project: ProjectId },
+    #[command(
+        about = "Add a gate, at a place counted from 1 or last. The first three places are always \
+                 fits-on-main, checks-are-green and matches-its-spec."
+    )]
+    Add {
+        project: ProjectId,
+        gate: String,
+        #[arg(long, help = "The place to put it at; last if left out")]
+        place: Option<usize>,
+        #[arg(long = "as", help = AS_PERSON)]
+        person: Option<PlumeName>,
+    },
+    #[command(about = "Remove a gate. The first three cannot be removed.")]
+    Remove {
+        project: ProjectId,
+        gate: String,
+        #[arg(long = "as", help = AS_PERSON)]
+        person: Option<PlumeName>,
+    },
+    #[command(about = "Move a gate to a place counted from 1, after the first three.")]
+    Move {
+        project: ProjectId,
+        gate: String,
+        place: usize,
+        #[arg(long = "as", help = AS_PERSON)]
+        person: Option<PlumeName>,
+    },
+}
+
 #[derive(Debug, Subcommand)]
 enum ProjectCommand {
     #[command(about = "List the projects with their open work and the questions waiting.")]
@@ -417,8 +645,39 @@ enum ProjectCommand {
         #[arg(long, help = "Include archived work")]
         archived: bool,
     },
+    #[command(
+        about = "Search the messages, decisions and work of every project, or of one, and print \
+                 one short line for each match, at most ten, newest first."
+    )]
+    Find {
+        #[arg(required = true, help = "Every word must be in a match")]
+        words: Vec<String>,
+        #[arg(long, help = "Look only in this project")]
+        project: Option<ProjectId>,
+    },
     #[command(about = "Start a project from a title, which gives it its id.")]
     StartProject { title: String },
+    #[command(
+        about = "Put a project aside so that the plumes work in others. What is being done is \
+                 finished and handed in first; work that passed its check still merges."
+    )]
+    Suspend {
+        project: ProjectId,
+        #[arg(
+            long,
+            help = "End the sessions working in it at once; their work is saved and goes back to \
+                    the board"
+        )]
+        now: bool,
+        #[arg(long = "as", help = AS_PERSON)]
+        person: Option<PlumeName>,
+    },
+    #[command(about = "Take a suspended project up again where it stopped.")]
+    Unsuspend {
+        project: ProjectId,
+        #[arg(long = "as", help = AS_PERSON)]
+        person: Option<PlumeName>,
+    },
     #[command(
         about = "Print a project's open work with the questions waiting, and its chat, whole or \
                  of one piece of work."
@@ -454,6 +713,31 @@ enum ProjectCommand {
         #[arg(long = "as", help = AS_PERSON)]
         person: Option<PlumeName>,
     },
+    #[command(
+        subcommand,
+        about = "Read and write a piece of work's spec, kept as separate lines with what changed \
+                 each."
+    )]
+    Spec(SpecCommand),
+    #[command(
+        subcommand,
+        about = "Read and change which features wait for which to merge first, within a project \
+                 or across projects."
+    )]
+    Waits(WaitsCommand),
+    #[command(
+        subcommand,
+        about = "Show or change a project's merge gates: what work must pass before it merges by \
+                 itself. The gates are fits-on-main, checks-are-green, matches-its-spec, \
+                 design-sign-off and your-approval."
+    )]
+    Gates(GatesCommand),
+    #[command(
+        subcommand,
+        about = "Take a project's ideas in from the issues of a GitHub repo, and set how far each \
+                 goes."
+    )]
+    Ideas(IdeasCommand),
     #[command(
         about = "Say something in a project's chat without naming a thread. It starts a new \
                  thread, and the designer answers there and gives it a title."
@@ -752,6 +1036,13 @@ struct EditArgs {
     repo: Option<RepoName>,
     #[arg(
         long,
+        value_name = "PROJECT",
+        help = "The project it belongs to, with everything that checks, reworks or splits it; alone, \
+                it is taken whoever holds the item"
+    )]
+    project: Option<ProjectId>,
+    #[arg(
+        long,
         value_enum,
         help = "How hard the item is: light, standard or deep"
     )]
@@ -836,6 +1127,12 @@ fn start(mut args: Args) -> Result<ExitCode, StartError> {
     let api = GrpcBoardApi::new(&args.server).map_err(StartError::Server)?;
     Ok(match board {
         None => interactive::run(&runtime, &api, &args.server),
-        Some(command) => runtime.block_on(commands::run(&api, command)),
+        Some(command) => {
+            let home = args
+                .home
+                .or_else(|| default_home(|name| std::env::var_os(name).map(PathBuf::from)));
+            let roost = home.map(|home| RoostSocket::of(&home));
+            runtime.block_on(commands::run(&api, roost.as_ref(), command))
+        }
     })
 }

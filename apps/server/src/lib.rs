@@ -10,9 +10,11 @@ mod wire;
 
 use std::sync::Arc;
 
+use std::time::Duration;
+
 use plumage_backend_app::{
-    BrainStore, ChatStore, Clock, Embedder, ItemStore, PresenceStore, Tracker, UsageStore,
-    VectorCache,
+    BrainStore, ChatStore, Clock, Embedder, IdeaStore, ItemStore, PresenceStore, SpecStore,
+    SyncIdeas, Tracker, UsageStore, VectorCache, WorkWaitStore,
 };
 use plumage_backend_domain::{ClaimLimits, DefaultChecks};
 use plumage_protocol::board::v1::board_service_server::BoardServiceServer;
@@ -31,6 +33,8 @@ pub use tracker::{IssueTrackers, UnconfiguredTracker};
 
 const MAX_MESSAGE_BYTES: usize = 128 * 1024 * 1024;
 
+const IDEAS_EVERY: Duration = Duration::from_secs(300);
+
 pub struct BrainServices<B, E, V> {
     pub store: B,
     pub embedder: E,
@@ -46,7 +50,14 @@ pub async fn serve<S, C, T>(
     default_checks: DefaultChecks,
 ) -> Result<(), tonic::transport::Error>
 where
-    S: ItemStore + ChatStore + PresenceStore + UsageStore + 'static,
+    S: ItemStore
+        + ChatStore
+        + IdeaStore
+        + PresenceStore
+        + SpecStore
+        + UsageStore
+        + WorkWaitStore
+        + 'static,
     C: Clock + 'static,
     T: Tracker + 'static,
 {
@@ -76,7 +87,14 @@ pub async fn serve_with_brain<S, C, T, B, E, V>(
     brain: BrainServices<B, E, V>,
 ) -> Result<(), tonic::transport::Error>
 where
-    S: ItemStore + ChatStore + PresenceStore + UsageStore + 'static,
+    S: ItemStore
+        + ChatStore
+        + IdeaStore
+        + PresenceStore
+        + SpecStore
+        + UsageStore
+        + WorkWaitStore
+        + 'static,
     C: Clock + 'static,
     T: Tracker + 'static,
     B: BrainStore + 'static,
@@ -85,6 +103,12 @@ where
 {
     let (store, clock, tracker) = (Arc::new(store), Arc::new(clock), Arc::new(tracker));
     let brain_store = Arc::new(brain.store);
+    tokio::spawn(take_ideas_in(
+        Arc::clone(&store),
+        Arc::clone(&tracker),
+        Arc::clone(&clock),
+        default_checks.clone(),
+    ));
     let project = ProjectHandler::new(
         Arc::clone(&store),
         Arc::clone(&clock),
@@ -115,4 +139,31 @@ where
         .add_service(BrainServiceServer::new(brain_handler))
         .serve_with_incoming(incoming)
         .await
+}
+
+async fn take_ideas_in<S, C, T>(
+    store: Arc<S>,
+    tracker: Arc<T>,
+    clock: Arc<C>,
+    default_checks: DefaultChecks,
+) where
+    S: ItemStore + ChatStore + IdeaStore + UsageStore + WorkWaitStore + 'static,
+    C: Clock + 'static,
+    T: Tracker + 'static,
+{
+    let mut ticker = tokio::time::interval(IDEAS_EVERY);
+    loop {
+        ticker.tick().await;
+        let synced = SyncIdeas {
+            store: &*store,
+            tracker: &*tracker,
+            clock: &*clock,
+            default_checks: &default_checks,
+        }
+        .run()
+        .await;
+        if let Err(error) = synced {
+            eprintln!("plumage-server: taking ideas in: {error:?}");
+        }
+    }
 }

@@ -18,6 +18,8 @@ pub enum NameError {
     NotADecision,
     #[error("a proposal is named after its work and number, such as `tokens-p1`")]
     NotAProposal,
+    #[error("a spec line is named after its work and number, such as `tokens-s1`")]
+    NotASpecLine,
 }
 
 const MAX_NAME_LEN: usize = 64;
@@ -301,6 +303,58 @@ impl fmt::Display for DecisionId {
     }
 }
 
+const SPECIFIED: &str = "-s";
+
+/// Names one line of a piece of work's spec, such as `plume-identity-s2`.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct SpecLineId {
+    work: WorkId,
+    number: u32,
+}
+
+impl SpecLineId {
+    /// The work's spec line with this number, counted from 1.
+    pub fn of(work: &WorkId, number: u32) -> Self {
+        Self {
+            work: work.clone(),
+            number,
+        }
+    }
+
+    pub fn parse(raw: &str) -> Result<Self, NameError> {
+        validate(raw, MAX_QUESTION_ID_LEN)?;
+        let (work, number) = raw.rsplit_once(SPECIFIED).ok_or(NameError::NotASpecLine)?;
+        let number = number.parse().map_err(|_nan| NameError::NotASpecLine)?;
+        Ok(Self {
+            work: WorkId::parse(work)?,
+            number,
+        })
+    }
+
+    /// The work whose spec it is a line of.
+    pub fn work(&self) -> &WorkId {
+        &self.work
+    }
+
+    pub fn number(&self) -> u32 {
+        self.number
+    }
+}
+
+impl FromStr for SpecLineId {
+    type Err = NameError;
+
+    fn from_str(raw: &str) -> Result<Self, Self::Err> {
+        Self::parse(raw)
+    }
+}
+
+impl fmt::Display for SpecLineId {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}{SPECIFIED}{}", self.work, self.number)
+    }
+}
+
 const PROPOSED: &str = "-p";
 
 /// Names one proposal that a designer made in a piece of work, such as `plume-identity-p2`.
@@ -393,7 +447,7 @@ impl PlumeName {
 mod tests {
     use super::{
         DecisionId, EntryName, ItemName, NameError, PlumeName, ProjectId, ProposalId, QuestionId,
-        Tag, WorkId,
+        SpecLineId, Tag, WorkId,
     };
     use crate::UnixMillis;
 
@@ -441,6 +495,17 @@ mod tests {
         }
         let long = WorkId::from_title(&"word ".repeat(40), u32::MAX);
         assert_eq!(WorkId::parse(long.as_str()), Ok(long));
+    }
+
+    #[test]
+    fn a_spec_line_id_names_its_work_and_number() {
+        let work = WorkId::parse("build-s3").unwrap();
+        let id = SpecLineId::of(&work, 7);
+        assert_eq!(id.to_string(), "build-s3-s7");
+        let read = SpecLineId::parse("build-s3-s7").unwrap();
+        assert_eq!((read.work(), read.number()), (&work, 7));
+        assert_eq!(SpecLineId::parse("build"), Err(NameError::NotASpecLine));
+        assert_eq!(SpecLineId::parse("build-sx"), Err(NameError::NotASpecLine));
     }
 
     #[test]

@@ -231,10 +231,13 @@ mod tests {
             to_explain: None,
             withdrawn: None,
             waits_on_withdrawn: Vec::new(),
+            suspended: None,
+            waits_on_suspended: Vec::new(),
             repo_gap: None,
             needs: Vec::new(),
             reworks: None,
             decided_in: None,
+            project: None,
             decision: None,
             claimed_before: false,
             picked_up_at: None,
@@ -412,6 +415,7 @@ mod tests {
             merge_wait: Some(plumage_kernel::MergeWait {
                 why: plumage_kernel::Line::parse("it changes guarded files: Cargo.toml").unwrap(),
                 pull_request: plumage_kernel::Line::parse("https://forge.test/pull/7").unwrap(),
+                gate: None,
             }),
             ..card("budget", ItemKind::Work, done)
         };

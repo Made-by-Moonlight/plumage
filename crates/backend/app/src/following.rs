@@ -1,7 +1,9 @@
 use plumage_backend_domain::{Item, lapsed_wait, waiting_of};
 use std::collections::BTreeSet;
 
-use plumage_kernel::{DesignWait, ItemName, ProjectId, StepKind, UnixMillis, awaiting_sign_off};
+use plumage_kernel::{
+    DesignWait, GateKind, ItemName, ProjectId, StepKind, UnixMillis, awaiting_sign_off,
+};
 
 use crate::{
     Change, ChatStore, ItemStore, ItemStoreError, UsageStore, signed_designs::signed_off_designs,
@@ -91,6 +93,13 @@ pub(crate) async fn design_drawn<S: ItemStore + UsageStore + ChatStore>(
     project: &ProjectId,
     before: &BTreeSet<DesignWait>,
 ) -> Result<(), ItemStoreError> {
+    let gate_removed = store
+        .merge_gates(project)
+        .await?
+        .is_some_and(|gates| !gates.has(GateKind::DesignSignOff));
+    if gate_removed {
+        return Ok(());
+    }
     let signed_once: BTreeSet<_> = store
         .sign_offs(project)
         .await?

@@ -2,7 +2,8 @@ use std::fmt;
 use std::str::FromStr;
 
 use crate::{
-    CommitId, DecisionId, ItemName, QuestionId, ReworkReason, ReworkStuck, VerifyAgainReason,
+    CommitId, DecisionId, Finding, ItemName, PointResult, QuestionId, ReworkReason, ReworkStuck,
+    VerifyAgainReason,
 };
 
 /// Why a piece of text cannot be kept on an item.
@@ -391,6 +392,63 @@ impl Prose {
         ))
     }
 
+    /// For work handed in with an answer for each point it will be judged on: the summary, then
+    /// for each point how the builder says it is met and the test it names, each shortened to fit.
+    /// The verifier is to test these claims, not take them as proof.
+    pub fn answered_point_by_point(summary: &Prose, answers: &[(&Line, &Prose, &Prose)]) -> Self {
+        let share = MOST_OF_ANSWERS / answers.len().max(1) / 3;
+        let mut lines = vec![
+            shortened(summary.as_str(), MOST_OF_A_SUMMARY),
+            String::new(),
+            "The builder's answer for each point, to be tested and not taken as proof:".to_owned(),
+        ];
+        for (number, (point, met, test)) in answers.iter().enumerate() {
+            lines.push(format!(
+                "{}. {}\n   Met: {}\n   Test: {}",
+                number + 1,
+                shortened(point.as_str(), share),
+                shortened(met.as_str(), share),
+                shortened(test.as_str(), share)
+            ));
+        }
+        Self(lines.join("\n"))
+    }
+
+    /// For a verdict given as a result for each point: the checker's summary, then each point with
+    /// whether it passed, and for each that failed what is wrong and what to do, each shortened
+    /// to fit. A point that passed is named only as passed.
+    pub fn judged_point_by_point(
+        summary: &Prose,
+        points: &[(&Line, &PointResult)],
+        other: Option<&Prose>,
+    ) -> Self {
+        let share = MOST_OF_FINDINGS / points.len().max(1) / 3;
+        let mut lines = vec![
+            shortened(summary.as_str(), MOST_OF_A_SUMMARY),
+            String::new(),
+            "Result for each point:".to_owned(),
+        ];
+        for (point, result) in points {
+            let named = shortened(point.as_str(), share);
+            lines.push(match &result.finding {
+                Finding::Passed => format!("{}. {named}: passed", result.point),
+                Finding::Failed { wrong, to_do } => format!(
+                    "{}. {named}: FAILED\n   Wrong: {}\n   To do: {}",
+                    result.point,
+                    shortened(wrong.as_str(), share),
+                    shortened(to_do.as_str(), share)
+                ),
+            });
+        }
+        if let Some(other) = other {
+            lines.push(format!(
+                "Another fault, which belongs to no point: {}",
+                shortened(other.as_str(), MOST_OF_A_FAULT * 4)
+            ));
+        }
+        Self(lines.join("\n"))
+    }
+
     /// Whether this says nothing, as the one word "placeholder" or a bare "todo" does, however it
     /// is cased or punctuated.
     pub fn is_placeholder(&self) -> bool {
@@ -408,6 +466,21 @@ impl Prose {
 }
 
 impl Prose {
+    /// For the progress log of work a verifier judged and failed, which is how a rework's checker
+    /// finds the last verdict.
+    pub fn judged_and_failed(
+        by: &impl fmt::Display,
+        judged: &impl fmt::Display,
+        verification: &impl fmt::Display,
+    ) -> String {
+        format!("{by} judged {judged} for {verification}{FAILED_VERDICT_ENDING}")
+    }
+
+    /// Whether this is the note of a failed verdict, as `judged_and_failed` words it.
+    pub fn is_failed_verdict(&self) -> bool {
+        self.0.ends_with(FAILED_VERDICT_ENDING)
+    }
+
     /// For the progress log of a rework opened on work that was already verified.
     pub fn rework_opened(reason: ReworkReason) -> Self {
         Self(match reason {
@@ -430,8 +503,12 @@ impl Prose {
     }
 }
 
+const FAILED_VERDICT_ENDING: &str = ", and it failed.";
 const MOST_OF_EACH_VERDICT: usize = 450;
 const MOST_OF_EACH_DELIVERY: usize = 4_800;
+const MOST_OF_A_SUMMARY: usize = 2_000;
+const MOST_OF_ANSWERS: usize = 6_000;
+const MOST_OF_FINDINGS: usize = 4_000;
 const MOST_OF_A_FAULT: usize = 200;
 
 fn shortened(text: &str, most: usize) -> String {
@@ -457,16 +534,12 @@ impl Prose {
         let fault = keeps_failing.map(|fault| shortened(fault.trim(), MOST_OF_A_FAULT));
         Self(match (stuck, fault) {
             (ReworkStuck::SameFault, Some(fault)) => format!(
-                "Both verdicts name this fault: \"{fault}\". Another rework would likely fail the \
+                "Both verdicts fail this point: \"{fault}\". Another rework would likely fail the \
                  same way. {UNTIL}"
             ),
             (ReworkStuck::SameFault, None) => format!(
-                "The verdict names a fault the one before it named too, so another rework would \
+                "The verdict fails a point the one before it failed too, so another rework would \
                  likely fail the same way. {UNTIL}"
-            ),
-            (ReworkStuck::NothingToFix, _) => format!(
-                "The verdict failed the rework but says nothing a builder could fix, so another \
-                 rework would have nothing to go on. {UNTIL}"
             ),
             (ReworkStuck::ThirdFailed, Some(fault)) => format!(
                 "Three reworks have failed, the last one on: \"{fault}\". Plumage stops fixing it \
@@ -525,9 +598,6 @@ impl QuestionText {
             match stuck {
                 ReworkStuck::SameFault => {
                     "The same fault came back after the rework; what should the next one do differently?"
-                }
-                ReworkStuck::NothingToFix => {
-                    "The rework failed verification, but the verdict names nothing to fix; what should change?"
                 }
                 ReworkStuck::ThirdFailed => {
                     "The third rework failed verification too; what should the next one do differently?"
@@ -630,7 +700,83 @@ mod tests {
         AnswerText, BranchName, CheckCommand, CheckOutput, Choice, Choices, ChoicesError, Line,
         Outcome, Prose, QuestionText, Remark, RepoName, TextError,
     };
-    use crate::{DecisionId, ItemName, QuestionId, ReworkStuck};
+    use crate::{DecisionId, Finding, ItemName, PointResult, QuestionId, ReworkStuck};
+
+    #[test]
+    fn a_failed_verdict_note_is_known_and_others_are_not() {
+        let item = ItemName::parse("a").unwrap();
+        let note = Prose::judged_and_failed(&"snowy", &item, &"verify-a");
+
+        assert!(Prose::parse(&note).unwrap().is_failed_verdict());
+        assert!(
+            !Prose::parse("Asked a person, as q1: why?")
+                .unwrap()
+                .is_failed_verdict()
+        );
+    }
+
+    #[test]
+    fn answers_for_many_long_points_still_fit_in_a_summary() {
+        let summary = Prose::parse("Done.").unwrap();
+        let point = Line::parse(&"é".repeat(200)).unwrap();
+        let text = Prose::parse(&"é".repeat(3_000)).unwrap();
+        let answers: Vec<_> = (0..120).map(|_| (&point, &text, &text)).collect();
+
+        let out = Prose::answered_point_by_point(&summary, &answers);
+
+        assert_eq!(Prose::parse(out.as_str()), Ok(out));
+    }
+
+    #[test]
+    fn a_verdict_by_points_names_what_failed_and_only_that_what_passed() {
+        let summary = Prose::parse("Two of three hold.").unwrap();
+        let first = Line::parse("It parses").unwrap();
+        let second = Line::parse("It prints").unwrap();
+        let passed = PointResult {
+            point: 1,
+            finding: Finding::Passed,
+        };
+        let failed = PointResult {
+            point: 2,
+            finding: Finding::Failed {
+                wrong: Prose::parse("Nothing is printed").unwrap(),
+                to_do: Prose::parse("Print the table").unwrap(),
+            },
+        };
+        let other = Prose::parse("The docs are stale").unwrap();
+
+        let told = Prose::judged_point_by_point(
+            &summary,
+            &[(&first, &passed), (&second, &failed)],
+            Some(&other),
+        );
+
+        let told = told.as_str();
+        assert!(told.contains("1. It parses: passed"));
+        assert!(told.contains("2. It prints: FAILED"));
+        assert!(told.contains("Wrong: Nothing is printed"));
+        assert!(told.contains("To do: Print the table"));
+        assert!(told.contains("belongs to no point: The docs are stale"));
+    }
+
+    #[test]
+    fn a_verdict_by_points_is_valid_text_however_long() {
+        let summary = Prose::parse(&"é".repeat(9_000)).unwrap();
+        let point = Line::parse(&"é".repeat(250)).unwrap();
+        let long = Prose::parse(&"é".repeat(9_000)).unwrap();
+        let failed = PointResult {
+            point: 1,
+            finding: Finding::Failed {
+                wrong: long.clone(),
+                to_do: long.clone(),
+            },
+        };
+        let points: Vec<_> = (0..60).map(|_| (&point, &failed)).collect();
+
+        let told = Prose::judged_point_by_point(&summary, &points, Some(&long));
+
+        assert_eq!(Prose::parse(told.as_str()), Ok(told));
+    }
 
     #[test]
     fn the_longest_question_and_answer_still_fit_in_the_log() {
@@ -675,11 +821,7 @@ mod tests {
         let work = crate::WorkId::parse(&"t".repeat(64)).unwrap();
         let reworded = Remark::decision_reworded(&DecisionId::of(&work, u32::MAX));
         assert_eq!(Remark::parse(reworded.as_str()), Ok(reworded));
-        for stuck in [
-            ReworkStuck::SameFault,
-            ReworkStuck::NothingToFix,
-            ReworkStuck::ThirdFailed,
-        ] {
+        for stuck in [ReworkStuck::SameFault, ReworkStuck::ThirdFailed] {
             let asked = QuestionText::failed_again(stuck);
             assert_eq!(QuestionText::parse(asked.as_str()), Ok(asked));
             for fault in [None, Some("The tokens never rotate at all.")] {

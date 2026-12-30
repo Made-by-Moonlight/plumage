@@ -59,7 +59,8 @@ pub struct Split {
 /// log and the claim is released, or nothing changed.
 ///
 /// Every part is work with an outcome and checks, its own or its repo's default ones. A part that
-/// names no repo is about the item's own, and every part is as urgent as the item. Each is linked to the item it was split from, and may need the other parts or anything on the board. The
+/// names no repo is about the item's own, and every part is as urgent as the item and belongs to
+/// its project. Each is linked to the item it was split from, and may need the other parts or anything on the board. The
 /// item needs every part, so it is offered again only once they are all finished.
 pub struct SplitItem<'a, S, C> {
     pub store: &'a S,
@@ -157,6 +158,7 @@ impl<S: ItemStore + UsageStore + ChatStore, C: Clock> SplitItem<'_, S, C> {
             return Err(SplitItemError::MissingChecks(name));
         }
         new.links.parent = Some(parent.name.clone());
+        new.links.project.clone_from(&parent.links.project);
         for linked in new.links.items() {
             let known =
                 siblings.contains(linked) || board.iter().any(|stored| &stored.item.name == linked);

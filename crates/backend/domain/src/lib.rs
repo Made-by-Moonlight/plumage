@@ -1,4 +1,5 @@
 mod backlog;
+mod belonging;
 mod brain;
 mod brain_merge;
 mod brain_page;
@@ -13,18 +14,21 @@ mod filing;
 mod finishing;
 mod history;
 mod hold;
+mod idea_intake;
 mod ideas;
 mod item;
 mod links;
 mod question;
 mod sign_off_words;
 mod step;
+mod suspension;
 mod taking;
 
 pub use backlog::{
-    Assignee, Backlog, GIVING_UP_LASTS, HELD_BACK_LASTS, MOST_REWORKS_TO_LAND, MOST_VERIFICATIONS,
-    Offer, REWORKS_WITHOUT_ASKING, Rank, RepoGap,
+    Assignee, Backlog, GIVING_UP_LASTS, HELD_BACK_LASTS, MOST_VERIFICATIONS, Offer,
+    REWORKS_WITHOUT_ASKING, Rank, RepoGap,
 };
+pub use belonging::{BelongingError, belongs_to, bound_to, family_of};
 pub use brain::{
     ENTRY_LIMIT, Entry, EntryDraft, EntryError, EntryKind, Merge, mark_stale, paths_overlap,
     repo_matches,
@@ -52,6 +56,7 @@ pub use history::{
     WorkResult,
 };
 pub use hold::FailedVerdict;
+pub use idea_intake::{SeenEdit, SeenIdea, SeenLabel, take_in};
 pub use ideas::{
     Accepted as AcceptedIdeas, ChatProposalError, ChatProposed, ProposeError,
     accept as accept_ideas, discard as discard_ideas, propose,

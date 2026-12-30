@@ -4,7 +4,10 @@
 // ignore_for_file: invalid_use_of_internal_member, unused_import, unnecessary_import
 
 import 'api/brain.dart';
+import 'api/feature_page.dart';
+import 'api/planned.dart';
 import 'api/project.dart';
+import 'api/under_way.dart';
 import 'frb_generated.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
@@ -22,6 +25,8 @@ abstract class BoardClient implements RustOpaqueInterface {
     required String project,
     required String proposal,
   });
+
+  Future<void> aimFor({required String name, required bool on_});
 
   Future<void> answer({required String questionId, required String text});
 
@@ -63,6 +68,13 @@ abstract class BoardClient implements RustOpaqueInterface {
     required String query,
   });
 
+  Future<void> changeMergeGates({
+    required String project,
+    required GateOperation operation,
+    required String gate,
+    required int place,
+  });
+
   Future<void> checkChatImage({required ImageDto image});
 
   static Future<BoardClient> connect({required String server}) =>
@@ -77,6 +89,8 @@ abstract class BoardClient implements RustOpaqueInterface {
 
   Future<bool> editItem({required String name, required EditInput changes});
 
+  Future<FeaturePageDto> featurePage({required String name});
+
   Future<ItemDto> item({required String name});
 
   Future<List<ProjectSummaryDto>> listProjects({required bool archived});
@@ -84,6 +98,8 @@ abstract class BoardClient implements RustOpaqueInterface {
   Future<BoardDto> load();
 
   Future<void> pausePlume({required String plume});
+
+  Future<PlannedDto> planned({String? only, String? aim});
 
   Future<PlumesDto> plumes();
 
@@ -125,6 +141,12 @@ abstract class BoardClient implements RustOpaqueInterface {
 
   Future<ServerHere> serverHere();
 
+  Future<void> setIdeaLevel({
+    required String project,
+    required int number,
+    required IdeaLevelDto level,
+  });
+
   Future<void> setPlumeLimit({int? limit});
 
   Future<PriceDto> setPrice({required PriceInput input});
@@ -138,6 +160,8 @@ abstract class BoardClient implements RustOpaqueInterface {
   Future<void> startPlumage();
 
   Future<ProjectSummaryDto> startProject({required String title});
+
+  Future<UnderWayDto> underWay();
 
   Stream<BoardPulse> watch();
 
@@ -316,6 +340,7 @@ class CardDto {
   final List<String> tags;
   final String? questionId;
   final String? mergeWhy;
+  final String? mergeGate;
   final String? mergePullRequest;
   final bool withdrawn;
   final List<String> linkLines;
@@ -336,6 +361,7 @@ class CardDto {
     required this.tags,
     this.questionId,
     this.mergeWhy,
+    this.mergeGate,
     this.mergePullRequest,
     required this.withdrawn,
     required this.linkLines,
@@ -358,6 +384,7 @@ class CardDto {
       tags.hashCode ^
       questionId.hashCode ^
       mergeWhy.hashCode ^
+      mergeGate.hashCode ^
       mergePullRequest.hashCode ^
       withdrawn.hashCode ^
       linkLines.hashCode ^
@@ -382,6 +409,7 @@ class CardDto {
           tags == other.tags &&
           questionId == other.questionId &&
           mergeWhy == other.mergeWhy &&
+          mergeGate == other.mergeGate &&
           mergePullRequest == other.mergePullRequest &&
           withdrawn == other.withdrawn &&
           linkLines == other.linkLines &&

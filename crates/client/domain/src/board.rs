@@ -2,8 +2,9 @@ use std::collections::BTreeSet;
 use std::time::Duration;
 
 use plumage_kernel::{
-    Craft, DecisionId, DesignWait, ItemKind, ItemLevel, ItemName, Line, MergeWait, PlumeName,
-    Question, RepoName, Stage, Tag, Title, UnixMillis, Verdict, Withdrawal,
+    Craft, DecisionId, DesignWait, GateKind, ItemKind, ItemLevel, ItemName, Line, MergeWait,
+    PlumeName, ProjectId, Question, RepoName, Stage, Suspension, Tag, Title, UnixMillis, Verdict,
+    Withdrawal,
 };
 
 use std::collections::BTreeMap;
@@ -15,6 +16,7 @@ use crate::{age_label, span_label};
 pub struct Pausing {
     pub since: UnixMillis,
     pub until: UnixMillis,
+    pub for_checks: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -86,8 +88,9 @@ impl AwaitedDesign {
     pub fn reason(&self) -> Option<String> {
         (!self.signed_off).then(|| {
             format!(
-                "Waits for a person to sign off the design {}",
-                self.wait.name
+                "Waits for a person to sign off the design {} at the gate {}",
+                self.wait.name,
+                GateKind::DesignSignOff.title()
             )
         })
     }
@@ -108,10 +111,13 @@ pub struct Card {
     pub to_explain: Option<Box<Question>>,
     pub withdrawn: Option<Withdrawal>,
     pub waits_on_withdrawn: Vec<ItemName>,
+    pub suspended: Option<Box<Suspension>>,
+    pub waits_on_suspended: Vec<(ItemName, ProjectId)>,
     pub repo_gap: Option<RepoGap>,
     pub needs: Vec<ItemName>,
     pub reworks: Option<ItemName>,
     pub decided_in: Option<DecisionId>,
+    pub project: Option<ProjectId>,
     pub decision: Option<Line>,
     pub claimed_before: bool,
     pub picked_up_at: Option<UnixMillis>,
@@ -177,6 +183,9 @@ impl Card {
                 names.join(", ")
             );
         }
+        if let Some(reason) = self.suspended_reason() {
+            return reason;
+        }
         if let Some(gap) = &self.repo_gap {
             return gap.reason();
         }
@@ -187,8 +196,11 @@ impl Card {
             return format!("Paused on: {}", in_one_line(question));
         }
         if let Some(wait) = &self.merge_wait {
+            let gate = wait
+                .gate
+                .map_or_else(String::new, |gate| format!(" at the gate {}", gate.title()));
             return format!(
-                "Needs a person to merge it: {} ({})",
+                "Needs a person to merge it{gate}: {} ({})",
                 one_line(wait.why.as_str()),
                 wait.pull_request
             );
@@ -203,6 +215,66 @@ impl Card {
             Some(work) => format!("Checks {work}"),
             None => self.title.as_str().to_owned(),
         }
+    }
+
+    pub(crate) fn reason_for_person(&self) -> Option<String> {
+        if !self.waits_on_withdrawn.is_empty() {
+            let names: Vec<&str> = self
+                .waits_on_withdrawn
+                .iter()
+                .map(ItemName::as_str)
+                .collect();
+            return Some(format!(
+                "Waits on withdrawn {}; a person decides what to do",
+                names.join(", ")
+            ));
+        }
+        if let Some(reason) = self.design_reason() {
+            return Some(reason);
+        }
+        if let Some(question) = self.question() {
+            return Some(format!("Paused on: {}", in_one_line(question)));
+        }
+        if let Some(wait) = &self.merge_wait {
+            return Some(format!(
+                "Needs a person to merge it: {} ({})",
+                one_line(wait.why.as_str()),
+                wait.pull_request
+            ));
+        }
+        self.needs_person
+            .then(|| "Waits for a person to allow it".to_owned())
+    }
+
+    pub fn suspended_at_once(&self) -> Option<&Suspension> {
+        self.suspended
+            .as_deref()
+            .filter(|suspension| suspension.ends_sessions)
+    }
+
+    pub fn suspended_reason(&self) -> Option<String> {
+        let idle = matches!(self.state, CardState::Open);
+        if !idle || self.withdrawn.is_some() {
+            return None;
+        }
+        if let Some(suspension) = &self.suspended {
+            let project = self
+                .project
+                .as_ref()
+                .map_or_else(|| "Its project".to_owned(), ToString::to_string);
+            return Some(format!("{project} was suspended by {}", suspension.by));
+        }
+        let mut projects: BTreeMap<&ProjectId, Vec<&str>> = BTreeMap::new();
+        for (item, project) in &self.waits_on_suspended {
+            projects.entry(project).or_default().push(item.as_str());
+        }
+        let behind: Vec<String> = projects
+            .into_iter()
+            .map(|(project, items)| {
+                format!("{} in {project}, which is suspended", items.join(", "))
+            })
+            .collect();
+        (!behind.is_empty()).then(|| format!("Waits on {}", behind.join(", and on ")))
     }
 
     fn design_reason(&self) -> Option<String> {
@@ -245,6 +317,10 @@ impl Card {
             CardState::Open if !self.waits_on_withdrawn.is_empty() => {
                 "waits for a person to decide".to_owned()
             }
+            CardState::Open if self.suspended.is_some() => "its project is suspended".to_owned(),
+            CardState::Open if !self.waits_on_suspended.is_empty() => {
+                "waits on a suspended project".to_owned()
+            }
             CardState::Open
                 if self
                     .design
@@ -264,6 +340,18 @@ impl Card {
                         "waits for more context on its question",
                 },
                 age_label(now, question.opening.at)
+            ),
+            CardState::Claimed {
+                paused:
+                    Some(Pausing {
+                        since,
+                        for_checks: true,
+                        ..
+                    }),
+                ..
+            } => format!(
+                "handed in {} ago, waiting for its checks",
+                age_label(now, *since)
             ),
             CardState::Claimed {
                 paused: Some(Pausing { since, .. }),
@@ -374,6 +462,7 @@ impl BoardView {
                     withdrawn.push(card);
                 }
                 CardState::Claimed { .. } => in_progress.push(card),
+                CardState::Open if !card.waits_on_withdrawn.is_empty() => waiting.push(card),
                 CardState::Open => open.push(card),
                 CardState::Waiting(_) => waiting.push(card),
                 CardState::Done { .. } if card.merge_wait.is_some() => waiting.push(card),
@@ -473,8 +562,8 @@ fn with_craft(state: &str, craft: Option<&Craft>) -> String {
 #[cfg(test)]
 mod tests {
     use plumage_kernel::{
-        Choices, Craft, ItemKind, ItemName, Opening, PlumeName, Question, QuestionId, Statement,
-        Title, UnixMillis, Verdict,
+        Choices, Craft, ItemKind, ItemName, Opening, PlumeName, ProjectId, Question, QuestionId,
+        Statement, Suspension, Title, UnixMillis, Verdict,
     };
 
     use plumage_kernel::{Remark, Withdrawal};
@@ -482,6 +571,7 @@ mod tests {
     use plumage_kernel::{Line, RepoName};
 
     use super::{AfterMerge, BoardView, Card, CardState, ColumnKind, RepoGap};
+    use crate::BoardWork;
 
     const HOUR: i64 = 3_600_000;
 
@@ -504,15 +594,117 @@ mod tests {
             to_explain: None,
             withdrawn: None,
             waits_on_withdrawn: Vec::new(),
+            suspended: None,
+            waits_on_suspended: Vec::new(),
             repo_gap: None,
             needs: Vec::new(),
             reworks: None,
             decided_in: None,
+            project: None,
             decision: None,
             claimed_before: false,
             picked_up_at: None,
             priority: false,
         }
+    }
+
+    fn claimed(failed_tries: u32) -> CardState {
+        CardState::Claimed {
+            plume: PlumeName::parse("tawny").unwrap(),
+            renewed_at: UnixMillis::new(0),
+            paused: None,
+            failed_tries,
+            craft: None,
+        }
+    }
+
+    #[test]
+    fn board_work_is_under_way_waiting_or_stuck_by_the_card_alone() {
+        let under_way = BoardWork::of(&card("a", 0, claimed(0))).unwrap();
+        assert!(under_way.under_way && !under_way.waits_for_person && !under_way.stuck);
+
+        let failing = BoardWork::of(&card("b", 0, claimed(2))).unwrap();
+        assert!(failing.stuck);
+
+        let mut gapped = card("c", 0, CardState::Open);
+        gapped.repo_gap = Some(RepoGap::NamesNone);
+        assert!(BoardWork::of(&gapped).unwrap().stuck);
+
+        let mut gave_up = card("d", 0, CardState::Open);
+        gave_up.given_up.push(super::GaveUp {
+            plume: PlumeName::parse("tawny").unwrap(),
+            until: UnixMillis::new(5),
+        });
+        assert!(BoardWork::of(&gave_up).unwrap().stuck);
+
+        let mut behind_withdrawn = card("e", 0, CardState::Open);
+        behind_withdrawn.waits_on_withdrawn = vec![ItemName::parse("gone").unwrap()];
+        let behind = BoardWork::of(&behind_withdrawn).unwrap();
+        assert!(behind.stuck && behind.waits_for_person);
+
+        let mut allowed = card("f", 0, CardState::Open);
+        allowed.needs_person = true;
+        assert!(BoardWork::of(&allowed).unwrap().waits_for_person);
+
+        let mut withdrawn = card("g", 0, CardState::Open);
+        withdrawn.withdrawn = Some(Withdrawal {
+            by: PlumeName::parse("ana").unwrap(),
+            at: UnixMillis::new(0),
+            reason: Remark::parse("Not needed.").unwrap(),
+        });
+        assert_eq!(BoardWork::of(&withdrawn), None);
+
+        let done = CardState::Done {
+            plume: PlumeName::parse("tawny").unwrap(),
+            at: UnixMillis::new(0),
+            verdict: None,
+            craft: None,
+        };
+        assert_eq!(BoardWork::of(&card("h", 0, done)), None);
+    }
+
+    #[test]
+    fn a_card_of_a_suspended_project_says_so_and_one_that_needs_it_names_it() {
+        let ana = PlumeName::parse("ana").unwrap();
+        let now = UnixMillis::new(60_000);
+        let finch: ProjectId = "finch".parse().unwrap();
+        let mut idle = card("song", 0, CardState::Open);
+        assert_eq!(idle.suspended_reason(), None);
+        idle.project = Some(finch.clone());
+        idle.suspended = Some(Box::new(Suspension {
+            by: ana.clone(),
+            at: UnixMillis::new(0),
+            ends_sessions: true,
+        }));
+        assert_eq!(idle.subtitle(), "finch was suspended by ana");
+        assert_eq!(idle.when(now), "its project is suspended");
+        assert!(idle.suspended_at_once().is_some());
+
+        let mut behind = card("choir", 0, CardState::Open);
+        behind.waits_on_suspended = vec![
+            (ItemName::parse("song").unwrap(), finch.clone()),
+            (ItemName::parse("tune").unwrap(), finch),
+        ];
+        assert_eq!(
+            behind.subtitle(),
+            "Waits on song, tune in finch, which is suspended"
+        );
+        assert_eq!(behind.when(now), "waits on a suspended project");
+
+        idle.withdrawn = Some(Withdrawal {
+            by: ana,
+            at: UnixMillis::new(0),
+            reason: "Not now.".parse().unwrap(),
+        });
+        assert_eq!(idle.suspended_reason(), None);
+        idle.withdrawn = None;
+        idle.state = CardState::Done {
+            plume: tawny(),
+            at: UnixMillis::new(0),
+            verdict: None,
+            craft: None,
+        };
+        assert_eq!(idle.suspended_reason(), None);
     }
 
     #[test]
@@ -574,6 +766,7 @@ mod tests {
             needs: Vec::new(),
             reworks: None,
             decided_in: None,
+            project: None,
             decision: None,
             claimed_before: true,
             ..card("second", 0, CardState::Open)
@@ -770,6 +963,21 @@ mod tests {
     }
 
     #[test]
+    fn an_item_that_waits_on_withdrawn_work_is_listed_under_waiting_for_a_person() {
+        let stopped = Card {
+            waits_on_withdrawn: vec![ItemName::parse("first").unwrap()],
+            ..card("second", 0, CardState::Open)
+        };
+        let view = BoardView::arrange(
+            UnixMillis::new(HOUR),
+            vec![stopped.clone(), card("free", 0, CardState::Open)],
+        );
+
+        assert_eq!(view.waiting.cards, [stopped]);
+        assert_eq!(view.card_count(), 2);
+    }
+
+    #[test]
     fn work_that_waits_for_a_person_to_merge_it_stands_apart_with_why_and_its_link() {
         let now = UnixMillis::new(100 * HOUR);
         let done = CardState::Done {
@@ -782,6 +990,7 @@ mod tests {
             merge_wait: Some(plumage_kernel::MergeWait {
                 why: Line::parse("it changes guarded files: Cargo.toml").unwrap(),
                 pull_request: Line::parse("https://forge.test/pull/7").unwrap(),
+                gate: None,
             }),
             ..card("a", 0, done.clone())
         };
@@ -803,6 +1012,40 @@ mod tests {
             "waits for a person to merge it, done 4 d ago"
         );
         assert_eq!(view.waiting.cards[1].name.as_str(), "c");
+    }
+
+    #[test]
+    fn work_held_at_a_gate_names_the_gate_and_so_does_a_design_that_holds_it() {
+        let done = CardState::Done {
+            plume: tawny(),
+            at: UnixMillis::new(HOUR),
+            verdict: Some(Verdict::Pass),
+            craft: None,
+        };
+        let held = Card {
+            merge_wait: Some(plumage_kernel::MergeWait {
+                why: Line::parse("it changes guarded files: Cargo.toml").unwrap(),
+                pull_request: Line::parse("https://forge.test/pull/7").unwrap(),
+                gate: Some(plumage_kernel::GateKind::YourApproval),
+            }),
+            ..card("a", 0, done)
+        };
+        assert_eq!(
+            held.subtitle(),
+            "Needs a person to merge it at the gate Your approval: it changes guarded files: \
+             Cargo.toml (https://forge.test/pull/7)"
+        );
+        let design = super::AwaitedDesign {
+            wait: plumage_kernel::DesignWait {
+                project: "shop".parse().unwrap(),
+                name: "checkout".parse().unwrap(),
+            },
+            signed_off: false,
+        };
+        assert_eq!(
+            design.reason().as_deref(),
+            Some("Waits for a person to sign off the design checkout at the gate Design sign-off")
+        );
     }
 
     #[test]
