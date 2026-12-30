@@ -51,6 +51,14 @@ mod ideas {
     }
 
     fn connected() -> (InMemoryItemStore, InMemoryTracker) {
+        connected_on(IdeaHost::GitHub, "moon", "shop")
+    }
+
+    fn connected_on(
+        host: IdeaHost,
+        owner: &str,
+        repo: &str,
+    ) -> (InMemoryItemStore, InMemoryTracker) {
         let store = InMemoryItemStore::new();
         block_on(store.add_project(&Project {
             id: project(),
@@ -67,9 +75,9 @@ mod ideas {
             .run(
                 &ada(),
                 &project(),
-                IdeaHost::GitHub,
-                &login("moon"),
-                &login("shop"),
+                host,
+                &login(owner),
+                &login(repo),
                 &[login("Ada")],
             ),
         )
@@ -365,6 +373,52 @@ mod ideas {
     #[test]
     fn issues_open_before_the_project_was_connected_come_in_as_keep() {
         let (store, tracker) = connected();
+        tracker.set_open(SeenIdea {
+            created_at: UnixMillis::new(CONNECTED - 1),
+            ..issue(5, "ada")
+        });
+
+        sync(&store, &tracker, 3_000).unwrap();
+
+        assert_eq!(idea(&store, 5).level, IdeaLevel::Keep);
+        assert_eq!(works(&store), Vec::<WorkId>::new());
+    }
+
+    #[test]
+    fn linear_ideas_go_exactly_as_far_as_their_level_allows_and_no_further() {
+        let (store, tracker) = connected_on(IdeaHost::Linear, "eng", "all");
+        tracker.set_open(labelled(1, "ada", IdeaLevel::Keep, "ada"));
+        tracker.set_open(labelled(2, "ada", IdeaLevel::WorkItOut, "ada"));
+        tracker.set_open(labelled(3, "ada", IdeaLevel::BuildIt, "ada"));
+        tracker.set_open(labelled(4, "mallory", IdeaLevel::BuildIt, "mallory"));
+
+        sync(&store, &tracker, 3_000).unwrap();
+
+        assert_eq!(works(&store), vec![work(2), work(3)]);
+        assert_eq!(idea(&store, 1).level, IdeaLevel::Keep);
+        assert!(idea(&store, 4).held);
+        assert_eq!(idea(&store, 4).level, IdeaLevel::WorkItOut);
+        assert_eq!(messages(&store, &work(1)), Vec::<String>::new());
+        assert!(messages(&store, &work(2))[0].contains("https://linear.app/issue/eng-2"));
+        propose(&store, 2, 3_100);
+        propose(&store, 3, 3_200);
+        sync(&store, &tracker, 3_300).unwrap();
+        assert_eq!(on_board(&store), 1);
+        assert_eq!(works(&store), vec![work(2), work(3)]);
+        assert_eq!(
+            tracker
+                .comments()
+                .iter()
+                .map(|(number, _)| *number)
+                .collect::<Vec<_>>()
+                .first(),
+            Some(&2)
+        );
+    }
+
+    #[test]
+    fn issues_open_when_a_linear_team_is_connected_come_in_as_keep() {
+        let (store, tracker) = connected_on(IdeaHost::Linear, "eng", "all");
         tracker.set_open(SeenIdea {
             created_at: UnixMillis::new(CONNECTED - 1),
             ..issue(5, "ada")

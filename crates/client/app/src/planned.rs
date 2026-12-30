@@ -184,10 +184,6 @@ impl<B: BoardApi, P: ProjectApi> PlannedActions<'_, B, P> {
         let Some(source) = read.source else {
             return Vec::new();
         };
-        let host = match source.host {
-            IdeaHost::GitHub => "GitHub",
-            IdeaHost::GitLab => "GitLab",
-        };
         read.ideas
             .into_iter()
             .filter(|idea| !idea.held && !idea.title.is_empty())
@@ -198,7 +194,19 @@ impl<B: BoardApi, P: ProjectApi> PlannedActions<'_, B, P> {
                 title: idea.title,
                 level: idea.level,
                 url: idea.url,
-                source: format!("{host} {}/{} #{}", source.owner, source.repo, idea.number),
+                source: match source.host {
+                    IdeaHost::GitHub => {
+                        format!("GitHub {}/{} #{}", source.owner, source.repo, idea.number)
+                    }
+                    IdeaHost::GitLab => {
+                        format!("GitLab {}/{} #{}", source.owner, source.repo, idea.number)
+                    }
+                    IdeaHost::Linear => format!(
+                        "Linear {}-{}",
+                        source.owner.as_str().to_ascii_uppercase(),
+                        idea.number
+                    ),
+                },
             })
             .collect()
     }

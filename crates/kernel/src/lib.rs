@@ -53,7 +53,7 @@ pub use fault::Fault;
 pub use gate::{Gate, GateChange, GateError, GateKind, GateRecord, MergeGates};
 pub use idea::{
     Idea, IdeaHost, IdeaHostError, IdeaLevel, IdeaLevelError, IdeaSource, IdeaText, Told,
-    TrackerName, TrackerNameError,
+    TrackerName, TrackerNameError, WHOLE_TEAM,
 };
 pub use issue_ref::{IssueRef, IssueRefError, Tracker};
 pub use item_kind::ItemKind;

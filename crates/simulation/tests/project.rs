@@ -1223,6 +1223,22 @@ mod project {
             api.disconnect_ideas(&sam(), &project()).await,
             Err(ProjectApiError::InvalidFields(_))
         ));
+
+        api.connect_ideas(
+            &sam(),
+            &project(),
+            IdeaHost::Linear,
+            &login("eng"),
+            &login("all"),
+            &[login("ada")],
+        )
+        .await
+        .unwrap();
+        let linear = api.read_ideas(&project()).await.unwrap().source.unwrap();
+        assert_eq!(
+            (linear.host, linear.owner, linear.repo),
+            (IdeaHost::Linear, login("eng"), login("all"))
+        );
     }
 
     #[tokio::test]
