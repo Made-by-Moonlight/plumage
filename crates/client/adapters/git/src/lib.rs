@@ -748,7 +748,10 @@ impl GitWorkspaces {
                 return Err(Trouble::UnknownCommit(commit.clone()));
             }
         }
-        mirror.only_merges_in(&tip, verified, head).await
+        if mirror.only_merges_in(&tip, verified, head).await? {
+            return Ok(true);
+        }
+        mirror.has_same_own_changes(&tip, verified, head).await
     }
 
     async fn changes(&self, repo: &RepoSource, commit: &CommitId) -> Result<Changes, Trouble> {
