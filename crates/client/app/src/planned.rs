@@ -4,7 +4,7 @@ use plumage_client_domain::{
     Card, CardState, Home, ItemDetail, Planned, PlannedIdea, PlannedInput,
 };
 use plumage_kernel::{
-    Fault, IdeaLevel, ItemKind, ItemName, PlumeName, ProjectId, WorkId, WorkRef, WorkWait,
+    Fault, IdeaLevel, ItemKind, ItemName, PlumeName, ProjectId, WorkRef, WorkWait,
 };
 
 use crate::atlas::{Trouble, board_trouble};
@@ -68,22 +68,26 @@ impl<B: BoardApi, P: ProjectApi> PlannedActions<'_, B, P> {
             Ok(listed) => listed.projects,
             Err(_unlisted) => Vec::new(),
         };
-        let mut homes: BTreeMap<WorkId, Home> = BTreeMap::new();
+        let mut homes: BTreeMap<ProjectId, Home> = BTreeMap::new();
+        let mut threads: Vec<WorkRef> = Vec::new();
         let mut ideas: Vec<PlannedIdea> = Vec::new();
         for open in &listed {
             let title = open.project.title.as_str().to_owned();
-            for work in &open.open {
-                homes.insert(
-                    work.work.id.clone(),
-                    Home {
-                        id: open.project.id.clone(),
-                        title: title.clone(),
-                    },
-                );
-            }
+            homes.insert(
+                open.project.id.clone(),
+                Home {
+                    id: open.project.id.clone(),
+                    title: title.clone(),
+                },
+            );
+            threads.extend(
+                open.open
+                    .iter()
+                    .map(|work| WorkRef::new(&open.project.id, &work.work.id)),
+            );
             ideas.extend(self.ideas(&open.project.id, &title).await);
         }
-        let work_waits = self.work_waits(&homes).await;
+        let work_waits = self.work_waits(&threads).await;
         Ok(Planned::of(&PlannedInput {
             cards: &snapshot.cards,
             outcomes: &outcomes,
@@ -202,11 +206,10 @@ impl<B: BoardApi, P: ProjectApi> PlannedActions<'_, B, P> {
             .collect()
     }
 
-    async fn work_waits(&self, homes: &BTreeMap<WorkId, Home>) -> Vec<WorkWait> {
+    async fn work_waits(&self, threads: &[WorkRef]) -> Vec<WorkWait> {
         let mut waits = Vec::new();
-        for (work, home) in homes {
-            let feature = WorkRef::new(&home.id, work);
-            if let Ok(read) = self.projects.read_work_waits(&feature).await {
+        for feature in threads {
+            if let Ok(read) = self.projects.read_work_waits(feature).await {
                 waits.extend(read.needs.into_iter().map(|needed| WorkWait {
                     work: feature.clone(),
                     needs: needed.work,

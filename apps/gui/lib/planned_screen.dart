@@ -180,6 +180,16 @@ class _PlannedViewState extends State<PlannedView> {
       planned = opened.planned ?? planned;
       failure = opened.failure;
       final kept = opened.planned;
+      if (kept != null) {
+        only = kept.only;
+        if (aim != kept.aiming) {
+          final left = aim;
+          aim = kept.aiming;
+          if (left != null) {
+            unawaited(widget.desk.aimFor(left, false));
+          }
+        }
+      }
       if (kept != null && !kept.features.any((one) => one.name == chosen)) {
         chosen = kept.features.firstOrNull?.name;
       }
@@ -192,16 +202,25 @@ class _PlannedViewState extends State<PlannedView> {
       setState(() => chosen = name);
       return;
     }
+    await stopAiming();
     only = null;
-    aim = null;
     message = null;
     chosen = name;
     await load();
   }
 
-  Future<void> filterBy(String? project) async {
-    only = project;
+  Future<void> stopAiming() async {
+    final aimed = aim;
+    if (aimed == null) {
+      return;
+    }
     aim = null;
+    await widget.desk.aimFor(aimed, false);
+  }
+
+  Future<void> filterBy(String? project) async {
+    await stopAiming();
+    only = project;
     chosen = null;
     message = null;
     await load();
@@ -381,12 +400,18 @@ class _PlannedViewState extends State<PlannedView> {
             ),
           ),
         if (all.length > aloneShown)
-          TextButton(
-            onPressed: () => setState(() => showAllAlone = !showAllAlone),
-            child: Text(
-              showAllAlone
-                  ? 'Show fewer'
-                  : 'Show ${all.length - aloneShown} more',
+          Align(
+            alignment: Alignment.centerLeft,
+            child: TextButton(
+              style: TextButton.styleFrom(
+                padding: const EdgeInsets.symmetric(vertical: 8),
+              ),
+              onPressed: () => setState(() => showAllAlone = !showAllAlone),
+              child: Text(
+                showAllAlone
+                    ? 'Show fewer'
+                    : 'Show ${all.length - aloneShown} more',
+              ),
             ),
           ),
       ],

@@ -179,9 +179,28 @@ void main() {
     await tester.tap(find.text('Far away page').first);
     await tester.pumpAndSettle();
 
-    expect(desk.calls, ['openPlanned - -']);
+    expect(desk.calls, ['aimFor designs false', 'openPlanned - -']);
     expect(find.text('Nothing is planned.'), findsNothing);
     expect(find.text('Far away page'), findsWidgets);
+  });
+
+  testWidgets('an aim that left the map is stopped on the server', (
+    tester,
+  ) async {
+    final desk = FakeBoardDesk();
+    await shown(tester, desk: desk);
+    desk.planned = plannedOf([
+      plannedFeature('designs', 'Designs drawn in the chat', column: 0, row: 0),
+    ]);
+    desk.calls.clear();
+
+    await tester.tap(find.text('Finish this first'));
+    await tester.pumpAndSettle();
+
+    expect(
+      desk.calls,
+      containsAllInOrder(['aimFor designs true', 'aimFor designs false']),
+    );
   });
 
   testWidgets('a refused aim says why', (tester) async {

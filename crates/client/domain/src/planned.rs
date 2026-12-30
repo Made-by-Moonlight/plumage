@@ -1,10 +1,8 @@
 use std::collections::{BTreeMap, BTreeSet};
 
-use plumage_kernel::{
-    DecisionId, IdeaLevel, ItemKind, ItemLevel, ItemName, ProjectId, WorkId, WorkRef, WorkWait,
-};
+use plumage_kernel::{IdeaLevel, ItemKind, ItemLevel, ItemName, ProjectId, WorkRef, WorkWait};
 
-use crate::under_way::{family_of, finished, is_under_way, root_of};
+use crate::under_way::{Thread, family_of, finished, is_under_way, root_of};
 use crate::{Card, CardState, Home};
 
 const LAST_COLUMN: usize = 4;
@@ -76,7 +74,7 @@ pub struct Planned {
 pub struct PlannedInput<'a> {
     pub cards: &'a [Card],
     pub outcomes: &'a BTreeMap<ItemName, String>,
-    pub homes: &'a BTreeMap<WorkId, Home>,
+    pub homes: &'a BTreeMap<ProjectId, Home>,
     pub work_waits: &'a [WorkWait],
     pub ideas: Vec<PlannedIdea>,
     pub only: Option<&'a str>,
@@ -106,6 +104,7 @@ impl Planned {
             .keys()
             .filter(|name| !alone.contains(*name) && !unrelated.contains(*name))
             .collect();
+        let down = on_the_map(&down, &graph);
         let projects = project_titles(&facts, &unrelated);
         let only = input
             .only
@@ -141,7 +140,6 @@ impl Planned {
                         up: &up,
                         down: &down,
                         depths: &depths,
-                        graph: &graph,
                         shown: &shown,
                         order: &order,
                         sorter: &sorter,
@@ -212,7 +210,6 @@ struct Context<'a> {
     up: &'a BTreeMap<ItemName, BTreeSet<ItemName>>,
     down: &'a BTreeMap<ItemName, BTreeSet<ItemName>>,
     depths: &'a BTreeMap<ItemName, usize>,
-    graph: &'a [&'a ItemName],
     shown: &'a [&'a ItemName],
     order: &'a [&'a ItemName],
     sorter: &'a Sorter<'a>,
@@ -266,9 +263,9 @@ fn facts_of<'a>(input: &PlannedInput<'a>) -> BTreeMap<ItemName, Facts<'a>> {
                 .iter()
                 .any(|member| !matches!(member.state, CardState::Open));
         let project = card
-            .decided_in
+            .project
             .as_ref()
-            .and_then(|decision| input.homes.get(decision.work()))
+            .and_then(|project| input.homes.get(project))
             .map(|home| home.title.clone());
         facts.insert(
             card.name.clone(),
@@ -335,11 +332,11 @@ fn features_by_work<'a>(
 ) -> BTreeMap<WorkRef, &'a ItemName> {
     let mut found = BTreeMap::new();
     for (name, fact) in facts {
-        let Some(work) = fact.card.decided_in.as_ref().map(DecisionId::work) else {
+        let Some(thread) = Thread::of(fact.card) else {
             continue;
         };
-        if let Some(home) = input.homes.get(work) {
-            found.insert(WorkRef::new(&home.id, work), name);
+        if input.homes.contains_key(&thread.project) {
+            found.insert(WorkRef::new(&thread.project, &thread.work), name);
         }
     }
     found
@@ -435,6 +432,22 @@ fn set_aside<'a>(
         .map(|(name, _fact)| name)
         .collect();
     (alone, unrelated)
+}
+
+fn on_the_map(
+    down: &BTreeMap<ItemName, BTreeSet<ItemName>>,
+    graph: &[&ItemName],
+) -> BTreeMap<ItemName, BTreeSet<ItemName>> {
+    down.iter()
+        .map(|(name, freed)| {
+            let kept = freed
+                .iter()
+                .filter(|one| graph.contains(one))
+                .cloned()
+                .collect();
+            (name.clone(), kept)
+        })
+        .collect()
 }
 
 fn project_titles(
@@ -574,7 +587,6 @@ fn feature_of(
             .cmp(&context.sorter.depth(b))
             .then_with(|| a.cmp(b))
     });
-    after.retain(|one| context.graph.contains(one));
     let frees_count = after.len();
     let direct: Vec<ItemName> = context
         .needs
@@ -723,7 +735,7 @@ mod tests {
 
     fn plan_with(
         cards: &[Card],
-        homes: &BTreeMap<WorkId, Home>,
+        homes: &BTreeMap<ProjectId, Home>,
         waits: &[WorkWait],
         only: Option<&str>,
         aim: Option<&str>,
@@ -941,15 +953,16 @@ mod tests {
         }
     }
 
-    fn at(card: &mut Card, work: &str) {
+    fn at(card: &mut Card, work: &str, project: &str) {
         let work = WorkId::parse(work).unwrap();
         card.decided_in = Some(DecisionId::of(&work, 1));
+        card.project = Some(ProjectId::parse(project).unwrap());
     }
 
-    fn homes_of(pairs: &[(&str, &str, &str)]) -> BTreeMap<WorkId, Home> {
+    fn homes_of(pairs: &[(&str, &str)]) -> BTreeMap<ProjectId, Home> {
         pairs
             .iter()
-            .map(|(work, project, title)| (WorkId::parse(work).unwrap(), home(project, title)))
+            .map(|(project, title)| (ProjectId::parse(project).unwrap(), home(project, title)))
             .collect()
     }
 
@@ -958,14 +971,10 @@ mod tests {
         let mut a = card("plumage-one", &[]);
         let mut b = card("murmur-one", &["plumage-one"]);
         let mut c = card("plumage-two", &[]);
-        at(&mut a, "wa");
-        at(&mut b, "wb");
-        at(&mut c, "wc");
-        let homes = homes_of(&[
-            ("wa", "plumage", "Plumage"),
-            ("wb", "murmur", "Murmur"),
-            ("wc", "plumage", "Plumage"),
-        ]);
+        at(&mut a, "wa", "plumage");
+        at(&mut b, "wb", "murmur");
+        at(&mut c, "wc", "plumage");
+        let homes = homes_of(&[("plumage", "Plumage"), ("murmur", "Murmur")]);
         let cards = [a, b, c];
         let planned = plan_with(&cards, &homes, &[], Some("Murmur"), None);
         let mut kept = names(&planned);
@@ -973,6 +982,76 @@ mod tests {
         assert_eq!(kept, vec!["murmur-one", "plumage-one"]);
         assert_eq!(planned.projects, vec!["Murmur", "Plumage"]);
         assert_eq!(planned.only.as_deref(), Some("Murmur"));
+    }
+
+    #[test]
+    fn a_feature_is_in_the_project_its_card_names_without_a_decision() {
+        let mut a = card("plumage-one", &[]);
+        a.project = Some(ProjectId::parse("plumage").unwrap());
+        let mut b = card("murmur-one", &["plumage-one"]);
+        b.project = Some(ProjectId::parse("murmur").unwrap());
+        let homes = homes_of(&[("plumage", "Plumage"), ("murmur", "Murmur")]);
+        let cards = [a, b];
+        let planned = plan_with(&cards, &homes, &[], Some("Murmur"), None);
+        let projects: Vec<Option<&str>> = planned
+            .features
+            .iter()
+            .map(|feature| feature.project.as_deref())
+            .collect();
+        assert_eq!(projects, vec![Some("Plumage"), Some("Murmur")]);
+        assert_eq!(planned.projects, vec!["Murmur", "Plumage"]);
+        assert_eq!(names(&planned).len(), 2);
+    }
+
+    #[test]
+    fn two_projects_sharing_a_work_id_keep_their_own_links() {
+        let mut a = card("first", &[]);
+        let mut b = card("second", &[]);
+        let mut c = card("third", &[]);
+        at(&mut a, "same", "accounts");
+        at(&mut b, "same", "shop");
+        at(&mut c, "other", "shop");
+        let homes = homes_of(&[("accounts", "Accounts"), ("shop", "Shop")]);
+        let wait = WorkWait {
+            work: WorkRef::new(
+                &ProjectId::parse("shop").unwrap(),
+                &WorkId::parse("other").unwrap(),
+            ),
+            needs: WorkRef::new(
+                &ProjectId::parse("shop").unwrap(),
+                &WorkId::parse("same").unwrap(),
+            ),
+        };
+        let cards = [a, b, c];
+        let planned = plan_with(&cards, &homes, &[wait], None, None);
+        assert_eq!(column_of(&planned, "third"), 2);
+        assert_eq!(column_of(&planned, "second"), 1);
+    }
+
+    #[test]
+    fn under_way_columns_order_by_what_the_map_shows_they_free() {
+        let mut off_map = Vec::new();
+        for name in ["u-dep-1", "u-dep-2", "u-dep-3"] {
+            let mut one = claimed(name);
+            one.needs = vec![ItemName::parse("a-wide").unwrap()];
+            off_map.push(one);
+        }
+        let mut cards = vec![
+            claimed("a-wide"),
+            card("a-planned", &["a-wide"]),
+            claimed("b-busy"),
+            card("b-first", &["b-busy"]),
+            card("b-second", &["b-busy"]),
+        ];
+        cards.extend(off_map);
+        let planned = plan(&cards, None, None);
+        let order: Vec<(&str, u32)> = planned
+            .features
+            .iter()
+            .filter(|feature| feature.column == 0)
+            .map(|feature| (feature.name.as_str(), feature.frees_count))
+            .collect();
+        assert_eq!(order, vec![("b-busy", 2), ("a-wide", 1)]);
     }
 
     #[test]
@@ -986,9 +1065,9 @@ mod tests {
     fn links_between_features_of_different_projects_make_one_wait_on_the_other() {
         let mut a = card("first", &[]);
         let mut b = card("second", &[]);
-        at(&mut a, "wa");
-        at(&mut b, "wb");
-        let homes = homes_of(&[("wa", "accounts", "Accounts"), ("wb", "shop", "Shop")]);
+        at(&mut a, "wa", "accounts");
+        at(&mut b, "wb", "shop");
+        let homes = homes_of(&[("accounts", "Accounts"), ("shop", "Shop")]);
         let wait = WorkWait {
             work: WorkRef::new(
                 &ProjectId::parse("shop").unwrap(),
