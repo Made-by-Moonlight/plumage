@@ -7,7 +7,7 @@ use std::time::Duration;
 
 use nix::sys::signal::{Signal, killpg};
 use nix::unistd::Pid;
-use plumage_client_app::RemoteAddress;
+use plumage_client_app::{RemoteAddress, tokens_withheld_from};
 use plumage_kernel::Craft;
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWriteExt};
 use tokio::process::{Child, Command};
@@ -15,7 +15,7 @@ use tokio::time::timeout;
 
 use crate::disk::{self, Lock};
 use crate::large::filter_settings;
-use crate::logins::{GITHUB_TOKENS, Host, Logins, TOKENS_OF_ANY_HOST, wants_a_login};
+use crate::logins::{Host, Logins, wants_a_login};
 use crate::programs::{Program, shell_quoted};
 use crate::steps::Steps;
 use crate::trouble::{Broken, Trouble};
@@ -558,13 +558,8 @@ impl Git {
 }
 
 fn keep_tokens_to_their_host(command: &mut Command, host: &Host) {
-    for name in TOKENS_OF_ANY_HOST {
+    for name in tokens_withheld_from(host.name()) {
         command.env_remove(name);
-    }
-    if !host.is_github() {
-        for name in GITHUB_TOKENS {
-            command.env_remove(name);
-        }
     }
     command
         .env("GH_PROMPT_DISABLED", "1")
