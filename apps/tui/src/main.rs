@@ -562,26 +562,28 @@ enum IdeasCommand {
     )]
     Show { project: ProjectId },
     #[command(
-        about = "Name the GitHub repo or GitLab project a project's ideas come from. Only issues \
-                 written or approved with a level label by the people named come in, and issues \
-                 open now come in as Keep."
+        about = "Name the GitHub repo, GitLab project or Linear team or project a project's \
+                 ideas come from. Only issues written or approved with a level label by the \
+                 people named come in, and issues open now come in as Keep."
     )]
     Connect {
         project: ProjectId,
         #[arg(
-            help = "The repo, as OWNER/REPO; on GitLab, GROUP/PROJECT or GROUP/SUBGROUP/PROJECT"
+            help = "The repo, as OWNER/REPO; on GitLab, GROUP/PROJECT or GROUP/SUBGROUP/PROJECT; \
+                    on Linear a team's key, or TEAM/PROJECT with the slug of one of its projects"
         )]
         repo: String,
         #[arg(
             long = "on",
             default_value = "github",
-            help = "Where the issues are: github or gitlab (gitlab.com)"
+            help = "Where the issues are: github, gitlab (gitlab.com) or linear"
         )]
         host: IdeaHost,
         #[arg(
             long = "person",
             help = "A login whose issues and labels count; repeat for more. The repo's owner if \
-                    left out, which on GitLab names a person only when the project is theirs"
+                    left out, which on GitLab names a person only when the project is theirs. \
+                    On Linear the display name of a person; required"
         )]
         people: Vec<TrackerName>,
         #[arg(long = "as", help = AS_PERSON)]

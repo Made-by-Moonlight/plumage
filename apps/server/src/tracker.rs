@@ -14,12 +14,13 @@ impl Tracker for UnconfiguredTracker {
     }
 }
 
-pub struct IssueTrackers<G, L> {
+pub struct IssueTrackers<G, L, N> {
     pub github: Option<G>,
     pub gitlab: Option<L>,
+    pub linear: Option<N>,
 }
 
-impl<G: Tracker, L: Tracker> Tracker for IssueTrackers<G, L> {
+impl<G: Tracker, L: Tracker, N: Tracker> Tracker for IssueTrackers<G, L, N> {
     async fn read(&self, issue: &IssueRef) -> Result<TrackedIssue, TrackerError> {
         match issue {
             IssueRef::GitHub { .. } => match &self.github {
@@ -30,7 +31,10 @@ impl<G: Tracker, L: Tracker> Tracker for IssueTrackers<G, L> {
                 Some(tracker) => tracker.read(issue).await,
                 None => Err(TrackerError::Unavailable),
             },
-            IssueRef::Linear { .. } => Err(TrackerError::Unavailable),
+            IssueRef::Linear { .. } => match &self.linear {
+                Some(tracker) => tracker.read(issue).await,
+                None => Err(TrackerError::Unavailable),
+            },
         }
     }
 
@@ -45,6 +49,10 @@ impl<G: Tracker, L: Tracker> Tracker for IssueTrackers<G, L> {
                 None => Err(TrackerError::Unavailable),
             },
             IdeaHost::GitLab => match &self.gitlab {
+                Some(tracker) => tracker.ideas(source, tag).await,
+                None => Err(TrackerError::Unavailable),
+            },
+            IdeaHost::Linear => match &self.linear {
                 Some(tracker) => tracker.ideas(source, tag).await,
                 None => Err(TrackerError::Unavailable),
             },
@@ -66,6 +74,10 @@ impl<G: Tracker, L: Tracker> Tracker for IssueTrackers<G, L> {
                 Some(tracker) => tracker.comment(source, number, text).await,
                 None => Err(TrackerError::Unavailable),
             },
+            IdeaHost::Linear => match &self.linear {
+                Some(tracker) => tracker.comment(source, number, text).await,
+                None => Err(TrackerError::Unavailable),
+            },
         }
     }
 
@@ -76,6 +88,10 @@ impl<G: Tracker, L: Tracker> Tracker for IssueTrackers<G, L> {
                 None => Err(TrackerError::Unavailable),
             },
             IdeaHost::GitLab => match &self.gitlab {
+                Some(tracker) => tracker.close(source, number).await,
+                None => Err(TrackerError::Unavailable),
+            },
+            IdeaHost::Linear => match &self.linear {
                 Some(tracker) => tracker.close(source, number).await,
                 None => Err(TrackerError::Unavailable),
             },
@@ -167,6 +183,7 @@ mod tests {
         let trackers = IssueTrackers {
             github: Some(Named::new("github")),
             gitlab: Some(Named::new("gitlab")),
+            linear: Some(Named::new("linear")),
         };
 
         for host in IdeaHost::ALL {
@@ -191,13 +208,22 @@ mod tests {
                 "gitlab close 4".to_owned()
             ])
         );
+        assert_eq!(
+            trackers.linear.as_ref().map(Named::heard),
+            Some(vec![
+                "linear ideas".to_owned(),
+                "linear comment 3".to_owned(),
+                "linear close 4".to_owned()
+            ])
+        );
     }
 
     #[tokio::test]
     async fn a_source_whose_tracker_is_not_configured_is_unavailable() {
-        let trackers: IssueTrackers<Named, Named> = IssueTrackers {
+        let trackers: IssueTrackers<Named, Named, Named> = IssueTrackers {
             github: Some(Named::new("github")),
             gitlab: None,
+            linear: None,
         };
 
         assert!(matches!(
@@ -210,6 +236,18 @@ mod tests {
         ));
         assert!(matches!(
             trackers.close(&source(IdeaHost::GitLab), 1).await,
+            Err(TrackerError::Unavailable)
+        ));
+        assert!(matches!(
+            trackers.ideas(&source(IdeaHost::Linear), None).await,
+            Err(TrackerError::Unavailable)
+        ));
+        assert!(matches!(
+            trackers.comment(&source(IdeaHost::Linear), 1, "Hi").await,
+            Err(TrackerError::Unavailable)
+        ));
+        assert!(matches!(
+            trackers.close(&source(IdeaHost::Linear), 1).await,
             Err(TrackerError::Unavailable)
         ));
         assert!(
