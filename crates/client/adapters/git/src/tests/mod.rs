@@ -6,11 +6,13 @@ mod craft;
 mod identity;
 mod leaving;
 mod leftovers;
+mod logins;
 mod needs;
 mod pulling;
 mod recovery;
 mod remote;
 mod replay;
+mod server;
 
 use plumage_client_testing::workspace_contract;
 
