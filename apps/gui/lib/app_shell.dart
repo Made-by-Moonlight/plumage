@@ -523,9 +523,16 @@ class HeaderBar extends StatelessWidget {
                   Expanded(
                     child: Align(
                       alignment: Alignment.centerRight,
-                      child: ConstrainedBox(
-                        constraints: const BoxConstraints(maxWidth: 380),
-                        child: _SearchField(colors: colors),
+                      child: LayoutBuilder(
+                        builder: (context, search) =>
+                            search.maxWidth < _searchMinWidth
+                            ? const SizedBox.shrink()
+                            : ConstrainedBox(
+                                constraints: const BoxConstraints(
+                                  maxWidth: 380,
+                                ),
+                                child: _SearchField(colors: colors),
+                              ),
                       ),
                     ),
                   ),
@@ -580,6 +587,8 @@ class HeaderBar extends StatelessWidget {
     );
   }
 }
+
+const _searchMinWidth = 52.0;
 
 class _SearchField extends StatelessWidget {
   const _SearchField({required this.colors});
