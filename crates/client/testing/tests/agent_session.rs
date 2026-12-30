@@ -2507,6 +2507,36 @@ mod agent_session {
     }
 
     #[test]
+    fn a_suggestion_is_in_the_project_of_the_plumes_own_item_unless_it_is_about_another_repo() {
+        let world = World::new();
+        let finch = || Links {
+            project: Some("finch".parse().unwrap()),
+            ..Links::default()
+        };
+        world.add("greeting", None, finch());
+        let mut session = world.working("tawny");
+        let project = |raw: &str| world.item(raw).card.project.map(|id| id.to_string());
+
+        block_on(session.suggest(piece("beside"))).unwrap();
+        assert_eq!(project("beside").as_deref(), Some("finch"));
+
+        let mut elsewhere = piece("elsewhere");
+        elsewhere.brief.repo = Some("far-away".parse().unwrap());
+        block_on(session.suggest(elsewhere)).unwrap();
+        assert_eq!(project("elsewhere"), None);
+
+        let mut named = piece("named");
+        named.links.project = Some("wren".parse().unwrap());
+        block_on(session.suggest(named)).unwrap();
+        assert_eq!(project("named").as_deref(), Some("wren"));
+
+        let mut bound = piece("bound");
+        bound.links.parent = Some(name("elsewhere"));
+        block_on(session.suggest(bound)).unwrap();
+        assert_eq!(project("bound"), None);
+    }
+
+    #[test]
     fn nothing_is_suggested_without_an_item_or_when_the_board_refuses() {
         let world = World::with_item("greeting");
         let mut session = world.open("tawny");

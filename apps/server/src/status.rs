@@ -297,6 +297,16 @@ pub fn add(error: &AddItemError) -> Status {
             message,
             vec![("item".to_owned(), item.to_string())],
         ),
+        AddItemError::UnknownProject(_) => no_project(message),
+        AddItemError::BoundElsewhere { item, project } => status_with(
+            Code::FailedPrecondition,
+            ErrorReason::BoundElsewhere,
+            message,
+            vec![
+                ("item".to_owned(), item.to_string()),
+                ("project".to_owned(), project.to_string()),
+            ],
+        ),
         AddItemError::AlreadyExists => {
             status(Code::AlreadyExists, ErrorReason::ItemAlreadyExists, message)
         }
@@ -555,6 +565,7 @@ pub fn edit_item(error: &EditItemError) -> Status {
             message,
             vec![("item".to_owned(), item.to_string())],
         ),
+        EditItemError::UnknownProject(_) => no_project(message),
         EditItemError::ChecksOnVerification => status(
             Code::InvalidArgument,
             ErrorReason::ChecksOnVerification,
@@ -1577,6 +1588,17 @@ mod tests {
                 super::add(&AddItemError::MissingOutcome)
             ),
             (
+                "AddItemError::UnknownProject",
+                super::add(&AddItemError::UnknownProject("finch".parse().unwrap(),)),
+            ),
+            (
+                "AddItemError::BoundElsewhere",
+                super::add(&AddItemError::BoundElsewhere {
+                    item: ItemName::parse("built").unwrap(),
+                    project: "finch".parse().unwrap(),
+                }),
+            ),
+            (
                 "AddItemError::UnknownLinkedItem",
                 super::add(&AddItemError::UnknownLinkedItem(
                     ItemName::parse("x").unwrap()
@@ -2034,6 +2056,10 @@ mod tests {
                 super::edit_item(&EditItemError::UnknownLinkedItem(
                     ItemName::parse("ghost").unwrap()
                 ))
+            ),
+            (
+                "EditItemError::UnknownProject",
+                super::edit_item(&EditItemError::UnknownProject("finch".parse().unwrap(),)),
             ),
             (
                 "EditItemError::ChecksOnVerification",

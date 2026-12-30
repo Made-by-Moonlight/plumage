@@ -87,6 +87,13 @@ struct AddArgs {
     )]
     repo: Option<RepoName>,
     #[arg(
+        long,
+        value_name = "PROJECT",
+        help = "The project it belongs to; left out, that of the item it checks, reworks or is part \
+                of, or else the only project whose work uses the repo"
+    )]
+    project: Option<ProjectId>,
+    #[arg(
         long = "read",
         help = "Another repo to read beside it, checked out apart; repeat for more"
     )]
@@ -971,6 +978,13 @@ struct EditArgs {
     reads: Vec<RepoName>,
     #[arg(long, help = "The one repo it changes")]
     repo: Option<RepoName>,
+    #[arg(
+        long,
+        value_name = "PROJECT",
+        help = "The project it belongs to, with everything that checks, reworks or splits it; alone, \
+                it is taken whoever holds the item"
+    )]
+    project: Option<ProjectId>,
     #[arg(
         long,
         value_enum,

@@ -49,6 +49,6 @@ pub use overlap::{Footprint, Overlap, Weight, overlap};
 pub use question::{AskedQuestion, QuestionsView};
 pub use semantic::{is_semantic, pull_title};
 pub use under_way::{
-    Attention, BUCKETS, Feature, GateStop, Home, ProjectFeatures, SignOff, Stretch, UnderWay,
-    family_names,
+    Attention, BUCKETS, Feature, GateStop, Home, ProjectFeatures, SignOff, Stretch, Thread,
+    UnderWay, family_names,
 };

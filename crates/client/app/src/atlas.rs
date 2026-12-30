@@ -97,6 +97,8 @@ pub(crate) fn board_trouble(error: BoardApiError) -> Trouble {
         | BoardApiError::ContextAlreadyWanted { .. }
         | BoardApiError::Withdrawn { .. }
         | BoardApiError::NeedsItself
+        | BoardApiError::UnknownProject
+        | BoardApiError::BoundElsewhere { .. }
         | BoardApiError::OutcomeOnVerification
         | BoardApiError::HasHistory { .. }
         | BoardApiError::NeededBy { .. }

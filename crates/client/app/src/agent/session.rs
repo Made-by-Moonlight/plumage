@@ -1639,11 +1639,14 @@ impl<B: BoardApi, W: Workspaces> AgentSession<B, W> {
 
     /// Puts an item on the board that no plume takes until a person allows it. The plume keeps its
     /// own item and goes on with it.
-    pub async fn suggest(&mut self, draft: Draft) -> Result<ItemName, SuggestWorkError> {
-        self.assignment().map_err(|missing| match missing {
+    ///
+    /// Left without a project, a suggestion in the item's own repo is in the item's project.
+    pub async fn suggest(&mut self, mut draft: Draft) -> Result<ItemName, SuggestWorkError> {
+        let assignment = self.assignment().map_err(|missing| match missing {
             NoItem::Yet => SuggestWorkError::NoItemYet,
             NoItem::Anymore => SuggestWorkError::SessionOver,
         })?;
+        place_beside(&assignment.item, &mut draft);
         let suggested = BoardActions { api: &self.board }.suggest(&draft).await;
         self.heard(
             suggested
@@ -1656,6 +1659,8 @@ impl<B: BoardApi, W: Workspaces> AgentSession<B, W> {
             Err(
                 error @ (AddItemError::MissingOutcome
                 | AddItemError::UnknownLinkedItem(_)
+                | AddItemError::UnknownProject
+                | AddItemError::BoundElsewhere { .. }
                 | AddItemError::AlreadyExists
                 | AddItemError::UnknownVerifiedItem
                 | AddItemError::VerifiesAVerification
@@ -1903,6 +1908,15 @@ fn server_failed_a_split(error: &SplitItemError) -> bool {
     }
 }
 
+fn place_beside(held: &ItemDetail, draft: &mut Draft) {
+    let is_bound =
+        draft.verifies.is_some() || draft.links.reworks.is_some() || draft.links.parent.is_some();
+    let is_same_repo = draft.brief.repo.is_none() || draft.brief.repo == held.brief.repo;
+    if draft.links.project.is_none() && !is_bound && is_same_repo {
+        draft.links.project.clone_from(&held.card.project);
+    }
+}
+
 fn server_failed_a_suggestion(error: &AddItemError) -> bool {
     match error {
         AddItemError::ServerUnreachable(_)
@@ -1910,6 +1924,8 @@ fn server_failed_a_suggestion(error: &AddItemError) -> bool {
         | AddItemError::ServerMisbehaved(_) => true,
         AddItemError::MissingOutcome
         | AddItemError::UnknownLinkedItem(_)
+        | AddItemError::UnknownProject
+        | AddItemError::BoundElsewhere { .. }
         | AddItemError::AlreadyExists
         | AddItemError::UnknownVerifiedItem
         | AddItemError::VerifiesAVerification

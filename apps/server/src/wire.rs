@@ -91,6 +91,7 @@ pub fn item(item: &Item) -> pb::Item {
         needs: texts(&item.links.needs),
         reworks: text(item.links.reworks.as_ref()),
         decided_in: text(item.links.decided_in.as_ref()),
+        project: text(item.links.project.as_ref()),
         decision: text(item.links.decision.as_ref()),
         claimed_before: item.claimed_before,
         picked_up_at_ms: item.picked_up_at().map(UnixMillis::get),
@@ -210,6 +211,7 @@ fn field(field: ItemField) -> pb::ItemField {
         ItemField::Repo => pb::ItemField::Repo,
         ItemField::Level => pb::ItemField::Level,
         ItemField::Priority => pb::ItemField::Priority,
+        ItemField::Project => pb::ItemField::Project,
     }
 }
 
@@ -313,6 +315,7 @@ fn links(links: &Links, awaiting_design: bool) -> pb::Links {
         reworks: text(links.reworks.as_ref()),
         decision: text(links.decision.as_ref()),
         decided_in: text(links.decided_in.as_ref()),
+        project: text(links.project.as_ref()),
         issues: texts(&links.issues),
         design: links
             .design
@@ -928,6 +931,10 @@ impl Reader {
                 .and_then(|raw| self.one("repo", RepoName::parse(raw))),
             level: self.one("level", edited_level(request.level)).flatten(),
             priority: request.priority,
+            project: request
+                .project
+                .as_deref()
+                .and_then(|raw| self.one("project", ProjectId::parse(raw))),
             gives_back: request.give_back,
         }
     }
@@ -1008,6 +1015,7 @@ impl Reader {
             reworks: self.optional("reworks", &links.reworks, ItemName::parse),
             decision: self.optional("decision", &links.decision, Line::parse),
             decided_in: None,
+            project: self.optional("project", &links.project, ProjectId::parse),
             issues: self.many("issues", &links.issues, IssueRef::parse),
             design: self.design(links.design.as_ref()),
         }

@@ -7,13 +7,13 @@ mod board {
     use plumage_backend_app::{
         ActOnClaim, ActOnClaimError, AddItem, AddItemError, AllowItem, AllowItemError,
         AnswerQuestion, AnswerQuestionError, AskQuestion, AskQuestionError, AssignItem,
-        AssignItemError, Change, CheckReport, ClaimAction, ClaimItem, ClaimItemError, EditItem,
-        GetItem, GetItemError, InsertError, ItemStore, ItemStoreError, ListBoard, ListBoardError,
-        ListQuestions, ListQuestionsError, NewItem, OfferAgain, OfferAgainError, OpenRework,
-        OpenReworkError, RepoWanted, ReportChecks, ReportChecksError, ReportMerge,
-        ReportMergeError, ReportStatus, ReportStatusError, RequestContext, RequestContextError,
-        Revision, SaveProgress, SaveProgressError, SplitItem, Submission, SubmitItem,
-        SubmitItemError, SuggestItem, TakeError, UpdateError, UsageStore, VerifyAgain,
+        AssignItemError, Change, ChatStore, CheckReport, ClaimAction, ClaimItem, ClaimItemError,
+        EditItem, EditItemError, GetItem, GetItemError, InsertError, ItemStore, ItemStoreError,
+        ListBoard, ListBoardError, ListQuestions, ListQuestionsError, NewItem, OfferAgain,
+        OfferAgainError, OpenRework, OpenReworkError, RepoWanted, ReportChecks, ReportChecksError,
+        ReportMerge, ReportMergeError, ReportStatus, ReportStatusError, RequestContext,
+        RequestContextError, Revision, SaveProgress, SaveProgressError, SplitItem, Submission,
+        SubmitItem, SubmitItemError, SuggestItem, TakeError, UpdateError, UsageStore, VerifyAgain,
         VerifyAgainError, WithdrawItem, WithdrawQuestion, WithdrawQuestionError,
     };
     use plumage_backend_domain::{
@@ -24,8 +24,9 @@ mod board {
     use plumage_backend_testing::{FixedClock, InMemoryItemStore, item_store_contract};
     use plumage_kernel::{
         CheckCommand, Choices, CommitId, DecisionId, ItemName, Line, MergeWait, Outcome, Phase,
-        PlumeName, Prose, QuestionId, QuestionText, ReleaseReason, Remark, RepoName, ReworkReason,
-        StatusSource, StepKind, Title, UnixMillis, Verdict, VerifyAgainReason, VerifyWhen, WorkId,
+        PlumeName, Project, ProjectId, Prose, QuestionId, QuestionText, ReleaseReason, Remark,
+        RepoName, ReworkReason, StatusSource, StepKind, Title, UnixMillis, Verdict,
+        VerifyAgainReason, VerifyWhen, WorkId,
     };
 
     const LEASE: Lease = Lease {
@@ -93,6 +94,10 @@ mod board {
                 clock: FixedClock::at(UnixMillis::new(0)),
                 default_checks: DefaultChecks::default(),
             }
+        }
+
+        fn lose_next_update(&self) {
+            self.store.lose_next_updates(1);
         }
 
         fn add(&self, raw: &str, task: Task) -> Result<(), AddItemError> {
@@ -620,6 +625,7 @@ mod board {
             parent: Some(name("x")),
             needs: [name("x")].into(),
             reworks: Some(name("x")),
+            project: None,
             decision: None,
             decided_in: None,
             issues: std::collections::BTreeSet::default(),
@@ -630,6 +636,163 @@ mod board {
         };
         let added = world.add_new(linked("y", links.clone())).unwrap();
         assert_eq!(added.links, links);
+    }
+
+    fn project(raw: &str) -> ProjectId {
+        ProjectId::parse(raw).unwrap()
+    }
+
+    fn with_projects() -> World {
+        let world = World::new();
+        for raw in ["finch", "heron"] {
+            let made = Project {
+                id: project(raw),
+                title: Title::parse(raw).unwrap(),
+                created_at: UnixMillis::new(0),
+            };
+            block_on(world.store.add_project(&made)).unwrap();
+        }
+        world
+    }
+
+    fn work_in(raw: &str, repo: &str, of: Option<&str>) -> NewItem {
+        NewItem {
+            brief: Brief {
+                repo: Some(RepoName::parse(repo).unwrap()),
+                ..brief()
+            },
+            links: Links {
+                project: of.map(project),
+                ..Links::default()
+            },
+            ..new_item(raw, Task::Work)
+        }
+    }
+
+    fn project_of(world: &World, raw: &str) -> Option<String> {
+        let item = world.get(raw).unwrap();
+        item.links.project.map(|project| project.to_string())
+    }
+
+    #[test]
+    fn added_work_is_in_the_project_named_or_else_the_only_one_that_uses_its_repo() {
+        let world = with_projects();
+        world
+            .add_new(work_in("named", "shell", Some("finch")))
+            .unwrap();
+        world.add_new(work_in("told", "shell", None)).unwrap();
+        world
+            .add_new(work_in("other", "shell", Some("heron")))
+            .unwrap();
+        world.add_new(work_in("untold", "shell", None)).unwrap();
+        world.add_new(work_in("elsewhere", "nest", None)).unwrap();
+
+        assert_eq!(project_of(&world, "told").as_deref(), Some("finch"));
+        assert_eq!(project_of(&world, "other").as_deref(), Some("heron"));
+        assert_eq!(project_of(&world, "untold"), None);
+        assert_eq!(project_of(&world, "elsewhere"), None);
+    }
+
+    #[test]
+    fn work_is_not_added_to_a_project_that_is_not_there_or_not_that_of_what_it_checks() {
+        let world = with_projects();
+        assert!(matches!(
+            world.add_new(work_in("lost", "shell", Some("wren"))),
+            Err(AddItemError::UnknownProject(unknown)) if unknown == project("wren")
+        ));
+        world
+            .add_new(work_in("built", "shell", Some("finch")))
+            .unwrap();
+        let check = NewItem {
+            links: Links {
+                project: Some(project("heron")),
+                ..Links::default()
+            },
+            ..new_item("check", Task::Verify(name("built")))
+        };
+        assert!(matches!(
+            world.add_new(check),
+            Err(AddItemError::BoundElsewhere { item, project: of })
+                if item == name("built") && of == project("finch")
+        ));
+    }
+
+    #[test]
+    fn work_that_checks_or_reworks_other_work_is_in_its_project() {
+        let world = with_projects();
+        world
+            .add_new(work_in("built", "shell", Some("finch")))
+            .unwrap();
+        world
+            .add_new(work_in("other", "shell", Some("heron")))
+            .unwrap();
+        world.add("by-hand", Task::Verify(name("built"))).unwrap();
+        let rework = world.fail("built", "tawny", "snowy");
+        let check = world.build(rework.as_str(), "tawny");
+        world.pass(&check);
+        let again = world.verify_again(rework.as_str(), "7").unwrap();
+        world.pass(&again);
+        let landing = world
+            .open_rework(rework.as_str(), "8", ReworkReason::Conflict)
+            .unwrap();
+        for made in [
+            "by-hand",
+            rework.as_str(),
+            check.as_str(),
+            again.as_str(),
+            landing.as_str(),
+        ] {
+            assert_eq!(project_of(&world, made).as_deref(), Some("finch"), "{made}");
+        }
+    }
+
+    fn move_to(world: &World, raw: &str, of: &str) -> Result<(), EditItemError> {
+        let edit = EditItem {
+            store: &world.store,
+            clock: &world.clock,
+        };
+        let changes = ItemChanges {
+            project: Some(project(of)),
+            ..ItemChanges::default()
+        };
+        block_on(edit.run(&name(raw), &plume("kit"), &changes)).map(drop)
+    }
+
+    #[test]
+    fn moving_an_item_to_a_project_takes_along_what_is_bound_to_it_in_any_state() {
+        let world = with_projects();
+        world
+            .add_new(work_in("built", "shell", Some("finch")))
+            .unwrap();
+        world
+            .add_new(work_in("other", "shell", Some("finch")))
+            .unwrap();
+        let rework = world.fail("built", "tawny", "snowy");
+        world.claim(rework.as_str(), "tawny").unwrap();
+        let held = world.get(rework.as_str()).unwrap().state;
+
+        world.lose_next_update();
+        move_to(&world, "built", "heron").unwrap();
+
+        for moved in ["built", "verify-built", rework.as_str()] {
+            assert_eq!(
+                project_of(&world, moved).as_deref(),
+                Some("heron"),
+                "{moved}"
+            );
+            let edits = world.detail(moved).edits;
+            assert_eq!(edits.len(), 1, "{moved}");
+            assert_eq!(edits[0].changes[0].was, ["finch"], "{moved}");
+        }
+        assert_eq!(world.get(rework.as_str()).unwrap().state, held);
+        assert_eq!(project_of(&world, "other").as_deref(), Some("finch"));
+
+        move_to(&world, rework.as_str(), "finch").unwrap();
+        assert_eq!(project_of(&world, "built").as_deref(), Some("finch"));
+        assert!(matches!(
+            move_to(&world, "built", "wren"),
+            Err(EditItemError::UnknownProject(unknown)) if unknown == project("wren")
+        ));
     }
 
     #[test]
