@@ -74,6 +74,7 @@ mod project {
             summary: prose("Done."),
             final_commit: Some(commit.clone()),
             verdict: None,
+            results: None,
         };
         SubmitItem {
             store,

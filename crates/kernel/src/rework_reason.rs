@@ -27,10 +27,8 @@ impl fmt::Display for ReworkReason {
 /// Why a rework whose verification failed waits for a person instead of being fixed again.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum ReworkStuck {
-    /// The verdict names a fault the verdict before it named too.
+    /// The verdict fails a point the verdict before it failed too.
     SameFault,
-    /// The verdict names nothing to fix.
-    NothingToFix,
     /// Reworks have failed three times.
     ThirdFailed,
 }
