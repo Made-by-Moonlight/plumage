@@ -5,6 +5,7 @@ mod forge {
         CiState, Forge, MergeError, MergeMethod, OpenPullRequestError, ReadCiError, RemoteAddress,
         RepoSource,
     };
+    use plumage_client_testing::forge_contract::{FakeStage, forge_contract};
     use plumage_client_testing::{FakeForge, InjectedFault};
     use plumage_kernel::{BranchName, CommitId, Fault, RepoName};
 
@@ -34,6 +35,11 @@ mod forge {
         block_on(forge.find_or_open(&repo(), &branch(), "Token rotation"))
             .unwrap()
             .number
+    }
+
+    #[test]
+    fn the_fake_keeps_the_forge_contract() {
+        block_on(forge_contract(&mut FakeStage::new().unwrap())).unwrap();
     }
 
     #[test]

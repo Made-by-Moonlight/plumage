@@ -9,6 +9,9 @@ mod forge {
         ReadCiError, RemoteAddress, RepoSource,
     };
     use plumage_client_github::GithubForge;
+    use plumage_client_testing::forge_contract::{
+        BRANCH, HEAD, MOVED, NUMBER, Scene, Stage, forge_contract,
+    };
     use plumage_kernel::{BranchName, CommitId, RepoName};
     use tempfile::TempDir;
 
@@ -190,6 +193,7 @@ mod forge {
             found,
             PullRequest {
                 number: 17,
+                name: "pull request #17".to_owned(),
                 branch: branch(),
                 head: commit("a"),
                 merged: false,
@@ -273,6 +277,7 @@ mod forge {
             found,
             PullRequest {
                 number: 12,
+                name: "pull request #12".to_owned(),
                 branch: branch(),
                 head: commit("a"),
                 merged: true,
@@ -1380,5 +1385,140 @@ mod forge {
             Err(MergeError::HeadMoved { now_at }) if now_at == commit("b")
         ));
         assert_eq!(fake.calls().len(), 1);
+    }
+
+    #[derive(Default)]
+    struct GhStage {
+        kept: Vec<TempDir>,
+    }
+
+    impl Stage for GhStage {
+        type Forge = GithubForge;
+
+        fn remote(&self) -> &'static str {
+            "https://github.com/acme/widgets.git"
+        }
+
+        fn forge(&mut self, scene: Scene) -> GithubForge {
+            let ok = RecordedReply::ok;
+            let pull = |state: &str, merged: &str| {
+                ok(&format!(
+                    r#"[{{"number":{NUMBER},"state":"{state}","merged_at":{merged},"merge_commit_sha":"{MOVED}","head":{{"ref":"{BRANCH}","sha":"{HEAD}"}}}}]"#
+                ))
+            };
+            let detail =
+                |state: &str| ok(&pr_detail_json(NUMBER, "open", false, None, state, HEAD));
+            let run = |status: &str, conclusion: &str| {
+                vec![
+                    ok(&format!(
+                        r#"{{"check_runs":[{{"id":1,"name":"ci","status":"{status}","conclusion":{conclusion}}}]}}"#
+                    )),
+                    ok(r#"{"state":"pending","total_count":0}"#),
+                ]
+            };
+            let count = |found: u64| ok(&format!(r#"{{"total_count":{found}}}"#));
+            let quiet = || {
+                vec![
+                    ok(r#"{"check_runs":[]}"#),
+                    ok(r#"{"state":"pending","total_count":0}"#),
+                ]
+            };
+            let replies = match scene {
+                Scene::Pull(PullState::Open) => vec![pull("open", "null")],
+                Scene::Pull(PullState::Merged) => {
+                    vec![pull("closed", "\"2026-12-19T22:00:00Z\"")]
+                }
+                Scene::Pull(PullState::Closed) => vec![pull("closed", "null")],
+                Scene::Pull(PullState::Missing) => vec![ok("[]")],
+                Scene::NotPushed => vec![
+                    ok("[]"),
+                    ok(r#"{"default_branch":"main"}"#),
+                    RecordedReply::err(
+                        1,
+                        r#"{"message":"Validation Failed","errors":[{"field":"head","code":"invalid"}],"status":"422"}"#,
+                        "gh: Validation Failed (HTTP 422)\n",
+                    ),
+                ],
+                Scene::Checks(CiState::Absent) => {
+                    let mut replies = quiet();
+                    replies.extend([count(0), count(0), count(0)]);
+                    replies
+                }
+                Scene::Checks(CiState::Unreported) => {
+                    let mut replies = quiet();
+                    replies.push(count(1));
+                    replies
+                }
+                Scene::Checks(CiState::Pending) => run("in_progress", "null"),
+                Scene::Checks(CiState::Passed) => run("completed", "\"success\""),
+                Scene::Checks(CiState::Failed) => run("completed", "\"failure\""),
+                Scene::UnknownCommit => vec![RecordedReply::err(
+                    1,
+                    r#"{"message":"No commit found for SHA","status":"422"}"#,
+                    "gh: No commit found for SHA (HTTP 422)\n",
+                )],
+                Scene::Mergeable => vec![
+                    detail("clean"),
+                    ok(&format!(r#"{{"sha":"{MOVED}","merged":true}}"#)),
+                ],
+                Scene::AlreadyMerged => {
+                    vec![ok(&pr_detail_json(
+                        NUMBER, "closed", true, None, "unknown", HEAD,
+                    ))]
+                }
+                Scene::HeadMoved => vec![ok(&pr_detail_json(
+                    NUMBER, "open", false, None, "clean", MOVED,
+                ))],
+                Scene::Conflicting => vec![detail("dirty")],
+                Scene::Behind => vec![detail("behind"), ok("{}")],
+                Scene::Computing => vec![detail("unknown")],
+                Scene::Draft => vec![detail("draft")],
+                Scene::RebaseRefused => vec![
+                    detail("clean"),
+                    RecordedReply::err(
+                        1,
+                        r#"{"message":"Rebase merges are not allowed on this repository.","status":"405"}"#,
+                        "gh: Rebase merges are not allowed on this repository. (HTTP 405)\n",
+                    ),
+                ],
+                Scene::Unreachable => vec![RecordedReply::err(
+                    1,
+                    "",
+                    "error connecting to github.com\n",
+                )],
+            };
+            let FakeGh { folder, forge } = FakeGh::replaying(&replies);
+            self.kept.push(folder);
+            forge
+        }
+    }
+
+    #[tokio::test]
+    async fn github_keeps_the_forge_contract() {
+        forge_contract(&mut GhStage::default()).await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn github_is_on_its_own_host_and_those_gh_is_logged_in_to() {
+        assert!(GithubForge::is_home("github.com"));
+        assert!(!GithubForge::is_home("gitlab.com"));
+        let named = FakeGh::replaying(&[RecordedReply::ok("someone\n")]);
+        assert!(named.forge.is_logged_in("github.example.com").await);
+        assert_eq!(
+            named.calls(),
+            [["config", "get", "user", "--host", "github.example.com"]]
+        );
+        let by_token = FakeGh::replaying(&[
+            RecordedReply::err(1, "", "could not find key"),
+            RecordedReply::ok(""),
+        ]);
+        assert!(by_token.forge.is_logged_in("github.example.com").await);
+        let other = FakeGh::replaying(&[
+            RecordedReply::err(1, "", "could not find key"),
+            RecordedReply::err(1, "", "You are not logged into any accounts"),
+        ]);
+        assert!(!other.forge.is_logged_in("git.example.com").await);
+        let missing = GithubForge::with_program("/nowhere/gh");
+        assert!(!missing.is_logged_in("git.example.com").await);
     }
 }

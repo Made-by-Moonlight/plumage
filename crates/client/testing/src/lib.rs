@@ -5,6 +5,7 @@ mod clock;
 mod contract;
 mod door;
 mod forge;
+pub mod forge_contract;
 mod governor;
 pub mod harness_contract;
 mod harnesses;
