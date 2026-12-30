@@ -61,6 +61,15 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   String dco_decode_String(dynamic raw);
 
   @protected
+  AerieDto dco_decode_aerie_dto(dynamic raw);
+
+  @protected
+  AerieRowDto dco_decode_aerie_row_dto(dynamic raw);
+
+  @protected
+  AerieSwitchDto dco_decode_aerie_switch_dto(dynamic raw);
+
+  @protected
   AloneDto dco_decode_alone_dto(dynamic raw);
 
   @protected
@@ -98,6 +107,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   bool dco_decode_bool(dynamic raw);
+
+  @protected
+  AerieDto dco_decode_box_autoadd_aerie_dto(dynamic raw);
 
   @protected
   CardLevel dco_decode_box_autoadd_card_level(dynamic raw);
@@ -340,6 +352,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<String> dco_decode_list_String(dynamic raw);
 
   @protected
+  List<AerieRowDto> dco_decode_list_aerie_row_dto(dynamic raw);
+
+  @protected
+  List<AerieSwitchDto> dco_decode_list_aerie_switch_dto(dynamic raw);
+
+  @protected
   List<AloneDto> dco_decode_list_alone_dto(dynamic raw);
 
   @protected
@@ -530,6 +548,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   String? dco_decode_opt_String(dynamic raw);
+
+  @protected
+  AerieDto? dco_decode_opt_box_autoadd_aerie_dto(dynamic raw);
 
   @protected
   CardLevel? dco_decode_opt_box_autoadd_card_level(dynamic raw);
@@ -792,6 +813,15 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   String sse_decode_String(SseDeserializer deserializer);
 
   @protected
+  AerieDto sse_decode_aerie_dto(SseDeserializer deserializer);
+
+  @protected
+  AerieRowDto sse_decode_aerie_row_dto(SseDeserializer deserializer);
+
+  @protected
+  AerieSwitchDto sse_decode_aerie_switch_dto(SseDeserializer deserializer);
+
+  @protected
   AloneDto sse_decode_alone_dto(SseDeserializer deserializer);
 
   @protected
@@ -831,6 +861,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   bool sse_decode_bool(SseDeserializer deserializer);
+
+  @protected
+  AerieDto sse_decode_box_autoadd_aerie_dto(SseDeserializer deserializer);
 
   @protected
   CardLevel sse_decode_box_autoadd_card_level(SseDeserializer deserializer);
@@ -1097,6 +1130,14 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<String> sse_decode_list_String(SseDeserializer deserializer);
 
   @protected
+  List<AerieRowDto> sse_decode_list_aerie_row_dto(SseDeserializer deserializer);
+
+  @protected
+  List<AerieSwitchDto> sse_decode_list_aerie_switch_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   List<AloneDto> sse_decode_list_alone_dto(SseDeserializer deserializer);
 
   @protected
@@ -1353,6 +1394,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   String? sse_decode_opt_String(SseDeserializer deserializer);
+
+  @protected
+  AerieDto? sse_decode_opt_box_autoadd_aerie_dto(SseDeserializer deserializer);
 
   @protected
   CardLevel? sse_decode_opt_box_autoadd_card_level(
@@ -1650,6 +1694,18 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_String(String self, SseSerializer serializer);
 
   @protected
+  void sse_encode_aerie_dto(AerieDto self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_aerie_row_dto(AerieRowDto self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_aerie_switch_dto(
+    AerieSwitchDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_alone_dto(AloneDto self, SseSerializer serializer);
 
   @protected
@@ -1690,6 +1746,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_bool(bool self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_box_autoadd_aerie_dto(
+    AerieDto self,
+    SseSerializer serializer,
+  );
 
   @protected
   void sse_encode_box_autoadd_card_level(
@@ -2023,6 +2085,18 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_list_String(List<String> self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_list_aerie_row_dto(
+    List<AerieRowDto> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_aerie_switch_dto(
+    List<AerieSwitchDto> self,
+    SseSerializer serializer,
+  );
 
   @protected
   void sse_encode_list_alone_dto(List<AloneDto> self, SseSerializer serializer);
@@ -2374,6 +2448,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_opt_String(String? self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_opt_box_autoadd_aerie_dto(
+    AerieDto? self,
+    SseSerializer serializer,
+  );
 
   @protected
   void sse_encode_opt_box_autoadd_card_level(

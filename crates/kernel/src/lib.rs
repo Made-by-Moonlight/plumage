@@ -1,3 +1,4 @@
+mod aerie;
 mod awaiting_sign_off;
 mod brain;
 mod commit_id;
@@ -31,6 +32,7 @@ mod verify_again_reason;
 mod verify_when;
 mod work_wait;
 
+pub use aerie::{AerieAct, AerieKind, AerieSwitches, MOST_AERIE_ACTS};
 pub use awaiting_sign_off::awaiting_sign_off;
 pub use brain::{
     BrainEntry, BrainField, BrainFreshness, BrainOverlap, EntryDraft, EntryKind, FeatureItem,

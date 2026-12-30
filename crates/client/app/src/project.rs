@@ -4,11 +4,12 @@ use plumage_client_domain::AskedQuestion;
 
 use crate::Assignee;
 use plumage_kernel::{
-    BuiltDifferently, ChatFiling, ChatImage, ChatMessage, Decision, DesignPreview, DesignVersion,
-    DraftItem, Fault, FeatureItem, GateChange, GateRecord, IdeaLevel, ItemName, KeptDesign, Line,
-    MergeGates, PlumeName, Previewed, Project, ProjectId, ProposalId, Prose, Question, QuestionId,
-    Ruling, Settlement, SignOff, Spec, SpecCause, SpecLine, SpecLineId, Suspension, Title, Told,
-    TrackerName, UnixMillis, Work, WorkId, WorkIdeas, WorkRef, WorkWait, WorkWaits,
+    AerieAct, AerieKind, AerieSwitches, BuiltDifferently, ChatFiling, ChatImage, ChatMessage,
+    Decision, DesignPreview, DesignVersion, DraftItem, Fault, FeatureItem, GateChange, GateRecord,
+    IdeaLevel, ItemName, KeptDesign, Line, MergeGates, PlumeName, Previewed, Project, ProjectId,
+    ProposalId, Prose, Question, QuestionId, Ruling, Settlement, SignOff, Spec, SpecCause,
+    SpecLine, SpecLineId, Suspension, Title, Told, TrackerName, UnixMillis, Work, WorkId,
+    WorkIdeas, WorkRef, WorkWait, WorkWaits,
 };
 
 /// A piece of work that is not done, with the question of a plume that waits on a person for it.
@@ -163,6 +164,8 @@ pub enum ProjectApiError {
     Contended,
     #[error("the work is not held by this designer: {}", .by.as_ref().map_or_else(|| "nobody holds it".to_owned(), |by| format!("{by} answers in it")))]
     NotHeld { by: Option<PlumeName> },
+    #[error("a person turned off {} for this project, so Aerie may not do it by itself", .kind.title())]
+    AerieTurnedOff { kind: AerieKind },
     #[error("the server rejected {}", .0.join(", "))]
     InvalidFields(Vec<String>),
     #[error(
@@ -505,6 +508,30 @@ pub trait ProjectApi: Send + Sync {
         by: &PlumeName,
     ) -> impl Future<Output = Result<Option<Suspension>, ProjectApiError>> + Send;
 
+    /// What Aerie did by itself in the project, newest first, with the kinds a person turned off.
+    fn read_aerie(
+        &self,
+        project: &ProjectId,
+    ) -> impl Future<Output = Result<ProjectAerie, ProjectApiError>> + Send;
+
+    /// Turns one kind of what Aerie does by itself off for the project, or allows it again, for
+    /// `by`. Refused with `NotAPerson` for a plume or a designer.
+    fn set_aerie_allowed(
+        &self,
+        project: &ProjectId,
+        kind: AerieKind,
+        allowed: bool,
+        by: &PlumeName,
+    ) -> impl Future<Output = Result<AerieSwitches, ProjectApiError>> + Send;
+
+    /// Keeps what Aerie did by itself. Refused with `AerieTurnedOff` when a person turned that kind
+    /// off for the project.
+    fn record_aerie_act(
+        &self,
+        project: &ProjectId,
+        act: &AerieAct,
+    ) -> impl Future<Output = Result<(), ProjectApiError>> + Send;
+
     /// The gates an item must pass: those of the project whose chat sent it, or the standard five.
     fn item_merge_gates(
         &self,
@@ -517,6 +544,13 @@ pub trait ProjectApi: Send + Sync {
 pub struct Suspended {
     pub suspension: Suspension,
     pub began: bool,
+}
+
+/// What Aerie did by itself in a project, newest first, and the kinds a person turned off.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProjectAerie {
+    pub switches: AerieSwitches,
+    pub acts: Vec<AerieAct>,
 }
 
 /// A project's gates and every change made to them, oldest first.

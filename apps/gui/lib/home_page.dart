@@ -498,6 +498,16 @@ class ClientProjectDesk implements ProjectDesk {
   );
 
   @override
+  Future<ProjectFailure?> setAerieAllowed(
+    String project,
+    String kind,
+    bool allowed,
+  ) => call(
+    (client) =>
+        client.setAerieAllowed(project: project, kind: kind, allowed: allowed),
+  );
+
+  @override
   Future<ProjectFailure?> acceptProposal(String project, String proposal) =>
       call(
         (client) =>

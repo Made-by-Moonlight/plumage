@@ -1221,6 +1221,60 @@ mod project {
     }
 
     #[tokio::test]
+    async fn what_aerie_did_is_listed_over_the_wire_and_a_kind_turned_off_is_refused() {
+        use plumage_kernel::{AerieAct, AerieKind};
+        let (_chat, api) = designer_chat().await;
+        let sam = PlumeName::parse("sam").unwrap();
+        let act = |kind, at, did: &str| AerieAct {
+            kind,
+            at: UnixMillis::new(at),
+            woken_by: Line::parse("a question waited an hour").unwrap(),
+            did: Line::parse(did).unwrap(),
+            why: Line::parse("the spec answers it").unwrap(),
+        };
+        let first = act(AerieKind::AnswerQuestions, 10, "answered it");
+        let second = act(AerieKind::PutFixesOnBoard, 20, "added a fix");
+        api.record_aerie_act(&project(), &first).await.unwrap();
+        api.record_aerie_act(&project(), &second).await.unwrap();
+        let seen = api.read_aerie(&project()).await.unwrap();
+        assert_eq!(seen.acts, [second.clone(), first.clone()]);
+        assert_eq!(seen.switches.off(), []);
+
+        let designer = PlumeName::parse("owl-for-sam").unwrap();
+        assert!(matches!(
+            api.set_aerie_allowed(&project(), AerieKind::PutFixesOnBoard, false, &designer)
+                .await,
+            Err(ProjectApiError::NotAPerson { .. })
+        ));
+        let off = api
+            .set_aerie_allowed(&project(), AerieKind::PutFixesOnBoard, false, &sam)
+            .await
+            .unwrap();
+        assert_eq!(off.off(), [AerieKind::PutFixesOnBoard]);
+        assert!(matches!(
+            api.record_aerie_act(&project(), &act(AerieKind::PutFixesOnBoard, 30, "again"))
+                .await,
+            Err(ProjectApiError::AerieTurnedOff {
+                kind: AerieKind::PutFixesOnBoard
+            })
+        ));
+        api.record_aerie_act(
+            &project(),
+            &act(AerieKind::GetStuckWorkGoing, 40, "restarted"),
+        )
+        .await
+        .unwrap();
+        let after = api.read_aerie(&project()).await.unwrap();
+        assert_eq!(after.acts.len(), 3);
+        assert_eq!(after.switches.off(), [AerieKind::PutFixesOnBoard]);
+        let back = api
+            .set_aerie_allowed(&project(), AerieKind::PutFixesOnBoard, true, &sam)
+            .await
+            .unwrap();
+        assert_eq!(back.off(), []);
+    }
+
+    #[tokio::test]
     async fn the_roost_reads_designs_and_uploads_a_picture_or_why_there_is_none() {
         let (mut chat, api) = designer_chat().await;
         wait_for_the_designer(&mut chat, &api).await;

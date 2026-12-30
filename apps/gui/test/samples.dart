@@ -680,6 +680,13 @@ class FakeProjectDesk implements ProjectDesk {
   ) => did('gates $project ${operation.name} $gate $place');
 
   @override
+  Future<ProjectFailure?> setAerieAllowed(
+    String project,
+    String kind,
+    bool allowed,
+  ) => did('aerie $project $kind $allowed');
+
+  @override
   Future<ProjectFailure?> acceptProposal(String project, String proposal) =>
       did('accept $project $proposal');
 
@@ -2612,12 +2619,14 @@ ProjectFeaturesDto project(
   Uint32List? activity,
   List<GateDto> gates = const [],
   List<GateAddDto> addable = const [],
+  AerieDto? aerie,
 }) => ProjectFeaturesDto(
   id: title?.toLowerCase(),
   title: title,
   features: features,
   gates: gates,
   addableGates: addable,
+  aerie: aerie,
   needingYou: features
       .where((one) => one.attention == AttentionDto.needsYou)
       .length,

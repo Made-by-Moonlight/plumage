@@ -1,3 +1,4 @@
+mod aerie;
 mod chat;
 mod draft;
 mod edit;

@@ -3,9 +3,9 @@ use plumage_client_app::{
     ShownDesign, chat_notice, show_designs,
 };
 use plumage_kernel::{
-    ChatImage, ChatMessage, ChatProposal, DraftItem, GateChange, GateKind, ImageError, Line,
-    PICTURES_ONLY, Preview, ProjectId, ProposalId, Prose, QuestionId, SentItem, TextError, Title,
-    WorkId,
+    AerieKind, ChatImage, ChatMessage, ChatProposal, DraftItem, GateChange, GateKind, ImageError,
+    Line, PICTURES_ONLY, Preview, ProjectId, ProposalId, Prose, QuestionId, SentItem, TextError,
+    Title, WorkId,
 };
 
 use super::{BoardClient, StatementDto, ago, clock, day_label, person, runtime, statement_dto};
@@ -68,6 +68,7 @@ fn api_failure(error: &ProjectApiError) -> ProjectFailure {
         ProjectApiError::NotAPerson { .. } => ProjectProblem::NotAPerson,
         ProjectApiError::Unreachable(_) => ProjectProblem::ServerUnreachable,
         ProjectApiError::Contended
+        | ProjectApiError::AerieTurnedOff { .. }
         | ProjectApiError::WorkWaitLoop(_)
         | ProjectApiError::NotHeld { .. }
         | ProjectApiError::Unimplemented
@@ -417,6 +418,27 @@ impl BoardClient {
         runtime
             .block_on(self.api.change_merge_gates(&project, change, &person()))
             .map(|_changed| ())
+            .map_err(|error| api_failure(&error))
+    }
+}
+
+impl BoardClient {
+    pub fn set_aerie_allowed(
+        &self,
+        project: &str,
+        kind: &str,
+        allowed: bool,
+    ) -> Result<(), ProjectFailure> {
+        let project = project_id(project)?;
+        let kind = AerieKind::from_slug(kind).ok_or_else(|| failed(ProjectProblem::BadInput))?;
+        let runtime =
+            runtime().map_err(|_unstartable| failed(ProjectProblem::RuntimeUnavailable))?;
+        runtime
+            .block_on(
+                self.api
+                    .set_aerie_allowed(&project, kind, allowed, &person()),
+            )
+            .map(|_switches| ())
             .map_err(|error| api_failure(&error))
     }
 }
