@@ -1095,11 +1095,13 @@ PlannedDto plannedOf(
   List<PlannedIdeaDto> ideas = const [],
   List<String> projects = const ['Murmur', 'Plumage'],
   String? only,
+  bool hasSuspended = false,
 }) => PlannedDto(
   features: features,
   onTheirOwn: onTheirOwn,
   ideas: ideas,
   projects: projects,
+  hasSuspended: hasSuspended,
   only: only,
   aiming: aiming,
   head: head,

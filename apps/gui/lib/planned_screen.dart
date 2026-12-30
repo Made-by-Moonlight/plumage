@@ -355,6 +355,7 @@ class _PlannedViewState extends State<PlannedView> {
       ),
       if (shown.projects.length > 1 ||
           only != null ||
+          shown.hasSuspended ||
           (shown.projects.isNotEmpty &&
               shown.features.isEmpty &&
               shown.onTheirOwn.isEmpty &&

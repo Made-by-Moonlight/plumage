@@ -67,6 +67,7 @@ pub struct Planned {
     pub on_their_own: Vec<Alone>,
     pub ideas: Vec<PlannedIdea>,
     pub projects: Vec<String>,
+    pub has_suspended: bool,
     pub only: Option<String>,
     pub aiming: Option<ItemName>,
     pub head: String,
@@ -118,6 +119,7 @@ impl Planned {
             .collect();
         let down = on_the_map(&down, &graph);
         let projects = project_titles(&facts, &unrelated, input);
+        let has_suspended = any_suspended(&facts, &unrelated, input);
         let only = input
             .only
             .filter(|title| projects.iter().any(|one| one == title));
@@ -194,6 +196,7 @@ impl Planned {
             on_their_own,
             ideas,
             projects,
+            has_suspended,
             only: only.map(str::to_owned),
             aiming: aim.cloned(),
             head,
@@ -493,6 +496,17 @@ fn idea_suspended(input: &PlannedInput<'_>, idea: &PlannedIdea) -> bool {
         .homes
         .get(&idea.project_id)
         .is_some_and(|home| home.suspended_at.is_some())
+}
+
+fn any_suspended(
+    facts: &BTreeMap<ItemName, Facts<'_>>,
+    unrelated: &BTreeSet<&ItemName>,
+    input: &PlannedInput<'_>,
+) -> bool {
+    facts
+        .iter()
+        .any(|(name, fact)| !unrelated.contains(name) && fact.suspended())
+        || input.ideas.iter().any(|idea| idea_suspended(input, idea))
 }
 
 fn idea_left_out(input: &PlannedInput<'_>, idea: &PlannedIdea, only: Option<&str>) -> bool {
@@ -1251,6 +1265,57 @@ mod tests {
         let shown: Vec<u64> = chosen.ideas.iter().map(|one| one.number).collect();
         assert_eq!(shown, vec![1, 2]);
         assert_eq!(chosen.only.as_deref(), Some("Finch"));
+    }
+
+    #[test]
+    fn a_suspended_projects_small_fixes_are_left_out_unless_the_filter_chooses_it() {
+        let mut cards = suspended_finch();
+        for card in &mut cards {
+            if card.name.as_str() == "tune" {
+                card.level = ItemLevel::Light;
+            }
+        }
+        let planned = plan_with(&cards, &finch_homes(), &[], None, None);
+        assert_eq!(planned.on_their_own.len(), 0);
+        assert_eq!(planned.projects, vec!["Finch", "Plumage"]);
+        let chosen = plan_with(&cards, &finch_homes(), &[], Some("Finch"), None);
+        let alone: Vec<&str> = chosen
+            .on_their_own
+            .iter()
+            .map(|one| one.name.as_str())
+            .collect();
+        assert_eq!(alone, vec!["tune"]);
+    }
+
+    #[test]
+    fn has_suspended_is_set_when_a_suspended_project_has_only_ideas_beside_an_active_one() {
+        let homes = finch_suspended_homes();
+        let ideas = vec![idea("finch", "Finch", 1), idea("plumage", "Plumage", 2)];
+        assert!(plan_ideas(&homes, ideas, None).has_suspended);
+    }
+
+    #[test]
+    fn has_suspended_is_set_when_work_without_a_project_is_shown_beside_a_suspended_one() {
+        let mut cards = suspended_finch();
+        cards.retain(|card| card.name.as_str() == "tune");
+        let mut loose = card("loose", &[]);
+        loose.level = ItemLevel::Light;
+        cards.push(loose);
+        let planned = plan_with(&cards, &finch_homes(), &[], None, None);
+        assert!(planned.has_suspended);
+        assert_eq!(planned.projects, vec!["Finch"]);
+        assert_eq!(planned.on_their_own.len(), 1);
+    }
+
+    #[test]
+    fn has_suspended_is_clear_when_nothing_is_suspended() {
+        let mut cards = suspended_finch();
+        for card in &mut cards {
+            card.suspended = None;
+        }
+        assert!(!plan_with(&cards, &finch_homes(), &[], None, None).has_suspended);
+        let ideas = vec![idea("finch", "Finch", 1)];
+        assert!(!plan_ideas(&finch_homes(), ideas, None).has_suspended);
     }
 
     #[test]

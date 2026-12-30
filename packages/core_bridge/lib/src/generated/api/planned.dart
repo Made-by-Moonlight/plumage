@@ -35,6 +35,7 @@ class PlannedDto {
   final List<AloneDto> onTheirOwn;
   final List<PlannedIdeaDto> ideas;
   final List<String> projects;
+  final bool hasSuspended;
   final String? only;
   final String? aiming;
   final String head;
@@ -45,6 +46,7 @@ class PlannedDto {
     required this.onTheirOwn,
     required this.ideas,
     required this.projects,
+    required this.hasSuspended,
     this.only,
     this.aiming,
     required this.head,
@@ -57,6 +59,7 @@ class PlannedDto {
       onTheirOwn.hashCode ^
       ideas.hashCode ^
       projects.hashCode ^
+      hasSuspended.hashCode ^
       only.hashCode ^
       aiming.hashCode ^
       head.hashCode ^
@@ -71,6 +74,7 @@ class PlannedDto {
           onTheirOwn == other.onTheirOwn &&
           ideas == other.ideas &&
           projects == other.projects &&
+          hasSuspended == other.hasSuspended &&
           only == other.only &&
           aiming == other.aiming &&
           head == other.head &&

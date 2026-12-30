@@ -4331,17 +4331,18 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   PlannedDto dco_decode_planned_dto(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 8)
-      throw Exception('unexpected arr length: expect 8 but see ${arr.length}');
+    if (arr.length != 9)
+      throw Exception('unexpected arr length: expect 9 but see ${arr.length}');
     return PlannedDto(
       features: dco_decode_list_planned_feature_dto(arr[0]),
       onTheirOwn: dco_decode_list_alone_dto(arr[1]),
       ideas: dco_decode_list_planned_idea_dto(arr[2]),
       projects: dco_decode_list_String(arr[3]),
-      only: dco_decode_opt_String(arr[4]),
-      aiming: dco_decode_opt_String(arr[5]),
-      head: dco_decode_String(arr[6]),
-      rows: dco_decode_u_32(arr[7]),
+      hasSuspended: dco_decode_bool(arr[4]),
+      only: dco_decode_opt_String(arr[5]),
+      aiming: dco_decode_opt_String(arr[6]),
+      head: dco_decode_String(arr[7]),
+      rows: dco_decode_u_32(arr[8]),
     );
   }
 
@@ -7272,6 +7273,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_onTheirOwn = sse_decode_list_alone_dto(deserializer);
     var var_ideas = sse_decode_list_planned_idea_dto(deserializer);
     var var_projects = sse_decode_list_String(deserializer);
+    var var_hasSuspended = sse_decode_bool(deserializer);
     var var_only = sse_decode_opt_String(deserializer);
     var var_aiming = sse_decode_opt_String(deserializer);
     var var_head = sse_decode_String(deserializer);
@@ -7281,6 +7283,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       onTheirOwn: var_onTheirOwn,
       ideas: var_ideas,
       projects: var_projects,
+      hasSuspended: var_hasSuspended,
       only: var_only,
       aiming: var_aiming,
       head: var_head,
@@ -9904,6 +9907,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_list_alone_dto(self.onTheirOwn, serializer);
     sse_encode_list_planned_idea_dto(self.ideas, serializer);
     sse_encode_list_String(self.projects, serializer);
+    sse_encode_bool(self.hasSuspended, serializer);
     sse_encode_opt_String(self.only, serializer);
     sse_encode_opt_String(self.aiming, serializer);
     sse_encode_String(self.head, serializer);

@@ -5554,6 +5554,7 @@ impl SseDecode for crate::api::planned::PlannedDto {
         let mut var_onTheirOwn = <Vec<crate::api::planned::AloneDto>>::sse_decode(deserializer);
         let mut var_ideas = <Vec<crate::api::planned::PlannedIdeaDto>>::sse_decode(deserializer);
         let mut var_projects = <Vec<String>>::sse_decode(deserializer);
+        let mut var_hasSuspended = <bool>::sse_decode(deserializer);
         let mut var_only = <Option<String>>::sse_decode(deserializer);
         let mut var_aiming = <Option<String>>::sse_decode(deserializer);
         let mut var_head = <String>::sse_decode(deserializer);
@@ -5563,6 +5564,7 @@ impl SseDecode for crate::api::planned::PlannedDto {
             on_their_own: var_onTheirOwn,
             ideas: var_ideas,
             projects: var_projects,
+            has_suspended: var_hasSuspended,
             only: var_only,
             aiming: var_aiming,
             head: var_head,
@@ -8306,6 +8308,7 @@ impl flutter_rust_bridge::IntoDart for crate::api::planned::PlannedDto {
             self.on_their_own.into_into_dart().into_dart(),
             self.ideas.into_into_dart().into_dart(),
             self.projects.into_into_dart().into_dart(),
+            self.has_suspended.into_into_dart().into_dart(),
             self.only.into_into_dart().into_dart(),
             self.aiming.into_into_dart().into_dart(),
             self.head.into_into_dart().into_dart(),
@@ -11240,6 +11243,7 @@ impl SseEncode for crate::api::planned::PlannedDto {
         <Vec<crate::api::planned::AloneDto>>::sse_encode(self.on_their_own, serializer);
         <Vec<crate::api::planned::PlannedIdeaDto>>::sse_encode(self.ideas, serializer);
         <Vec<String>>::sse_encode(self.projects, serializer);
+        <bool>::sse_encode(self.has_suspended, serializer);
         <Option<String>>::sse_encode(self.only, serializer);
         <Option<String>>::sse_encode(self.aiming, serializer);
         <String>::sse_encode(self.head, serializer);
