@@ -4,15 +4,14 @@ mod merge_gates {
 
     use futures_executor::block_on;
     use plumage_backend_app::{
-        ChangeMergeGates, ChangeMergeGatesError, ChatStore, IdeasWrite, ItemMergeGates, ItemStore,
+        ChangeMergeGates, ChangeMergeGatesError, ChatStore, ItemMergeGates, ItemStore,
         PresenceStore, ReadMergeGates, ReadMergeGatesError,
     };
     use plumage_backend_domain::{Brief, Item, Links, Task};
     use plumage_backend_testing::{FixedClock, InMemoryItemStore};
     use plumage_kernel::{
-        ChatProposal, DecisionId, DraftItem, GateChange, GateError, GateKind, Handled, ItemName,
-        Outcome, PlumeName, PlumePresence, PlumeRole, Project, ProjectId, ProposalId, SentItem,
-        Title, UnixMillis, Work, WorkId, WorkState,
+        GateChange, GateError, GateKind, ItemName, Outcome, PlumeName, PlumePresence, PlumeRole,
+        Project, ProjectId, Title, UnixMillis,
     };
 
     fn project(raw: &str) -> ProjectId {
@@ -241,92 +240,24 @@ mod merge_gates {
         );
     }
 
-    fn sent_item(store: &InMemoryItemStore, in_project: &str, raw: &str) {
-        let id = WorkId::parse("tokens").unwrap();
-        let owner = project(in_project);
-        block_on(store.add_work(&Work {
-            id: id.clone(),
-            project: owner.clone(),
-            label: Title::parse("Tokens").unwrap(),
-            state: WorkState::Open,
-            waiting: None,
-            archived: false,
-            awaited: None,
-        }))
-        .unwrap();
-        let draft = DraftItem {
-            name: ItemName::parse(raw).unwrap(),
-            title: Title::parse("Rotate tokens").unwrap(),
-            decision: DecisionId::of(&id, 1),
-            tags: BTreeSet::new(),
-            outcome: Outcome::parse("No token lives longer than a day.").unwrap(),
-            why: None,
-            repo: None,
-            checks: Vec::new(),
-            paths: Vec::new(),
-            out_of_scope: Vec::new(),
-            judge: Vec::new(),
-            reads: BTreeSet::new(),
-            needs: BTreeSet::new(),
-            issues: BTreeSet::new(),
-            priority: false,
-        };
-        let proposal = ProposalId::of(&id, 1);
-        block_on(store.write_ideas(
-            &owner,
-            &id,
-            &IdeasWrite::Propose(ChatProposal {
-                id: proposal.clone(),
-                by: person("kite"),
-                at: UnixMillis::new(2),
-                ruling: None,
-                drafts: vec![draft.clone()],
-                handled: None,
-            }),
-            &[],
-        ))
-        .unwrap();
-        block_on(store.write_ideas(
-            &owner,
-            &id,
-            &IdeasWrite::Accept {
-                proposal,
-                decision: None,
-                sent: vec![SentItem {
-                    draft,
-                    by: person("sam"),
-                    at: UnixMillis::new(3),
-                }],
-                handled: Handled {
-                    by: person("sam"),
-                    at: UnixMillis::new(3),
-                    accepted: true,
-                },
+    fn put_on_the_board(store: &InMemoryItemStore, raw: &str, of: Option<&str>) {
+        let item = Item::new(
+            ItemName::parse(raw).unwrap(),
+            Title::parse("Rotate tokens").unwrap(),
+            Task::Work,
+            BTreeSet::new(),
+            Brief {
+                outcome: Some(Outcome::parse("Done.").unwrap()),
+                ..Brief::default()
             },
-            &[],
-        ))
-        .unwrap();
-    }
-
-    fn follow_up(store: &InMemoryItemStore, raw: &str, links: Links) {
-        block_on(
-            store.insert(
-                &Item::new(
-                    ItemName::parse(raw).unwrap(),
-                    Title::parse("Follow up").unwrap(),
-                    Task::Work,
-                    BTreeSet::new(),
-                    Brief {
-                        outcome: Some(Outcome::parse("Done.").unwrap()),
-                        ..Brief::default()
-                    },
-                    links,
-                    UnixMillis::new(4),
-                )
-                .unwrap(),
-            ),
+            Links {
+                project: of.map(project),
+                ..Links::default()
+            },
+            UnixMillis::new(4),
         )
         .unwrap();
+        block_on(store.insert(&item)).unwrap();
     }
 
     fn gates_of(store: &InMemoryItemStore, raw: &str) -> Vec<GateKind> {
@@ -337,25 +268,10 @@ mod merge_gates {
     }
 
     #[test]
-    fn a_sent_item_its_rework_and_its_split_parts_have_the_gates_of_the_project_that_sent_it() {
+    fn an_item_has_the_gates_of_the_project_it_belongs_to_and_other_work_the_standard_ones() {
         let store = stocked();
-        sent_item(&store, "careful", "rotate");
-        follow_up(
-            &store,
-            "rotate-rework-1",
-            Links {
-                reworks: Some(ItemName::parse("rotate").unwrap()),
-                ..Links::default()
-            },
-        );
-        follow_up(
-            &store,
-            "rotate-part",
-            Links {
-                parent: Some(ItemName::parse("rotate-rework-1").unwrap()),
-                ..Links::default()
-            },
-        );
+        put_on_the_board(&store, "rotate", Some("careful"));
+        put_on_the_board(&store, "loose", None);
         change(
             &store,
             "careful",
@@ -363,41 +279,9 @@ mod merge_gates {
             "sam",
         )
         .unwrap();
-        for item in ["rotate", "rotate-rework-1", "rotate-part"] {
-            assert!(!gates_of(&store, item).contains(&GateKind::YourApproval));
-        }
+        assert!(!gates_of(&store, "rotate").contains(&GateKind::YourApproval));
         assert_eq!(gates_of(&store, "loose"), GateKind::ALL);
-    }
-
-    #[test]
-    fn an_item_whose_links_loop_without_a_sender_has_the_standard_gates() {
-        let store = stocked();
-        follow_up(
-            &store,
-            "a",
-            Links {
-                reworks: Some(ItemName::parse("b").unwrap()),
-                ..Links::default()
-            },
-        );
-        follow_up(
-            &store,
-            "b",
-            Links {
-                reworks: Some(ItemName::parse("a").unwrap()),
-                ..Links::default()
-            },
-        );
-        assert_eq!(gates_of(&store, "a"), GateKind::ALL);
-    }
-
-    #[test]
-    fn work_no_project_sent_has_the_standard_gates() {
-        let store = stocked();
-        let gates =
-            block_on(ItemMergeGates { store: &store }.run(&ItemName::parse("loose").unwrap()))
-                .unwrap();
-        assert_eq!(gates.in_order(), GateKind::ALL);
+        assert_eq!(gates_of(&store, "unheard-of"), GateKind::ALL);
     }
 
     #[test]

@@ -80,6 +80,7 @@ impl PullRequestSummary {
         };
         Ok(PullRequest {
             number: self.number,
+            name: format!("pull request #{}", self.number),
             branch,
             head,
             merged,

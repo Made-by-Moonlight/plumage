@@ -1,5 +1,6 @@
 mod awaiting_sign_off;
 mod backlog;
+mod belonging;
 mod brain;
 mod brain_merge;
 mod brain_page;
@@ -28,6 +29,7 @@ pub use backlog::{
     Assignee, Backlog, GIVING_UP_LASTS, HELD_BACK_LASTS, MOST_VERIFICATIONS, Offer,
     REWORKS_WITHOUT_ASKING, Rank, RepoGap,
 };
+pub use belonging::{BelongingError, belongs_to, bound_to, family_of};
 pub use brain::{
     ENTRY_LIMIT, Entry, EntryDraft, EntryError, EntryKind, Merge, mark_stale, paths_overlap,
     repo_matches,

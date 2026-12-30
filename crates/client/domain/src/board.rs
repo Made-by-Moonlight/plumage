@@ -3,7 +3,7 @@ use std::time::Duration;
 
 use plumage_kernel::{
     Craft, DecisionId, DesignWait, GateKind, ItemKind, ItemLevel, ItemName, Line, MergeWait,
-    PlumeName, Question, RepoName, Stage, Tag, Title, UnixMillis, Verdict, Withdrawal,
+    PlumeName, ProjectId, Question, RepoName, Stage, Tag, Title, UnixMillis, Verdict, Withdrawal,
 };
 
 use std::collections::BTreeMap;
@@ -113,6 +113,7 @@ pub struct Card {
     pub needs: Vec<ItemName>,
     pub reworks: Option<ItemName>,
     pub decided_in: Option<DecisionId>,
+    pub project: Option<ProjectId>,
     pub decision: Option<Line>,
     pub claimed_before: bool,
     pub picked_up_at: Option<UnixMillis>,
@@ -542,6 +543,7 @@ mod tests {
             needs: Vec::new(),
             reworks: None,
             decided_in: None,
+            project: None,
             decision: None,
             claimed_before: false,
             picked_up_at: None,
@@ -608,6 +610,7 @@ mod tests {
             needs: Vec::new(),
             reworks: None,
             decided_in: None,
+            project: None,
             decision: None,
             claimed_before: true,
             ..card("second", 0, CardState::Open)

@@ -3,9 +3,9 @@ use std::collections::HashMap;
 use plumage_backend_app::{Change, ChatStore, ChatWriteError, IdeasWrite, ItemStoreError};
 use plumage_kernel::{
     Awaited, ChatImage, ChatMessage, Design, DesignPreview, DesignVersion, Fault, GateKind,
-    GateRecord, ItemName, KeptDesign, Line, MergeGates, PlumeName, Preview, PreviewFailure,
-    Previewed, Project, ProjectId, Prose, QuestionId, ReplyHold, SignOff, TextError, Title,
-    UnixMillis, Work, WorkId, WorkIdeas, WorkState, WorkWait,
+    GateRecord, KeptDesign, Line, MergeGates, PlumeName, Preview, PreviewFailure, Previewed,
+    Project, ProjectId, Prose, QuestionId, ReplyHold, SignOff, TextError, Title, UnixMillis, Work,
+    WorkId, WorkIdeas, WorkState, WorkWait,
 };
 use sqlx::SqliteConnection;
 
@@ -973,20 +973,6 @@ impl ChatStore for SqliteItemStore {
             .map_err(corrupt)
     }
 
-    async fn project_of_item(&self, item: &ItemName) -> Result<Option<ProjectId>, ItemStoreError> {
-        let found: Option<String> = sqlx::query_scalar(
-            "SELECT project FROM chat_drafts WHERE name = ?1 AND sent_at IS NOT NULL LIMIT 1",
-        )
-        .bind(item.as_str())
-        .fetch_optional(&self.pool)
-        .await
-        .map_err(unreadable)?;
-        found
-            .map(|project| ProjectId::parse(&project).map_err(bad_name(item.as_str(), "project")))
-            .transpose()
-            .map_err(corrupt)
-    }
-
     async fn refile_work(
         &self,
         project: &ProjectId,
@@ -1271,6 +1257,11 @@ impl ChatStore for SqliteItemStore {
             .await
             .map_err(unwritable_chat)?;
         sqlx::query("DELETE FROM chat_designs WHERE project = ?1")
+            .bind(project.as_str())
+            .execute(&mut *transaction)
+            .await
+            .map_err(unwritable_chat)?;
+        sqlx::query("UPDATE items SET project = NULL, revision = revision + 1 WHERE project = ?1")
             .bind(project.as_str())
             .execute(&mut *transaction)
             .await

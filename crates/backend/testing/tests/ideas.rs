@@ -262,6 +262,8 @@ mod ideas {
         sync(&store, &tracker, 3_200).unwrap();
 
         assert_eq!(on_board(&store), 1);
+        let built = block_on(ItemStore::list(&store)).unwrap().remove(0).item;
+        assert_eq!(built.links.project, Some(project()));
         sync(&store, &tracker, 3_300).unwrap();
         assert_eq!(on_board(&store), 1);
     }

@@ -465,7 +465,10 @@ impl<'a> Backlog<'a> {
                 reads: built.brief.reads.clone(),
                 ..Brief::default()
             },
-            links: Links::default(),
+            links: Links {
+                project: built.links.project.clone(),
+                ..Links::default()
+            },
             added_at: self.now,
             state: ItemState::Open,
             given_up_by: BTreeMap::new(),

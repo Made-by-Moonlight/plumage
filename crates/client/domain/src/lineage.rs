@@ -368,6 +368,7 @@ mod tests {
             needs: Vec::new(),
             reworks: None,
             decided_in: None,
+            project: None,
             decision: None,
             claimed_before: false,
             picked_up_at: None,
@@ -402,6 +403,7 @@ mod tests {
             links: Links {
                 reworks: reworks.map(item),
                 decided_in,
+                project: None,
                 ..Links::default()
             },
             progress: Vec::new(),

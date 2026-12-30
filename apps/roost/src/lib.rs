@@ -1,3 +1,4 @@
+mod forges;
 mod ports;
 mod running;
 mod surroundings;
@@ -18,6 +19,7 @@ use plumage_client_git::{GitWorkspaces, Identity, Limits};
 use plumage_client_mcp::{Door, OpenDoorError, PrivateFolder};
 use plumage_client_records::RecordFiles;
 
+pub use forges::Forges;
 use ports::{Outside, SystemClock};
 use running::Running;
 use surroundings::{Surroundings, ssh_agent, variable};

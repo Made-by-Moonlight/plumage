@@ -72,7 +72,7 @@ service ProjectService {
   // refused with ERROR_REASON_NOT_A_PERSON; a change the rules of the gates refuse is
   // ERROR_REASON_INVALID_FIELD on "gate" or "place".
   rpc ChangeMergeGates(ChangeMergeGatesRequest) returns (ChangeMergeGatesResponse);
-  // The gates an item must pass: those of the project whose chat sent it, or the standard five.
+  // The gates an item must pass: those of the project it belongs to, or the standard five.
   rpc ReadItemMergeGates(ReadItemMergeGatesRequest) returns (ReadItemMergeGatesResponse);
   // What a designer needs to answer in one piece of work, without taking it.
   rpc ReadWorkBrief(ReadWorkBriefRequest) returns (ReadWorkBriefResponse);

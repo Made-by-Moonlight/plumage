@@ -1040,6 +1040,11 @@ fn a_rework_that_merges_closes_the_pull_requests_of_every_attempt_it_replaces() 
     assert_eq!(world.0.forge.merges().len(), 1);
     assert!(!world.0.forge.is_open(&branch()));
     let comments = world.0.forge.closed_with_comment();
+    assert!(
+        comments
+            .iter()
+            .all(|(_, said)| !said.contains("pull request"))
+    );
     assert_eq!(comments.len(), 1);
     assert_eq!(comments[0].0, branch());
     assert!(comments[0].1.contains("a-rework-1"), "{}", comments[0].1);
@@ -1227,6 +1232,11 @@ fn withdrawing_an_item_closes_its_pull_request_and_keeps_its_branch() {
 
     assert!(!world.0.forge.is_open(&branch()));
     let comments = world.0.forge.closed_with_comment();
+    assert!(
+        comments
+            .iter()
+            .all(|(_, said)| !said.contains("pull request"))
+    );
     assert_eq!(comments.len(), 1);
     assert!(comments[0].1.contains("withdrawn"), "{}", comments[0].1);
     assert_eq!(world.0.forge.pulls().len(), 1);

@@ -12,6 +12,7 @@ Goal
 
 Scope
   level          standard
+  project        finch
   repo           made-by-moonlight/plumage
   reads          design
                  docs

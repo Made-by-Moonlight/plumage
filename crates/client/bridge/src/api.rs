@@ -570,6 +570,10 @@ fn decision_group_dto(group: &DecisionGroup, view: &BoardView) -> DecisionGroupD
         (None, Some(id)) => id.to_string(),
         (None, None) => "No decision".to_owned(),
     };
+    let heading = match &group.project {
+        Some(project) => format!("{project}: {heading}"),
+        None => heading,
+    };
     DecisionGroupDto {
         heading,
         decision_id: group.decision.as_ref().map(ToString::to_string),
@@ -916,6 +920,7 @@ fn changes_in(input: &EditInput) -> Result<ItemChanges, CurateFailure> {
             .transpose()?,
         level: input.level.map(item_level),
         priority: None,
+        project: None,
         give_back: input.give_back,
     })
 }
@@ -962,6 +967,12 @@ fn goal_and_scope(detail: &ItemDetail) -> [Option<SectionDto>; 3] {
             [
                 vec![
                     Some(row("level", card.level)),
+                    Some(row(
+                        "project",
+                        card.project
+                            .as_ref()
+                            .map_or_else(|| "none".to_owned(), ToString::to_string),
+                    )),
                     brief.repo.as_ref().map(|one| row("repo", one)),
                 ],
                 many(each_row("reads", &brief.reads)),
@@ -1168,6 +1179,7 @@ fn field_label(field: ItemField) -> &'static str {
         ItemField::Repo => "repo was",
         ItemField::Level => "level was",
         ItemField::Priority => "priority was",
+        ItemField::Project => "project was",
     }
 }
 
@@ -2044,6 +2056,7 @@ mod tests {
                 needs: Vec::new(),
                 reworks: None,
                 decided_in: None,
+                project: None,
                 decision: None,
                 claimed_before: false,
                 picked_up_at: None,

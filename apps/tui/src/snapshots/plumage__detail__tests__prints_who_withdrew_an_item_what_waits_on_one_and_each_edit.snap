@@ -11,6 +11,7 @@ Withdrawn
 
 Scope
   level          deep
+  project        none
 
 Links
   waits on       old-plan, which is withdrawn

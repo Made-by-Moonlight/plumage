@@ -71,8 +71,8 @@ pub enum Doing {
 
 /// What the chat of every project says while work on this machine is held up because the remote
 /// cannot be reached or refuses the login.
-pub const REMOTE_CUT_OFF: &str = "GitHub can't be reached, so work is held up and Aerie \
-     answers from the last copy it has, or from the board alone; unlocking your SSH keys may be \
+pub const REMOTE_CUT_OFF: &str = "GitHub or GitLab can't be reached, so work is held up and \
+     Aerie answers from the last copy it has, or from the board alone; unlocking your SSH keys may be \
      needed.";
 
 /// "1 plume" or "3 plumes".

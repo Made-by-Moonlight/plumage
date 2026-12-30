@@ -250,12 +250,6 @@ mod board {
         ) -> Result<Vec<plumage_kernel::GateRecord>, ItemStoreError> {
             self.store.merge_gate_changes(project).await
         }
-        async fn project_of_item(
-            &self,
-            item: &plumage_kernel::ItemName,
-        ) -> Result<Option<ProjectId>, ItemStoreError> {
-            self.store.project_of_item(item).await
-        }
         async fn previewed(
             &self,
             project: &ProjectId,
@@ -748,6 +742,15 @@ mod board {
                 .await
                 .unwrap();
             assert_eq!(taken.map(|brief| brief.work.id), Some(chat_work()));
+        }
+
+        async fn start_project(&self, id: &str) {
+            let project = Project {
+                id: id.parse().unwrap(),
+                title: Title::parse(id).unwrap(),
+                created_at: UnixMillis::new(0),
+            };
+            self.store.add_project(&project).await.unwrap();
         }
 
         async fn owl_answers(&self, proposed: &Proposing) -> Result<(), ProjectApiError> {
@@ -1326,6 +1329,7 @@ mod board {
                 reworks: Some(auth()),
                 decision: Some("docs/repo-design.md".parse().unwrap()),
                 decided_in: None,
+                project: None,
                 issues: [
                     "https://github.com/acme/widgets/issues/42",
                     "https://gitlab.com/acme/tools/widgets/-/issues/7",
@@ -2195,9 +2199,18 @@ mod board {
     enum Curating {
         Withdrawn,
         NeedsItself,
+        NoSuchProject,
+        BoundElsewhere,
         Outcome,
         HasHistory,
         Needed,
+    }
+
+    fn in_project(id: &str) -> ItemChanges {
+        ItemChanges {
+            project: Some(id.parse().unwrap()),
+            ..ItemChanges::default()
+        }
     }
 
     async fn curating(world: &World, how: Curating) -> Result<(), BoardApiError> {
@@ -2221,6 +2234,22 @@ mod board {
                     .edit(&item("work"), &person(), &changes)
                     .await
                     .map(|_| ())
+            }
+            Curating::NoSuchProject => {
+                let changes = in_project("missing");
+                let edited = world.api.edit(&item("work"), &person(), &changes).await;
+                edited.map(|_| ())
+            }
+            Curating::BoundElsewhere => {
+                world.start_project("finch").await;
+                world.start_project("wren").await;
+                let changes = in_project("finch");
+                let edited = world.api.edit(&item("work"), &person(), &changes).await;
+                edited.unwrap();
+                let mut part = draft("part", None);
+                part.links.parent = Some(item("work"));
+                part.links.project = Some("wren".parse().unwrap());
+                world.api.add(&part).await.map(|_| ())
             }
             Curating::Outcome => {
                 world.add("verify-work", Some("work")).await.unwrap();
@@ -2302,6 +2331,7 @@ mod board {
             | ErrorReason::NoRepo
             | ErrorReason::NotAPerson
             | ErrorReason::ProjectNotFound
+            | ErrorReason::BoundElsewhere
             | ErrorReason::WorkNotFound
             | ErrorReason::WorkWaitLoop
             | ErrorReason::SplitRefused => None,
@@ -2383,6 +2413,7 @@ mod board {
             | ErrorReason::BrainBrokenPage
             | ErrorReason::NotAPerson
             | ErrorReason::ProjectNotFound
+            | ErrorReason::BoundElsewhere
             | ErrorReason::WorkNotFound
             | ErrorReason::WorkWaitLoop
             | ErrorReason::SplitRefused => Err(BoardApiError::NotFound),
@@ -2414,7 +2445,6 @@ mod board {
             | ErrorReason::BrainEntryTooLong
             | ErrorReason::BrainNoRepo
             | ErrorReason::BrainBrokenPage
-            | ErrorReason::ProjectNotFound
             | ErrorReason::WorkNotFound
             | ErrorReason::Unspecified => Err(BoardApiError::NotFound),
             ErrorReason::InvalidField => claim_unnamed(world).await,
@@ -2456,6 +2486,8 @@ mod board {
             ErrorReason::ChecksDiffer => later(FinishingReason::ChecksDiffer).await,
             ErrorReason::ItemWithdrawn => curating(world, Curating::Withdrawn).await,
             ErrorReason::NeedsItself => curating(world, Curating::NeedsItself).await,
+            ErrorReason::ProjectNotFound => curating(world, Curating::NoSuchProject).await,
+            ErrorReason::BoundElsewhere => curating(world, Curating::BoundElsewhere).await,
             ErrorReason::OutcomeOnVerification => curating(world, Curating::Outcome).await,
             ErrorReason::ItemHasHistory => curating(world, Curating::HasHistory).await,
             ErrorReason::ItemNeeded => curating(world, Curating::Needed).await,
@@ -2510,6 +2542,10 @@ mod board {
             Err(BoardApiError::BadResponse(fault)) => format!("BadResponse({fault:?})"),
             Err(BoardApiError::Withdrawn { by }) => format!("Withdrawn({by})"),
             Err(BoardApiError::NeedsItself) => "NeedsItself".to_owned(),
+            Err(BoardApiError::UnknownProject) => "UnknownProject".to_owned(),
+            Err(BoardApiError::BoundElsewhere { item, project }) => {
+                format!("BoundElsewhere({item}, {project})")
+            }
             Err(BoardApiError::OutcomeOnVerification) => "OutcomeOnVerification".to_owned(),
             Err(BoardApiError::HasHistory { item }) => format!("HasHistory({item})"),
             Err(BoardApiError::NeededBy { item, by }) => format!("NeededBy({item}, {by:?})"),
@@ -2520,6 +2556,50 @@ mod board {
     }
 
     const RESERVED_RUN_LIMIT: usize = 8;
+
+    #[tokio::test]
+    async fn a_person_sees_and_changes_the_project_an_item_belongs_to() {
+        let world = World::start();
+        let actions = BoardActions { api: &world.api };
+        for id in ["finch", "wren"] {
+            world.start_project(id).await;
+        }
+        let new = |name: &str, project: Option<&str>| {
+            let mut new = draft(name, None);
+            new.brief.repo = Some("nest".parse().unwrap());
+            new.links.project = project.map(|id| id.parse().unwrap());
+            new
+        };
+        let project =
+            |card: &plumage_client_app::Card| card.project.as_ref().map(ToString::to_string);
+
+        let loose = actions.add(&new("loose", None)).await.unwrap();
+        assert_eq!(project(&loose), None);
+        let named = actions.add(&new("named", Some("finch"))).await.unwrap();
+        assert_eq!(project(&named).as_deref(), Some("finch"));
+        let told = actions.add(&new("told", None)).await.unwrap();
+        assert_eq!(project(&told).as_deref(), Some("finch"));
+
+        let moved = actions
+            .edit(&item("named"), &person(), &in_project("wren"))
+            .await
+            .unwrap();
+        assert_eq!(project(&moved.card).as_deref(), Some("wren"));
+        let edit = moved.edit.unwrap();
+        assert_eq!(edit.changes[0].field, ItemField::Project);
+        assert_eq!(edit.changes[0].was, ["finch"]);
+
+        let shown = actions.show(&item("named")).await.unwrap();
+        assert_eq!(shown.links.project, shown.card.project);
+        assert_eq!(project(&shown.card).as_deref(), Some("wren"));
+        let undecided = actions.add(&new("undecided", None)).await.unwrap();
+        assert_eq!(project(&undecided), None);
+        let board = actions.load().await.unwrap();
+        assert_eq!(
+            project(board.card(&item("named")).unwrap()).as_deref(),
+            Some("wren")
+        );
+    }
 
     #[tokio::test]
     async fn every_error_reason_survives_the_trip_from_server_to_client() {
@@ -2604,11 +2684,12 @@ mod board {
                 "ERROR_REASON_BRAIN_ENTRY_TOO_LONG -> Err(TooLong { length: 601, max: 600 })",
                 "ERROR_REASON_BRAIN_NO_REPO -> Err(NoRepo)",
                 "ERROR_REASON_BRAIN_BROKEN_PAGE -> Err(BrokenPage(EntryName(\"tokens\")))",
-                "ERROR_REASON_PROJECT_NOT_FOUND -> NotFound",
+                "ERROR_REASON_PROJECT_NOT_FOUND -> UnknownProject",
                 "ERROR_REASON_WORK_NOT_FOUND -> NotFound",
                 "ERROR_REASON_VERIFIED_TOO_OFTEN -> VerifiedTooOften",
                 "ERROR_REASON_NOT_A_PERSON -> Err(NotAPerson { by: PlumeName(\"owl-for-sam\") })",
                 "ERROR_REASON_WORK_WAIT_LOOP -> Err(WorkWaitLoop(\"these links make Refresh tokens (plumage) wait on itself: Refresh tokens (plumage) -> Token lives (plumage) -> Refresh tokens (plumage)\"))",
+                "ERROR_REASON_BOUND_ELSEWHERE -> BoundElsewhere(work, finch)",
             ]
         );
     }
