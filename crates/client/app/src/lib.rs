@@ -13,6 +13,7 @@ mod feature_page;
 mod folds;
 mod forge;
 mod harness;
+mod host_tokens;
 mod machine;
 mod pictures;
 mod pieces;
@@ -70,6 +71,7 @@ pub use harness::{
     SERVER_VARIABLE, SessionId, SessionLaunch, SessionMarker, SessionTrace, SessionWitness,
     StartSessionError, StopSessionError, ToolCall, ToolKind, ToolStatus, TurnEnd,
 };
+pub use host_tokens::tokens_withheld_from;
 pub use machine::{
     LocalServices, Machine, Program, QuitPlumageError, ServiceError, ServiceManager, ServiceState,
     StartPlumageError,
@@ -83,15 +85,16 @@ pub use plumage_client_domain::{
     Checked, ClusterBy, Column, ColumnKind, DEFAULT_HOPS, DecisionGroup, DecisionNode, EntryKind,
     EventKind, FOCUS_REACH, Feature, FeatureEvent, FeatureLine, FeaturePage, FeaturePieces,
     Filter as BrainFilter, Focus, Footprint, Found as BrainFound, Freshness as BrainFreshness,
-    GateStop, GaveUp, Graph as BrainGraph, HeldBack, How as BrainHow, IssueReading, IssueText,
-    ItemDetail, Layout as BrainLayout, LineageGraph, LinkedIssue, Links, MOST_HOPS, MoneyError,
-    Neighbour, Overlap, PLUME_PRESENT, Pausing, Piece, PieceLog, PieceRow, PieceSaid, PieceSpan,
-    PieceStep, PieceTick, Planned, PlannedFeature, PlannedIdea, PlannedStanding, ProgressEntry,
-    ProjectFeatures, QuestionNode, QuestionsView, ROOST_SILENT, Related, RepoWanted, ReworkLink,
-    Row as BrainRow, RunCost, Said, Scope as BrainScope, Searchable, SessionRef, SharedDesign,
-    ShownStatus, Split, StatusRow, Taking, TimeShare, UnderWay, UnreadIssue, VerificationNode,
-    Weight, WorkNode, WorkResult, age_label, build_graph, date_label, dollars, find_lines, overlap,
-    parse_dollars, price_dollars, read_in_full_hint, span_label, tokens_label, total_text,
+    GateStop, GaveUp, Graph as BrainGraph, HeldBack, Home, How as BrainHow, IssueReading,
+    IssueText, ItemDetail, Layout as BrainLayout, LineageGraph, LinkedIssue, Links, MOST_HOPS,
+    MoneyError, Neighbour, Overlap, PLUME_PRESENT, Pausing, Piece, PieceLog, PieceRow, PieceSaid,
+    PieceSpan, PieceStep, PieceTick, Planned, PlannedFeature, PlannedIdea, PlannedStanding,
+    ProgressEntry, ProjectFeatures, QuestionNode, QuestionsView, ROOST_SILENT, Related, RepoWanted,
+    ReworkLink, Row as BrainRow, RunCost, Said, Scope as BrainScope, Searchable, SessionRef,
+    SharedDesign, ShownStatus, Split, StatusRow, Taking, TimeShare, UnderWay, UnreadIssue,
+    VerificationNode, Weight, WorkNode, WorkResult, age_label, build_graph, date_label, dollars,
+    find_lines, overlap, parse_dollars, price_dollars, read_in_full_hint, span_label, tokens_label,
+    total_text,
 };
 pub use plumes::{PlumeActivity, PlumeRow, PlumesActions, PlumesView};
 pub use port::{

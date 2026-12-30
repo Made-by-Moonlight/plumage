@@ -1771,6 +1771,265 @@ mod board {
     }
 
     #[test]
+    fn an_open_item_whose_repo_is_held_by_busy_plumes_says_so_and_whether_plumage_is_paused() {
+        let world = World::new();
+        world.add_here("served", Task::Work);
+        world.claim("served", "wren").unwrap();
+        world.add_here("waiting", Task::Work);
+        let list = ListBoard {
+            store: &world.store,
+            clock: &world.clock,
+        };
+        let board = block_on(list.run()).unwrap();
+        assert_eq!(
+            board.repo_gaps.get(&name("waiting")),
+            Some(&RepoGap::Busy { paused: false })
+        );
+        world.act("served", "wren", ClaimAction::Pause).unwrap();
+        let board = block_on(list.run()).unwrap();
+        assert_eq!(
+            board.repo_gaps.get(&name("waiting")),
+            Some(&RepoGap::Busy { paused: true })
+        );
+        let get = GetItem {
+            store: &world.store,
+            clock: &world.clock,
+        };
+        let view = block_on(get.run(&name("waiting"))).unwrap();
+        assert_eq!(view.repo_gap, Some(RepoGap::Busy { paused: true }));
+    }
+
+    fn assign_with_repos(world: &World, who: &str, repos: &[&str]) -> Option<String> {
+        let assign = AssignItem {
+            store: &world.store,
+            clock: &world.clock,
+            lease: LEASE,
+        };
+        let assignee = Assignee {
+            craft: None,
+            plume: plume(who),
+            repos: repos
+                .iter()
+                .map(|repo| RepoName::parse(repo).unwrap())
+                .collect(),
+            tags: BTreeSet::new(),
+            explains_questions: true,
+        };
+        block_on(assign.run(&assignee))
+            .unwrap()
+            .map(|item| item.name.to_string())
+    }
+
+    fn keep_working_for(world: &World, raw: &str, who: &str, minutes: u64) {
+        for _ in 0..minutes * 2 {
+            world.clock.advance(Duration::from_secs(30));
+            world.act(raw, who, ClaimAction::Renew).unwrap();
+        }
+    }
+
+    #[test]
+    fn an_open_item_waits_on_plumes_that_are_busy_in_every_repo_it_needs() {
+        let world = World::new();
+        world.add_here("served", Task::Work);
+        assert_eq!(
+            assign_with_repos(&world, "wren", &["plumage", "docs"]).as_deref(),
+            Some("served")
+        );
+        world
+            .add_new(NewItem {
+                brief: Brief {
+                    repo: Some(RepoName::parse("plumage").unwrap()),
+                    reads: [RepoName::parse("docs").unwrap()].into(),
+                    ..brief()
+                },
+                ..new_item("reading", Task::Work)
+            })
+            .unwrap();
+        let list = ListBoard {
+            store: &world.store,
+            clock: &world.clock,
+        };
+        let get = GetItem {
+            store: &world.store,
+            clock: &world.clock,
+        };
+        let gap = || {
+            let board = block_on(list.run()).unwrap();
+            let view = block_on(get.run(&name("reading"))).unwrap();
+            assert_eq!(
+                board.repo_gaps.get(&name("reading")),
+                view.repo_gap.as_ref()
+            );
+            view.repo_gap
+        };
+        assert_eq!(gap(), Some(RepoGap::Busy { paused: false }));
+        keep_working_for(&world, "served", "wren", 11);
+        assert_eq!(gap(), Some(RepoGap::Busy { paused: false }));
+        world.act("served", "wren", ClaimAction::Pause).unwrap();
+        assert_eq!(gap(), Some(RepoGap::Busy { paused: true }));
+    }
+
+    #[test]
+    fn plumage_paused_at_once_says_so_while_the_repo_was_asked_for_lately() {
+        let world = World::new();
+        world.add_here("served", Task::Work);
+        world.add_here("waiting", Task::Work);
+        assert_eq!(
+            assign_with_repos(&world, "wren", &["plumage"]).as_deref(),
+            Some("served")
+        );
+        world.act("served", "wren", ClaimAction::Pause).unwrap();
+        let get = GetItem {
+            store: &world.store,
+            clock: &world.clock,
+        };
+        let view = block_on(get.run(&name("waiting"))).unwrap();
+        assert_eq!(view.repo_gap, Some(RepoGap::Busy { paused: true }));
+    }
+
+    #[test]
+    fn an_open_item_names_only_the_repo_no_machine_has_when_others_are_busy() {
+        let world = World::new();
+        world.add_here("served", Task::Work);
+        assert_eq!(
+            assign_with_repos(&world, "wren", &["plumage"]).as_deref(),
+            Some("served")
+        );
+        keep_working_for(&world, "served", "wren", 11);
+        world
+            .add_new(NewItem {
+                brief: Brief {
+                    repo: Some(RepoName::parse("plumage").unwrap()),
+                    reads: [RepoName::parse("docs").unwrap()].into(),
+                    ..brief()
+                },
+                ..new_item("reading", Task::Work)
+            })
+            .unwrap();
+        let get = GetItem {
+            store: &world.store,
+            clock: &world.clock,
+        };
+        let view = block_on(get.run(&name("reading"))).unwrap();
+        assert_eq!(
+            view.repo_gap,
+            Some(RepoGap::Unserved(vec![RepoName::parse("docs").unwrap()]))
+        );
+    }
+
+    fn repo_gap_seen_by(world: &World, raw: &str) -> Option<RepoGap> {
+        let list = ListBoard {
+            store: &world.store,
+            clock: &world.clock,
+        };
+        let get = GetItem {
+            store: &world.store,
+            clock: &world.clock,
+        };
+        let board = block_on(list.run()).unwrap();
+        let view = block_on(get.run(&name(raw))).unwrap();
+        assert_eq!(board.repo_gaps.get(&name(raw)), view.repo_gap.as_ref());
+        view.repo_gap
+    }
+
+    #[test]
+    fn a_free_plume_beside_a_busy_one_leaves_the_repo_reachable() {
+        let world = World::new();
+        world.add_here("served", Task::Work);
+        assert_eq!(
+            assign_with_repos(&world, "wren", &["plumage"]).as_deref(),
+            Some("served")
+        );
+        assert_eq!(assign_with_repos(&world, "lark", &["plumage"]), None);
+        world.add_here("waiting", Task::Work);
+        assert_eq!(repo_gap_seen_by(&world, "waiting"), None);
+    }
+
+    #[test]
+    fn a_free_plume_beside_a_paused_one_leaves_the_repo_reachable() {
+        let world = World::new();
+        world.add_here("served", Task::Work);
+        assert_eq!(
+            assign_with_repos(&world, "wren", &["plumage"]).as_deref(),
+            Some("served")
+        );
+        world.act("served", "wren", ClaimAction::Pause).unwrap();
+        assert_eq!(assign_with_repos(&world, "lark", &["plumage"]), None);
+        world.add_here("waiting", Task::Work);
+        assert_eq!(repo_gap_seen_by(&world, "waiting"), None);
+    }
+
+    #[test]
+    fn every_plume_busy_says_so_and_says_paused_only_once_all_are_paused() {
+        let world = World::new();
+        world.add_here("first", Task::Work);
+        world.add_here("second", Task::Work);
+        let wren = assign_with_repos(&world, "wren", &["plumage"]).unwrap();
+        let lark = assign_with_repos(&world, "lark", &["plumage"]).unwrap();
+        assert_ne!(wren, lark);
+        world.add_here("waiting", Task::Work);
+        assert_eq!(
+            repo_gap_seen_by(&world, "waiting"),
+            Some(RepoGap::Busy { paused: false })
+        );
+        world.act(&wren, "wren", ClaimAction::Pause).unwrap();
+        assert_eq!(
+            repo_gap_seen_by(&world, "waiting"),
+            Some(RepoGap::Busy { paused: false })
+        );
+        world.act(&lark, "lark", ClaimAction::Pause).unwrap();
+        assert_eq!(
+            repo_gap_seen_by(&world, "waiting"),
+            Some(RepoGap::Busy { paused: true })
+        );
+    }
+
+    #[test]
+    fn a_free_plume_silent_for_longer_than_the_window_does_not_count() {
+        let world = World::new();
+        world.add_here("served", Task::Work);
+        assert_eq!(
+            assign_with_repos(&world, "wren", &["plumage"]).as_deref(),
+            Some("served")
+        );
+        assert_eq!(assign_with_repos(&world, "lark", &["plumage"]), None);
+        keep_working_for(&world, "served", "wren", 11);
+        world.add_here("waiting", Task::Work);
+        assert_eq!(
+            repo_gap_seen_by(&world, "waiting"),
+            Some(RepoGap::Busy { paused: false })
+        );
+    }
+
+    #[test]
+    fn a_designer_in_the_repo_is_not_a_free_plume() {
+        use plumage_kernel::{PlumePresence, PlumeRole};
+        let world = World::new();
+        world.add_here("served", Task::Work);
+        assert_eq!(
+            assign_with_repos(&world, "wren", &["plumage"]).as_deref(),
+            Some("served")
+        );
+        block_on(plumage_backend_app::PresenceStore::note_plume(
+            &world.store,
+            &PlumePresence {
+                plume: plume("aerie"),
+                role: PlumeRole::Designer,
+                repos: [RepoName::parse("plumage").unwrap()].into(),
+                tags: BTreeSet::new(),
+                asked_at: UnixMillis::new(0),
+                craft: None,
+            },
+        ))
+        .unwrap();
+        world.add_here("waiting", Task::Work);
+        assert_eq!(
+            repo_gap_seen_by(&world, "waiting"),
+            Some(RepoGap::Busy { paused: false })
+        );
+    }
+
+    #[test]
     fn verified_work_gets_one_rework_for_a_commit_and_reason() {
         let world = World::new();
         world.add_here("x", Task::Work);

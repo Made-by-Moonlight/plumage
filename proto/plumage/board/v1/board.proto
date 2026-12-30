@@ -178,8 +178,14 @@ message Item {
   // Set on an open item that names no repo, and no repo can be taken from the work it verifies, so
   // no plume can ever be offered it.
   bool names_no_repo = 25;
-  // The repos an open item needs that no roost asked for work in lately, so no plume is offered it.
+  // The repos an open item needs that no machine has, so no plume is offered it. Each is a repo no
+  // roost asked for work in lately.
   repeated string unserved_repos = 26;
+  // Set on an open item whose repos are held by machines that are all busy with work, so no plume
+  // is free to take it.
+  bool repos_busy = 32;
+  // Set with repos_busy when all the work those busy machines hold is paused.
+  bool plumage_paused = 33;
   // The plumes that put the item back because it changes the same files as work in progress, and
   // are not offered it until that work ends or the wait lapses, ordered by name.
   repeated HeldBack held_back = 27;

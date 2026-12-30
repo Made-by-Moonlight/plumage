@@ -16,6 +16,7 @@ CardDto _card(
   when: 'now',
   tags: tags,
   withdrawn: false,
+  projectSuspended: false,
   priority: false,
   linkLines: const [],
   chain: const [],
