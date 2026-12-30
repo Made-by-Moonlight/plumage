@@ -1,7 +1,7 @@
 use plumage_client_app::{
     Accepted, Archival, Assignee, IdeaSourceView, IdeaView, OpenWork, OtherWork, ProjectApi,
     ProjectApiError, ProjectGates, ProjectIdeas, ProjectList, ProjectOpen, ProjectView, Proposing,
-    WorkBrief,
+    Suspended, WorkBrief,
 };
 use plumage_kernel::{
     AnswerText, BuiltDifferently, ChatFiling, ChatImage, ChatMessage, ChatProposal, CheckCommand,
@@ -9,8 +9,8 @@ use plumage_kernel::{
     Giver, Handled, IdeaLevel, ItemName, KeptDesign, Line, MergeGates, NamedWork, Outcome,
     PlumeName, Preview, PreviewFailure, Previewed, Project, ProjectId, ProposalId, Prose,
     QuestionId, RepoName, SentItem, Settlement, SignOff, Spec, SpecCause, SpecLine, SpecLineId,
-    SpecWording, Title, Told, TrackerName, UnixMillis, Work, WorkId, WorkIdeas, WorkRef, WorkState,
-    WorkWait, WorkWaits,
+    SpecWording, Suspension, Title, Told, TrackerName, UnixMillis, Work, WorkId, WorkIdeas,
+    WorkRef, WorkState, WorkWait, WorkWaits,
 };
 use plumage_protocol::brain::v1::FeatureItem as BrainFeatureItem;
 use plumage_protocol::project::v1 as pb;
@@ -304,6 +304,7 @@ fn project(sent: &pb::Project) -> Result<Project, WireError> {
         id: project_id("project.id", &sent.id)?,
         title: Title::parse(&sent.title).map_err(WireError::BadTitle)?,
         created_at: UnixMillis::new(sent.created_at_ms),
+        suspended: sent.suspended.as_ref().map(wire::suspension).transpose()?,
     })
 }
 
@@ -1287,6 +1288,55 @@ impl ProjectApi for GrpcBoardApi {
             .map_err(into_project_error)?
             .into_inner();
         project_gates(&response.gates, &response.changes)
+    }
+
+    async fn suspend_project(
+        &self,
+        project: &ProjectId,
+        by: &PlumeName,
+        ends_sessions: bool,
+    ) -> Result<Suspended, ProjectApiError> {
+        let response = self
+            .project
+            .clone()
+            .suspend_project(pb::SuspendProjectRequest {
+                project: project.to_string(),
+                by: by.to_string(),
+                ends_sessions,
+            })
+            .await
+            .map_err(into_project_error)?
+            .into_inner();
+        let sent = response
+            .suspension
+            .ok_or_else(|| unreadable(WireError::MissingSuspension))?;
+        Ok(Suspended {
+            suspension: wire::suspension(&sent).map_err(unreadable)?,
+            began: response.began,
+        })
+    }
+
+    async fn unsuspend_project(
+        &self,
+        project: &ProjectId,
+        by: &PlumeName,
+    ) -> Result<Option<Suspension>, ProjectApiError> {
+        let response = self
+            .project
+            .clone()
+            .unsuspend_project(pb::UnsuspendProjectRequest {
+                project: project.to_string(),
+                by: by.to_string(),
+            })
+            .await
+            .map_err(into_project_error)?
+            .into_inner();
+        response
+            .ended
+            .as_ref()
+            .map(wire::suspension)
+            .transpose()
+            .map_err(unreadable)
     }
 
     async fn item_merge_gates(&self, item: &ItemName) -> Result<MergeGates, ProjectApiError> {

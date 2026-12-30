@@ -276,7 +276,8 @@ fn label_of(idea: &Idea, text: &str) -> Result<Title, SyncIdeasError> {
 /// says the idea to the designer, who writes the spec and proposes, then waits for the person. Build
 /// it does the same and then takes what the designer proposes, so the work is built and merges by
 /// its project's gates. At most five ideas wait worked out at once. The tracker is told only when
-/// the work starts, when it needs the person, and when it has merged.
+/// the work starts, when it needs the person, and when it has merged. The ideas of a suspended
+/// project still come in, and are neither said nor taken until it goes on.
 pub struct SyncIdeas<'a, S, T, C> {
     pub store: &'a S,
     pub tracker: &'a T,
@@ -308,13 +309,13 @@ where
     async fn source(&self, source: &IdeaSource, tag: Option<&str>) -> Result<(), SyncIdeasError> {
         let project = &source.project;
         let projects = self.store.projects().await.map_err(unavailable)?;
-        if projects.iter().all(|known| &known.id != project) {
+        let Some(known) = projects.iter().find(|known| &known.id == project) else {
             self.store
                 .drop_idea_source(project)
                 .await
                 .map_err(unavailable)?;
             return Ok(());
-        }
+        };
         let mut trouble = None;
         match self.tracker.ideas(source, tag).await {
             Ok(SeenIdeas::Unchanged) => {}
@@ -332,7 +333,7 @@ where
                 });
             }
         }
-        if let Some(error) = self.advance(source).await? {
+        if let Some(error) = self.advance(source, known.suspended.is_some()).await? {
             trouble.get_or_insert(error);
         }
         trouble.map_or(Ok(()), Err)
@@ -364,7 +365,11 @@ where
         Ok(())
     }
 
-    async fn advance(&self, source: &IdeaSource) -> Result<Option<SyncIdeasError>, SyncIdeasError> {
+    async fn advance(
+        &self,
+        source: &IdeaSource,
+        waits: bool,
+    ) -> Result<Option<SyncIdeasError>, SyncIdeasError> {
         let project = &source.project;
         let mut trouble = None;
         let mut ahead = self.worked_out_ahead(project).await?;
@@ -377,10 +382,17 @@ where
             if !idea.level.is_worked_out() || idea.told == Told::Closed {
                 continue;
             }
-            let Some(mut now) = self.deliver(source, idea, &by, &mut ahead).await? else {
+            let delivered = if waits {
+                Some(idea)
+            } else {
+                self.deliver(source, idea, &by, &mut ahead).await?
+            };
+            let Some(mut now) = delivered else {
                 continue;
             };
-            self.accept(project, &now, &by).await?;
+            if !waits {
+                self.accept(project, &now, &by).await?;
+            }
             if let Some(error) = self.tell(source, &mut now).await? {
                 trouble.get_or_insert(error);
             }

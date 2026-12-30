@@ -76,7 +76,8 @@ class GatesLine extends StatelessWidget {
               style: TextButton.styleFrom(
                 foregroundColor: colors.accent,
                 minimumSize: const Size(0, 44),
-                textStyle: const TextStyle(fontWeight: FontWeight.w500),
+                textStyle: Theme.of(context).textTheme.labelLarge
+                    ?.copyWith(fontWeight: FontWeight.w500),
               ),
               child: Text(isEditing ? 'Done' : 'Change'),
             ),
@@ -107,7 +108,8 @@ class GatesEditor extends StatelessWidget {
           foregroundColor: colors.text2,
           minimumSize: const Size(0, 44),
           padding: const EdgeInsets.symmetric(horizontal: 8),
-          textStyle: const TextStyle(fontSize: 13, fontWeight: FontWeight.w500),
+          textStyle: Theme.of(context).textTheme.labelLarge
+              ?.copyWith(fontSize: 13, fontWeight: FontWeight.w500),
         ),
         child: Text(words),
       ),

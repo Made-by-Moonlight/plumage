@@ -4,7 +4,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use plumage_client_app::{
     CiState, FailedCheck, Forge, MergeError, MergeMethod, OpenPullRequestError, PullRequest,
-    PullState, ReadCiError, RepoSource,
+    PullState, ReadCiError, RepoSource, Toolchain,
 };
 use plumage_kernel::{BranchName, CommitId, Fault};
 
@@ -20,6 +20,7 @@ pub struct FakeMerge {
 
 #[derive(Debug, Default)]
 struct World {
+    toolchain: Toolchain,
     pulls: Vec<PullRequest>,
     titles: Vec<String>,
     branches: HashMap<BranchName, CommitId>,
@@ -51,6 +52,10 @@ pub struct FakeForge(Arc<Mutex<World>>);
 impl FakeForge {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    pub fn toolchain(&self) -> Toolchain {
+        self.world().toolchain.clone()
     }
 
     pub fn titles(&self) -> Vec<String> {
@@ -106,6 +111,20 @@ impl FakeForge {
 
     pub fn close_pull(&self, branch: &BranchName) {
         self.world().closed.insert(branch.clone());
+    }
+
+    pub fn open_pull(&self, branch: &BranchName) {
+        let opened = self.opened(branch, "");
+        debug_assert!(opened.is_ok(), "{opened:?}");
+    }
+
+    pub fn merge_pull(&self, branch: &BranchName, landed: &CommitId) {
+        for pull in &mut self.world().pulls {
+            if pull.branch == *branch {
+                pull.merged = true;
+                pull.merge_commit = Some(landed.clone());
+            }
+        }
     }
 
     pub fn closed_with_comment(&self) -> Vec<(BranchName, String)> {
@@ -214,6 +233,7 @@ impl FakeForge {
             .ok_or_else(|| OpenPullRequestError::BranchNotPushed(branch.clone()))?;
         let pull = PullRequest {
             number: world.pulls.len() as u64 + 1,
+            name: format!("pull request #{}", world.pulls.len() + 1),
             branch: branch.clone(),
             head,
             merged: false,
@@ -330,6 +350,10 @@ impl FakeForge {
 }
 
 impl Forge for FakeForge {
+    fn use_toolchain(&self, toolchain: &Toolchain) {
+        self.world().toolchain = toolchain.clone();
+    }
+
     fn find_or_open(
         &self,
         _repo: &RepoSource,

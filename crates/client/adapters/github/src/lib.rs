@@ -7,15 +7,15 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use plumage_client_app::{
-    CiState, FailedCheck, Forge, MergeError, MergeMethod, OpenPullRequestError, PullRequest,
-    PullState, ReadCiError, RepoSource,
+    CiState, FailedCheck, Forge, HostLogin, MergeError, MergeMethod, OpenPullRequestError,
+    PullRequest, PullState, ReadCiError, RepoSource, Toolchain,
 };
 use plumage_client_domain::is_semantic;
 use plumage_kernel::{BranchName, CommitId, Fault};
 
 use crate::fault::GithubFault;
 use crate::gh::{ApiErrorDetail, GhCli, GhFailure};
-use crate::remote::Repository;
+use crate::remote::{GITHUB, Repository, SSH_HOST};
 use crate::wire::{
     Annotation, CheckRun, CheckRunsResponse, CombinedStatus, Count, JobDetail, MergeResponse,
     PullRequestSummary, RepositoryInfo, aggregate_ci, decode_json, has_no_runner_annotation,
@@ -49,6 +49,14 @@ impl GithubForge {
     pub fn with_timeout(mut self, limit: Duration) -> Self {
         self.gh = self.gh.with_timeout(limit);
         self
+    }
+
+    pub fn is_home(host: &str) -> bool {
+        host == GITHUB || host == SSH_HOST
+    }
+
+    pub async fn login_to(&self, host: &str) -> HostLogin {
+        self.gh.login_to(host).await
     }
 
     async fn read_check_runs(
@@ -516,6 +524,10 @@ impl GithubForge {
 }
 
 impl Forge for GithubForge {
+    fn use_toolchain(&self, toolchain: &Toolchain) {
+        self.gh.use_toolchain(toolchain);
+    }
+
     async fn find_or_open(
         &self,
         repo: &RepoSource,

@@ -682,6 +682,59 @@ mod agent_session {
     }
 
     #[test]
+    fn a_builder_with_no_matching_entries_is_still_told_when_to_recall_and_learn() {
+        let world = World::with_item("a");
+        let mut session = world.open("tawny");
+
+        let text = say(&mut session, AgentCall::Whoami).text;
+
+        let look = text.find("`recall` what the brain holds about it").unwrap();
+        let steps = text.find("Do this:").unwrap();
+        let write = text.find("4. Before you submit, use `learn`").unwrap();
+        let submit = text.find("5. Call `submit`").unwrap();
+        assert!(look < steps && steps < write && write < submit, "{text}");
+        for part in [
+            "where something lives, why it is built that way, or a trap and its way out",
+            "One fact per entry, in a sentence or two",
+            "several facts are several entries, never a summary",
+            "Update the entry that already holds a fact instead of adding another",
+            "Do not write what the code, the item's notes or git history already say, progress on the item, or a rule a check can enforce",
+            "If nothing is worth keeping, write nothing",
+        ] {
+            assert!(text.contains(part), "{part:?} missing from {text}");
+        }
+        assert!(!text.contains("Matching entries from the brain"), "{text}");
+    }
+
+    #[test]
+    fn a_builder_that_wrote_nothing_can_still_submit() {
+        let world = World::with_item("a");
+        let mut session = world.working("tawny");
+        world.files.write(session.folder(), "feature", "done");
+
+        block_on(session.submit(prose("Done."), None, None)).unwrap();
+
+        assert_eq!(world.board.submissions(), 1);
+    }
+
+    #[test]
+    fn a_verifier_is_told_to_recall_first_and_not_to_write() {
+        let world = World::with_item("a");
+        let reviewed = world.land("feature", "done");
+        world.finish("a", "Tokens rotate.", Some(reviewed));
+        world.add("verify-a", Some("a"), Links::default());
+        let mut session = world.open("tawny");
+
+        let text = say(&mut session, AgentCall::Whoami).text;
+
+        assert!(
+            text.contains("`recall` what the brain holds about it")
+                && !text.contains("Before you submit, use `learn`"),
+            "{text}"
+        );
+    }
+
+    #[test]
     fn a_verifier_gets_the_commit_and_what_to_judge_but_keeps_nothing() {
         let world = World::with_item("a");
         let reviewed = world.land("feature", "done");
@@ -1438,6 +1491,52 @@ mod agent_session {
         ] {
             assert!(text.contains(part), "{part:?} is not in {text}");
         }
+    }
+
+    #[test]
+    fn a_builder_is_told_to_draw_its_screens_and_open_them_beside_the_designs_pictures() {
+        let world = World::new();
+        world
+            .files
+            .push_from_elsewhere(&design(), DEFAULT_BRANCH, "spec", "tokens live a day")
+            .unwrap();
+        world.add_reading("a", &[design()]);
+        let mut session = world.open("tawny");
+
+        let text = say(&mut session, AgentCall::Whoami).text;
+
+        for part in [
+            "draw the ones you changed, open each beside the design's picture",
+            "put right what differs before you submit. Say what still differs.",
+        ] {
+            assert!(text.contains(part), "{part:?} is not in {text}");
+        }
+        assert!(!text.contains("open the kept pictures"), "{text}");
+    }
+
+    #[test]
+    fn a_checker_is_told_to_open_the_kept_pictures_beside_the_designs_and_go_by_them() {
+        let world = World::with_item("a");
+        world
+            .files
+            .push_from_elsewhere(&design(), DEFAULT_BRANCH, "spec", "tokens live a day")
+            .unwrap();
+        let commit = world.land("feature", "done");
+        world.finish("a", "Tokens rotate.", Some(commit));
+        let mut check = world.draft("verify-a", Some("a"), Links::default());
+        check.brief.reads = vec![design()];
+        block_on(world.board.add(&check)).unwrap();
+        let mut session = world.working("tawny");
+
+        let text = say(&mut session, AgentCall::Whoami).text;
+
+        for part in [
+            "open the kept pictures of the work's screens beside the design's pictures",
+            "go by what they show, not by reading the code",
+        ] {
+            assert!(text.contains(part), "{part:?} is not in {text}");
+        }
+        assert!(!text.contains("draw the ones you changed"), "{text}");
     }
 
     #[test]
@@ -2504,6 +2603,36 @@ mod agent_session {
         assert!(world.item("idea").card.needs_person);
         assert!(matches!(session.standing(), Standing::Working { .. }));
         assert!(world.is_held("greeting", "tawny"));
+    }
+
+    #[test]
+    fn a_suggestion_is_in_the_project_of_the_plumes_own_item_unless_it_is_about_another_repo() {
+        let world = World::new();
+        let finch = || Links {
+            project: Some("finch".parse().unwrap()),
+            ..Links::default()
+        };
+        world.add("greeting", None, finch());
+        let mut session = world.working("tawny");
+        let project = |raw: &str| world.item(raw).card.project.map(|id| id.to_string());
+
+        block_on(session.suggest(piece("beside"))).unwrap();
+        assert_eq!(project("beside").as_deref(), Some("finch"));
+
+        let mut elsewhere = piece("elsewhere");
+        elsewhere.brief.repo = Some("far-away".parse().unwrap());
+        block_on(session.suggest(elsewhere)).unwrap();
+        assert_eq!(project("elsewhere"), None);
+
+        let mut named = piece("named");
+        named.links.project = Some("wren".parse().unwrap());
+        block_on(session.suggest(named)).unwrap();
+        assert_eq!(project("named").as_deref(), Some("wren"));
+
+        let mut bound = piece("bound");
+        bound.links.parent = Some(name("elsewhere"));
+        block_on(session.suggest(bound)).unwrap();
+        assert_eq!(project("bound"), None);
     }
 
     #[test]

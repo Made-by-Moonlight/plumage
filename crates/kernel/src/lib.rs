@@ -58,7 +58,7 @@ pub use phase::{Phase, StatusSource};
 pub use presence::{PlumePresence, PlumeRole};
 pub use project::{
     ChatFiling, ChatImage, ChatMessage, ChatProposal, ImageError, ImageKind, PICTURES_ONLY,
-    Project, Work, WorkIdeas, WorkState,
+    PastSuspension, Project, Suspension, Work, WorkIdeas, WorkState,
 };
 pub use question::{Opening, Question, Settled, Stage, Statement, Step, Turn};
 pub use release_reason::ReleaseReason;

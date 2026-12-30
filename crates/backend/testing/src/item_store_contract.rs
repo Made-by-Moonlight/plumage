@@ -104,6 +104,7 @@ fn links() -> Result<Links, Breach> {
             "fixture ids are valid",
         )?),
         issues: issue_refs()?,
+        project: Some(must(ProjectId::parse("shop"), "fixture ids are valid")?),
         design: Some(DesignWait {
             project: must(ProjectId::parse("shop"), "fixture ids are valid")?,
             name: text(Line::parse("checkout"))?,
@@ -942,6 +943,7 @@ async fn keeps_merge_waits<S: ItemStore>(store: &S) -> Result<(), Breach> {
     let stored = read_back(store, &waiting, check).await?;
     let settled = Item {
         merge_wait: None,
+        suspended: None,
         ..waiting
     };
     must(store.update(&settled, stored.revision).await, check)?;
@@ -1070,6 +1072,10 @@ fn edit(by: &str, at: i64, was: &[&str]) -> Result<ItemEdit, Breach> {
             FieldChange {
                 field: ItemField::Priority,
                 was: vec!["ordinary".to_owned()],
+            },
+            FieldChange {
+                field: ItemField::Project,
+                was: vec!["shop".to_owned()],
             },
         ],
     })

@@ -9,7 +9,8 @@ use plumage_backend_domain::{
 use plumage_kernel::{
     CheckCommand, ChoicesError, CommitId, CommitIdError, DecisionId, DesignWait, ImageError,
     IssueRef, IssueRefError, ItemLevel, ItemName, Line, NameError, Outcome, PlumeName, ProjectId,
-    Prose, Remark, RepoName, Tag, TextError, Title, TitleError, UnixMillis, Verdict, VerifyWhen,
+    Prose, Remark, RepoName, Suspension, Tag, TextError, Title, TitleError, UnixMillis, Verdict,
+    VerifyWhen,
 };
 use plumage_kernel::{
     Craft, EffortLevel, GateKind, MergeWait, ModelName, PlumePresence, PlumeRole, Withdrawal,
@@ -64,6 +65,10 @@ pub struct ItemRow {
     design_project: Option<String>,
     design_name: Option<String>,
     merge_gate: Option<String>,
+    project: Option<String>,
+    suspended_by: Option<String>,
+    suspended_at: Option<i64>,
+    ends_sessions: Option<bool>,
     harness: Option<String>,
     model: Option<String>,
     effort: Option<String>,
@@ -244,6 +249,7 @@ pub struct Columns<'a> {
     pub design_project: Option<&'a str>,
     pub design_name: Option<&'a str>,
     pub merge_gate: Option<&'a str>,
+    pub project: Option<&'a str>,
     pub harness: Option<&'a str>,
     pub model: Option<&'a str>,
     pub effort: Option<&'a str>,
@@ -268,12 +274,11 @@ pub fn joined<'t>(parts: impl Iterator<Item = &'t str>, separator: &str) -> Stri
 
 impl<'a> Columns<'a> {
     pub fn of(item: &'a Item) -> Self {
-        let verifies = verified(&item.task);
         let Item { brief, links, .. } = item;
         let base = Columns {
             name: item.name.as_str(),
             title: item.title.as_str(),
-            verifies,
+            verifies: verified(&item.task),
             tags: joined(item.tags.iter().map(Tag::as_str), " "),
             outcome: brief.outcome.as_ref().map(Outcome::as_str),
             why: brief.why.as_ref().map(Prose::as_str),
@@ -317,6 +322,7 @@ impl<'a> Columns<'a> {
                 .map(|spent| i64::try_from(spent.as_millis()).unwrap_or(i64::MAX)),
             merge_why: item.merge_wait.as_ref().map(|wait| wait.why.as_str()),
             merge_gate: held_at(item),
+            project: links.project.as_ref().map(ProjectId::as_str),
             merge_pull: item
                 .merge_wait
                 .as_ref()
@@ -536,6 +542,7 @@ impl ItemRow {
                     .worked_ms
                     .map(|spent| Duration::from_millis(u64::try_from(spent).unwrap_or(0))),
                 merge_wait: self.merge_wait()?,
+                suspended: self.suspension()?,
             },
             revision: Revision(revision),
         })
@@ -590,6 +597,17 @@ impl ItemRow {
         })))
     }
 
+    fn suspension(&self) -> Result<Option<Suspension>, CorruptRow> {
+        let (Some(by), Some(at)) = (self.suspended_by.as_deref(), self.suspended_at) else {
+            return Ok(None);
+        };
+        Ok(Some(Suspension {
+            by: PlumeName::parse(by).map_err(bad_name(&self.name, "suspended_by"))?,
+            at: UnixMillis::new(at),
+            ends_sessions: self.ends_sessions.unwrap_or_default(),
+        }))
+    }
+
     fn withdrawal(&self) -> Result<Option<Withdrawal>, CorruptRow> {
         let row = self.name.as_str();
         let Some(by) = self.withdrawn_by.as_deref() else {
@@ -614,6 +632,8 @@ impl ItemRow {
     fn links(&self) -> Result<Links, CorruptRow> {
         let row = self.name.as_str();
         Ok(Links {
+            project: optional(self.project.as_deref(), ProjectId::parse)
+                .map_err(bad_name(row, "project"))?,
             parent: optional(self.parent.as_deref(), ItemName::parse)
                 .map_err(bad_name(row, "parent"))?,
             needs: self

@@ -47,7 +47,7 @@ impl<P: RoostPorts> Keeper<P> {
             Some(First::Left(hold)) => {
                 self.clean_up().await?;
                 return match hold {
-                    Hold::Ours | Hold::Done => Ok(Rest::No),
+                    Hold::Ours | Hold::OursToEnd | Hold::Done => Ok(Rest::No),
                     Hold::Lost => self.lost(self.ports.pace().unfinished),
                 };
             }
@@ -115,7 +115,7 @@ impl<P: RoostPorts> Keeper<P> {
         loop {
             self.ports.clock().sleep(self.ports.pace().renew).await;
             match self.keep_hold(item).await {
-                Ok(Hold::Ours) => {}
+                Ok(Hold::Ours | Hold::OursToEnd) => {}
                 Ok(gone @ (Hold::Done | Hold::Lost)) => return gone,
                 Err(_) => continue,
             }
@@ -203,7 +203,7 @@ impl<P: RoostPorts> Keeper<P> {
                     .await;
                 match reported {
                     Err(ReportChecksError::LeaseExpired) => match self.keep_hold(name).await? {
-                        Hold::Ours => {
+                        Hold::Ours | Hold::OursToEnd => {
                             let board = self.board();
                             Ok(board
                                 .report_checks(name, &plume, commit, runs, merged_commit)

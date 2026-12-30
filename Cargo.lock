@@ -2870,6 +2870,22 @@ version = "0.0.0"
 dependencies = [
  "plumage-client-app",
  "plumage-client-domain",
+ "plumage-client-testing",
+ "plumage-kernel",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
+]
+
+[[package]]
+name = "plumage-client-gitlab"
+version = "0.0.0"
+dependencies = [
+ "plumage-client-app",
+ "plumage-client-domain",
+ "plumage-client-testing",
  "plumage-kernel",
  "serde",
  "serde_json",
@@ -2990,6 +3006,7 @@ dependencies = [
  "plumage-client-control",
  "plumage-client-git",
  "plumage-client-github",
+ "plumage-client-gitlab",
  "plumage-client-mcp",
  "plumage-client-records",
  "plumage-client-systemd",

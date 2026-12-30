@@ -8,6 +8,8 @@ Folder: <folder>
 Commit: <commit>
 The files are exactly that commit. They were put there just now, after you started, so read them again. Nothing you change there is kept.
 
+Before you explore code or a repo you do not know, `recall` what the brain holds about it.
+
 Do this:
 1. Find out for yourself whether the outcome of a is true. Do not rely on what its builder says.
 2. No check results came with this commit, so Plumage cannot tell you whether the checks of a pass. Run them if your harness lets you. Judge the work against its outcome and every point listed for the verifier.

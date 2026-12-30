@@ -117,7 +117,7 @@ fn a_conflict_goes_back_to_the_same_plume_and_item_and_nothing_is_verified() {
     let prompt = &world.0.harnesses.prompts()[1];
     assert!(
         prompt.contains(
-            "| Pull request #1 conflicts with the default branch in: src/lib.rs, Cargo.lock"
+            "| The branch of pull request #1 conflicts with the default branch in: src/lib.rs, Cargo.lock"
         ) && prompt.contains("try 1 of 3")
             && prompt.contains("`submit`"),
         "{prompt}"

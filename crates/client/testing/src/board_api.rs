@@ -18,8 +18,8 @@ use plumage_kernel::{
     AnswerText, BrainEntry, BrainField, BrainFreshness, BrainOverlap, CheckCommand, CommitId,
     Decision, DesignWait, EntryDraft, EntryName, Fault, FieldChange, ItemEdit, ItemField, ItemKind,
     ItemName, KeptDesign, MergeWait, Opening, PlumeName, PlumePresence, PlumeRole, Prose, Question,
-    QuestionId, Remark, RepoName, ReworkReason, Settled, Stage, Step, UnixMillis, Verdict,
-    VerifyAgainReason, Withdrawal, WorkId,
+    QuestionId, Remark, RepoName, ReworkReason, Settled, Stage, Step, Suspension, UnixMillis,
+    Verdict, VerifyAgainReason, Withdrawal, WorkId,
 };
 
 use crate::{FakeClock, InjectedFault};
@@ -178,10 +178,13 @@ impl State {
             to_explain: None,
             withdrawn: None,
             waits_on_withdrawn: Vec::new(),
+            suspended: None,
+            waits_on_suspended: Vec::new(),
             repo_gap: None,
             needs: draft.links.needs.clone(),
             reworks: draft.links.reworks.clone(),
             decided_in: None,
+            project: draft.links.project.clone(),
             decision: None,
             claimed_before: false,
             picked_up_at: None,
@@ -315,6 +318,14 @@ impl FakeBoardApi {
                 && let CardState::Claimed { plume, .. } = &item.card.state
             {
                 item.card.state = done(&item.card.state, plume, now, None);
+            }
+        }
+    }
+
+    pub fn suspend(&self, name: &ItemName, suspension: Option<&Suspension>) {
+        for item in &mut self.state().items {
+            if &item.card.name == name {
+                item.card.suspended = suspension.cloned().map(Box::new);
             }
         }
     }
@@ -641,6 +652,22 @@ impl FakeBoardApi {
         Ok(card.clone())
     }
 
+    fn can_need(
+        state: &State,
+        name: &ItemName,
+        changes: &ItemChanges,
+    ) -> Result<(), BoardApiError> {
+        for need in changes.needs.iter().flatten() {
+            if need == name {
+                return Err(BoardApiError::NeedsItself);
+            }
+            if !state.items.iter().any(|item| &item.card.name == need) {
+                return Err(BoardApiError::UnknownLinkedItem(need.clone()));
+            }
+        }
+        Ok(())
+    }
+
     fn edit_now(
         &self,
         name: &ItemName,
@@ -655,14 +682,7 @@ impl FakeBoardApi {
             Err(_) if Self::holder_gives_checks(&state, name, by, changes) => false,
             Err(refusal) => return Err(refusal),
         };
-        for need in changes.needs.iter().flatten() {
-            if need == name {
-                return Err(BoardApiError::NeedsItself);
-            }
-            if !state.items.iter().any(|item| &item.card.name == need) {
-                return Err(BoardApiError::UnknownLinkedItem(need.clone()));
-            }
-        }
+        Self::can_need(&state, name, changes)?;
         let now = state.clock.now();
         let item = state
             .items
@@ -719,6 +739,15 @@ impl FakeBoardApi {
                 ItemField::Repo,
                 was.iter().map(ToString::to_string).collect(),
                 vec![repo.to_string()],
+            );
+        }
+        if let Some(project) = &changes.project {
+            let was = item.links.project.replace(project.clone());
+            item.card.project = Some(project.clone());
+            note(
+                ItemField::Project,
+                was.iter().map(ToString::to_string).collect(),
+                vec![project.to_string()],
             );
         }
         edited.extend(change_rank(&mut item.card, changes));
@@ -824,6 +853,14 @@ impl FakeBoardApi {
                     by: withdrawal.by.clone(),
                 });
             }
+            if let Some(card) = item.map(|item| &item.card)
+                && let Some(suspension) = &card.suspended
+                && card.state == CardState::Open
+            {
+                return Err(BoardApiError::Suspended {
+                    by: suspension.by.clone(),
+                });
+            }
             match state.check_hold(name, plume) {
                 Ok(()) | Err(BoardApiError::LeaseExpired | BoardApiError::NotClaimed) => Ok(()),
                 Err(error) => Err(error),
@@ -874,6 +911,7 @@ impl FakeBoardApi {
             .find(|(item, seen)| {
                 seen.state == CardState::Open
                     && seen.withdrawn.is_none()
+                    && seen.suspended.is_none()
                     && item
                         .brief
                         .repo

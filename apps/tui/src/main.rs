@@ -87,6 +87,13 @@ struct AddArgs {
     )]
     repo: Option<RepoName>,
     #[arg(
+        long,
+        value_name = "PROJECT",
+        help = "The project it belongs to; left out, that of the item it checks, reworks or is part \
+                of, or else the only project whose work uses the repo"
+    )]
+    project: Option<ProjectId>,
+    #[arg(
         long = "read",
         help = "Another repo to read beside it, checked out apart; repeat for more"
     )]
@@ -616,6 +623,27 @@ enum ProjectCommand {
     #[command(about = "Start a project from a title, which gives it its id.")]
     StartProject { title: String },
     #[command(
+        about = "Put a project aside so that the plumes work in others. What is being done is \
+                 finished and handed in first; work that passed its check still merges."
+    )]
+    Suspend {
+        project: ProjectId,
+        #[arg(
+            long,
+            help = "End the sessions working in it at once; their work is saved and goes back to \
+                    the board"
+        )]
+        now: bool,
+        #[arg(long = "as", help = AS_PERSON)]
+        person: Option<PlumeName>,
+    },
+    #[command(about = "Take a suspended project up again where it stopped.")]
+    Unsuspend {
+        project: ProjectId,
+        #[arg(long = "as", help = AS_PERSON)]
+        person: Option<PlumeName>,
+    },
+    #[command(
         about = "Print a project's open work with the questions waiting, and its chat, whole or \
                  of one piece of work."
     )]
@@ -971,6 +999,13 @@ struct EditArgs {
     reads: Vec<RepoName>,
     #[arg(long, help = "The one repo it changes")]
     repo: Option<RepoName>,
+    #[arg(
+        long,
+        value_name = "PROJECT",
+        help = "The project it belongs to, with everything that checks, reworks or splits it; alone, \
+                it is taken whoever holds the item"
+    )]
+    project: Option<ProjectId>,
     #[arg(
         long,
         value_enum,

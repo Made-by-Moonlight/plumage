@@ -8,8 +8,8 @@ use plumage_backend_app::{
     ProjectOpen, ProjectView, ReadDesign, ReadIdeas, ReadMergeGates, ReadPreview, ReadProject,
     ReadSpec, ReadWorkBrief, ReadWorkWaits, RemoveProject, RemoveWork, RemoveWorkWait, Reply,
     ReportBuiltDifferently, RestoreWork, RewriteSpecLine, SayInProject, SetIdeaLevel,
-    SignOffDesign, SpecStore, StartProject, TakeWork, UsageStore, WorkBrief, WorkWaitStore,
-    WriteSpecLine,
+    SignOffDesign, SpecStore, StartProject, SuspendProject, TakeWork, UnsuspendProject, UsageStore,
+    WorkBrief, WorkWaitStore, WriteSpecLine,
 };
 use plumage_backend_domain::{Assignee, ChatProposed, DefaultChecks, Lease};
 use plumage_kernel::MergeGates;
@@ -59,6 +59,7 @@ fn project(project: &Project) -> pb::Project {
         id: project.id.to_string(),
         title: project.title.as_str().to_owned(),
         created_at_ms: project.created_at.get(),
+        suspended: project.suspended.as_ref().map(wire::suspension),
     }
 }
 
@@ -1239,6 +1240,53 @@ where
         Ok(Response::new(pb::ChangeMergeGatesResponse {
             gates: listed,
             changes: records,
+        }))
+    }
+
+    async fn suspend_project(
+        &self,
+        request: Request<pb::SuspendProjectRequest>,
+    ) -> Result<Response<pb::SuspendProjectResponse>, Status> {
+        let request = request.get_ref();
+        let mut reader = Reader::default();
+        let id = reader.one("project", ProjectId::parse(&request.project));
+        let by = reader.one("by", PlumeName::parse(&request.by));
+        let (Some(id), Some(by)) = (id, by) else {
+            return Err(invalid(&reader));
+        };
+        let suspended = SuspendProject {
+            store: &*self.store,
+            clock: &*self.clock,
+        }
+        .run(&id, &by, request.ends_sessions)
+        .await
+        .map_err(|error| status::suspend_project(&error))?;
+        Ok(Response::new(pb::SuspendProjectResponse {
+            suspension: Some(wire::suspension(&suspended.suspension)),
+            began: suspended.began,
+        }))
+    }
+
+    async fn unsuspend_project(
+        &self,
+        request: Request<pb::UnsuspendProjectRequest>,
+    ) -> Result<Response<pb::UnsuspendProjectResponse>, Status> {
+        let request = request.get_ref();
+        let mut reader = Reader::default();
+        let id = reader.one("project", ProjectId::parse(&request.project));
+        let by = reader.one("by", PlumeName::parse(&request.by));
+        let (Some(id), Some(by)) = (id, by) else {
+            return Err(invalid(&reader));
+        };
+        let ended = UnsuspendProject {
+            store: &*self.store,
+            clock: &*self.clock,
+        }
+        .run(&id, &by)
+        .await
+        .map_err(|error| status::unsuspend_project(&error))?;
+        Ok(Response::new(pb::UnsuspendProjectResponse {
+            ended: ended.as_ref().map(wire::suspension),
         }))
     }
 
