@@ -884,6 +884,16 @@ message Results {
   repeated PointResult points = 1;
   // A fault that belongs to no point. Empty when there is none.
   string other = 2;
+  // Small visual differences: nothing is missing, unreadable, misleading, out of reach by keyboard
+  // or cut off. They do not fail the work.
+  repeated SmallDifference small = 3;
+}
+
+message SmallDifference {
+  // The screen it is on.
+  string screen = 1;
+  // What differs, and what it should be.
+  string what = 2;
 }
 
 message PointResult {

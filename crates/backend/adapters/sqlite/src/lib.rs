@@ -30,7 +30,7 @@ use sqlx::sqlite::{SqliteArguments, SqliteConnectOptions, SqliteJournalMode, Sql
 use sqlx::{Sqlite, SqliteConnection, SqlitePool, migrate::MigrateError};
 
 use edit::{EditColumns, EditRow, into_edits};
-use history::{CheckRunRow, PointResultRow, ProgressRow, ResultRow, StatusRow};
+use history::{CheckRunRow, PointResultRow, ProgressRow, ResultRow, SmallDifferenceRow, StatusRow};
 use question::{TurnColumns, TurnRow, by_item, into_questions};
 use row::{Columns, CorruptRow, ItemRow, PresenceRow};
 
@@ -348,6 +348,22 @@ async fn write_result(
         .execute(&mut *connection)
         .await?;
     }
+    sqlx::query("DELETE FROM item_small_differences WHERE item = ?1")
+        .bind(name.as_str())
+        .execute(&mut *connection)
+        .await?;
+    for (position, difference) in result.results.iter().flat_map(Results::small).enumerate() {
+        sqlx::query(
+            "INSERT INTO item_small_differences (item, position, screen, what) \
+             VALUES (?1,?2,?3,?4)",
+        )
+        .bind(name.as_str())
+        .bind(i64::try_from(position).unwrap_or(i64::MAX))
+        .bind(difference.screen.as_str())
+        .bind(difference.what.as_str())
+        .execute(&mut *connection)
+        .await?;
+    }
     sqlx::query("DELETE FROM item_check_runs WHERE item = ?1")
         .bind(name.as_str())
         .execute(&mut *connection)
@@ -478,6 +494,13 @@ impl ItemStore for SqliteItemStore {
         .fetch_all(&mut *snapshot)
         .await
         .map_err(unreadable)?;
+        let small: Vec<SmallDifferenceRow> = sqlx::query_as(
+            "SELECT item, screen, what FROM item_small_differences WHERE item = ?1 ORDER BY position",
+        )
+        .bind(name.as_str())
+        .fetch_all(&mut *snapshot)
+        .await
+        .map_err(unreadable)?;
         let questions: Vec<TurnRow> =
             sqlx::query_as(turns!("WHERE item = ?1 ORDER BY length(id), id, number"))
                 .bind(name.as_str())
@@ -509,7 +532,7 @@ impl ItemStore for SqliteItemStore {
                 .transpose()
                 .map_err(corrupt)?,
             result: result
-                .map(|row| row.into_result(runs, points))
+                .map(|row| row.into_result(runs, points, small))
                 .transpose()
                 .map_err(corrupt)?,
             questions: read_questions(questions)?,
@@ -754,6 +777,7 @@ async fn delete_in(
             "DELETE FROM item_steps WHERE item = ?1",
             "DELETE FROM item_check_runs WHERE item = ?1",
             "DELETE FROM item_point_results WHERE item = ?1",
+            "DELETE FROM item_small_differences WHERE item = ?1",
             "DELETE FROM question_turns WHERE question IN (SELECT id FROM questions WHERE item = ?1)",
             "DELETE FROM questions WHERE item = ?1",
         ] {
