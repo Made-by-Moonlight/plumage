@@ -20,6 +20,7 @@ mod top_bar {
 
     fn plume(name: &str, doing: Doing, notices: &[&str]) -> PlumeStatus {
         PlumeStatus {
+            waiting: Vec::new(),
             plume: name.parse().unwrap(),
             harness: "claude".to_owned(),
             repo: Some("plumage".parse().unwrap()),

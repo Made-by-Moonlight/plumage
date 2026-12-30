@@ -97,7 +97,7 @@ pub fn lapsed_wait(
     now: UnixMillis,
 ) -> Option<(StepKind, UnixMillis)> {
     match &item.state {
-        ItemState::Claimed(claim) if now >= claim.lapses_at() => {
+        ItemState::Claimed(claim) if !item.is_live(claim, now) => {
             waiting_of(item, signed, now).map(|kind| (kind, claim.lapses_at()))
         }
         ItemState::Claimed(_) | ItemState::Open | ItemState::Waiting(_) | ItemState::Done(_) => {

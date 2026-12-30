@@ -8,8 +8,8 @@ mod board {
     use plumage_backend_app::{
         Brain, BrainStore, BrainStoreError, Change, ChatStore, ChatWriteError, Clock, Detail, Edit,
         Freshness, InsertError, ItemStore, ItemStoreError, PresenceStore, Revision, Stored,
-        TakeError, TrackedIssue, Tracker, TrackerError, UpdateError, UsageStore, WorkAsked,
-        Written,
+        SuspensionWrite, TakeError, TrackedIssue, Tracker, TrackerError, UpdateError, UsageStore,
+        WorkAsked, Written,
     };
     use plumage_backend_domain::{
         ClaimLimits, DefaultChecks, DesignUsage, Item, Lease, ModelPrice, PageError, PauseLimit,
@@ -31,11 +31,11 @@ mod board {
     };
     use plumage_kernel::{
         ChatMessage, CheckCommand, Choice, Choices, CommitId, Craft, DecisionId, DraftItem,
-        EntryDraft, EntryKind, EntryName, Fault, IssueRef, ItemField, ItemName, Line, Micros,
-        Outcome, PlumeName, PlumePresence, PlumeRole, Project, ProjectId, ProposalId, Prose,
-        Question, QuestionId, ReleaseReason, Remark, RepoName, Ruling, SessionCost, Stage,
-        Statement, Step, Tag, Title, TokenUsage, UnixMillis, Verdict, VerifyAgainReason,
-        VerifyWhen, Work, WorkId,
+        EntryDraft, EntryKind, EntryName, Fault, Finding, IssueRef, ItemField, ItemName, Line,
+        Micros, Outcome, PastSuspension, PlumeName, PlumePresence, PlumeRole, PointResult, Project,
+        ProjectId, ProposalId, Prose, Question, QuestionId, ReleaseReason, Remark, RepoName,
+        Results, Ruling, SessionCost, Stage, Statement, Step, Suspension, Tag, Title, TokenUsage,
+        UnixMillis, Verdict, VerifyAgainReason, VerifyWhen, Work, WorkId,
     };
     use plumage_protocol::board::v1 as pb;
     use plumage_protocol::board::v1::board_service_client::BoardServiceClient;
@@ -244,17 +244,28 @@ mod board {
                 .change_merge_gates(project, expected, gates, record)
                 .await
         }
+        async fn suspensions(
+            &self,
+            project: &ProjectId,
+        ) -> Result<Vec<PastSuspension>, ItemStoreError> {
+            self.store.suspensions(project).await
+        }
+        async fn write_suspension(
+            &self,
+            project: &ProjectId,
+            expected: Option<&Suspension>,
+            write: &SuspensionWrite,
+            items: &[Change],
+        ) -> Result<(), ChatWriteError> {
+            self.store
+                .write_suspension(project, expected, write, items)
+                .await
+        }
         async fn merge_gate_changes(
             &self,
             project: &ProjectId,
         ) -> Result<Vec<plumage_kernel::GateRecord>, ItemStoreError> {
             self.store.merge_gate_changes(project).await
-        }
-        async fn project_of_item(
-            &self,
-            item: &plumage_kernel::ItemName,
-        ) -> Result<Option<ProjectId>, ItemStoreError> {
-            self.store.project_of_item(item).await
         }
         async fn previewed(
             &self,
@@ -312,6 +323,65 @@ mod board {
         }
         async fn plumes(&self) -> Result<Vec<PlumePresence>, ItemStoreError> {
             self.store.plumes().await
+        }
+    }
+
+    impl plumage_backend_app::IdeaStore for SharedStore {
+        async fn idea_sources(
+            &self,
+        ) -> Result<Vec<(plumage_kernel::IdeaSource, Option<String>)>, ItemStoreError> {
+            self.store.idea_sources().await
+        }
+        async fn keep_idea_source(
+            &self,
+            source: &plumage_kernel::IdeaSource,
+        ) -> Result<bool, ItemStoreError> {
+            self.store.keep_idea_source(source).await
+        }
+        async fn drop_idea_source(
+            &self,
+            project: &plumage_kernel::ProjectId,
+        ) -> Result<bool, ItemStoreError> {
+            self.store.drop_idea_source(project).await
+        }
+        async fn keep_idea_tag(
+            &self,
+            project: &plumage_kernel::ProjectId,
+            tag: Option<&str>,
+        ) -> Result<(), ItemStoreError> {
+            self.store.keep_idea_tag(project, tag).await
+        }
+        async fn ideas(
+            &self,
+            project: &plumage_kernel::ProjectId,
+        ) -> Result<Vec<plumage_kernel::Idea>, ItemStoreError> {
+            self.store.ideas(project).await
+        }
+        async fn swap_idea(
+            &self,
+            previous: Option<&plumage_kernel::Idea>,
+            next: &plumage_kernel::Idea,
+        ) -> Result<(), UpdateError> {
+            self.store.swap_idea(previous, next).await
+        }
+    }
+
+    impl plumage_backend_app::WorkWaitStore for SharedStore {
+        async fn work_waits(&self) -> Result<Vec<plumage_kernel::WorkWait>, ItemStoreError> {
+            self.store.work_waits().await
+        }
+        async fn add_work_wait(
+            &self,
+            wait: &plumage_kernel::WorkWait,
+            held: &[plumage_kernel::WorkWait],
+        ) -> Result<(), UpdateError> {
+            self.store.add_work_wait(wait, held).await
+        }
+        async fn remove_work_wait(
+            &self,
+            wait: &plumage_kernel::WorkWait,
+        ) -> Result<bool, ItemStoreError> {
+            self.store.remove_work_wait(wait).await
         }
     }
 
@@ -509,6 +579,23 @@ mod board {
         Prose::parse(raw).unwrap()
     }
 
+    fn point_passed(point: usize) -> PointResult {
+        PointResult {
+            point,
+            finding: Finding::Passed,
+        }
+    }
+
+    fn point_failed(point: usize) -> PointResult {
+        PointResult {
+            point,
+            finding: Finding::Failed {
+                wrong: prose("Old tokens still work."),
+                to_do: prose("Revoke them."),
+            },
+        }
+    }
+
     fn commit(pair: &str) -> CommitId {
         CommitId::parse(&pair.repeat(20)).unwrap()
     }
@@ -568,6 +655,15 @@ mod board {
                 api,
                 url,
             }
+        }
+
+        async fn add_judging(&self, name: &str) {
+            let mut judging = draft(name, None);
+            judging.brief.judge = vec![
+                Line::parse("Old tokens stop working").unwrap(),
+                Line::parse("A new token lasts a day").unwrap(),
+            ];
+            self.api.add(&judging).await.unwrap();
         }
 
         async fn add(&self, name: &str, verifies: Option<&str>) -> Result<(), BoardApiError> {
@@ -662,6 +758,7 @@ mod board {
                     id: chat_project(),
                     title: Title::parse("Plumage").unwrap(),
                     created_at: UnixMillis::new(1),
+                    suspended: None,
                 })
                 .await
                 .unwrap();
@@ -689,6 +786,16 @@ mod board {
                 .await
                 .unwrap();
             assert_eq!(taken.map(|brief| brief.work.id), Some(chat_work()));
+        }
+
+        async fn start_project(&self, id: &str) {
+            let project = Project {
+                id: id.parse().unwrap(),
+                title: Title::parse(id).unwrap(),
+                created_at: UnixMillis::new(0),
+                suspended: None,
+            };
+            self.store.add_project(&project).await.unwrap();
         }
 
         async fn owl_answers(&self, proposed: &Proposing) -> Result<(), ProjectApiError> {
@@ -798,10 +905,21 @@ mod board {
             plume: &str,
             verdict: Verdict,
         ) -> Result<Option<String>, BoardApiError> {
+            self.judge_by(name, plume, verdict, None).await
+        }
+
+        async fn judge_by(
+            &self,
+            name: &str,
+            plume: &str,
+            verdict: Verdict,
+            results: Option<Results>,
+        ) -> Result<Option<String>, BoardApiError> {
             let judgement = Judgement {
                 verdict,
                 reasons: prose("Old tokens still work."),
                 commit: None,
+                results,
             };
             let rework = self
                 .api
@@ -1267,6 +1385,7 @@ mod board {
                 reworks: Some(auth()),
                 decision: Some("docs/repo-design.md".parse().unwrap()),
                 decided_in: None,
+                project: None,
                 issues: [
                     "https://github.com/acme/widgets/issues/42",
                     "https://gitlab.com/acme/tools/widgets/-/issues/7",
@@ -1461,6 +1580,7 @@ mod board {
         let pausing = Pausing {
             since: started,
             until: started.plus(Duration::from_hours(8)),
+            for_checks: false,
         };
         assert!(
             matches!(&detail.card.state, CardState::Claimed { paused: Some(now), .. } if *now == pausing)
@@ -1471,6 +1591,41 @@ mod board {
 
         world.clock.advance(Duration::from_hours(1));
         assert_eq!(world.assign("snowy").await.as_deref(), Some("a"));
+    }
+
+    #[tokio::test]
+    async fn a_plume_takes_other_work_while_what_it_handed_in_waits_for_its_checks() {
+        let world = World::start();
+        world.add_here("a").await;
+        world.add_here("b").await;
+        world.assign("tawny").await.unwrap();
+        world
+            .act("a", "tawny", ClaimAction::AwaitChecks)
+            .await
+            .unwrap();
+        world.clock.advance(Duration::from_mins(20));
+        let detail = world.api.detail(&"a".parse().unwrap()).await.unwrap();
+        assert_eq!(
+            detail.card.when(detail.now),
+            "handed in 20 min ago, waiting for its checks"
+        );
+        assert_eq!(world.assign("tawny").await.as_deref(), Some("b"));
+        assert_eq!(world.assign("snowy").await, None);
+
+        world.start_project("wren").await;
+        let actions = BoardActions { api: &world.api };
+        let (a, ana) = ("a".parse().unwrap(), "ana".parse().unwrap());
+        let moved = actions.edit(&a, &ana, &in_project("wren")).await.unwrap();
+        assert_eq!(
+            moved.card.when(detail.now),
+            "handed in 20 min ago, waiting for its checks"
+        );
+        assert_eq!(world.assign("snowy").await, None);
+
+        let release = ClaimAction::Release(ReleaseReason::Overlapping);
+        world.act("b", "tawny", release).await.unwrap();
+        world.act("a", "tawny", ClaimAction::Renew).await.unwrap();
+        assert_eq!(world.assign("tawny").await.as_deref(), Some("a"));
     }
 
     #[tokio::test]
@@ -1721,7 +1876,7 @@ mod board {
         );
         assert_eq!(
             reading.subtitle(),
-            "No roost has asked for work in docs lately, so no plume can take it"
+            "No machine has the repo docs, so no plume can take it; add it with `plumage repo add NAME REMOTE`"
         );
         assert_eq!(world.card("served").await.repo_gap, None);
 
@@ -1736,10 +1891,13 @@ mod board {
 
     async fn fail_until_a_person_is_needed(world: &World) -> String {
         let mut work = "work".to_owned();
-        for (number, verifier) in [(1, "snowy"), (2, "barn")] {
+        for (number, verifier) in [(1, "snowy"), (2, "barn"), (3, "snowy"), (4, "barn")] {
             let verification = world.build(&work, "tawny").await;
             world.claim(&verification, verifier).await.unwrap();
-            let judged = world.judge(&verification, verifier, Verdict::Fail).await;
+            let results = Results::new(vec![point_failed(1), point_passed(2)], None).unwrap();
+            let judged = world
+                .judge_by(&verification, verifier, Verdict::Fail, Some(results))
+                .await;
             work = judged.unwrap().unwrap();
             assert_eq!(work, format!("work-rework-{number}"));
         }
@@ -1825,6 +1983,15 @@ mod board {
                 world.submit("work", "tawny", new).await.unwrap();
                 world.report("work", "tawny", old, &[]).await.map(|_| ())
             }
+            FinishingReason::ResultsRefused => {
+                let verification = world.build("work", "tawny").await;
+                world.claim(&verification, "snowy").await.unwrap();
+                let results = Results::new(vec![point_passed(1)], None).unwrap();
+                world
+                    .judge_by(&verification, "snowy", Verdict::Pass, Some(results))
+                    .await
+                    .map(|_| ())
+            }
             FinishingReason::ChecksOnVerification => {
                 let verification = world.build("work", "tawny").await;
                 world.claim(&verification, "snowy").await.unwrap();
@@ -1856,6 +2023,7 @@ mod board {
         MissingCommit,
         WorkNotBuilt,
         OtherCommit,
+        ResultsRefused,
         ChecksOnVerification,
         NotSubmitted,
         ChecksDiffer,
@@ -1984,10 +2152,133 @@ mod board {
         DraftedTwice,
         NoRepo,
         NotAPerson,
+        WorkWaitLoop,
     }
 
     fn chat_project() -> ProjectId {
         ProjectId::parse("plumage").unwrap()
+    }
+
+    impl World {
+        async fn draw_login(&self, html: &str) {
+            let drawer = PlumeName::parse("wren-for-sam").unwrap();
+            self.store
+                .file_designed_message(
+                    &design_project(),
+                    &ChatMessage {
+                        work: chat_work(),
+                        by: drawer,
+                        at: self.clock.now(),
+                        text: Prose::parse("Here.").unwrap(),
+                        images: Vec::new(),
+                    },
+                    &[
+                        plumage_kernel::Design::parse(&Line::parse("login").unwrap(), html)
+                            .unwrap(),
+                    ],
+                )
+                .await
+                .unwrap();
+        }
+
+        async fn sign_off_login(&self, version: u32) {
+            self.store
+                .sign_off(
+                    &design_project(),
+                    &plumage_kernel::SignOff {
+                        name: Line::parse("login").unwrap(),
+                        version,
+                        by: PlumeName::parse("sam").unwrap(),
+                        at: self.clock.now(),
+                    },
+                )
+                .await
+                .unwrap();
+        }
+    }
+
+    fn design_project() -> ProjectId {
+        ProjectId::parse("shop").unwrap()
+    }
+
+    fn login_wait() -> plumage_kernel::DesignWait {
+        plumage_kernel::DesignWait {
+            project: design_project(),
+            name: Line::parse("login").unwrap(),
+        }
+    }
+
+    #[tokio::test]
+    async fn a_design_drawn_again_keeps_its_signed_off_version_and_is_reported_apart() {
+        let world = World::start();
+        world
+            .store
+            .add_project(&Project {
+                id: design_project(),
+                title: Title::parse("Shop").unwrap(),
+                created_at: UnixMillis::new(1),
+                suspended: None,
+            })
+            .await
+            .unwrap();
+        world
+            .store
+            .add_work(&Work {
+                id: chat_work(),
+                project: design_project(),
+                label: Title::parse("Login").unwrap(),
+                state: plumage_kernel::WorkState::Open,
+                waiting: None,
+                archived: false,
+                awaited: None,
+            })
+            .await
+            .unwrap();
+        let wait = login_wait();
+        assert_eq!(world.api.signed_design(&wait).await.unwrap(), None);
+        assert_eq!(world.api.unsigned_design(&wait).await.unwrap(), None);
+
+        world.draw_login("<p>one</p>").await;
+        assert_eq!(world.api.signed_design(&wait).await.unwrap(), None);
+        assert_eq!(
+            world
+                .api
+                .unsigned_design(&wait)
+                .await
+                .unwrap()
+                .map(|v| v.version),
+            Some(1)
+        );
+
+        world.clock.advance(Duration::from_secs(5));
+        world.sign_off_login(1).await;
+        assert_eq!(world.api.unsigned_design(&wait).await.unwrap(), None);
+
+        world.clock.advance(Duration::from_secs(5));
+        world.draw_login("<p>two</p>").await;
+        let kept = world.api.signed_design(&wait).await.unwrap().unwrap();
+        assert_eq!(
+            (kept.version.version, kept.html.as_str()),
+            (1, "<p>one</p>")
+        );
+        assert_eq!(
+            world
+                .api
+                .unsigned_design(&wait)
+                .await
+                .unwrap()
+                .map(|v| v.version),
+            Some(2)
+        );
+
+        world.clock.advance(Duration::from_secs(5));
+        world.sign_off_login(2).await;
+        let kept = world.api.signed_design(&wait).await.unwrap().unwrap();
+        assert_eq!(
+            (kept.version.version, kept.html.as_str()),
+            (2, "<p>two</p>")
+        );
+        assert_eq!(world.api.unsigned_design(&wait).await.unwrap(), None);
     }
 
     fn chat_work() -> WorkId {
@@ -2097,6 +2388,32 @@ mod board {
                     .await
                     .map(|_| ())
             }
+            InChat::WorkWaitLoop => {
+                let refresh = WorkId::parse("refresh-tokens").unwrap();
+                world
+                    .store
+                    .add_work(&Work {
+                        id: refresh.clone(),
+                        project: project.clone(),
+                        label: Title::parse("Refresh tokens").unwrap(),
+                        state: plumage_kernel::WorkState::Open,
+                        waiting: None,
+                        archived: false,
+                        awaited: None,
+                    })
+                    .await
+                    .unwrap();
+                let wait = |work: &WorkId, needs: &WorkId| plumage_kernel::WorkWait {
+                    work: plumage_kernel::WorkRef::new(&project, work),
+                    needs: plumage_kernel::WorkRef::new(&project, needs),
+                };
+                world
+                    .api
+                    .add_work_wait(&wait(&chat_work(), &refresh))
+                    .await
+                    .unwrap();
+                world.api.add_work_wait(&wait(&refresh, &chat_work())).await
+            }
             InChat::DraftedTwice => world.owl_answers(&proposing(&["rotate", "rotate"])).await,
             InChat::NoRepo => {
                 let mut proposed = proposing(&["rotate"]);
@@ -2108,10 +2425,20 @@ mod board {
 
     enum Curating {
         Withdrawn,
+        Suspended,
         NeedsItself,
+        NoSuchProject,
+        BoundElsewhere,
         Outcome,
         HasHistory,
         Needed,
+    }
+
+    fn in_project(id: &str) -> ItemChanges {
+        ItemChanges {
+            project: Some(id.parse().unwrap()),
+            ..ItemChanges::default()
+        }
     }
 
     async fn curating(world: &World, how: Curating) -> Result<(), BoardApiError> {
@@ -2121,6 +2448,19 @@ mod board {
                 world
                     .api
                     .withdraw(&item("work"), &person(), &reason)
+                    .await
+                    .unwrap();
+                world.claim("work", "tawny").await
+            }
+            Curating::Suspended => {
+                world.start_project("finch").await;
+                let changes = in_project("finch");
+                let edited = world.api.edit(&item("work"), &person(), &changes).await;
+                edited.unwrap();
+                let finch = "finch".parse().unwrap();
+                world
+                    .api
+                    .suspend_project(&finch, &person(), false)
                     .await
                     .unwrap();
                 world.claim("work", "tawny").await
@@ -2135,6 +2475,22 @@ mod board {
                     .edit(&item("work"), &person(), &changes)
                     .await
                     .map(|_| ())
+            }
+            Curating::NoSuchProject => {
+                let changes = in_project("missing");
+                let edited = world.api.edit(&item("work"), &person(), &changes).await;
+                edited.map(|_| ())
+            }
+            Curating::BoundElsewhere => {
+                world.start_project("finch").await;
+                world.start_project("wren").await;
+                let changes = in_project("finch");
+                let edited = world.api.edit(&item("work"), &person(), &changes).await;
+                edited.unwrap();
+                let mut part = draft("part", None);
+                part.links.parent = Some(item("work"));
+                part.links.project = Some("wren".parse().unwrap());
+                world.api.add(&part).await.map(|_| ())
             }
             Curating::Outcome => {
                 world.add("verify-work", Some("work")).await.unwrap();
@@ -2194,6 +2550,7 @@ mod board {
             | ErrorReason::MissingCommit
             | ErrorReason::WorkNotBuilt
             | ErrorReason::OtherCommit
+            | ErrorReason::ResultsRefused
             | ErrorReason::ChecksOnVerification
             | ErrorReason::NotSubmitted
             | ErrorReason::ChecksDiffer
@@ -2208,6 +2565,7 @@ mod board {
             | ErrorReason::ReplyNotAwaited
             | ErrorReason::DraftedTwice
             | ErrorReason::ItemWithdrawn
+            | ErrorReason::ProjectSuspended
             | ErrorReason::NeedsItself
             | ErrorReason::OutcomeOnVerification
             | ErrorReason::ItemHasHistory
@@ -2216,7 +2574,9 @@ mod board {
             | ErrorReason::NoRepo
             | ErrorReason::NotAPerson
             | ErrorReason::ProjectNotFound
+            | ErrorReason::BoundElsewhere
             | ErrorReason::WorkNotFound
+            | ErrorReason::WorkWaitLoop
             | ErrorReason::SplitRefused => None,
         }
     }
@@ -2269,6 +2629,7 @@ mod board {
             | ErrorReason::MissingCommit
             | ErrorReason::WorkNotBuilt
             | ErrorReason::OtherCommit
+            | ErrorReason::ResultsRefused
             | ErrorReason::ChecksOnVerification
             | ErrorReason::NotSubmitted
             | ErrorReason::ChecksDiffer
@@ -2283,6 +2644,7 @@ mod board {
             | ErrorReason::ReplyNotAwaited
             | ErrorReason::DraftedTwice
             | ErrorReason::ItemWithdrawn
+            | ErrorReason::ProjectSuspended
             | ErrorReason::NeedsItself
             | ErrorReason::OutcomeOnVerification
             | ErrorReason::ItemHasHistory
@@ -2296,7 +2658,9 @@ mod board {
             | ErrorReason::BrainBrokenPage
             | ErrorReason::NotAPerson
             | ErrorReason::ProjectNotFound
+            | ErrorReason::BoundElsewhere
             | ErrorReason::WorkNotFound
+            | ErrorReason::WorkWaitLoop
             | ErrorReason::SplitRefused => Err(BoardApiError::NotFound),
         }
     }
@@ -2316,6 +2680,7 @@ mod board {
             ErrorReason::DraftedTwice => return in_chat(InChat::DraftedTwice).await,
             ErrorReason::NoRepo => return in_chat(InChat::NoRepo).await,
             ErrorReason::NotAPerson => return in_chat(InChat::NotAPerson).await,
+            ErrorReason::WorkWaitLoop => return in_chat(InChat::WorkWaitLoop).await,
             ErrorReason::NotVerified => return Tried::Raw(rework_unverified_work(world).await),
             ErrorReason::VerifiedTooOften => verify_too_often(world).await,
             ErrorReason::SplitRefused => split_into_nothing(world).await,
@@ -2325,7 +2690,6 @@ mod board {
             | ErrorReason::BrainEntryTooLong
             | ErrorReason::BrainNoRepo
             | ErrorReason::BrainBrokenPage
-            | ErrorReason::ProjectNotFound
             | ErrorReason::WorkNotFound
             | ErrorReason::Unspecified => Err(BoardApiError::NotFound),
             ErrorReason::InvalidField => claim_unnamed(world).await,
@@ -2362,11 +2726,15 @@ mod board {
             ErrorReason::MissingCommit => later(FinishingReason::MissingCommit).await,
             ErrorReason::WorkNotBuilt => later(FinishingReason::WorkNotBuilt).await,
             ErrorReason::OtherCommit => later(FinishingReason::OtherCommit).await,
+            ErrorReason::ResultsRefused => later(FinishingReason::ResultsRefused).await,
             ErrorReason::ChecksOnVerification => later(FinishingReason::ChecksOnVerification).await,
             ErrorReason::NotSubmitted => later(FinishingReason::NotSubmitted).await,
             ErrorReason::ChecksDiffer => later(FinishingReason::ChecksDiffer).await,
             ErrorReason::ItemWithdrawn => curating(world, Curating::Withdrawn).await,
+            ErrorReason::ProjectSuspended => curating(world, Curating::Suspended).await,
             ErrorReason::NeedsItself => curating(world, Curating::NeedsItself).await,
+            ErrorReason::ProjectNotFound => curating(world, Curating::NoSuchProject).await,
+            ErrorReason::BoundElsewhere => curating(world, Curating::BoundElsewhere).await,
             ErrorReason::OutcomeOnVerification => curating(world, Curating::Outcome).await,
             ErrorReason::ItemHasHistory => curating(world, Curating::HasHistory).await,
             ErrorReason::ItemNeeded => curating(world, Curating::Needed).await,
@@ -2408,6 +2776,7 @@ mod board {
             Err(BoardApiError::MissingCommit) => "MissingCommit".to_owned(),
             Err(BoardApiError::WorkNotBuilt) => "WorkNotBuilt".to_owned(),
             Err(BoardApiError::OtherCommit) => "OtherCommit".to_owned(),
+            Err(BoardApiError::ResultsRefused(_)) => "ResultsRefused".to_owned(),
             Err(BoardApiError::ChecksOnVerification) => "ChecksOnVerification".to_owned(),
             Err(BoardApiError::NotSubmitted) => "NotSubmitted".to_owned(),
             Err(BoardApiError::ChecksDiffer) => "ChecksDiffer".to_owned(),
@@ -2420,7 +2789,12 @@ mod board {
             Err(BoardApiError::Unreachable(fault)) => format!("Unreachable({fault:?})"),
             Err(BoardApiError::BadResponse(fault)) => format!("BadResponse({fault:?})"),
             Err(BoardApiError::Withdrawn { by }) => format!("Withdrawn({by})"),
+            Err(BoardApiError::Suspended { by }) => format!("Suspended({by})"),
             Err(BoardApiError::NeedsItself) => "NeedsItself".to_owned(),
+            Err(BoardApiError::UnknownProject) => "UnknownProject".to_owned(),
+            Err(BoardApiError::BoundElsewhere { item, project }) => {
+                format!("BoundElsewhere({item}, {project})")
+            }
             Err(BoardApiError::OutcomeOnVerification) => "OutcomeOnVerification".to_owned(),
             Err(BoardApiError::HasHistory { item }) => format!("HasHistory({item})"),
             Err(BoardApiError::NeededBy { item, by }) => format!("NeededBy({item}, {by:?})"),
@@ -2431,6 +2805,132 @@ mod board {
     }
 
     const RESERVED_RUN_LIMIT: usize = 8;
+
+    #[tokio::test]
+    async fn a_person_suspends_a_project_over_the_wire_and_the_others_go_on() {
+        let world = World::start();
+        let actions = BoardActions { api: &world.api };
+        for (raw, id) in [("song", "finch"), ("tune", "finch"), ("choir", "wren")] {
+            if raw != "tune" {
+                world.start_project(id).await;
+            }
+            let mut new = draft(raw, None);
+            new.brief.repo = Some("plumage".parse().unwrap());
+            new.links.project = Some(id.parse().unwrap());
+            if raw == "choir" {
+                new.links.needs = vec![item("tune")];
+            }
+            actions.add(&new).await.unwrap();
+        }
+        let finch: ProjectId = "finch".parse().unwrap();
+        assert_eq!(world.assign("tawny").await.as_deref(), Some("song"));
+        let refused = world
+            .api
+            .suspend_project(&finch, &"tawny".parse().unwrap(), false)
+            .await;
+        assert!(
+            matches!(refused, Err(ProjectApiError::NotAPerson { .. })),
+            "{refused:?}"
+        );
+
+        let made = world.api.suspend_project(&finch, &person(), false).await;
+        let made = made.unwrap();
+        assert!(made.began);
+        assert_eq!(made.suspension.by, person());
+        assert_eq!(made.suspension.at, world.clock.now());
+        let listed = world.api.list_projects(false).await.unwrap().projects;
+        let told: Vec<_> = listed
+            .into_iter()
+            .map(|one| one.project.suspended)
+            .collect();
+        assert_eq!(told, [Some(made.suspension.clone()), None]);
+
+        let tune = world.api.detail(&item("tune")).await.unwrap().card;
+        assert_eq!(tune.suspended.as_deref(), Some(&made.suspension));
+        let choir = world.api.detail(&item("choir")).await.unwrap().card;
+        assert_eq!(choir.waits_on_suspended, [(item("tune"), finch.clone())]);
+        let open = actions.load().await.unwrap().columns[1].cards.clone();
+        assert!(
+            open.iter()
+                .any(|card| card.waits_on_suspended == choir.waits_on_suspended)
+        );
+        assert_eq!(world.assign("snowy").await, None);
+
+        let renew = |by: &'static str| world.act("song", by, ClaimAction::Renew);
+        renew("tawny").await.unwrap();
+        world
+            .api
+            .suspend_project(&finch, &person(), true)
+            .await
+            .unwrap();
+        let held = world
+            .api
+            .act(&item("song"), &"tawny".parse().unwrap(), ClaimAction::Renew)
+            .await;
+        assert!(held.unwrap().suspended_at_once().is_some());
+        let release = ClaimAction::Release(ReleaseReason::ProjectSuspended);
+        world.act("song", "tawny", release).await.unwrap();
+        assert_eq!(world.assign("tawny").await, None);
+
+        let ended = world
+            .api
+            .unsuspend_project(&finch, &person())
+            .await
+            .unwrap();
+        assert!(ended.is_some_and(|ended| ended.ends_sessions));
+        let again = world
+            .api
+            .unsuspend_project(&finch, &person())
+            .await
+            .unwrap();
+        assert_eq!(again, None);
+        assert_eq!(world.assign("tawny").await.as_deref(), Some("song"));
+        assert_eq!(world.assign("snowy").await.as_deref(), Some("tune"));
+    }
+
+    #[tokio::test]
+    async fn a_person_sees_and_changes_the_project_an_item_belongs_to() {
+        let world = World::start();
+        let actions = BoardActions { api: &world.api };
+        for id in ["finch", "wren"] {
+            world.start_project(id).await;
+        }
+        let new = |name: &str, project: Option<&str>| {
+            let mut new = draft(name, None);
+            new.brief.repo = Some("nest".parse().unwrap());
+            new.links.project = project.map(|id| id.parse().unwrap());
+            new
+        };
+        let project =
+            |card: &plumage_client_app::Card| card.project.as_ref().map(ToString::to_string);
+
+        let loose = actions.add(&new("loose", None)).await.unwrap();
+        assert_eq!(project(&loose), None);
+        let named = actions.add(&new("named", Some("finch"))).await.unwrap();
+        assert_eq!(project(&named).as_deref(), Some("finch"));
+        let told = actions.add(&new("told", None)).await.unwrap();
+        assert_eq!(project(&told).as_deref(), Some("finch"));
+
+        let moved = actions
+            .edit(&item("named"), &person(), &in_project("wren"))
+            .await
+            .unwrap();
+        assert_eq!(project(&moved.card).as_deref(), Some("wren"));
+        let edit = moved.edit.unwrap();
+        assert_eq!(edit.changes[0].field, ItemField::Project);
+        assert_eq!(edit.changes[0].was, ["finch"]);
+
+        let shown = actions.show(&item("named")).await.unwrap();
+        assert_eq!(shown.links.project, shown.card.project);
+        assert_eq!(project(&shown.card).as_deref(), Some("wren"));
+        let undecided = actions.add(&new("undecided", None)).await.unwrap();
+        assert_eq!(project(&undecided), None);
+        let board = actions.load().await.unwrap();
+        assert_eq!(
+            project(board.card(&item("named")).unwrap()).as_deref(),
+            Some("wren")
+        );
+    }
 
     #[tokio::test]
     async fn every_error_reason_survives_the_trip_from_server_to_client() {
@@ -2515,10 +3015,14 @@ mod board {
                 "ERROR_REASON_BRAIN_ENTRY_TOO_LONG -> Err(TooLong { length: 601, max: 600 })",
                 "ERROR_REASON_BRAIN_NO_REPO -> Err(NoRepo)",
                 "ERROR_REASON_BRAIN_BROKEN_PAGE -> Err(BrokenPage(EntryName(\"tokens\")))",
-                "ERROR_REASON_PROJECT_NOT_FOUND -> NotFound",
+                "ERROR_REASON_PROJECT_NOT_FOUND -> UnknownProject",
                 "ERROR_REASON_WORK_NOT_FOUND -> NotFound",
                 "ERROR_REASON_VERIFIED_TOO_OFTEN -> VerifiedTooOften",
                 "ERROR_REASON_NOT_A_PERSON -> Err(NotAPerson { by: PlumeName(\"owl-for-sam\") })",
+                "ERROR_REASON_WORK_WAIT_LOOP -> Err(WorkWaitLoop(\"these links make Refresh tokens (plumage) wait on itself: Refresh tokens (plumage) -> Token lives (plumage) -> Refresh tokens (plumage)\"))",
+                "ERROR_REASON_BOUND_ELSEWHERE -> BoundElsewhere(work, finch)",
+                "ERROR_REASON_PROJECT_SUSPENDED -> Suspended(ana)",
+                "ERROR_REASON_RESULTS_REFUSED -> ResultsRefused",
             ]
         );
     }
@@ -2765,6 +3269,37 @@ mod board {
     }
 
     #[tokio::test]
+    async fn the_server_refuses_a_verdict_that_leaves_a_point_out_and_says_which() {
+        let world = World::start();
+        world.add_judging("work").await;
+        let verification = world.build("work", "tawny").await;
+        world.claim(&verification, "snowy").await.unwrap();
+
+        let results = Results::new(vec![point_passed(1)], None).unwrap();
+        let left_out = world
+            .judge_by(&verification, "snowy", Verdict::Pass, Some(results))
+            .await;
+        let results = Results::new(vec![point_passed(1), point_passed(2)], None).unwrap();
+        let against = world
+            .judge_by(&verification, "snowy", Verdict::Fail, Some(results))
+            .await;
+
+        assert!(matches!(
+            left_out,
+            Err(BoardApiError::ResultsRefused(message)) if message.contains("no result for point 2")
+        ));
+        assert!(matches!(
+            against,
+            Err(BoardApiError::ResultsRefused(message)) if message.contains("make the verdict pass")
+        ));
+        let results = Results::new(vec![point_passed(1), point_passed(2)], None).unwrap();
+        let judged = world
+            .judge_by(&verification, "snowy", Verdict::Pass, Some(results))
+            .await;
+        assert_eq!(judged.unwrap(), None);
+    }
+
+    #[tokio::test]
     async fn a_client_from_before_questions_sees_an_item_it_cannot_have() {
         let world = World::start();
         world.add("work", None).await.unwrap();
@@ -2788,9 +3323,9 @@ mod board {
     }
 
     #[tokio::test]
-    async fn an_item_that_failed_too_often_waits_for_a_person() {
+    async fn an_item_whose_reworks_failed_three_times_waits_for_a_person() {
         let world = World::start();
-        world.add("work", None).await.unwrap();
+        world.add_judging("work").await;
         let stuck = fail_until_a_person_is_needed(&world).await;
         let actions = BoardActions { api: &world.api };
         let on_the_board = async || {
@@ -3006,6 +3541,7 @@ mod board {
             verdict,
             reasons: prose("Checked on main."),
             commit: Some(on.clone()),
+            results: None,
         };
         world.api.judge(verification, &by, &judgement).await
     }

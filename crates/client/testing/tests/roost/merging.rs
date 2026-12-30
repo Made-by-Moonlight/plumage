@@ -1,5 +1,6 @@
 use plumage_client_app::{
-    CheckEnd, CiState, FailedCheck, Judgement, MergeError, MergeMethod, ProjectApi as _, Tally,
+    Awaited, CheckEnd, CiState, FailedCheck, Judgement, MergeError, MergeMethod, ProjectApi as _,
+    Tally,
 };
 use plumage_client_domain::{AfterMerge, BoardView, CardState};
 use plumage_kernel::{
@@ -17,34 +18,42 @@ fn branch() -> BranchName {
     BranchName::for_item(&name("a"))
 }
 
-fn judges(verdict: Verdict) -> FakeAgent {
+pub(super) fn judges(verdict: Verdict) -> FakeAgent {
     let judge = FakeStep::Call(AgentCall::Submit {
         summary: prose("Seen it."),
         verdict: Some(verdict),
         commit: None,
         evidence: None,
+        points: Vec::new(),
+        results: None,
     });
     agent([WHOAMI, judge])
 }
 
 impl World {
-    fn built_by_someone_else(&self) -> CommitId {
+    pub(super) fn built_by_someone_else(&self) -> CommitId {
+        self.built_elsewhere("a", "feature")
+    }
+
+    pub(super) fn built_elsewhere(&self, raw: &str, file: &str) -> CommitId {
         let commit = self
             .0
             .workspaces
-            .push_beside_default(&repo(), "elsewhere", "feature", "done")
+            .push_beside_default(&repo(), &format!("elsewhere-{raw}"), file, "done")
             .unwrap();
         let barn = plume("barn");
         let submission = Submission {
             summary: prose("Done."),
             final_commit: Some(commit.clone()),
         };
-        block_on(self.0.board.claim(&name("a"), &barn)).unwrap();
-        block_on(self.0.board.submit(&name("a"), &barn, &submission)).unwrap();
-        self.0.board.finish(&name("a"));
-        self.0.forge.push(&branch(), &commit);
+        block_on(self.0.board.claim(&name(raw), &barn)).unwrap();
+        block_on(self.0.board.submit(&name(raw), &barn, &submission)).unwrap();
+        self.0.board.finish(&name(raw));
+        self.0
+            .forge
+            .push(&BranchName::for_item(&name(raw)), &commit);
         self.0.forge.report_ci(&commit, CiState::Passed);
-        self.add_verification("verify-a", Some("a"));
+        self.add_verification(&format!("verify-{raw}"), Some(raw));
         commit
     }
 
@@ -70,6 +79,12 @@ impl World {
         self.0.harnesses.every_agent(judges(verdict));
         self.doing_after(HOUR)
     }
+}
+
+fn is_waiting_to_merge(world: &World, raw: &str) -> bool {
+    let record = world.record();
+    let to_merge = Awaited::Merge { work: name(raw) };
+    record.duty == Duty::Free && record.waiting.iter().any(|one| one.what == to_merge)
 }
 
 #[test]
@@ -230,6 +245,25 @@ fn a_moved_branch_stops_the_merge() {
 }
 
 #[test]
+fn verified_work_of_a_project_suspended_since_is_still_merged() {
+    let world = World::with_item("a");
+    let commit = world.built_by_someone_else();
+    world.0.forge.report_ci(&commit, CiState::Pending);
+    world.verify_with(Verdict::Pass);
+    assert_eq!(world.0.forge.merges(), []);
+
+    for raw in ["a", "verify-a"] {
+        world.suspend(raw, true);
+    }
+    world.0.forge.report_ci(&commit, CiState::Passed);
+    world.doing_after(HOUR);
+
+    assert_eq!(world.0.forge.merges().len(), 1);
+    assert_eq!(world.0.forge.merges()[0].head, commit);
+    assert_eq!(world.record().duty, Duty::Free);
+}
+
+#[test]
 fn checks_that_have_not_finished_hold_the_merge_until_they_have() {
     let world = World::with_item("a");
     let commit = world.built_by_someone_else();
@@ -238,10 +272,10 @@ fn checks_that_have_not_finished_hold_the_merge_until_they_have() {
     world.verify_with(Verdict::Pass);
 
     assert_eq!(world.0.forge.merges(), []);
-    assert!(matches!(world.record().duty, Duty::Merging { .. }));
+    assert!(is_waiting_to_merge(&world, "a"));
 }
 
-fn brought_up_to_date(world: &World, head: &CommitId, text: &str) -> CommitId {
+pub(super) fn brought_up_to_date(world: &World, head: &CommitId, text: &str) -> CommitId {
     let main = world
         .0
         .workspaces
@@ -269,7 +303,7 @@ fn a_branch_that_was_behind_waits_for_its_checks_at_the_updated_head() {
     world.verify_with(Verdict::Pass);
 
     assert_eq!(world.0.forge.merges(), []);
-    assert!(matches!(world.record().duty, Duty::Merging { .. }));
+    assert!(is_waiting_to_merge(&world, "a"));
     assert_eq!(world.record().notices, Vec::<String>::new());
 }
 
@@ -733,7 +767,7 @@ fn a_branch_brought_up_to_date_by_the_forge_is_merged_at_its_new_head_once_its_c
 
     world.verify_with(Verdict::Pass);
     assert_eq!(world.0.forge.merges(), []);
-    assert!(matches!(world.record().duty, Duty::Merging { .. }));
+    assert!(is_waiting_to_merge(&world, "a"));
 
     world.0.forge.report_ci(&updated, CiState::Passed);
     world.doing_after(HOUR);
@@ -1041,6 +1075,11 @@ fn a_rework_that_merges_closes_the_pull_requests_of_every_attempt_it_replaces() 
     assert_eq!(world.0.forge.merges().len(), 1);
     assert!(!world.0.forge.is_open(&branch()));
     let comments = world.0.forge.closed_with_comment();
+    assert!(
+        comments
+            .iter()
+            .all(|(_, said)| !said.contains("pull request"))
+    );
     assert_eq!(comments.len(), 1);
     assert_eq!(comments[0].0, branch());
     assert!(comments[0].1.contains("a-rework-1"), "{}", comments[0].1);
@@ -1114,6 +1153,73 @@ fn a_rework_that_merges_closes_every_attempt_in_the_chain_it_replaces() {
 }
 
 #[test]
+fn a_version_waiting_to_be_merged_is_settled_not_withdrawn_when_its_rework_merges() {
+    let world = World::with_item("a");
+    let commit = world.built_by_someone_else();
+    world
+        .0
+        .workspaces
+        .change_in_every_commit(&["tools/rules.toml"], Some(GUARDED_RULES));
+    world.verify_with(Verdict::Pass);
+    assert!(world.item("a").card.merge_wait.is_some());
+    let draft = Draft {
+        name: name("a-rework-1"),
+        title: Title::parse("Rotate plume tokens daily").unwrap(),
+        verifies: None,
+        level: plumage_kernel::ItemLevel::Standard,
+        tags: Vec::new(),
+        brief: Brief {
+            outcome: Some("It works.".parse().unwrap()),
+            repo: Some(repo()),
+            ..Brief::default()
+        },
+        links: Links {
+            reworks: Some(name("a")),
+            ..Links::default()
+        },
+    };
+    block_on(world.0.board.add(&draft)).unwrap();
+    let barn = plume("barn");
+    let submission = Submission {
+        summary: prose("Done."),
+        final_commit: Some(commit.clone()),
+    };
+    block_on(world.0.board.claim(&name("a-rework-1"), &barn)).unwrap();
+    block_on(
+        world
+            .0
+            .board
+            .submit(&name("a-rework-1"), &barn, &submission),
+    )
+    .unwrap();
+    world.0.board.finish(&name("a-rework-1"));
+    world.0.forge.push(&rework_branch(), &commit);
+    let number = block_on(plumage_client_app::Forge::find_or_open(
+        &world.0.forge,
+        &source(),
+        &rework_branch(),
+        "feat: Rework",
+    ))
+    .unwrap();
+    world.0.forge.report_ci(&commit, CiState::Passed);
+    block_on(plumage_client_app::Forge::merge(
+        &world.0.forge,
+        &source(),
+        number.number,
+        &commit,
+        MergeMethod::Rebase,
+    ))
+    .unwrap();
+
+    world.doing_after(HOUR);
+
+    assert!(!world.0.forge.is_open(&branch()));
+    let card = world.item("a").card;
+    assert_eq!(card.merge_wait, None);
+    assert_eq!(card.withdrawn, None);
+}
+
+#[test]
 fn a_pull_request_plumage_did_not_open_is_left_open_when_a_rework_merges() {
     let world = World::with_item("a");
     let fixed = submitted_rework(&world);
@@ -1161,6 +1267,11 @@ fn withdrawing_an_item_closes_its_pull_request_and_keeps_its_branch() {
 
     assert!(!world.0.forge.is_open(&branch()));
     let comments = world.0.forge.closed_with_comment();
+    assert!(
+        comments
+            .iter()
+            .all(|(_, said)| !said.contains("pull request"))
+    );
     assert_eq!(comments.len(), 1);
     assert!(comments[0].1.contains("withdrawn"), "{}", comments[0].1);
     assert_eq!(world.0.forge.pulls().len(), 1);
@@ -1192,6 +1303,7 @@ fn in_project(world: &World, raw: &str, gates: &[GateChange]) -> ProjectId {
         id: project.clone(),
         title: Title::parse("A project").unwrap(),
         created_at: UnixMillis::new(1),
+        suspended: None,
     });
     for change in gates {
         block_on(
@@ -1436,6 +1548,7 @@ fn work_held_at_a_removed_gate_is_merged_at_the_commit_the_latest_verification_p
             verdict: Verdict::Pass,
             reasons: prose("Seen it."),
             commit: Some(changed.clone()),
+            results: None,
         },
     ))
     .unwrap();

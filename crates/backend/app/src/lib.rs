@@ -17,6 +17,7 @@ mod curate_item;
 mod design_previews;
 mod following;
 mod get_item;
+mod ideas;
 mod join_work;
 mod keep_chat_reply;
 mod linked_issues;
@@ -50,10 +51,12 @@ mod split_item;
 mod start_project;
 mod submit_item;
 mod suggest_item;
+mod suspend_project;
 mod take_work;
 mod verify_again;
 mod waiting_questions;
 mod withdraw_question;
+mod work_waits;
 
 pub use accept_chat_proposal::{
     AcceptChatProposal, AcceptChatProposalError, AcceptedChatProposal, DiscardChatProposal,
@@ -85,6 +88,10 @@ pub use design_previews::{
 pub use get_item::{
     GetItem, GetItemError, ItemView, PricedDesign, PricedSession, RepoWanted, SharedDesign,
 };
+pub use ideas::{
+    ConnectIdeas, ConnectIdeasError, DisconnectIdeas, DisconnectIdeasError, MOST_WORKED_OUT_AHEAD,
+    ReadIdeas, ReadIdeasError, SetIdeaLevel, SetIdeaLevelError, SyncIdeas, SyncIdeasError,
+};
 pub use join_work::{JoinWork, JoinWorkError};
 pub use keep_chat_reply::{KeepChatReply, KeepChatReplyError};
 pub use linked_issues::{LinkedIssue, ReadLinkedIssues, ReadLinkedIssuesError};
@@ -101,9 +108,10 @@ pub use offer_again::{OfferAgain, OfferAgainError};
 pub use open_rework::{OpenRework, OpenReworkError};
 pub use plume_costs::{ListPlumeCosts, ListPlumeCostsError};
 pub use ports::{
-    Change, ChatStore, ChatWriteError, Clock, Detail, IdeasWrite, InsertError, ItemStore,
-    ItemStoreError, PresenceStore, Revision, SpecStore, Stored, TakeError, TrackedIssue, Tracker,
-    TrackerError, UpdateError, UsageStore, WorkAsked,
+    Change, ChatStore, ChatWriteError, Clock, Detail, IdeaStore, IdeasWrite, InsertError,
+    ItemStore, ItemStoreError, PresenceStore, Revision, SeenIdeas, SpecStore, Stored,
+    SuspensionWrite, TakeError, TrackedIssue, Tracker, TrackerError, UpdateError, UsageStore,
+    WorkAsked, WorkWaitStore,
 };
 pub use prices::{ListPrices, ListPricesError, NewPrice, SetPrice, SetPriceError};
 pub use read_design::{ReadDesign, ReadDesignError};
@@ -129,6 +137,9 @@ pub use split_item::{Split, SplitItem, SplitItemError};
 pub use start_project::{StartProject, StartProjectError};
 pub use submit_item::{Submission, SubmitItem, SubmitItemError};
 pub use suggest_item::SuggestItem;
+pub use suspend_project::{
+    SuspendProject, SuspendProjectError, Suspended, UnsuspendProject, UnsuspendProjectError,
+};
 pub use take_work::{
     OtherWork, ReadWorkBrief, ReadWorkBriefError, TakeWork, TakeWorkError, WorkBrief,
 };
@@ -137,3 +148,7 @@ pub use withdraw_question::{WithdrawQuestion, WithdrawQuestionError};
 
 /// How many times a use case rereads an item after losing a race to update it.
 pub const MAX_ATTEMPTS: usize = 3;
+pub use work_waits::{
+    AddWorkWait, AddWorkWaitError, ReadWorkWaits, ReadWorkWaitsError, RemoveWorkWait,
+    RemoveWorkWaitError,
+};

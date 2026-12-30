@@ -2,7 +2,11 @@ mod checkout;
 mod cleaning;
 mod command;
 mod disk;
+mod inspect;
+mod large;
+mod logins;
 mod mirror;
+mod programs;
 mod record;
 mod replay;
 mod snapshot;
@@ -21,17 +25,19 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use plumage_client_app::{
     Changes, CheckoutError, CheckoutOrder, CleanError, DeleteBranchError, DesignOrder,
-    DiscardError, Freshness, GitIdentity, Leftovers, Mergeability, MergeabilityError, Opening,
-    PICTURES_FOLDER, Picture, Place, PrepareError, Prepared, PublishError, Published, Reach,
-    ReachError, ReadOrder, Reading, ReadingOrder, RemoteAddress, ReplayError, ReplayOrder,
-    Replayed, RepoSource, ResumeError, Resumed, Review, ReviewError, ReviewOrder, SaveError, Saved,
-    SharedCopy, StartFrom, Submitted, Trimmed, UnsavedWork, WorkOrder, Workspaces,
+    DiscardError, Freshness, GitIdentity, InspectError, Leftovers, Mergeability, MergeabilityError,
+    Opening, PICTURES_FOLDER, Picture, Place, PrepareError, Prepared, PublishError, Published,
+    Reach, ReachError, ReadOrder, Reading, ReadingOrder, RemoteAddress, ReplayError, ReplayOrder,
+    Replayed, RepoProblem, RepoSource, ResumeError, Resumed, Review, ReviewError, ReviewOrder,
+    SaveError, Saved, SharedCopy, StartFrom, Submitted, Toolchain, Trimmed, UnsavedWork, WorkOrder,
+    Workspaces,
 };
 use plumage_kernel::{BranchName, CommitId, Craft, ItemName, Line, PlumeName, RepoName};
 
 use checkout::{Checkout, Purpose};
 use command::Git;
 use disk::Lock;
+use logins::Logins;
 use mirror::{Mirror, format_of};
 use record::{Held, Record};
 use replay::Replay;
@@ -50,6 +56,7 @@ pub struct Identity {
 pub struct Limits {
     pub first_answer: Duration,
     pub network: Duration,
+    pub large_files: Duration,
     pub local: Duration,
     pub lock: Duration,
     pub running_git: Duration,
@@ -60,6 +67,7 @@ impl Default for Limits {
         Self {
             first_answer: Duration::from_secs(30),
             network: Duration::from_mins(5),
+            large_files: Duration::from_hours(4),
             local: Duration::from_mins(10),
             lock: Duration::from_mins(15),
             running_git: Duration::from_secs(10),
@@ -100,6 +108,7 @@ impl GitWorkspaces {
                 identity,
                 limits,
                 steps: Steps::default(),
+                logins: Logins::default(),
             },
             identities: Arc::default(),
             crafts: Arc::default(),
@@ -340,14 +349,14 @@ impl GitWorkspaces {
             record.store(&desk.record)?;
         }
         let checkout = self.checkout(desk);
-        checkout.create_repo(&mirror, plume, start, purpose).await?;
+        let large = checkout.create_repo(&mirror, plume, start, purpose).await?;
         drop(mirror);
         checkout.take_out_old_repo().await?;
         if !record.hidden.is_empty() {
             let overwritten = checkout.overwrites().await?;
             self.note_dropped(desk, record, &overwritten).await?;
         }
-        checkout.match_files().await?;
+        checkout.match_files(large).await?;
         let strangers = checkout.strangers().await?;
         self.note_dropped(desk, record, &strangers).await?;
         self.remove_strangers(desk, strangers).await
@@ -403,6 +412,9 @@ impl GitWorkspaces {
             .refresh(&opening.repo.remote)
             .await?
             .ok_or(Trouble::NoDefaultBranch)?;
+        mirror
+            .bring_large_files(&opening.repo.remote, &[&default])
+            .await?;
         let plume = &opening.plume;
         let mut record = self
             .keep_work(&desk, &mirror, plume, None, SaveMode::Vacate)
@@ -433,6 +445,11 @@ impl GitWorkspaces {
             }
             StartFrom::DefaultBranch | StartFrom::Commit(_) => start,
         };
+        let mut wanted = vec![&start, &default];
+        wanted.extend(order.needs.iter().map(|need| &need.commit));
+        mirror
+            .bring_large_files(&order.repo.remote, &wanted)
+            .await?;
         let mut record = self
             .keep_work(
                 &desk,
@@ -642,7 +659,7 @@ impl GitWorkspaces {
             return Err(Trouble::Damaged(format!("{commit} is not a commit")));
         }
         view.offer(&commit).await?;
-        mirror.receive(&view.dir, plume).await?;
+        view.hand_over(&mirror, plume).await?;
         mirror.publish(&repo.remote, &branch, &commit).await?;
         self.tidy(&desk).await?;
         Ok(Published { branch, commit })
@@ -848,6 +865,9 @@ impl GitWorkspaces {
         if mirror.resolve(commit.as_str()).await?.as_ref() != Some(commit) {
             return Err(Trouble::UnknownCommit(commit.clone()));
         }
+        mirror
+            .bring_large_files(&order.repo.remote, &[commit])
+            .await?;
         let mut record = self
             .keep_work(
                 &desk,
@@ -970,6 +990,9 @@ impl GitWorkspaces {
             }
         }
         self.git.steps.next().await;
+        for tree in [&desk.tree, &checks] {
+            disk::remove(&disk::index_beside(tree))?;
+        }
         disk::remove(&desk.record.with_extension("new"))?;
         disk::remove(&desk.record)?;
         self.tidy(&desk).await?;
@@ -1019,6 +1042,7 @@ impl GitWorkspaces {
             self.git.steps.next().await;
             disk::move_entry(&desk.tree, &desk.scratch.join("last-checks"))?;
         }
+        disk::remove(&disk::index_beside(&desk.tree))?;
         Ok(())
     }
 
@@ -1032,16 +1056,19 @@ impl GitWorkspaces {
         if mirror.resolve(commit.as_str()).await?.as_ref() != Some(commit) {
             return Err(Trouble::UnknownCommit(commit.clone()));
         }
+        mirror
+            .bring_large_files(&order.repo.remote, &[commit])
+            .await?;
         if !order.keep_ignored || !disk::is_folder(&desk.tree)? {
             self.remove_tree(&desk).await?;
         }
         let checkout = self.checkout(&desk);
-        checkout
+        let large = checkout
             .create_repo(&mirror, &order.plume, commit, Purpose::Idle)
             .await?;
         drop(mirror);
         checkout.take_out_old_repo().await?;
-        checkout.match_files().await?;
+        checkout.match_files(large).await?;
         let strangers = checkout.strangers().await?;
         self.remove_strangers(&desk, strangers).await?;
         checkout.put_in_repo().await?;
@@ -1138,15 +1165,18 @@ impl GitWorkspaces {
             }
             Err(other) => return Err(other),
         };
+        mirror
+            .bring_large_files(&order.repo.remote, &[&commit])
+            .await?;
         self.remove_tree(&desk).await?;
         at(&reads, std::fs::create_dir_all(&reads))?;
         let checkout = self.checkout(&desk);
-        checkout
+        let large = checkout
             .create_repo(&mirror, &order.plume, &commit, Purpose::Review)
             .await?;
         drop(mirror);
         checkout.take_out_old_repo().await?;
-        checkout.match_files().await?;
+        checkout.match_files(large).await?;
         let strangers = checkout.strangers().await?;
         self.remove_strangers(&desk, strangers).await?;
         checkout.put_in_repo().await?;
@@ -1216,6 +1246,19 @@ fn dropped(strangers: &[PathBuf], hidden: &[PathBuf]) -> Vec<PathBuf> {
 }
 
 impl Workspaces for GitWorkspaces {
+    async fn inspect(
+        &self,
+        repo: &RepoSource,
+        near: Option<&Path>,
+    ) -> Result<Vec<RepoProblem>, InspectError> {
+        let mirror = Mirror::open(&self.git, &self.root.join(inspect::CHECKING), &repo.name)
+            .await
+            .map_err(trouble::inspecting)?;
+        inspect::problems_of(&mirror, &self.git.logins.programs, repo, near)
+            .await
+            .map_err(trouble::inspecting)
+    }
+
     async fn clear_build_output(&self, place: &Place) -> Result<(), CleanError> {
         self.clear_build_output(place)
             .await
@@ -1232,6 +1275,10 @@ impl Workspaces for GitWorkspaces {
         GitIdentity::parse(&found.name, &found.email)
             .into_iter()
             .next()
+    }
+
+    fn use_toolchain(&self, toolchain: &Toolchain) {
+        self.git.logins.programs.look_in(toolchain);
     }
 
     fn use_craft(&self, plume: &PlumeName, craft: &Craft) {

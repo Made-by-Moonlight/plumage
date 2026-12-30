@@ -3,8 +3,9 @@ mod sqlite {
     use plumage_backend_app::{ItemStore, UsageStore};
     use plumage_backend_sqlite::SqliteItemStore;
     use plumage_backend_testing::{
-        chat_store_contract, item_store_contract, moved_design_contract, presence_store_contract,
-        spec_store_contract, usage_store_contract,
+        belonging_contract, chat_store_contract, idea_store_contract, item_store_contract,
+        moved_design_contract, presence_store_contract, spec_store_contract, suspension_contract,
+        usage_store_contract, work_wait_store_contract,
     };
     use sqlx::SqlitePool;
 
@@ -37,6 +38,24 @@ mod sqlite {
         let store = SqliteItemStore::open(&url).await.unwrap();
 
         assert_eq!(spec_store_contract::run(&store).await, Ok(()));
+    }
+
+    #[tokio::test]
+    async fn keeps_the_idea_store_contract() {
+        let dir = tempfile::tempdir().unwrap();
+        let url = format!("sqlite://{}", dir.path().join("board.db").display());
+        let store = SqliteItemStore::open(&url).await.unwrap();
+
+        assert_eq!(idea_store_contract::run(&store).await, Ok(()));
+    }
+
+    #[tokio::test]
+    async fn keeps_the_work_wait_store_contract() {
+        let dir = tempfile::tempdir().unwrap();
+        let url = format!("sqlite://{}", dir.path().join("board.db").display());
+        let store = SqliteItemStore::open(&url).await.unwrap();
+
+        assert_eq!(work_wait_store_contract::run(&store).await, Ok(()));
     }
 
     #[tokio::test]
@@ -73,6 +92,51 @@ mod sqlite {
         let store = SqliteItemStore::open(&url).await.unwrap();
 
         assert_eq!(chat_store_contract::run(&store).await, Ok(()));
+    }
+
+    #[tokio::test]
+    async fn items_there_already_are_given_a_project() {
+        let dir = tempfile::tempdir().unwrap();
+        let url = format!("sqlite://{}", dir.path().join("board.db").display());
+        let pool = SqlitePool::connect(&format!("{url}?mode=rwc"))
+            .await
+            .unwrap();
+        sqlx::migrate!("./migrations")
+            .run_to(46, &pool)
+            .await
+            .unwrap();
+        for statement in belonging_contract::BEFORE_ITEMS_HAD_A_PROJECT {
+            sqlx::query(statement).execute(&pool).await.unwrap();
+        }
+        pool.close().await;
+
+        let store = SqliteItemStore::open(&url).await.unwrap();
+        assert_eq!(
+            belonging_contract::gives_the_items_there_already_a_project(&store).await,
+            Ok(())
+        );
+    }
+
+    #[tokio::test]
+    async fn a_removed_project_leaves_its_items_with_none() {
+        let dir = tempfile::tempdir().unwrap();
+        let url = format!("sqlite://{}", dir.path().join("board.db").display());
+        let store = SqliteItemStore::open(&url).await.unwrap();
+        assert_eq!(
+            belonging_contract::keeps_the_items_of_a_removed_project(&store).await,
+            Ok(())
+        );
+    }
+
+    #[tokio::test]
+    async fn a_suspended_project_is_put_aside_and_taken_up_again() {
+        let dir = tempfile::tempdir().unwrap();
+        let url = format!("sqlite://{}", dir.path().join("board.db").display());
+        let store = SqliteItemStore::open(&url).await.unwrap();
+        assert_eq!(
+            suspension_contract::puts_a_project_aside_and_takes_it_up_again(&store).await,
+            Ok(())
+        );
     }
 
     #[tokio::test]

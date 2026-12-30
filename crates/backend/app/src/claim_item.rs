@@ -18,6 +18,8 @@ pub enum ClaimItemError {
     AwaitsAnswer { question: QuestionId },
     #[error("{by} withdrew this item")]
     Withdrawn { by: PlumeName },
+    #[error("its project was suspended by {by}")]
+    Suspended { by: PlumeName },
     #[error("other plumes kept changing this item; try again")]
     Contended,
     #[error("the board is unavailable")]
@@ -53,6 +55,7 @@ impl<S: ItemStore + UsageStore + ChatStore, C: Clock> ClaimItem<'_, S, C> {
                             ClaimItemError::AwaitsAnswer { question }
                         }
                         ClaimError::Withdrawn { by } => ClaimItemError::Withdrawn { by },
+                        ClaimError::Suspended { by } => ClaimItemError::Suspended { by },
                     })?;
             match self.store.update(&claimed, stored.revision).await {
                 Ok(()) => {

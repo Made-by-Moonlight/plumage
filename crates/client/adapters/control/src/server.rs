@@ -43,6 +43,27 @@ fn misread(error: WireError) -> RoostControlError {
     RoostControlError::Unavailable(Fault::new(error))
 }
 
+async fn read_session(
+    roost: &impl RoostControl,
+    plume: &str,
+    began: i64,
+) -> Result<Reply, RoostControlError> {
+    let plume = wire::parse("plume", plume).map_err(misread)?;
+    let kept = roost.read_session(&plume, UnixMillis::new(began)).await?;
+    Ok(Reply::watching(&kept))
+}
+
+async fn check(
+    roost: &impl RoostControl,
+    repo: wire::WireRepo,
+    near: Option<String>,
+) -> Result<Reply, RoostControlError> {
+    let repo = repo.parse().map_err(misread)?;
+    let near = near.map(std::path::PathBuf::from);
+    let lines = roost.check_repo(&repo, near.as_deref()).await?;
+    Ok(Reply::Findings { lines })
+}
+
 async fn act(request: Request, roost: &impl RoostControl) -> Result<Reply, RoostControlError> {
     match request {
         Request::Spawn(spawning) => {
@@ -53,6 +74,7 @@ async fn act(request: Request, roost: &impl RoostControl) -> Result<Reply, Roost
             let repo = repo.parse().map_err(misread)?;
             roost.add_repo(&repo).await?;
         }
+        Request::RepoCheck { repo, near } => return check(roost, repo, near).await,
         Request::RepoRemove { name } => {
             let name = wire::repo_name(&name).map_err(misread)?;
             roost.remove_repo(&name).await?;
@@ -81,6 +103,7 @@ async fn act(request: Request, roost: &impl RoostControl) -> Result<Reply, Roost
             let plume = wire::parse("plume", &plume).map_err(misread)?;
             return Ok(Reply::watching(&roost.watch(&plume).await?));
         }
+        Request::ReadSession { plume, began } => return read_session(roost, &plume, began).await,
         Request::Pause => roost.pause().await?,
         Request::Resume => roost.resume().await?,
         Request::PausePlume { plume } => {

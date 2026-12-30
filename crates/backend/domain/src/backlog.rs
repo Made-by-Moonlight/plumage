@@ -2,14 +2,15 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::time::Duration;
 
 use plumage_kernel::{
-    CommitId, Craft, DesignWait, ItemName, MOST_REWORKS_TO_LAND, PlumeName, Prose, ROOST_SILENT,
-    RepoName, ReworkReason, ReworkStuck, Tag, Title, UnixMillis, Verdict, VerifyAgainReason,
+    CommitId, Craft, DesignWait, ItemName, MOST_REWORKS_TO_LAND, PlumeName, PlumePresence,
+    PlumeRole, ProjectId, Prose, ROOST_SILENT, RepoName, ReworkReason, Tag, Title, UnixMillis,
+    Verdict, VerifyAgainReason,
 };
 
-use crate::hold::{Stuck, first_fault, why_not_fixed_again};
+use crate::hold::still_failing;
 use crate::{
     Brief, ClaimError, FailedVerdict, Item, ItemState, Lease, Links, ProgressEntry, ProgressNote,
-    Task, WorkResult,
+    Task, Term, WorkResult,
 };
 
 pub const REWORKS_WITHOUT_ASKING: usize = 3;
@@ -24,6 +25,7 @@ pub const HELD_BACK_LASTS: Duration = Duration::from_mins(5);
 pub enum RepoGap {
     NamesNone,
     Unserved(Vec<RepoName>),
+    Busy { paused: bool },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -136,7 +138,9 @@ impl<'a> Backlog<'a> {
         self.items
             .values()
             .filter_map(|item| match item.state_at(self.now) {
-                ItemState::Claimed(claim) if &claim.plume == plume => {
+                ItemState::Claimed(claim)
+                    if &claim.plume == plume && claim.keeps_from_other_work() =>
+                {
                     Some((claim.claimed_at, *item))
                 }
                 ItemState::Open
@@ -175,6 +179,7 @@ impl<'a> Backlog<'a> {
                 | ClaimError::NeedsPerson
                 | ClaimError::AwaitsAnswer { .. }
                 | ClaimError::Withdrawn { .. }
+                | ClaimError::Suspended { .. }
                 | ClaimError::ClaimedByOther { .. },
             ) => None,
         }
@@ -197,6 +202,7 @@ impl<'a> Backlog<'a> {
 
     fn skip_after_giving_up(&self, item: &Item, plume: &PlumeName) -> Option<UnixMillis> {
         let gave_up_at = *item.given_up_by.get(plume)?;
+        let gave_up_at = gave_up_at.plus(item.stood_still(gave_up_at, self.now));
         let until = gave_up_at.plus(GIVING_UP_LASTS);
         let needs_moved = item
             .links
@@ -208,6 +214,7 @@ impl<'a> Backlog<'a> {
 
     fn skip_after_holding_back(&self, item: &Item, plume: &PlumeName) -> Option<UnixMillis> {
         let held_at = *item.held_back_by.get(plume)?;
+        let held_at = held_at.plus(item.stood_still(held_at, self.now));
         let until = held_at.plus(HELD_BACK_LASTS);
         let work_ended = self
             .items
@@ -229,8 +236,14 @@ impl<'a> Backlog<'a> {
     pub fn as_skipping(&self, item: &Item) -> Item {
         let mut given_up_by = item.given_up_by.clone();
         given_up_by.retain(|plume, _| self.skip_after_giving_up(item, plume).is_some());
+        for at in given_up_by.values_mut() {
+            *at = at.plus(item.stood_still(*at, self.now));
+        }
         let mut held_back_by = item.held_back_by.clone();
         held_back_by.retain(|plume, _| self.skip_after_holding_back(item, plume).is_some());
+        for at in held_back_by.values_mut() {
+            *at = at.plus(item.stood_still(*at, self.now));
+        }
         Item {
             given_up_by,
             held_back_by,
@@ -311,10 +324,11 @@ impl<'a> Backlog<'a> {
         }
         match &item.task {
             Task::Work => {
+                let mut reworks = self.reworks_of(name).peekable();
+                if reworks.peek().is_some() {
+                    return reworks.any(|rework| self.is_held_at_a_gate(&rework.name, seen));
+                }
                 item.merge_wait.is_some()
-                    || self
-                        .reworks_of(name)
-                        .any(|rework| self.is_held_at_a_gate(&rework.name, seen))
             }
             Task::Verify(work) => self.is_held_at_a_gate(work, seen),
         }
@@ -327,14 +341,14 @@ impl<'a> Backlog<'a> {
         let ItemState::Done(done) = &item.state else {
             return false;
         };
-        if item.withdrawn.is_some() {
-            return false;
-        }
         match &item.task {
             Task::Work => {
                 let mut reworks = self.reworks_of(name).peekable();
                 if reworks.peek().is_some() {
                     return reworks.all(|rework| self.is_finished(&rework.name));
+                }
+                if item.withdrawn.is_some() {
+                    return false;
                 }
                 let verdicts: BTreeSet<bool> = self
                     .verifications_of(name)
@@ -343,6 +357,7 @@ impl<'a> Backlog<'a> {
                     .collect();
                 verdicts == [true].into()
             }
+            Task::Verify(_) if item.withdrawn.is_some() => false,
             Task::Verify(work) => match done.verdict {
                 Some(Verdict::Pass) => true,
                 Some(Verdict::Fail) => self.is_finished(work),
@@ -375,10 +390,54 @@ impl<'a> Backlog<'a> {
         found
     }
 
+    pub fn busy_repos(&self, presence: &[PlumePresence]) -> BTreeMap<RepoName, bool> {
+        let mut busy: BTreeMap<RepoName, bool> = BTreeMap::new();
+        for item in self.items.values().copied() {
+            let ItemState::Claimed(claim) = item.state_at(self.now) else {
+                continue;
+            };
+            let paused = matches!(claim.term, Term::Paused { .. });
+            let needed = self.repos_needed(item).into_iter().flatten();
+            let known = presence
+                .iter()
+                .filter(|seen| seen.plume == claim.plume)
+                .flat_map(|seen| seen.repos.iter().cloned());
+            for repo in needed.chain(known) {
+                busy.entry(repo)
+                    .and_modify(|all_paused| *all_paused &= paused)
+                    .or_insert(paused);
+            }
+        }
+        busy
+    }
+
+    pub fn free_repos(&self, presence: &[PlumePresence]) -> BTreeSet<RepoName> {
+        let holding: BTreeSet<PlumeName> = self
+            .items
+            .values()
+            .copied()
+            .filter_map(|item| match item.state_at(self.now) {
+                ItemState::Claimed(claim) => Some(claim.plume),
+                ItemState::Open | ItemState::Waiting(_) | ItemState::Done(_) => None,
+            })
+            .collect();
+        presence
+            .iter()
+            .filter(|seen| {
+                seen.role == PlumeRole::Builder
+                    && !holding.contains(&seen.plume)
+                    && self.now.since(seen.asked_at) <= ROOST_SILENT
+            })
+            .flat_map(|seen| seen.repos.iter().cloned())
+            .collect()
+    }
+
     pub fn repo_gap(
         &self,
         item: &'a Item,
         asked: &BTreeMap<RepoName, UnixMillis>,
+        busy: &BTreeMap<RepoName, bool>,
+        free: &BTreeSet<RepoName>,
     ) -> Option<RepoGap> {
         if item.state_at(self.now) != ItemState::Open || item.withdrawn.is_some() {
             return None;
@@ -386,15 +445,30 @@ impl<'a> Backlog<'a> {
         let Some(needed) = self.repos_needed(item) else {
             return Some(RepoGap::NamesNone);
         };
-        let silent: Vec<RepoName> = needed
-            .into_iter()
-            .filter(|repo| {
-                asked
-                    .get(repo)
-                    .is_none_or(|at| self.now.since(*at) > ROOST_SILENT)
-            })
+        let asked_lately = |repo: &RepoName| {
+            asked
+                .get(repo)
+                .is_some_and(|at| self.now.since(*at) <= ROOST_SILENT)
+        };
+        let reachable = |repo: &RepoName| {
+            (asked_lately(repo) && !busy.contains_key(repo)) || free.contains(repo)
+        };
+        if needed.iter().all(reachable) {
+            return None;
+        }
+        let unserved: Vec<RepoName> = needed
+            .iter()
+            .filter(|repo| !asked_lately(repo) && !busy.contains_key(*repo))
+            .cloned()
             .collect();
-        (!silent.is_empty()).then_some(RepoGap::Unserved(silent))
+        if !unserved.is_empty() {
+            return Some(RepoGap::Unserved(unserved));
+        }
+        let paused = needed
+            .iter()
+            .filter(|repo| !reachable(repo))
+            .all(|repo| busy.get(repo).is_some_and(|all_paused| *all_paused));
+        Some(RepoGap::Busy { paused })
     }
 
     pub fn withdrawn_behind(&self, need: &ItemName) -> Vec<&'a ItemName> {
@@ -408,6 +482,27 @@ impl<'a> Backlog<'a> {
                 self.items
                     .get(*name)
                     .is_some_and(|item| item.withdrawn.is_some())
+            })
+            .collect()
+    }
+
+    pub fn suspended_behind(&self, item: &Item) -> BTreeSet<(&'a ItemName, &'a ProjectId)> {
+        if item.suspended.is_some() {
+            return BTreeSet::new();
+        }
+        item.links
+            .needs
+            .iter()
+            .filter(|need| !self.has_landed(need))
+            .flat_map(|need| self.with_what_followed(need))
+            .filter_map(|name| {
+                let behind = self.items.get(name).copied()?;
+                let idle = match behind.state_at(self.now) {
+                    ItemState::Open | ItemState::Waiting(_) => behind.withdrawn.is_none(),
+                    ItemState::Claimed(_) | ItemState::Done(_) => false,
+                };
+                (behind.suspended.is_some() && idle)
+                    .then_some((name, behind.links.project.as_ref()?))
             })
             .collect()
     }
@@ -463,7 +558,10 @@ impl<'a> Backlog<'a> {
                 reads: built.brief.reads.clone(),
                 ..Brief::default()
             },
-            links: Links::default(),
+            links: Links {
+                project: built.links.project.clone(),
+                ..Links::default()
+            },
             added_at: self.now,
             state: ItemState::Open,
             given_up_by: BTreeMap::new(),
@@ -476,6 +574,7 @@ impl<'a> Backlog<'a> {
             first_claimed_at: None,
             worked: Some(Duration::ZERO),
             merge_wait: None,
+            suspended: None,
         }
     }
 
@@ -488,20 +587,27 @@ impl<'a> Backlog<'a> {
         &self,
         failed: &Item,
         verification: &ItemName,
-        earlier: Option<FailedVerdict<'_>>,
+        earlier: &[FailedVerdict<'_>],
         judged: &WorkResult,
         by: &PlumeName,
     ) -> (Item, ProgressEntry) {
-        let judged_what = format!(
-            "{by} judged {} for {verification}, and it failed.",
-            failed.name
-        );
+        let judged_what = Prose::judged_and_failed(by, &failed.name, verification);
+        let failing = judged
+            .results
+            .as_ref()
+            .map(|results| still_failing(&failed.brief.judge, earlier, (verification, results)))
+            .unwrap_or_default();
+        let told = if failing.iter().any(|fault| fault.said.len() > 1) {
+            Prose::judged_again(&judged.summary, &failing)
+        } else {
+            judged.summary.clone()
+        };
         let entry = ProgressEntry {
             by: by.clone(),
             at: self.now,
             note: ProgressNote {
                 done: Prose::parse(&judged_what).unwrap_or_else(|_too_long| judged.summary.clone()),
-                learned: Some(judged.summary.clone()),
+                learned: Some(told),
                 left: None,
                 branch: None,
                 commit: judged.final_commit.clone(),
@@ -516,27 +622,17 @@ impl<'a> Backlog<'a> {
             return (under_way.clone(), entry);
         }
         let (rework, reworks_so_far) = self.next_rework(failed, judged.final_commit.clone());
-        let stuck = if reworks_so_far >= REWORKS_WITHOUT_ASKING {
-            Some(Stuck {
-                why: ReworkStuck::ThirdFailed,
-                keeps_failing: first_fault(&judged.summary),
-            })
-        } else if reworks_so_far == 0 {
-            None
-        } else {
-            why_not_fixed_again(earlier.map(|earlier| earlier.reasons), &judged.summary)
-        };
-        let Some(stuck) = stuck else {
+        if reworks_so_far < REWORKS_WITHOUT_ASKING {
             return (rework, entry);
-        };
-        let verdicts = match earlier {
+        }
+        let verdicts = match earlier.last() {
             Some(earlier) => Prose::side_by_side(
                 (earlier.verification, earlier.reasons),
                 (verification, &judged.summary),
             ),
             None => judged.summary.clone(),
         };
-        let waiting = rework.waiting_for_news(by, self.now, &stuck, verdicts);
+        let waiting = rework.waiting_for_news(by, self.now, &failing, verdicts);
         (waiting, entry)
     }
 
@@ -580,6 +676,7 @@ impl<'a> Backlog<'a> {
             first_claimed_at: None,
             worked: Some(Duration::ZERO),
             merge_wait: None,
+            suspended: None,
         };
         (rework, reworks_so_far)
     }
@@ -711,9 +808,9 @@ mod tests {
     use std::time::Duration;
 
     use plumage_kernel::{
-        CommitId, GateKind, ItemName, Line, MergeWait, Outcome, PlumeName, Prose, QuestionText,
-        ReleaseReason, Remark, RepoName, ReworkStuck, Settled, Stage, Title, UnixMillis, Verdict,
-        Withdrawal,
+        CommitId, Finding, GateKind, ItemName, Line, MergeWait, Outcome, PlumeName, PointResult,
+        Prose, QuestionText, ReleaseReason, Remark, RepoName, Results, Settled, Stage, Title,
+        UnixMillis, Verdict, Withdrawal,
     };
 
     use super::{Assignee, Backlog, GIVING_UP_LASTS, HELD_BACK_LASTS, REWORKS_WITHOUT_ASKING};
@@ -936,9 +1033,10 @@ mod tests {
             summary: Prose::parse("Missed a case.").unwrap(),
             final_commit: None,
             checked: None,
+            results: None,
         };
         let (rework, _) =
-            backlog.rework_for(&urgent, &verification.name, None, &judged, &plume("snowy"));
+            backlog.rework_for(&urgent, &verification.name, &[], &judged, &plume("snowy"));
         assert!(rework.priority);
     }
 
@@ -1152,6 +1250,47 @@ mod tests {
         );
     }
 
+    #[test]
+    fn work_whose_latest_version_landed_frees_what_needs_it_though_an_earlier_one_was_withdrawn() {
+        let items = vec![
+            withdrawn(&done(&work("x", 0), "snowy")),
+            withdrawn(&done(&rework("x-rework-1", "x"), "snowy")),
+            done(&rework("x-rework-2", "x-rework-1"), "snowy"),
+            judged("verify-x-rework-2", "x-rework-2", Verdict::Pass),
+            needing("on-x", &["x"]),
+        ];
+        let backlog = Backlog::new(&items, NOW);
+        assert!(backlog.is_finished(&name("x")));
+        assert_eq!(
+            backlog.withdrawn_behind(&name("x")),
+            Vec::<&ItemName>::new()
+        );
+        assert_eq!(offered(&items, &assignee(&[])), ["on-x"]);
+    }
+
+    #[test]
+    fn a_version_held_at_a_gate_does_not_hold_up_what_needs_it_once_its_rework_landed() {
+        let items = vec![
+            held_at(&done(&work("x", 0), "snowy"), GateKind::YourApproval),
+            judged("verify-x", "x", Verdict::Pass),
+            done(&rework("x-rework-1", "x"), "snowy"),
+            judged("verify-x-rework-1", "x-rework-1", Verdict::Pass),
+            needing("on-x", &["x"]),
+        ];
+        let backlog = Backlog::new(&items, NOW);
+        assert!(backlog.has_landed(&name("x")));
+        assert_eq!(offered(&items, &assignee(&[])), ["on-x"]);
+    }
+
+    #[test]
+    fn work_withdrawn_with_no_later_version_is_not_finished() {
+        let items = vec![
+            withdrawn(&done(&work("x", 0), "snowy")),
+            judged("verify-x", "x", Verdict::Pass),
+        ];
+        assert!(!Backlog::new(&items, NOW).is_finished(&name("x")));
+    }
+
     fn held_at(item: &Item, gate: GateKind) -> Item {
         Item {
             merge_wait: Some(Box::new(MergeWait {
@@ -1278,16 +1417,18 @@ mod tests {
             summary: Prose::parse("Old tokens still work.").unwrap(),
             final_commit: Some(commit()),
             checked: None,
+            results: None,
         };
         let earlier = Prose::parse("The tokens never rotate.").unwrap();
         let earlier = FailedVerdict {
             verification: &name("verify-before"),
             reasons: &earlier,
+            results: None,
         };
         Backlog::new(items, NOW).rework_for(
             failed,
             &name("verify-it"),
-            Some(earlier),
+            &[earlier],
             &judged,
             &plume("barn"),
         )
@@ -1335,28 +1476,80 @@ mod tests {
         assert_eq!(failing(&items, "x").0.name, name("x-rework-3"));
     }
 
-    fn failing_with(items: &[Item], failed: &str, earlier: &str, now: &str) -> Item {
+    fn judging(raw: &str) -> Item {
+        let mut item = work(raw, 0);
+        item.brief.judge = vec![
+            Line::parse("Tokens rotate").unwrap(),
+            Line::parse("Docs name the new limit").unwrap(),
+            Line::parse("Expiry follows the clock").unwrap(),
+        ];
+        item
+    }
+
+    fn result_of(failed: &[usize], of: usize) -> Results {
+        let points = (1..=of)
+            .map(|point| PointResult {
+                point,
+                finding: if failed.contains(&point) {
+                    Finding::Failed {
+                        wrong: Prose::parse("The tokens never rotate.").unwrap(),
+                        to_do: Prose::parse("Rotate them.").unwrap(),
+                    }
+                } else {
+                    Finding::Passed
+                },
+            })
+            .collect();
+        Results::new(points, None).unwrap()
+    }
+
+    fn failing_with(items: &[Item], failed: &str, earlier: &[&[usize]], now: &[usize]) -> Item {
+        failing_told(items, failed, earlier, now).0
+    }
+
+    fn failing_told(
+        items: &[Item],
+        failed: &str,
+        earlier: &[&[usize]],
+        now: &[usize],
+    ) -> (Item, ProgressEntry) {
         let failed = items.iter().find(|item| item.name == name(failed)).unwrap();
+        let failed = Item {
+            brief: Brief {
+                judge: judging("x").brief.judge,
+                ..failed.brief.clone()
+            },
+            ..failed.clone()
+        };
+        let now = result_of(now, 3);
         let judged = WorkResult {
             by: Some(plume("barn")),
-            summary: Prose::parse(now).unwrap(),
+            summary: Prose::parse("Verdict.").unwrap(),
             final_commit: Some(commit()),
             checked: None,
+            results: Some(now),
         };
-        let earlier = Prose::parse(earlier).unwrap();
-        let earlier = FailedVerdict {
-            verification: &name("verify-before"),
-            reasons: &earlier,
-        };
-        Backlog::new(items, NOW)
-            .rework_for(
-                failed,
-                &name("verify-it"),
-                Some(earlier),
-                &judged,
-                &plume("barn"),
-            )
-            .0
+        let before: Vec<Results> = earlier.iter().map(|failed| result_of(failed, 3)).collect();
+        let reasons = Prose::parse("Before.").unwrap();
+        let verifications: Vec<ItemName> = (1..=before.len())
+            .map(|number| name(&format!("verify-{number}")))
+            .collect();
+        let earlier: Vec<FailedVerdict<'_>> = before
+            .iter()
+            .zip(&verifications)
+            .map(|(results, verification)| FailedVerdict {
+                verification,
+                reasons: &reasons,
+                results: Some(results),
+            })
+            .collect();
+        Backlog::new(items, NOW).rework_for(
+            &failed,
+            &name("verify-it"),
+            &earlier,
+            &judged,
+            &plume("barn"),
+        )
     }
 
     fn reworked_times(times: u32) -> Vec<Item> {
@@ -1374,15 +1567,10 @@ mod tests {
     }
 
     #[test]
-    fn a_second_failure_with_new_faults_is_reworked_without_asking() {
+    fn a_second_failure_of_other_points_is_reworked_without_asking() {
         assert_eq!(REWORKS_WITHOUT_ASKING, 3);
         let items = reworked_times(1);
-        let next = failing_with(
-            &items,
-            "x-rework-1",
-            "The tokens never rotate.\nThe rotation job is missing a test.",
-            "The expiry check ignores the clock.\nThe docs still name the old limit.",
-        );
+        let next = failing_with(&items, "x-rework-1", &[&[1]], &[2, 3]);
         assert_eq!(next.name, name("x-rework-2"));
         assert!(!next.needs_person);
         assert_eq!(next.state, ItemState::Open);
@@ -1390,68 +1578,137 @@ mod tests {
     }
 
     #[test]
-    fn the_same_fault_twice_waits_for_a_person() {
+    fn the_same_point_failing_twice_goes_on_with_a_rework_told_both_verdicts() {
         let items = reworked_times(1);
-        let second = failing_with(
-            &items,
-            "x-rework-1",
-            "The tokens never rotate.\nThe docs still name the old limit.",
-            "The expiry check ignores the clock.\nThe tokens never rotate at all.",
-        );
+        let (second, entry) = failing_told(&items, "x-rework-1", &[&[1, 2]], &[2, 3]);
         assert_eq!(second.name, name("x-rework-2"));
-        assert!(second.is_waiting_for_news());
-        let question = second.open_question().unwrap();
-        assert_eq!(
-            question.opening.statement.question,
-            QuestionText::failed_again(ReworkStuck::SameFault)
-        );
-        assert_eq!(
-            question.opening.statement.why_it_matters,
-            Prose::rework_stuck(
-                ReworkStuck::SameFault,
-                Some("The tokens never rotate at all.")
-            )
-        );
-        assert!(
-            question
-                .opening
-                .statement
-                .why_it_matters
-                .as_str()
-                .contains("The tokens never rotate at all.")
-        );
-        assert_eq!(
-            (&question.opening.by, question.opening.at),
-            (&plume("barn"), NOW)
-        );
-        assert_eq!(question.item, name("x-rework-2"));
-        let facts = question.opening.statement.facts.as_str();
-        assert!(facts.contains("verify-before said:\nThe tokens never rotate."));
-        assert!(facts.contains("verify-it said:\nThe expiry check ignores the clock."));
-        assert_eq!(
-            offered(std::slice::from_ref(&second), &assignee(&[])),
-            Vec::<String>::new()
-        );
-
-        let answered = second
-            .answer(
-                question,
-                &plume("ethan"),
-                NOW,
-                &"Rotate hourly.".parse().unwrap(),
-            )
-            .unwrap();
-        assert_eq!(offered(&[answered.item], &assignee(&[])).len(), 1);
+        assert!(!second.needs_person);
+        assert_eq!(second.state, ItemState::Open);
+        assert_eq!(offered(&[second], &assignee(&[])).len(), 1);
+        let told = entry.note.learned.unwrap();
+        let told = told.as_str();
+        assert!(told.starts_with("Verdict."));
+        assert!(told.contains("2. Docs name the new limit (failed in 2 verifications)"));
+        assert!(told.contains("verify-1: wrong: The tokens never rotate. To do: Rotate them."));
+        assert!(told.contains("verify-it: wrong: The tokens never rotate. To do: Rotate them."));
+        assert!(told.contains("do it differently"));
+        assert!(!told.contains("1. Tokens rotate (failed"));
+        assert!(!told.contains("3. Expiry follows the clock (failed"));
     }
 
     #[test]
-    fn passing_points_and_headings_do_not_count_as_the_same_fault() {
+    fn a_point_failing_a_third_time_is_told_every_verdict_on_it() {
+        let items = reworked_times(2);
+        let (_, entry) = failing_told(&items, "x-rework-2", &[&[2], &[1, 2]], &[2]);
+        let told = entry.note.learned.unwrap();
+        let told = told.as_str();
+        assert!(told.contains("2. Docs name the new limit (failed in 3 verifications)"));
+        assert!(told.contains("verify-1:") && told.contains("verify-2:"));
+    }
+
+    #[test]
+    fn a_verdict_on_new_points_is_told_nothing_about_before() {
         let items = reworked_times(1);
-        let next = failing_with(
-            &items,
-            "x-rework-1",
-            "## Points\nThe outcome holds for rotation of tokens.\nJust check passed on the commit.\nThe tokens never rotate at all.",
-            "## Points\nThe outcome holds for rotation of tokens.\nJust check passed on the commit.\nThe expiry check ignores the clock.",
+        let (_, entry) = failing_told(&items, "x-rework-1", &[&[1]], &[2, 3]);
+        assert!(
+            !entry
+                .note
+                .learned
+                .unwrap()
+                .as_str()
+                .contains("failed before")
+        );
+    }
+
+    #[test]
+    fn the_words_for_a_point_failing_again_stay_valid_text_however_long() {
+        let items = reworked_times(2);
+        let failed = items.iter().find(|item| item.name == name("x-rework-2"));
+        let long = Prose::parse(&"é".repeat(9_000)).unwrap();
+        let point = Line::parse(&"é".repeat(250)).unwrap();
+        let hard = |points: &[usize]| {
+            Results::new(
+                points
+                    .iter()
+                    .map(|point| PointResult {
+                        point: *point,
+                        finding: Finding::Failed {
+                            wrong: long.clone(),
+                            to_do: long.clone(),
+                        },
+                    })
+                    .collect(),
+                None,
+            )
+            .unwrap()
+        };
+        let before = hard(&[1, 2, 3]);
+        let verifications = [name("verify-1"), name("verify-2")];
+        let earlier: Vec<FailedVerdict<'_>> = verifications
+            .iter()
+            .map(|verification| FailedVerdict {
+                verification,
+                reasons: &long,
+                results: Some(&before),
+            })
+            .collect();
+        let judged = WorkResult {
+            by: Some(plume("barn")),
+            summary: long.clone(),
+            final_commit: Some(commit()),
+            checked: None,
+            results: Some(hard(&[1, 2, 3])),
+        };
+        let failed = Item {
+            brief: Brief {
+                judge: vec![point; 3],
+                ..failed.unwrap().brief.clone()
+            },
+            ..failed.unwrap().clone()
+        };
+        let (_, entry) = Backlog::new(&items, NOW).rework_for(
+            &failed,
+            &name("verify-it"),
+            &earlier,
+            &judged,
+            &plume("barn"),
+        );
+        let told = entry.note.learned.unwrap();
+        assert!(told.as_str().contains("failed in 3 verifications"));
+        assert_eq!(Prose::parse(told.as_str()), Ok(told));
+    }
+
+    #[test]
+    fn a_different_point_failing_is_not_the_same_fault_however_alike_the_texts() {
+        let items = reworked_times(1);
+        let next = failing_with(&items, "x-rework-1", &[&[1]], &[2]);
+        assert!(!next.needs_person);
+        assert_eq!(next.state, ItemState::Open);
+    }
+
+    #[test]
+    fn verdicts_without_results_never_have_a_fault_come_back() {
+        let items = reworked_times(1);
+        let failed = items.iter().find(|item| item.name == name("x-rework-1"));
+        let judged = WorkResult {
+            by: Some(plume("barn")),
+            summary: Prose::parse("The tokens never rotate.").unwrap(),
+            final_commit: Some(commit()),
+            checked: None,
+            results: None,
+        };
+        let reasons = Prose::parse("The tokens never rotate.").unwrap();
+        let earlier = FailedVerdict {
+            verification: &name("verify-before"),
+            reasons: &reasons,
+            results: None,
+        };
+        let (next, _) = Backlog::new(&items, NOW).rework_for(
+            failed.unwrap(),
+            &name("verify-it"),
+            &[earlier],
+            &judged,
+            &plume("barn"),
         );
         assert!(!next.needs_person);
         assert_eq!(next.state, ItemState::Open);
@@ -1469,12 +1726,13 @@ mod tests {
             summary: Prose::parse(&long).unwrap(),
             final_commit: Some(commit()),
             checked: None,
+            results: None,
         };
         let items = [failed.clone()];
         let (_, entry) = Backlog::new(&items, NOW).rework_for(
             &failed,
             &name("verify-it"),
-            None,
+            &[],
             &judged,
             &plume("barn"),
         );
@@ -1482,61 +1740,46 @@ mod tests {
     }
 
     #[test]
-    fn a_verdict_naming_nothing_to_fix_waits_for_a_person() {
-        let items = reworked_times(1);
-        let second = failing_with(&items, "x-rework-1", "The tokens never rotate.", "No.");
-        assert!(second.is_waiting_for_news());
-        assert_eq!(
-            second.open_question().unwrap().opening.statement.question,
-            QuestionText::failed_again(ReworkStuck::NothingToFix)
-        );
-    }
-
-    #[test]
-    fn the_third_failed_rework_waits_for_a_person_whatever_it_says() {
+    fn the_third_failed_rework_waits_for_a_person_and_names_each_point_and_how_often_it_failed() {
         let items = reworked_times(3);
-        let third = failing_with(
-            &items,
-            "x-rework-3",
-            "The tokens never rotate.",
-            "The expiry check ignores the clock.",
-        );
+        let third = failing_with(&items, "x-rework-3", &[&[1, 2], &[2], &[2, 3]], &[2, 3]);
         assert_eq!(third.name, name("x-rework-4"));
         assert!(third.is_waiting_for_news());
         let asked = third.open_question().unwrap();
         assert_eq!(
             asked.opening.statement.question,
-            QuestionText::failed_again(ReworkStuck::ThirdFailed)
+            QuestionText::failed_again()
         );
-        assert!(
-            asked
-                .opening
-                .statement
-                .why_it_matters
-                .as_str()
-                .contains("The expiry check ignores the clock.")
-        );
-        let fresh = failing_with(
-            &reworked_times(2),
-            "x-rework-2",
-            "The tokens never rotate.",
-            "The expiry check ignores the clock.",
-        );
+        let why = asked.opening.statement.why_it_matters.as_str();
+        assert!(why.contains("\"2. Docs name the new limit\" in 4 verifications"));
+        assert!(why.contains("\"3. Expiry follows the clock\" in 2 verifications"));
+        assert!(!why.contains("Tokens rotate"));
+        let fresh = failing_with(&reworked_times(2), "x-rework-2", &[&[2], &[2]], &[2]);
         assert!(!fresh.needs_person);
     }
 
     #[test]
-    fn a_waiting_rework_is_offered_again_once_something_new_is_known() {
-        let items = [
-            done(&work("x", 0), "snowy"),
-            done(&rework("x-rework-1", "x"), "snowy"),
-        ];
-        let waiting = failing_with(
-            &items,
-            "x-rework-1",
-            "The tokens never rotate.",
-            "The tokens never rotate.",
+    fn the_third_failed_rework_waits_whatever_the_verdicts_say() {
+        let items = reworked_times(3);
+        let third = failing_with(&items, "x-rework-3", &[], &[1]);
+        assert!(third.is_waiting_for_news());
+        let why = third
+            .open_question()
+            .unwrap()
+            .opening
+            .statement
+            .why_it_matters
+            .clone();
+        assert!(
+            why.as_str()
+                .contains("\"1. Tokens rotate\" in 1 verification")
         );
+    }
+
+    #[test]
+    fn a_waiting_rework_is_offered_again_once_something_new_is_known() {
+        let items = reworked_times(3);
+        let waiting = failing_with(&items, "x-rework-3", &[&[1]], &[1]);
         let edited = "The item was edited.".parse().unwrap();
         let learned = waiting.learned(&plume("ethan"), NOW, &edited).unwrap();
         assert_eq!(learned.item.state, ItemState::Open);
@@ -1792,9 +2035,10 @@ mod tests {
             summary: Prose::parse("Missed a case.").unwrap(),
             final_commit: None,
             checked: None,
+            results: None,
         };
         let (rework, _) =
-            backlog.rework_for(&deep, &verification.name, None, &judged, &plume("snowy"));
+            backlog.rework_for(&deep, &verification.name, &[], &judged, &plume("snowy"));
         assert_eq!(rework.level, plumage_kernel::ItemLevel::Deep);
     }
 }

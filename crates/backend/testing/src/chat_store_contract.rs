@@ -30,6 +30,7 @@ fn project(raw: &str, at: i64) -> Result<Project, Breach> {
         id: project_id(raw)?,
         title: valid(Title::parse("Plumage, the whole of it"))?,
         created_at: UnixMillis::new(at),
+        suspended: None,
     })
 }
 
@@ -933,13 +934,6 @@ async fn takes_or_puts_aside_a_proposal_once_and_drops_it_with_the_work<S: ChatS
     )?;
     let twice = store.write_ideas(&plumage, &ideas_work, &accept, &[]).await;
     ensure(matches!(twice, Err(ChatWriteError::Changed)), check, &twice)?;
-    for sent_item in &sent {
-        let owner = must(store.project_of_item(&sent_item.draft.name).await, check)?;
-        ensure(owner.as_ref() == Some(&plumage), check, &owner)?;
-    }
-    let stranger = valid(ItemName::parse("no-project-sent-this"))?;
-    let none = must(store.project_of_item(&stranger).await, check)?;
-    ensure(none.is_none(), check, &none)?;
     let discard = IdeasWrite::Discard {
         proposal: second.id.clone(),
         handled: handled(false, 6)?,

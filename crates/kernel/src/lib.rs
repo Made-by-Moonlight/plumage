@@ -1,3 +1,4 @@
+mod awaiting_sign_off;
 mod brain;
 mod commit_id;
 mod craft;
@@ -6,6 +7,7 @@ mod decision;
 mod design;
 mod fault;
 mod gate;
+mod idea;
 mod issue_ref;
 mod item_kind;
 mod item_level;
@@ -16,6 +18,7 @@ mod presence;
 mod project;
 mod question;
 mod release_reason;
+mod results;
 mod rework_reason;
 mod spec;
 mod step_kind;
@@ -26,7 +29,9 @@ mod usage;
 mod verdict;
 mod verify_again_reason;
 mod verify_when;
+mod work_wait;
 
+pub use awaiting_sign_off::awaiting_sign_off;
 pub use brain::{
     BrainEntry, BrainField, BrainFreshness, BrainOverlap, EntryDraft, EntryKind, FeatureItem,
     FeatureItemState,
@@ -41,6 +46,9 @@ pub use design::{
 };
 pub use fault::Fault;
 pub use gate::{Gate, GateChange, GateError, GateKind, GateRecord, MergeGates};
+pub use idea::{
+    Idea, IdeaLevel, IdeaLevelError, IdeaSource, IdeaText, Told, TrackerName, TrackerNameError,
+};
 pub use issue_ref::{IssueRef, IssueRefError, Tracker};
 pub use item_kind::ItemKind;
 pub use item_level::ItemLevel;
@@ -53,11 +61,12 @@ pub use phase::{Phase, StatusSource};
 pub use presence::{PlumePresence, PlumeRole};
 pub use project::{
     ChatFiling, ChatImage, ChatMessage, ChatProposal, ImageError, ImageKind, PICTURES_ONLY,
-    Project, Work, WorkIdeas, WorkState,
+    PastSuspension, Project, Suspension, Work, WorkIdeas, WorkState,
 };
 pub use question::{Opening, Question, Settled, Stage, Statement, Step, Turn};
 pub use release_reason::ReleaseReason;
-pub use rework_reason::{MOST_REWORKS_TO_LAND, ReworkReason, ReworkStuck};
+pub use results::{Finding, PointResult, Results, ResultsError, Said, StillFailing};
+pub use rework_reason::{MOST_REWORKS_TO_LAND, ReworkReason};
 pub use spec::{
     BuiltDifferently, CauseParts, Given, Giver, Settlement, Spec, SpecCause, SpecLine, SpecWording,
     Unchanged,
@@ -74,3 +83,4 @@ pub use usage::{ItemCost, Micros, SessionCost, TokenUsage};
 pub use verdict::Verdict;
 pub use verify_again_reason::VerifyAgainReason;
 pub use verify_when::VerifyWhen;
+pub use work_wait::{NamedWork, WorkRef, WorkWait, WorkWaitError, WorkWaits};

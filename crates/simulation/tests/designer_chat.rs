@@ -68,6 +68,7 @@ mod designer_chat {
                 id: project(),
                 title: Title::parse("Plumage").unwrap(),
                 created_at: UnixMillis::new(1),
+                suspended: None,
             })
             .await
             .unwrap();
@@ -621,7 +622,7 @@ mod designer_chat {
     #[tokio::test]
     async fn a_chat_started_project_gets_an_accepted_item_naming_the_works_decision() {
         let api = serve(InMemoryItemStore::new());
-        let (project, id) = proposed_in_new_chat(&api, &proposing(Some("garden"))).await;
+        let (project, id) = Box::pin(proposed_in_new_chat(&api, &proposing(Some("garden")))).await;
 
         let accepted = api
             .accept_chat_proposal(&project, &id, &plume("sam"))
@@ -661,7 +662,7 @@ mod designer_chat {
     #[tokio::test]
     async fn a_person_puts_a_chat_proposal_aside_and_it_stays_off_the_board() {
         let api = serve(InMemoryItemStore::new());
-        let (project, id) = proposed_in_new_chat(&api, &proposing(Some("garden"))).await;
+        let (project, id) = Box::pin(proposed_in_new_chat(&api, &proposing(Some("garden")))).await;
 
         api.discard_chat_proposal(&project, &id, &plume("sam"))
             .await

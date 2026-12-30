@@ -1,7 +1,8 @@
 use std::collections::BTreeMap;
 
 use plumage_kernel::{
-    DesignWait, ItemKind, ItemName, ProjectId, StepKind, Title, UnixMillis, WorkId,
+    DesignWait, GateKind, ItemKind, ItemName, MergeGates, ProjectId, StepKind, Title, UnixMillis,
+    WorkId,
 };
 
 use crate::{Card, CardState, ItemDetail, ItemStep};
@@ -32,6 +33,12 @@ pub struct SignOff {
     pub version: u32,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct GateStop {
+    pub kind: GateKind,
+    pub waits_for_person: bool,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Feature {
     pub name: ItemName,
@@ -40,24 +47,52 @@ pub struct Feature {
     pub attention: Attention,
     pub since: UnixMillis,
     pub stretches: Vec<Stretch>,
+    pub spec_changes: Vec<u32>,
     pub sign_off: Option<SignOff>,
+    pub gate: Option<GateStop>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Home {
     pub id: ProjectId,
     pub title: String,
+    pub suspended_at: Option<UnixMillis>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Thread {
+    pub project: ProjectId,
+    pub work: WorkId,
+}
+
+impl Thread {
+    pub fn of(card: &Card) -> Option<Self> {
+        Some(Self {
+            project: card.project.clone()?,
+            work: card.decided_in.as_ref()?.work().clone(),
+        })
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ProjectFeatures {
     pub home: Option<Home>,
+    pub gates: Option<MergeGates>,
     pub features: Vec<Feature>,
     pub activity: Vec<[u32; 7]>,
 }
 
 impl ProjectFeatures {
+    pub fn is_suspended(&self) -> bool {
+        self.home
+            .as_ref()
+            .is_some_and(|home| home.suspended_at.is_some())
+    }
+
     pub fn needing_you(&self) -> usize {
+        if self.is_suspended() {
+            return 0;
+        }
         self.features
             .iter()
             .filter(|feature| matches!(feature.attention, Attention::NeedsYou(_)))
@@ -83,8 +118,10 @@ impl UnderWay {
     pub fn of(
         cards: &[Card],
         details: &[ItemDetail],
-        homes: &BTreeMap<WorkId, Home>,
+        homes: &BTreeMap<ProjectId, Home>,
         unsigned: &BTreeMap<DesignWait, u32>,
+        gates: &BTreeMap<ProjectId, MergeGates>,
+        rewrites: &BTreeMap<Thread, Vec<UnixMillis>>,
         now: UnixMillis,
     ) -> Self {
         let by_name: BTreeMap<&ItemName, &Card> =
@@ -110,15 +147,18 @@ impl UnderWay {
                 continue;
             }
             let own = steps.get(root).copied().unwrap_or_default();
-            let home = card
-                .decided_in
-                .as_ref()
-                .and_then(|decision| homes.get(decision.work()));
+            let home = card.project.as_ref().and_then(|project| homes.get(project));
             all_steps.entry(home).or_default().push(own);
+            let changed = Thread::of(card)
+                .and_then(|thread| rewrites.get(&thread))
+                .map_or(&[][..], Vec::as_slice);
             grouped
                 .entry(home)
                 .or_default()
-                .push(feature(card, members, own, unsigned, now));
+                .push(feature(card, members, own, changed, unsigned, now));
+        }
+        for home in homes.values().filter(|home| home.suspended_at.is_some()) {
+            grouped.entry(Some(home)).or_default();
         }
         let mut projects: Vec<ProjectFeatures> = grouped
             .into_iter()
@@ -126,6 +166,7 @@ impl UnderWay {
                 features.sort_by(|a, b| order(a).cmp(&order(b)));
                 let seen = all_steps.remove(&home).unwrap_or_default();
                 ProjectFeatures {
+                    gates: home.and_then(|home| gates.get(&home.id)).cloned(),
                     home: home.cloned(),
                     features,
                     activity: activity(&seen, now),
@@ -135,6 +176,7 @@ impl UnderWay {
         projects.sort_by(|a, b| {
             let rank = |project: &ProjectFeatures| {
                 (
+                    project.is_suspended(),
                     project.home.is_none(),
                     std::cmp::Reverse(project.needing_you()),
                     project.home.as_ref().map(|home| home.title.clone()),
@@ -173,7 +215,10 @@ fn order(feature: &Feature) -> (u8, bool, UnixMillis, &ItemName) {
     (rank, !feature.priority, feature.since, &feature.name)
 }
 
-fn root_of<'a>(card: &'a Card, by_name: &BTreeMap<&'a ItemName, &'a Card>) -> &'a ItemName {
+pub(crate) fn root_of<'a>(
+    card: &'a Card,
+    by_name: &BTreeMap<&'a ItemName, &'a Card>,
+) -> &'a ItemName {
     let mut current = card;
     for _hop in 0..by_name.len() {
         let Some(parent) = current.reworks.as_ref().or(current.verifies.as_ref()) else {
@@ -187,7 +232,7 @@ fn root_of<'a>(card: &'a Card, by_name: &BTreeMap<&'a ItemName, &'a Card>) -> &'
     &current.name
 }
 
-fn is_under_way(root: &Card, family: &[&Card]) -> bool {
+pub(crate) fn is_under_way(root: &Card, family: &[&Card]) -> bool {
     root.kind == ItemKind::Work
         && root.withdrawn.is_none()
         && family
@@ -195,7 +240,7 @@ fn is_under_way(root: &Card, family: &[&Card]) -> bool {
             .any(|card| card.withdrawn.is_none() && !finished(card))
 }
 
-fn finished(card: &Card) -> bool {
+pub(crate) fn finished(card: &Card) -> bool {
     matches!(card.state, CardState::Done { .. })
         && card.merge_wait.is_none()
         && card.merged_and_verifying().is_none()
@@ -209,6 +254,7 @@ fn feature(
     root: &Card,
     members: &[&Card],
     steps: &[ItemStep],
+    rewrites: &[UnixMillis],
     unsigned: &BTreeMap<DesignWait, u32>,
     now: UnixMillis,
 ) -> Feature {
@@ -234,6 +280,34 @@ fn feature(
             version,
         })
     });
+    let gate = live
+        .iter()
+        .find_map(|card| card.merge_wait.as_ref().and_then(|wait| wait.gate))
+        .map(|kind| GateStop {
+            kind,
+            waits_for_person: true,
+        })
+        .or_else(|| {
+            live.iter()
+                .any(|card| {
+                    matches!(card.state, CardState::Open)
+                        && card
+                            .design
+                            .as_deref()
+                            .is_some_and(|design| !design.signed_off)
+                })
+                .then_some(GateStop {
+                    kind: GateKind::DesignSignOff,
+                    waits_for_person: true,
+                })
+        })
+        .or_else(|| {
+            let checks: Vec<&&&Card> = live.iter().filter(|card| card.verifies.is_some()).collect();
+            (!checks.is_empty()).then(|| GateStop {
+                kind: GateKind::MatchesItsSpec,
+                waits_for_person: checks.iter().any(|card| asks_you(card).is_some()),
+            })
+        });
     let since = steps.last().map_or(root.added_at, |step| step.started_at);
     Feature {
         name: root.name.clone(),
@@ -242,16 +316,70 @@ fn feature(
         attention,
         since,
         stretches: stretches(steps, now),
+        spec_changes: spec_changes(rewrites, now),
         sign_off,
+        gate,
     }
+}
+
+pub fn family_names(cards: &[Card], root: &ItemName) -> Vec<ItemName> {
+    family_of(cards, root)
+        .into_iter()
+        .map(|card| card.name.clone())
+        .collect()
+}
+
+pub(crate) fn family_of<'a>(cards: &'a [Card], root: &ItemName) -> Vec<&'a Card> {
+    let by_name: BTreeMap<&ItemName, &Card> = cards.iter().map(|card| (&card.name, card)).collect();
+    cards
+        .iter()
+        .filter(|card| root_of(card, &by_name) == root)
+        .collect()
+}
+
+pub(crate) fn stretches_between(
+    steps: &[ItemStep],
+    began: UnixMillis,
+    end: UnixMillis,
+) -> Vec<Stretch> {
+    let span = (end.get() - began.get()).max(1);
+    let place = |at: i64| {
+        let basis = (at - began.get()).saturating_mul(WHOLE) / span;
+        u32::try_from(basis.clamp(0, WHOLE)).unwrap_or(WHOLE_POINTS)
+    };
+    steps
+        .iter()
+        .map(|step| {
+            let to = step.ended_at.map_or(end.get(), UnixMillis::get);
+            Stretch {
+                kind: step.kind,
+                from: place(step.started_at.get()),
+                to: place(to.max(step.started_at.get())),
+            }
+        })
+        .collect()
+}
+
+fn place(at: i64, now: UnixMillis) -> u32 {
+    let basis = (at - (now.get() - WEEK_MS)).saturating_mul(WHOLE) / WEEK_MS;
+    u32::try_from(basis.clamp(0, WHOLE)).unwrap_or(WHOLE_POINTS)
+}
+
+fn spec_changes(rewrites: &[UnixMillis], now: UnixMillis) -> Vec<u32> {
+    let start = now.get() - WEEK_MS;
+    let mut marks: Vec<u32> = rewrites
+        .iter()
+        .filter(|at| at.get() > start && at.get() <= now.get())
+        .map(|at| place(at.get(), now))
+        .collect();
+    marks.sort_unstable();
+    marks.dedup();
+    marks
 }
 
 fn stretches(steps: &[ItemStep], now: UnixMillis) -> Vec<Stretch> {
     let start = now.get() - WEEK_MS;
-    let place = |at: i64| {
-        let basis = (at - start).saturating_mul(WHOLE) / WEEK_MS;
-        u32::try_from(basis.clamp(0, WHOLE)).unwrap_or(WHOLE_POINTS)
-    };
+    let place = |at: i64| place(at, now);
     steps
         .iter()
         .filter_map(|step| {
@@ -290,12 +418,14 @@ fn activity(seen: &[&[ItemStep]], now: UnixMillis) -> Vec<[u32; 7]> {
 mod tests {
     use std::collections::BTreeMap;
 
+    use super::WEEK_MS;
+
     use plumage_kernel::{
-        DesignWait, ItemKind, ItemLevel, ItemName, Line, PlumeName, ProjectId, StepKind, Title,
-        UnixMillis,
+        DesignWait, GateKind, ItemKind, ItemLevel, ItemName, Line, MergeGates, PlumeName,
+        ProjectId, StepKind, Title, UnixMillis,
     };
 
-    use super::{Attention, BUCKETS, Home, SignOff, UnderWay, WHOLE_POINTS};
+    use super::{Attention, BUCKETS, GateStop, Home, SignOff, Thread, UnderWay, WHOLE_POINTS};
     use crate::{AwaitedDesign, Card, CardState, ItemDetail, ItemStep};
 
     const HOUR: i64 = 3_600_000;
@@ -316,10 +446,13 @@ mod tests {
             to_explain: None,
             withdrawn: None,
             waits_on_withdrawn: Vec::new(),
+            suspended: None,
+            waits_on_suspended: Vec::new(),
             repo_gap: None,
             needs: Vec::new(),
             reworks: None,
             decided_in: None,
+            project: None,
             decision: None,
             claimed_before: false,
             picked_up_at: None,
@@ -379,6 +512,8 @@ mod tests {
         UnderWay::of(
             cards,
             details,
+            &BTreeMap::new(),
+            &BTreeMap::new(),
             &BTreeMap::new(),
             &BTreeMap::new(),
             UnixMillis::new(NOW),
@@ -536,16 +671,17 @@ mod tests {
     }
 
     #[test]
-    fn features_are_grouped_under_the_project_their_decision_came_from() {
+    fn features_are_grouped_under_the_project_they_belong_to_with_or_without_a_decision() {
         let mut one = claimed("one");
-        one.decided_in = Some(plumage_kernel::DecisionId::parse("plan-d1").unwrap());
+        one.project = Some(ProjectId::parse("plumage").unwrap());
         let two = claimed("two");
         let mut homes = BTreeMap::new();
         homes.insert(
-            plumage_kernel::WorkId::parse("plan").unwrap(),
+            ProjectId::parse("plumage").unwrap(),
             Home {
                 id: plumage_kernel::ProjectId::parse("plumage").unwrap(),
                 title: "Plumage".to_owned(),
+                suspended_at: None,
             },
         );
         let shown = UnderWay::of(
@@ -553,12 +689,64 @@ mod tests {
             &[],
             &homes,
             &BTreeMap::new(),
+            &BTreeMap::new(),
+            &BTreeMap::new(),
             UnixMillis::new(NOW),
         );
         assert_eq!(shown.projects.len(), 2);
         assert_eq!(shown.projects[0].home.as_ref().unwrap().title, "Plumage");
         assert!(shown.projects[1].home.is_none());
         assert_eq!(shown.working_now, 2);
+    }
+
+    #[test]
+    fn a_feature_marks_where_its_spec_was_rewritten_within_the_week() {
+        let mut one = claimed("one");
+        one.decided_in = Some(plumage_kernel::DecisionId::parse("plan-d1").unwrap());
+        one.project = Some(ProjectId::parse("plumage").unwrap());
+        let thread = Thread::of(&one).unwrap();
+        let mut homes = BTreeMap::new();
+        homes.insert(
+            thread.project.clone(),
+            Home {
+                id: plumage_kernel::ProjectId::parse("plumage").unwrap(),
+                title: "Plumage".to_owned(),
+                suspended_at: None,
+            },
+        );
+        let mut rewrites = BTreeMap::new();
+        rewrites.insert(
+            thread,
+            vec![
+                UnixMillis::new(NOW - 2 * WEEK_MS),
+                UnixMillis::new(NOW - WEEK_MS / 2),
+                UnixMillis::new(NOW - WEEK_MS / 2),
+                UnixMillis::new(NOW),
+                UnixMillis::new(NOW + 1),
+            ],
+        );
+        let shown = UnderWay::of(
+            &[one],
+            &[],
+            &homes,
+            &BTreeMap::new(),
+            &BTreeMap::new(),
+            &rewrites,
+            UnixMillis::new(NOW),
+        );
+        assert_eq!(
+            shown.projects[0].features[0].spec_changes,
+            vec![5_000, WHOLE_POINTS]
+        );
+    }
+
+    #[test]
+    fn a_feature_without_rewrites_has_no_spec_marks() {
+        let shown = under_way(&[claimed("one")], &[]);
+        assert_eq!(
+            shown.projects[0].features[0].spec_changes,
+            Vec::<u32>::new()
+        );
     }
 
     #[test]
@@ -579,6 +767,8 @@ mod tests {
             &[],
             &BTreeMap::new(),
             &unsigned,
+            &BTreeMap::new(),
+            &BTreeMap::new(),
             UnixMillis::new(NOW),
         );
         assert_eq!(
@@ -590,8 +780,212 @@ mod tests {
             &[],
             &BTreeMap::new(),
             &BTreeMap::new(),
+            &BTreeMap::new(),
+            &BTreeMap::new(),
             UnixMillis::new(NOW),
         );
         assert_eq!(none.projects[0].features[0].sign_off, None);
+    }
+
+    #[test]
+    fn a_feature_held_at_a_gate_names_it_and_waits_there_for_a_person() {
+        let mut held = card("held", CardState::Open);
+        held.merge_wait = Some(plumage_kernel::MergeWait {
+            why: Line::parse("it changes guarded files").unwrap(),
+            pull_request: Line::parse("https://example.test/1").unwrap(),
+            gate: Some(GateKind::YourApproval),
+        });
+        let shown = under_way(&[held], &[]);
+        assert_eq!(
+            shown.projects[0].features[0].gate,
+            Some(GateStop {
+                kind: GateKind::YourApproval,
+                waits_for_person: true
+            })
+        );
+    }
+
+    #[test]
+    fn a_feature_whose_spec_is_being_checked_is_at_the_spec_gate_and_waits_for_no_person() {
+        let work = claimed("work");
+        let mut check = claimed("check");
+        check.verifies = Some(work.name.clone());
+        let shown = under_way(&[work, check], &[]);
+        assert_eq!(
+            shown.projects[0].features[0].gate,
+            Some(GateStop {
+                kind: GateKind::MatchesItsSpec,
+                waits_for_person: false
+            })
+        );
+    }
+
+    #[test]
+    fn a_spec_check_that_asks_a_question_waits_at_the_spec_gate_for_a_person() {
+        let work = claimed("work");
+        let mut check = card("check", CardState::Open);
+        check.verifies = Some(work.name.clone());
+        check.needs_person = true;
+        let shown = under_way(&[work, check], &[]);
+        assert_eq!(
+            shown.projects[0].features[0].gate,
+            Some(GateStop {
+                kind: GateKind::MatchesItsSpec,
+                waits_for_person: true
+            })
+        );
+    }
+
+    #[test]
+    fn an_unsigned_design_is_the_design_gate_even_without_a_version_to_sign() {
+        let mut waiting = card("waiting", CardState::Open);
+        waiting.design = Some(Box::new(AwaitedDesign {
+            wait: DesignWait {
+                project: ProjectId::parse("plumage").unwrap(),
+                name: Line::parse("login").unwrap(),
+            },
+            signed_off: false,
+        }));
+        let shown = under_way(&[waiting], &[]);
+        let feature = &shown.projects[0].features[0];
+        assert_eq!(feature.sign_off, None);
+        assert_eq!(
+            feature.gate,
+            Some(GateStop {
+                kind: GateKind::DesignSignOff,
+                waits_for_person: true
+            })
+        );
+    }
+
+    #[test]
+    fn a_feature_not_at_the_gates_has_no_gate() {
+        let shown = under_way(&[claimed("work")], &[]);
+        assert_eq!(shown.projects[0].features[0].gate, None);
+    }
+
+    #[test]
+    fn a_project_shows_its_own_gates() {
+        let mut one = claimed("one");
+        one.project = Some(ProjectId::parse("plumage").unwrap());
+        let home = Home {
+            id: ProjectId::parse("plumage").unwrap(),
+            title: "Plumage".to_owned(),
+            suspended_at: None,
+        };
+        let mut homes = BTreeMap::new();
+        homes.insert(home.id.clone(), home.clone());
+        let fewer = MergeGates::standard()
+            .changed(plumage_kernel::GateChange::Remove(GateKind::YourApproval))
+            .unwrap();
+        let mut kept = BTreeMap::new();
+        kept.insert(home.id, fewer.clone());
+        let shown = UnderWay::of(
+            &[one],
+            &[],
+            &homes,
+            &BTreeMap::new(),
+            &kept,
+            &BTreeMap::new(),
+            UnixMillis::new(NOW),
+        );
+        assert_eq!(shown.projects[0].gates, Some(fewer));
+    }
+
+    fn homes_with_finch_suspended() -> BTreeMap<ProjectId, Home> {
+        let mut homes = BTreeMap::new();
+        for (id, title, suspended_at) in [
+            ("finch", "Finch", Some(UnixMillis::new(NOW - 5 * HOUR))),
+            ("plumage", "Plumage", None),
+        ] {
+            homes.insert(
+                ProjectId::parse(id).unwrap(),
+                Home {
+                    id: ProjectId::parse(id).unwrap(),
+                    title: title.to_owned(),
+                    suspended_at,
+                },
+            );
+        }
+        homes
+    }
+
+    fn in_project(mut card: Card, project: &str) -> Card {
+        card.project = Some(ProjectId::parse(project).unwrap());
+        card
+    }
+
+    #[test]
+    fn a_suspended_project_comes_last_even_after_work_of_no_project() {
+        let mut ask = in_project(claimed("ask"), "finch");
+        ask.needs_person = true;
+        let shown = UnderWay::of(
+            &[
+                ask,
+                in_project(claimed("song"), "plumage"),
+                claimed("loose"),
+            ],
+            &[],
+            &homes_with_finch_suspended(),
+            &BTreeMap::new(),
+            &BTreeMap::new(),
+            &BTreeMap::new(),
+            UnixMillis::new(NOW),
+        );
+        let order: Vec<Option<&str>> = shown
+            .projects
+            .iter()
+            .map(|project| project.home.as_ref().map(|home| home.title.as_str()))
+            .collect();
+        assert_eq!(order, [Some("Plumage"), None, Some("Finch")]);
+        assert!(shown.projects[2].is_suspended());
+        assert_eq!(
+            shown.projects[2]
+                .home
+                .as_ref()
+                .and_then(|home| home.suspended_at),
+            Some(UnixMillis::new(NOW - 5 * HOUR))
+        );
+    }
+
+    #[test]
+    fn what_waits_for_the_person_in_a_suspended_project_is_shown_but_not_counted() {
+        let mut ask = in_project(claimed("ask"), "finch");
+        ask.needs_person = true;
+        let mut asking = in_project(claimed("asking"), "plumage");
+        asking.needs_person = true;
+        let shown = UnderWay::of(
+            &[ask, asking],
+            &[],
+            &homes_with_finch_suspended(),
+            &BTreeMap::new(),
+            &BTreeMap::new(),
+            &BTreeMap::new(),
+            UnixMillis::new(NOW),
+        );
+        let finch = shown.projects.last().unwrap();
+        assert_eq!(finch.features.len(), 1);
+        assert!(matches!(
+            finch.features[0].attention,
+            Attention::NeedsYou(_)
+        ));
+        assert_eq!(finch.needing_you(), 0);
+        assert_eq!(shown.needing_you(), 1);
+    }
+
+    #[test]
+    fn a_suspended_project_with_nothing_under_way_is_still_listed_to_resume() {
+        let shown = UnderWay::of(
+            &[],
+            &[],
+            &homes_with_finch_suspended(),
+            &BTreeMap::new(),
+            &BTreeMap::new(),
+            &BTreeMap::new(),
+            UnixMillis::new(NOW),
+        );
+        assert_eq!(shown.projects.len(), 1);
+        assert!(shown.projects[0].is_suspended());
+        assert_eq!(shown.projects[0].features.len(), 0);
     }
 }

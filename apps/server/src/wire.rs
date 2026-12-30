@@ -13,10 +13,11 @@ use plumage_backend_domain::{
 };
 use plumage_kernel::{
     CheckCommand, CheckOutput, Choice, Choices, CommitId, Craft, Decision, DesignWait, EffortLevel,
-    Given, Giver, HarnessName, IssueRef, ItemCost, ItemLevel, ItemName, Line, Micros, ModelName,
-    Outcome, Phase, PlumeName, PlumePresence, PlumeRole, ProjectId, Prose, QuestionText,
-    ReleaseReason, RepoName, ReworkReason, Ruling, SessionCost, StatusSource, StepKind, Tag,
-    TokenUsage, UnixMillis, Verdict, VerifyAgainReason, VerifyWhen, WorkId,
+    Finding, Given, Giver, HarnessName, IssueRef, ItemCost, ItemLevel, ItemName, Line, Micros,
+    ModelName, Outcome, Phase, PlumeName, PlumePresence, PlumeRole, PointResult, ProjectId, Prose,
+    QuestionText, ReleaseReason, RepoName, Results, ResultsError, ReworkReason, Ruling,
+    SessionCost, StatusSource, StepKind, Suspension, Tag, TextError, TokenUsage, UnixMillis,
+    Verdict, VerifyAgainReason, VerifyWhen, WorkId,
 };
 use plumage_kernel::{GateKind, ItemEdit, ItemField, MergeWait, Withdrawal};
 use plumage_protocol::board::v1 as pb;
@@ -59,6 +60,7 @@ pub fn item(item: &Item) -> pb::Item {
             },
             failed_tries: claim.failed_tries,
             craft: claim.craft.as_ref().map(craft),
+            awaits_checks: !claim.keeps_from_other_work(),
         }),
         ItemState::Done(done) => pb::item::State::Done(pb::Done {
             plume: done.by.to_string(),
@@ -88,9 +90,14 @@ pub fn item(item: &Item) -> pb::Item {
         waits_on_withdrawn: Vec::new(),
         names_no_repo: false,
         unserved_repos: Vec::new(),
+        repos_busy: false,
+        plumage_paused: false,
         needs: texts(&item.links.needs),
         reworks: text(item.links.reworks.as_ref()),
         decided_in: text(item.links.decided_in.as_ref()),
+        project: text(item.links.project.as_ref()),
+        suspended: item.suspended.as_ref().map(suspension),
+        waits_on_suspended: Vec::new(),
         decision: text(item.links.decision.as_ref()),
         claimed_before: item.claimed_before,
         picked_up_at_ms: item.picked_up_at().map(UnixMillis::get),
@@ -123,6 +130,29 @@ pub fn item(item: &Item) -> pb::Item {
                 behind: Vec::new(),
             })
             .collect(),
+    }
+}
+
+pub fn suspension(suspension: &Suspension) -> pb::Suspension {
+    pb::Suspension {
+        by: suspension.by.to_string(),
+        at_ms: suspension.at.get(),
+        ends_sessions: suspension.ends_sessions,
+    }
+}
+
+pub fn behind_suspended(shown: pb::Item, behind: Option<&Vec<(ItemName, ProjectId)>>) -> pb::Item {
+    let waits_on_suspended = behind
+        .into_iter()
+        .flatten()
+        .map(|(item, project)| pb::SuspendedWork {
+            item: item.to_string(),
+            project: project.to_string(),
+        })
+        .collect();
+    pb::Item {
+        waits_on_suspended,
+        ..shown
     }
 }
 
@@ -177,8 +207,10 @@ pub fn waiting(
         names_no_repo: matches!(gap, Some(RepoGap::NamesNone)),
         unserved_repos: match gap {
             Some(RepoGap::Unserved(repos)) => texts(repos),
-            Some(RepoGap::NamesNone) | None => Vec::new(),
+            Some(RepoGap::NamesNone | RepoGap::Busy { .. }) | None => Vec::new(),
         },
+        repos_busy: matches!(gap, Some(RepoGap::Busy { .. })),
+        plumage_paused: matches!(gap, Some(RepoGap::Busy { paused: true })),
         after_merge_verified: verified,
         waits_for_design: item
             .links
@@ -210,6 +242,7 @@ fn field(field: ItemField) -> pb::ItemField {
         ItemField::Repo => pb::ItemField::Repo,
         ItemField::Level => pb::ItemField::Level,
         ItemField::Priority => pb::ItemField::Priority,
+        ItemField::Project => pb::ItemField::Project,
     }
 }
 
@@ -313,6 +346,7 @@ fn links(links: &Links, awaiting_design: bool) -> pb::Links {
         reworks: text(links.reworks.as_ref()),
         decision: text(links.decision.as_ref()),
         decided_in: text(links.decided_in.as_ref()),
+        project: text(links.project.as_ref()),
         issues: texts(&links.issues),
         design: links
             .design
@@ -428,13 +462,16 @@ pub fn item_view(view: &ItemView) -> pb::GetItemResponse {
     let detail = &view.detail;
     pb::GetItemResponse {
         now_ms: view.now.get(),
-        item: Some(waiting(
-            &detail.item,
-            Some(&view.waits_on_withdrawn),
-            view.verified,
-            view.repo_gap.as_ref(),
-            &view.in_progress,
-            view.awaiting_design,
+        item: Some(behind_suspended(
+            waiting(
+                &detail.item,
+                Some(&view.waits_on_withdrawn),
+                view.verified,
+                view.repo_gap.as_ref(),
+                &view.in_progress,
+                view.awaiting_design,
+            ),
+            Some(&view.waits_on_suspended),
         )),
         brief: Some(brief(&detail.item.brief)),
         links: Some(links(&detail.item.links, view.awaiting_design)),
@@ -658,6 +695,7 @@ pub fn release_reason(field: &'static str, raw: i32) -> Result<ReleaseReason, Fi
             pb::ReleaseReason::PausedTooLong => ReleaseReason::PausedTooLong,
             pb::ReleaseReason::PlumeRemoved => ReleaseReason::PlumeRemoved,
             pb::ReleaseReason::Overlapping => ReleaseReason::Overlapping,
+            pb::ReleaseReason::ProjectSuspended => ReleaseReason::ProjectSuspended,
         })
         .map_err(|error| violation(field, &error))
 }
@@ -668,6 +706,54 @@ pub fn verdict(raw: i32) -> Result<Option<Verdict>, impl Display> {
         pb::Verdict::Pass => Some(Verdict::Pass),
         pb::Verdict::Fail => Some(Verdict::Fail),
     })
+}
+
+pub fn results(given: Option<&pb::Results>) -> Result<Option<Results>, ResultsReadError> {
+    let Some(given) = given else {
+        return Ok(None);
+    };
+    let points = given
+        .points
+        .iter()
+        .map(|point| {
+            let number = usize::try_from(point.point)
+                .map_err(|_negative| ResultsReadError::Point { point: point.point })?;
+            let finding = if point.passed {
+                Finding::Passed
+            } else {
+                Finding::Failed {
+                    wrong: Prose::parse(&point.wrong).map_err(ResultsReadError::Wrong)?,
+                    to_do: Prose::parse(&point.to_do).map_err(ResultsReadError::ToDo)?,
+                }
+            };
+            Ok(PointResult {
+                point: number,
+                finding,
+            })
+        })
+        .collect::<Result<Vec<_>, ResultsReadError>>()?;
+    let other = if given.other.trim().is_empty() {
+        None
+    } else {
+        Some(Prose::parse(&given.other).map_err(ResultsReadError::Other)?)
+    };
+    Results::new(points, other)
+        .map(Some)
+        .map_err(ResultsReadError::Twice)
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum ResultsReadError {
+    #[error("point {point} is not a number a point can have")]
+    Point { point: i64 },
+    #[error("what is wrong with a failed point: {0}")]
+    Wrong(TextError),
+    #[error("what to do about a failed point: {0}")]
+    ToDo(TextError),
+    #[error("the other fault: {0}")]
+    Other(TextError),
+    #[error(transparent)]
+    Twice(ResultsError),
 }
 
 pub fn level(raw: i32) -> Result<ItemLevel, impl Display> {
@@ -928,6 +1014,10 @@ impl Reader {
                 .and_then(|raw| self.one("repo", RepoName::parse(raw))),
             level: self.one("level", edited_level(request.level)).flatten(),
             priority: request.priority,
+            project: request
+                .project
+                .as_deref()
+                .and_then(|raw| self.one("project", ProjectId::parse(raw))),
             gives_back: request.give_back,
         }
     }
@@ -1008,6 +1098,7 @@ impl Reader {
             reworks: self.optional("reworks", &links.reworks, ItemName::parse),
             decision: self.optional("decision", &links.decision, Line::parse),
             decided_in: None,
+            project: self.optional("project", &links.project, ProjectId::parse),
             issues: self.many("issues", &links.issues, IssueRef::parse),
             design: self.design(links.design.as_ref()),
         }

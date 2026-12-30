@@ -11,6 +11,7 @@ use crate::trouble::{Broken, Trouble, at};
 use crate::{GitWorkspaces, RECORD, TREE};
 
 const BLOCK: u64 = 512;
+const SHARED: &str = ".git/lfs/objects";
 
 struct Used {
     folder: PathBuf,
@@ -126,7 +127,7 @@ fn used_in(plumes: &Path) -> Result<Vec<Used>, Trouble> {
 fn size_of(path: &Path) -> Result<u64, Trouble> {
     let meta = at(path, std::fs::symlink_metadata(path))?;
     let mut size = meta.blocks().saturating_mul(BLOCK);
-    if meta.is_dir() {
+    if meta.is_dir() && !path.ends_with(SHARED) {
         for entry in disk::entries(path)? {
             size = size.saturating_add(size_of(&entry.path())?);
         }

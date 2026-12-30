@@ -1,14 +1,15 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use plumage_backend_domain::{
     Backlog, DesignShare, DesignUsage, Item, Reading, RepoGap, SessionUsage, Taking, Task,
     WorkStep, design_cost, design_share, item_cost, steps_of, taking,
 };
 use plumage_kernel::{
-    Decision, DecisionId, Fault, Given, ItemCost, ItemName, RepoName, SessionCost, UnixMillis,
-    WorkId,
+    Decision, DecisionId, Fault, Given, ItemCost, ItemName, ProjectId, RepoName, SessionCost,
+    UnixMillis, WorkId,
 };
 
+use crate::list_board::suspended_behind;
 use crate::list_questions::agents;
 use crate::signed_designs::signed_off_designs;
 use crate::{
@@ -29,6 +30,8 @@ pub struct ItemView {
     pub decision: Option<Decision>,
     /// The items it needs that were withdrawn, so that it waits for good.
     pub waits_on_withdrawn: Vec<ItemName>,
+    /// The work it needs that will not start because its project is suspended, with that project.
+    pub waits_on_suspended: Vec<(ItemName, ProjectId)>,
     /// Whether it waits for a design that has no signed-off version yet.
     pub awaiting_design: bool,
     /// Every repo a roost needs to take the item: its own, or that of the work it verifies, and
@@ -155,17 +158,12 @@ impl<S: ItemStore + UsageStore + ChatStore + PresenceStore, C: Clock> GetItem<'_
             .iter()
             .map(|seen| (seen.repo.clone(), seen.at))
             .collect();
-        let repo_gap = backlog.repo_gap(&detail.item, &seen);
-        let mut waits_on_withdrawn: Vec<ItemName> = detail
-            .item
-            .links
-            .needs
-            .iter()
-            .flat_map(|need| backlog.withdrawn_behind(need))
-            .cloned()
-            .collect();
-        waits_on_withdrawn.sort();
-        waits_on_withdrawn.dedup();
+        let plumes = self.store.plumes().await.map_err(unavailable)?;
+        let busy = backlog.busy_repos(&plumes);
+        let free = backlog.free_repos(&plumes);
+        let repo_gap = backlog.repo_gap(&detail.item, &seen, &busy, &free);
+        let waits_on_withdrawn = withdrawn_behind(&backlog, &detail.item);
+        let waits_on_suspended = suspended_behind(&backlog, &detail.item);
         let skipping = backlog.as_skipping(&detail.item);
         let costs = self.costs(name, &backlog, &listed).await?;
         let family = backlog.with_what_followed(name);
@@ -192,6 +190,7 @@ impl<S: ItemStore + UsageStore + ChatStore + PresenceStore, C: Clock> GetItem<'_
             taking,
             decision,
             waits_on_withdrawn,
+            waits_on_suspended,
             awaiting_design,
             repos,
             repo_gap,
@@ -231,6 +230,14 @@ impl<S: ItemStore + UsageStore + ChatStore + PresenceStore, C: Clock> GetItem<'_
         }
         Ok(first)
     }
+}
+
+fn withdrawn_behind(backlog: &Backlog<'_>, item: &Item) -> Vec<ItemName> {
+    let needs = item.links.needs.iter();
+    let behind: BTreeSet<&ItemName> = needs
+        .flat_map(|need| backlog.withdrawn_behind(need))
+        .collect();
+    behind.into_iter().cloned().collect()
 }
 
 struct Costs {

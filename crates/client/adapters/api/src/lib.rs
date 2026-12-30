@@ -14,9 +14,9 @@ use plumage_client_app::{
 };
 use plumage_client_domain::{Card, CheckRun, ItemDetail};
 use plumage_kernel::{
-    AnswerText, CommitId, DesignWait, Fault, ItemCost, ItemName, KeptDesign, MergeWait, PlumeName,
-    PlumePresence, Prose, Question, QuestionId, Remark, ReworkReason, UnixMillis,
-    VerifyAgainReason, WorkId,
+    AnswerText, CommitId, DesignVersion, DesignWait, Fault, ItemCost, ItemName, KeptDesign,
+    MergeWait, PlumeName, PlumePresence, Prose, Question, QuestionId, Remark, ReworkReason,
+    UnixMillis, VerifyAgainReason, WorkId, awaiting_sign_off,
 };
 use plumage_protocol::board::v1 as pb;
 use plumage_protocol::board::v1::board_service_client::BoardServiceClient;
@@ -151,6 +151,7 @@ fn design_unread(error: ProjectApiError) -> BoardApiError {
         | ProjectApiError::ProposalNotFound
         | ProjectApiError::ProposalHandled { .. }
         | ProjectApiError::ProposalRefused(_)
+        | ProjectApiError::WorkWaitLoop(_)
         | ProjectApiError::NotAPerson { .. }
         | ProjectApiError::Contended
         | ProjectApiError::NotHeld { .. }
@@ -205,6 +206,23 @@ impl BoardApi for GrpcBoardApi {
             .await
             .map(Some)
             .map_err(design_unread)
+    }
+
+    async fn unsigned_design(
+        &self,
+        wait: &DesignWait,
+    ) -> Result<Option<DesignVersion>, BoardApiError> {
+        let signed = self
+            .list_sign_offs(&wait.project)
+            .await
+            .map_err(design_unread)?;
+        let versions = self
+            .list_designs(&wait.project)
+            .await
+            .map_err(design_unread)?;
+        Ok(awaiting_sign_off(&versions, &signed)
+            .into_iter()
+            .find(|newest| newest.name == wait.name))
     }
 
     async fn detail(&self, name: &ItemName) -> Result<ItemDetail, BoardApiError> {
@@ -311,8 +329,12 @@ impl BoardApi for GrpcBoardApi {
                 .renew_claim(pb::RenewClaimRequest { name, plume })
                 .await
                 .map(|response| response.into_inner().item),
-            ClaimAction::Pause => client
-                .pause_claim(pb::PauseClaimRequest { name, plume })
+            ClaimAction::Pause | ClaimAction::AwaitChecks => client
+                .pause_claim(pb::PauseClaimRequest {
+                    name,
+                    plume,
+                    awaits_checks: action == ClaimAction::AwaitChecks,
+                })
                 .await
                 .map(|response| response.into_inner().item),
             ClaimAction::Release(reason) => client
@@ -371,6 +393,7 @@ impl BoardApi for GrpcBoardApi {
                 summary: submission.summary.to_string(),
                 final_commit: wire::sent(submission.final_commit.as_ref()),
                 verdict: pb::Verdict::Unspecified.into(),
+                results: None,
             })
             .await
             .map(|_recorded| ())
@@ -393,6 +416,7 @@ impl BoardApi for GrpcBoardApi {
                 summary: judgement.reasons.to_string(),
                 final_commit: wire::sent(judgement.commit.as_ref()),
                 verdict: wire::verdict_request(judgement.verdict).into(),
+                results: judgement.results.as_ref().map(wire::results_request),
             })
             .await
             .map_err(status::into_api_error)?;

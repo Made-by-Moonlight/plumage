@@ -1,5 +1,3 @@
-use std::collections::BTreeSet;
-
 use plumage_kernel::{
     Fault, GateChange, GateError, GateRecord, ItemName, MergeGates, PlumeName, ProjectId,
 };
@@ -121,15 +119,16 @@ fn change_unavailable(error: ItemStoreError) -> ChangeMergeGatesError {
     }
 }
 
-/// The gates an item must pass: those of the project whose chat sent it, found through the work it
-/// reworks or splits from, or the standard five for an item no project sent.
+/// The gates an item must pass: those of the project it belongs to, or the standard five for an
+/// item of no project.
 pub struct ItemMergeGates<'a, S> {
     pub store: &'a S,
 }
 
 impl<S: ChatStore + ItemStore> ItemMergeGates<'_, S> {
     pub async fn run(&self, item: &ItemName) -> Result<MergeGates, ReadMergeGatesError> {
-        let Some(project) = self.owner(item).await? else {
+        let stored = self.store.get(item).await.map_err(read_unavailable)?;
+        let Some(project) = stored.and_then(|stored| stored.item.links.project) else {
             return Ok(MergeGates::standard());
         };
         Ok(self
@@ -138,28 +137,5 @@ impl<S: ChatStore + ItemStore> ItemMergeGates<'_, S> {
             .await
             .map_err(read_unavailable)?
             .unwrap_or_default())
-    }
-
-    async fn owner(&self, item: &ItemName) -> Result<Option<ProjectId>, ReadMergeGatesError> {
-        let mut seen = BTreeSet::new();
-        let mut at = item.clone();
-        while seen.insert(at.clone()) {
-            if let Some(project) = self
-                .store
-                .project_of_item(&at)
-                .await
-                .map_err(read_unavailable)?
-            {
-                return Ok(Some(project));
-            }
-            let Some(stored) = self.store.get(&at).await.map_err(read_unavailable)? else {
-                return Ok(None);
-            };
-            let Some(from) = stored.item.links.reworks.or(stored.item.links.parent) else {
-                return Ok(None);
-            };
-            at = from;
-        }
-        Ok(None)
     }
 }

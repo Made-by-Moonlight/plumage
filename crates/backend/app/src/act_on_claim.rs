@@ -14,6 +14,9 @@ pub enum ClaimAction {
     /// Keep the item although nobody works on it, for at most the server's limit. Renewing or
     /// claiming it again ends the pause; pausing again does not extend it.
     Pause,
+    /// Keep the item, which is handed in, while its checks run elsewhere. It lasts as long as a
+    /// pause and ends like one, but the plume may take other work meanwhile.
+    AwaitChecks,
     /// Give the item back to the board, unfinished. Giving up keeps it from being assigned to the plume again.
     Release(ReleaseReason),
 }
@@ -63,6 +66,7 @@ impl<S: ItemStore + UsageStore + ChatStore, C: Clock> ActOnClaim<'_, S, C> {
             let changed = match action {
                 ClaimAction::Renew => stored.item.renew(plume, now, self.lease),
                 ClaimAction::Pause => stored.item.pause(plume, now, self.pause_limit),
+                ClaimAction::AwaitChecks => stored.item.await_checks(plume, now, self.pause_limit),
                 ClaimAction::Release(reason) => stored.item.release(plume, now, reason),
             }
             .map_err(|refusal| match refusal {
@@ -91,7 +95,10 @@ impl<S: ItemStore + UsageStore + ChatStore, C: Clock> ActOnClaim<'_, S, C> {
                     follow(self.store, now, Some(&stored.item), &changed)
                         .await
                         .map_err(unavailable)?;
-                    return Ok(changed);
+                    return Ok(Item {
+                        state: changed.state_at(now),
+                        ..changed
+                    });
                 }
                 Err(UpdateError::Stale) => {}
                 Err(UpdateError::Unavailable(fault)) => {

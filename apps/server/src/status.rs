@@ -3,7 +3,8 @@ use plumage_backend_app::{
     JoinWorkError, KeepChatReplyError, KeepPreviewError, ListDesignsError, ListPreviewedError,
     ListProjectsError, ListSignOffsError, ReadDesignError, ReadPreviewError, ReadProjectError,
     ReadWorkBriefError, RemoveProjectError, RestoreWorkError, SayInProjectError,
-    SignOffDesignError, StartProjectError, TakeWorkError,
+    SignOffDesignError, StartProjectError, SuspendProjectError, TakeWorkError,
+    UnsuspendProjectError,
 };
 use plumage_backend_app::{
     ActOnClaimError, AddItemError, AllowItemError, AnswerQuestionError, AskQuestionError,
@@ -14,8 +15,12 @@ use plumage_backend_app::{
     SetPriceError, SplitItemError, SubmitItemError, VerifyAgainError, WithdrawItemError,
     WithdrawQuestionError,
 };
+use plumage_backend_app::{AddWorkWaitError, ReadWorkWaitsError, RemoveWorkWaitError};
 use plumage_backend_app::{BrainStoreError, BriefBrainError, SearchBrainError, WriteBrainError};
 use plumage_backend_app::{ChangeMergeGatesError, ReadMergeGatesError};
+use plumage_backend_app::{
+    ConnectIdeasError, DisconnectIdeasError, ReadIdeasError, SetIdeaLevelError,
+};
 use plumage_backend_app::{
     ReadSpecError, ReportBuiltDifferentlyError, RewriteSpecLineError, SpecCauseError,
     WriteSpecLineError,
@@ -293,6 +298,16 @@ pub fn add(error: &AddItemError) -> Status {
             message,
             vec![("item".to_owned(), item.to_string())],
         ),
+        AddItemError::UnknownProject(_) => no_project(message),
+        AddItemError::BoundElsewhere { item, project } => status_with(
+            Code::FailedPrecondition,
+            ErrorReason::BoundElsewhere,
+            message,
+            vec![
+                ("item".to_owned(), item.to_string()),
+                ("project".to_owned(), project.to_string()),
+            ],
+        ),
         AddItemError::AlreadyExists => {
             status(Code::AlreadyExists, ErrorReason::ItemAlreadyExists, message)
         }
@@ -329,6 +344,7 @@ pub fn claim(error: &ClaimItemError) -> Status {
         }
         ClaimItemError::AwaitsAnswer { question } => awaits_answer(question, message),
         ClaimItemError::Withdrawn { by } => withdrawn_by(by, message),
+        ClaimItemError::Suspended { by } => settled_by(ErrorReason::ProjectSuspended, by, message),
         ClaimItemError::Contended => status(Code::Aborted, ErrorReason::Contended, message),
         ClaimItemError::Unavailable(fault) => unavailable(fault),
     }
@@ -465,6 +481,11 @@ pub fn submit_item(error: &SubmitItemError) -> Status {
         SubmitItemError::OtherCommit => {
             status(Code::FailedPrecondition, ErrorReason::OtherCommit, message)
         }
+        SubmitItemError::ResultsRefused(refusal) => status(
+            Code::FailedPrecondition,
+            ErrorReason::ResultsRefused,
+            format!("{message}: {refusal}"),
+        ),
         SubmitItemError::QuestionOpen { question } => status_with(
             Code::FailedPrecondition,
             ErrorReason::QuestionOpen,
@@ -551,6 +572,7 @@ pub fn edit_item(error: &EditItemError) -> Status {
             message,
             vec![("item".to_owned(), item.to_string())],
         ),
+        EditItemError::UnknownProject(_) => no_project(message),
         EditItemError::ChecksOnVerification => status(
             Code::InvalidArgument,
             ErrorReason::ChecksOnVerification,
@@ -941,6 +963,37 @@ pub fn rewrite_spec_line(error: &RewriteSpecLineError) -> Status {
     }
 }
 
+pub fn add_work_wait(error: &AddWorkWaitError) -> Status {
+    let message = error.to_string();
+    match error {
+        AddWorkWaitError::UnknownWork(_) => no_work(message),
+        AddWorkWaitError::OnItself(_) | AddWorkWaitError::Loop { .. } => {
+            status(Code::FailedPrecondition, ErrorReason::WorkWaitLoop, message)
+        }
+        AddWorkWaitError::Contended => contended(message),
+        AddWorkWaitError::Unavailable(fault) => unavailable(fault),
+    }
+}
+
+pub fn remove_work_wait(error: &RemoveWorkWaitError) -> Status {
+    let message = error.to_string();
+    match error {
+        RemoveWorkWaitError::NoSuchLink(..) => invalid(&[FieldViolation {
+            field: "needs",
+            problem: message,
+        }]),
+        RemoveWorkWaitError::Unavailable(fault) => unavailable(fault),
+    }
+}
+
+pub fn read_work_waits(error: &ReadWorkWaitsError) -> Status {
+    let message = error.to_string();
+    match error {
+        ReadWorkWaitsError::UnknownWork(_) => no_work(message),
+        ReadWorkWaitsError::Unavailable(fault) => unavailable(fault),
+    }
+}
+
 pub fn read_spec(error: &ReadSpecError) -> Status {
     let message = error.to_string();
     match error {
@@ -966,6 +1019,60 @@ pub fn report_built_differently(error: &ReportBuiltDifferentlyError) -> Status {
         | ReportBuiltDifferentlyError::QuestionWithdrawn { .. } => field("settled"),
         ReportBuiltDifferentlyError::Contended => contended(message),
         ReportBuiltDifferentlyError::Unavailable(fault) => unavailable(fault),
+    }
+}
+
+fn not_a_person(by: &plumage_kernel::PlumeName, message: String) -> Status {
+    status_with(
+        Code::PermissionDenied,
+        ErrorReason::NotAPerson,
+        message,
+        vec![("by".to_owned(), by.to_string())],
+    )
+}
+
+pub fn connect_ideas(error: &ConnectIdeasError) -> Status {
+    let message = error.to_string();
+    match error {
+        ConnectIdeasError::UnknownProject => no_project(message),
+        ConnectIdeasError::NobodyTrusted => invalid(&[FieldViolation {
+            field: "people",
+            problem: message,
+        }]),
+        ConnectIdeasError::NotAPerson { by } => not_a_person(by, message),
+        ConnectIdeasError::Unavailable(fault) => unavailable(fault),
+    }
+}
+
+pub fn disconnect_ideas(error: &DisconnectIdeasError) -> Status {
+    let message = error.to_string();
+    match error {
+        DisconnectIdeasError::NotConnected => invalid(&[FieldViolation {
+            field: "project",
+            problem: message,
+        }]),
+        DisconnectIdeasError::NotAPerson { by } => not_a_person(by, message),
+        DisconnectIdeasError::Unavailable(fault) => unavailable(fault),
+    }
+}
+
+pub fn set_idea_level(error: &SetIdeaLevelError) -> Status {
+    let message = error.to_string();
+    match error {
+        SetIdeaLevelError::UnknownIdea(_) => invalid(&[FieldViolation {
+            field: "number",
+            problem: message,
+        }]),
+        SetIdeaLevelError::NotAPerson { by } => not_a_person(by, message),
+        SetIdeaLevelError::Contended => contended(message),
+        SetIdeaLevelError::Unavailable(fault) => unavailable(fault),
+    }
+}
+
+pub fn read_ideas(error: &ReadIdeasError) -> Status {
+    match error {
+        ReadIdeasError::UnknownProject => no_project(error.to_string()),
+        ReadIdeasError::Unavailable(fault) => unavailable(fault),
     }
 }
 
@@ -1001,6 +1108,35 @@ pub fn change_merge_gates(error: &ChangeMergeGatesError) -> Status {
         }]),
         ChangeMergeGatesError::Contended => contended(message),
         ChangeMergeGatesError::Unavailable(fault) => unavailable(fault),
+    }
+}
+
+fn only_a_person(by: &PlumeName, message: String) -> Status {
+    status_with(
+        Code::PermissionDenied,
+        ErrorReason::NotAPerson,
+        message,
+        vec![("by".to_owned(), by.to_string())],
+    )
+}
+
+pub fn suspend_project(error: &SuspendProjectError) -> Status {
+    let message = error.to_string();
+    match error {
+        SuspendProjectError::UnknownProject => no_project(message),
+        SuspendProjectError::NotAPersonOrDesigner { by } => only_a_person(by, message),
+        SuspendProjectError::Contended => contended(message),
+        SuspendProjectError::Unavailable(fault) => unavailable(fault),
+    }
+}
+
+pub fn unsuspend_project(error: &UnsuspendProjectError) -> Status {
+    let message = error.to_string();
+    match error {
+        UnsuspendProjectError::UnknownProject => no_project(message),
+        UnsuspendProjectError::NotAPersonOrDesigner { by } => only_a_person(by, message),
+        UnsuspendProjectError::Contended => contended(message),
+        UnsuspendProjectError::Unavailable(fault) => unavailable(fault),
     }
 }
 
@@ -1075,6 +1211,10 @@ pub fn join_work(error: &JoinWorkError) -> Status {
             field: "from",
             problem: message,
         }]),
+        JoinWorkError::WaitLoop { .. } => {
+            status(Code::FailedPrecondition, ErrorReason::WorkWaitLoop, message)
+        }
+        JoinWorkError::Contended => contended(message),
         JoinWorkError::Unavailable(fault) => unavailable(fault),
     }
 }
@@ -1150,8 +1290,8 @@ mod tests {
         ListBoardError, ListPlumeCostsError, ListPlumesError, ListPricesError, ListQuestionsError,
         OfferAgainError, OpenReworkError, ReportChecksError, ReportDesignUsageError,
         ReportMergeError, ReportStatusError, ReportUsageError, RequestContextError,
-        SaveProgressError, SetPriceError, SplitItemError, SubmitItemError, VerifyAgainError,
-        WithdrawItemError, WithdrawQuestionError,
+        SaveProgressError, SetPriceError, SplitItemError, SubmitItemError, SuspendProjectError,
+        UnsuspendProjectError, VerifyAgainError, WithdrawItemError, WithdrawQuestionError,
     };
     use plumage_backend_domain::LinkError;
     use plumage_kernel::{Fault, ItemName, PlumeName, QuestionId};
@@ -1188,6 +1328,36 @@ mod tests {
 
     fn first_question() -> QuestionId {
         QuestionId::of(&ItemName::parse("x").unwrap(), 1)
+    }
+
+    #[test]
+    fn suspending_and_taking_up_again_answer_with_their_own_reasons() {
+        let refused = |status: &Status| {
+            let details = status.get_error_details();
+            details.error_info().unwrap().reason.clone()
+        };
+        let suspending = [
+            SuspendProjectError::UnknownProject,
+            SuspendProjectError::NotAPersonOrDesigner { by: tawny() },
+            SuspendProjectError::Contended,
+            SuspendProjectError::Unavailable(fault()),
+        ];
+        let taking_up = [
+            UnsuspendProjectError::UnknownProject,
+            UnsuspendProjectError::NotAPersonOrDesigner { by: tawny() },
+            UnsuspendProjectError::Contended,
+            UnsuspendProjectError::Unavailable(fault()),
+        ];
+        let reasons = [
+            "ERROR_REASON_PROJECT_NOT_FOUND",
+            "ERROR_REASON_NOT_A_PERSON",
+            "ERROR_REASON_CONTENDED",
+            "ERROR_REASON_BOARD_UNAVAILABLE",
+        ];
+        let first = suspending.map(|error| refused(&super::suspend_project(&error)));
+        let second = taking_up.map(|error| refused(&super::unsuspend_project(&error)));
+        assert_eq!(first, reasons);
+        assert_eq!(second, reasons);
     }
 
     #[test]
@@ -1489,6 +1659,17 @@ mod tests {
                 super::add(&AddItemError::MissingOutcome)
             ),
             (
+                "AddItemError::UnknownProject",
+                super::add(&AddItemError::UnknownProject("finch".parse().unwrap(),)),
+            ),
+            (
+                "AddItemError::BoundElsewhere",
+                super::add(&AddItemError::BoundElsewhere {
+                    item: ItemName::parse("built").unwrap(),
+                    project: "finch".parse().unwrap(),
+                }),
+            ),
+            (
                 "AddItemError::UnknownLinkedItem",
                 super::add(&AddItemError::UnknownLinkedItem(
                     ItemName::parse("x").unwrap()
@@ -1543,6 +1724,10 @@ mod tests {
             (
                 "ClaimItemError::Withdrawn",
                 super::claim(&ClaimItemError::Withdrawn { by: tawny() })
+            ),
+            (
+                "ClaimItemError::Suspended",
+                super::claim(&ClaimItemError::Suspended { by: tawny() })
             ),
             (
                 "ClaimItemError::Contended",
@@ -1946,6 +2131,10 @@ mod tests {
                 super::edit_item(&EditItemError::UnknownLinkedItem(
                     ItemName::parse("ghost").unwrap()
                 ))
+            ),
+            (
+                "EditItemError::UnknownProject",
+                super::edit_item(&EditItemError::UnknownProject("finch".parse().unwrap(),)),
             ),
             (
                 "EditItemError::ChecksOnVerification",

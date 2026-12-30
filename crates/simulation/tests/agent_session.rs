@@ -331,6 +331,7 @@ mod agent_session {
         let saved = std::fs::read(folder.join("greeting")).unwrap();
         assert_eq!(saved, b"to be named");
         std::fs::write(folder.join("greeting"), answer.as_str()).unwrap();
+        git(&folder, &["commit", "-qam", "Greet"]);
         snowy
             .submit(prose("It says it."), None, None)
             .await
@@ -890,7 +891,7 @@ mod agent_session {
         let mut builder = AgentSession::open(api.clone(), workspaces.clone(), seat("tawny"))
             .await
             .unwrap();
-        let brief = builder.answer(AgentCall::Whoami).await;
+        let brief = Box::pin(builder.answer(AgentCall::Whoami)).await;
         assert!(!brief.failed, "{}", brief.text);
         assert!(
             brief
@@ -901,12 +902,11 @@ mod agent_session {
             "{}",
             brief.text
         );
-        let recalled = builder
-            .answer(AgentCall::Recall {
-                query: prose("salutation"),
-                limit: 5,
-            })
-            .await;
+        let recalling = builder.answer(AgentCall::Recall {
+            query: prose("salutation"),
+            limit: 5,
+        });
+        let recalled = Box::pin(recalling).await;
         assert!(!recalled.failed && recalled.text.contains("greeting-case"));
         std::fs::write(builder.folder().join("greeting"), "hello\n").unwrap();
         git(builder.folder(), &["add", "."]);
@@ -932,7 +932,7 @@ mod agent_session {
                 confirmed_by: None,
             }),
         ] {
-            assert!(!builder.answer(call).await.failed);
+            assert!(!Box::pin(builder.answer(call)).await.failed);
         }
         builder
             .submit(prose("Greeting written and brain updated."), None, None)
@@ -946,7 +946,7 @@ mod agent_session {
         let mut verifier = AgentSession::open(api.clone(), workspaces.clone(), seat("snowy"))
             .await
             .unwrap();
-        let vbrief = verifier.answer(AgentCall::Whoami).await;
+        let vbrief = Box::pin(verifier.answer(AgentCall::Whoami)).await;
         assert!(
             !vbrief.failed
                 && vbrief.text.contains("Greeting says hello.")

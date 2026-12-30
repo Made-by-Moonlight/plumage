@@ -8,7 +8,8 @@ import '../frb_generated.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-// These functions are ignored because they are not marked as `pub`: `api_failure`, `chat_designs`, `chat_images`, `design_picture_dto`, `draft_dto`, `failed`, `image_failure`, `message_dto`, `project_dto`, `project_id`, `proposal_dto`, `proposal_id`, `sent_dto`, `summaries`, `summary_dto`, `work_dto`, `work_id`
+// These functions are ignored because they are not marked as `pub`: `api_failure`, `chat_designs`, `chat_images`, `design_picture_dto`, `draft_dto`, `failed`, `gate_change`, `image_failure`, `message_dto`, `project_dto`, `project_id`, `proposal_dto`, `proposal_id`, `sent_dto`, `summaries`, `summary_dto`, `work_dto`, `work_id`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`
 
 class AwaitingDesignDto {
   final String name;
@@ -255,6 +256,8 @@ class DesignPictureDto {
           signedOffBy == other.signedOffBy &&
           signedOffClock == other.signedOffClock;
 }
+
+enum GateOperation { add, remove, move }
 
 class ImageDto {
   final String name;

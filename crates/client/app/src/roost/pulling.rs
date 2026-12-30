@@ -1,13 +1,14 @@
 use plumage_kernel::{BranchName, CommitId, ItemName};
 
-use super::keeper::{Keeper, Rest};
-use super::merging::{Landing, Piece};
+use super::keeper::{Desk, Keeper, Rest};
+use super::line::Queued;
+use super::merging::Landing;
 use super::trouble::Trouble;
 use crate::agent::pull_request_blocked;
 use crate::{
     CiState, Clock as _, Duty, FailedCheck, Forge as _, ItemDetail, Mergeability,
     MergeabilityError, Offered, OpenPullRequestError, PublishError, PullRequest, ReadCiError,
-    RepoSource, RoostPorts, Workspaces as _, full_reason,
+    RepoSource, RoostPorts, Stage, Workspaces as _, full_reason,
 };
 
 /// Whether the pull request of submitted work can be verified.
@@ -15,17 +16,17 @@ pub(super) enum Ready {
     /// Ready to open verification, on this merged commit on the default branch when verified after
     /// merge, or on the submitted commit otherwise.
     Yes(Option<CommitId>),
-    /// The checks have not finished. Look again soon.
-    Waiting,
+    /// Not yet, for this reason. Look again soon.
+    Waiting(Stage),
     /// It cannot be merged as it is, for these reasons, which the plume has to put right.
     Blocked(Vec<String>),
 }
 
-impl<P: RoostPorts> Keeper<P> {
+impl<P: RoostPorts> Desk<P> {
     /// Puts the submitted commit on the remote, opens or finds its pull request, and says whether
     /// that exact commit merges and is green. Failed checks are run again once.
     pub(super) async fn pull_request_ready(
-        &mut self,
+        &self,
         item: &ItemDetail,
         commit: &CommitId,
     ) -> Result<Ready, Trouble> {
@@ -43,49 +44,22 @@ impl<P: RoostPorts> Keeper<P> {
                 .find_or_open(&repo, &branch, &title)
                 .await
             {
-                Ok(pull)
-                    if pull.merged && (pull.head == *commit || self.brought_up_to_date(commit)) =>
-                {
+                Ok(pull) if pull.merged && (pull.head == *commit || self.updates_of(name) > 0) => {
                     return Ok(match pull.merge_commit {
                         Some(landed) => Ready::Yes(Some(landed)),
-                        None => Ready::Waiting,
+                        None => Ready::Waiting(Stage::Looking),
                     });
                 }
-                Ok(pull)
-                    if !pull.merged
-                        && (pull.head == *commit || self.brought_up_to_date(commit)) =>
-                {
+                Ok(pull) if !pull.merged && (pull.head == *commit || self.updates_of(name) > 0) => {
                     pull
                 }
                 Ok(_) | Err(OpenPullRequestError::BranchNotPushed(_)) => {
-                    let published = self
-                        .ports
-                        .workspaces()
-                        .publish_work(&repo, name, commit)
-                        .await
-                        .map_err(published)?;
-                    let title = self.pull_title(&repo, item, commit).await?;
-                    self.ports
-                        .forge()
-                        .find_or_open(&repo, &published.branch, &title)
-                        .await
-                        .map_err(opened)?
+                    self.publish_and_open(&repo, item, commit).await?
                 }
                 Err(error) => return Err(opened(error)),
             }
         } else {
-            let published = self
-                .ports
-                .workspaces()
-                .publish_work(&repo, name, commit)
-                .await
-                .map_err(published)?;
-            let title = self.pull_title(&repo, item, commit).await?;
-            self.ports
-                .forge()
-                .find_or_open(&repo, &published.branch, &title)
-                .await
-                .map_err(opened)?
+            self.publish_and_open(&repo, item, commit).await?
         };
         let mergeable = self
             .ports
@@ -99,31 +73,63 @@ impl<P: RoostPorts> Keeper<P> {
                 .map(|file| file.display().to_string())
                 .collect();
             return Ok(Ready::Blocked(vec![format!(
-                "Pull request #{} conflicts with the default branch in: {}",
-                pull.number,
+                "The branch of {} conflicts with the default branch in: {}",
+                pull.name,
                 files.join(", ")
             )]));
         }
         match self.checks_at(&repo, commit).await? {
             CiState::Passed | CiState::Absent if item.brief.verify.after_merge() => {
-                self.landed_before_verifying(name, &repo, commit, &pull)
-                    .await
+                self.known().ready.insert(name.clone());
+                let queued = Queued {
+                    item: name.clone(),
+                    work: name.clone(),
+                    repo: repo.name.clone(),
+                    priority: item.card.priority,
+                };
+                let _turn = match self.take_turn(&queued)? {
+                    Ok(turn) => turn,
+                    Err(behind) => return Ok(Ready::Waiting(Stage::InLine { behind })),
+                };
+                let gates = self.gates_of(name).await?;
+                let landing = self.land(name, &repo, commit, &pull, &gates).await?;
+                self.ready_after_landing(name, landing)
             }
             CiState::Passed | CiState::Absent => Ok(Ready::Yes(None)),
-            CiState::Pending | CiState::Unreported => Ok(Ready::Waiting),
-            CiState::Failed if self.rerun.as_ref() != Some(commit) => {
+            CiState::Pending | CiState::Unreported => Ok(Ready::Waiting(Stage::Checks)),
+            CiState::Failed if !self.signs().rerun.contains(commit) => {
                 self.ports
                     .forge()
                     .rerun_failed(&repo, commit)
                     .await
                     .map_err(read)?;
-                self.rerun = Some(commit.clone());
-                Ok(Ready::Waiting)
+                self.signs().rerun.insert(commit.clone());
+                Ok(Ready::Waiting(Stage::Checks))
             }
             CiState::Failed => Ok(Ready::Blocked(
-                self.failed_again(&repo, commit, pull.number).await,
+                self.failed_again(&repo, commit, &pull.name).await,
             )),
         }
+    }
+
+    async fn publish_and_open(
+        &self,
+        repo: &RepoSource,
+        item: &ItemDetail,
+        commit: &CommitId,
+    ) -> Result<PullRequest, Trouble> {
+        let published = self
+            .ports
+            .workspaces()
+            .publish_work(repo, &item.card.name, commit)
+            .await
+            .map_err(published)?;
+        let title = self.pull_title(repo, item, commit).await?;
+        self.ports
+            .forge()
+            .find_or_open(repo, &published.branch, &title)
+            .await
+            .map_err(opened)
     }
 
     /// Whether the commit is already part of the default branch, as work is that the default
@@ -143,15 +149,15 @@ impl<P: RoostPorts> Keeper<P> {
     /// The item's title, led by the kind of its strongest semantic commit where it has one. A
     /// commit this machine does not hold yet leaves the title as it is.
     pub(super) async fn pull_title(
-        &mut self,
+        &self,
         repo: &RepoSource,
         item: &ItemDetail,
         commit: &CommitId,
     ) -> Result<String, Trouble> {
-        if let Some((of, title)) = &self.titled
-            && of == commit
+        if let Some((of, title)) = self.signs().titled.clone()
+            && of == *commit
         {
-            return Ok(title.clone());
+            return Ok(title);
         }
         let plain = item.card.title.as_str();
         let changes = match self.ports.workspaces().changes(repo, commit).await {
@@ -160,7 +166,7 @@ impl<P: RoostPorts> Keeper<P> {
             Err(error) => return Err(merging(error)),
         };
         let title = plumage_client_domain::pull_title(plain, &changes.subjects);
-        self.titled = Some((commit.clone(), title.clone()));
+        self.signs().titled = Some((commit.clone(), title.clone()));
         Ok(title)
     }
 
@@ -168,10 +174,10 @@ impl<P: RoostPorts> Keeper<P> {
         &self,
         repo: &RepoSource,
         commit: &CommitId,
-        number: u64,
+        name: &str,
     ) -> Vec<String> {
         let mut facts = vec![format!(
-            "The checks of pull request #{number} failed at commit {commit}, and failed again \
+            "The checks of {name} failed at commit {commit}, and failed again \
              when they were run once more"
         )];
         if let Ok(failures) = self.ports.forge().failures_at(repo, commit).await {
@@ -186,21 +192,21 @@ impl<P: RoostPorts> Keeper<P> {
 
     /// What the forge's checks say. A commit that none covers passes once they had time to appear.
     pub(super) async fn checks_at(
-        &mut self,
+        &self,
         repo: &RepoSource,
         commit: &CommitId,
     ) -> Result<CiState, Trouble> {
         let state = self.ports.forge().ci_at(repo, commit).await.map_err(read)?;
         if state != CiState::Unreported {
-            self.without_checks = None;
+            self.signs().without_checks.remove(commit);
             return Ok(state);
         }
         let now = self.ports.clock().now();
-        let since = match &self.without_checks {
-            Some((seen, since)) if seen == commit => *since,
-            Some(_) | None => now,
-        };
-        self.without_checks = Some((commit.clone(), since));
+        let since = *self
+            .signs()
+            .without_checks
+            .entry(commit.clone())
+            .or_insert(now);
         Ok(if now < since.plus(self.ports.pace().checks_appear) {
             CiState::Unreported
         } else {
@@ -208,30 +214,18 @@ impl<P: RoostPorts> Keeper<P> {
         })
     }
 
-    async fn landed_before_verifying(
-        &mut self,
-        name: &ItemName,
-        repo: &RepoSource,
-        commit: &CommitId,
-        pull: &PullRequest,
-    ) -> Result<Ready, Trouble> {
-        let gates = self.gates_of(name).await?;
-        let piece = Piece { work: name };
-        let landing = self.land(repo, commit, pull, &gates, &piece).await?;
-        self.ready_after_landing(name, landing)
-    }
-
     fn ready_after_landing(&self, name: &ItemName, landing: Landing) -> Result<Ready, Trouble> {
         match landing {
             Landing::Merged(Some(landed)) => Ok(Ready::Yes(Some(landed))),
-            Landing::Merged(None) | Landing::Waiting => Ok(Ready::Waiting),
+            Landing::Merged(None) => Ok(Ready::Waiting(Stage::Looking)),
+            Landing::Waiting(stage) => Ok(Ready::Waiting(stage)),
             Landing::Guarded(files) => {
                 self.notice(format!(
                     "{name} is ready to merge before its verification, but changes guarded \
                      files, so a person has to merge it: {}",
                     files.join(", ")
                 ))?;
-                Ok(Ready::Waiting)
+                Ok(Ready::Waiting(Stage::Person))
             }
             Landing::StoredData(files) => {
                 self.notice(format!(
@@ -239,14 +233,14 @@ impl<P: RoostPorts> Keeper<P> {
                      stored data, so a person has to merge it: {}",
                     files.join(", ")
                 ))?;
-                Ok(Ready::Waiting)
+                Ok(Ready::Waiting(Stage::Person))
             }
             Landing::OverCost(why) => {
                 self.notice(format!(
                     "{name} is ready to merge before its verification, but a person has to \
                      merge it: {why}"
                 ))?;
-                Ok(Ready::Waiting)
+                Ok(Ready::Waiting(Stage::Person))
             }
             Landing::ChecksFailed(facts) | Landing::CommandFailed(facts) => {
                 Ok(Ready::Blocked(facts))
@@ -256,7 +250,9 @@ impl<P: RoostPorts> Keeper<P> {
             }
         }
     }
+}
 
+impl<P: RoostPorts> Keeper<P> {
     /// Hands the item back to the plume that submitted it, with the facts, without reporting
     /// anything. It counts as a failed try.
     pub(super) async fn send_back(

@@ -178,11 +178,41 @@ message Item {
   // Set on an open item that names no repo, and no repo can be taken from the work it verifies, so
   // no plume can ever be offered it.
   bool names_no_repo = 25;
-  // The repos an open item needs that no roost asked for work in lately, so no plume is offered it.
+  // The repos an open item needs that no machine has, so no plume is offered it. Each is a repo no
+  // roost asked for work in lately.
   repeated string unserved_repos = 26;
+  // Set on an open item whose repos are held by machines that are all busy with work, so no plume
+  // is free to take it.
+  bool repos_busy = 32;
+  // Set with repos_busy when all the work those busy machines hold is paused.
+  bool plumage_paused = 33;
   // The plumes that put the item back because it changes the same files as work in progress, and
   // are not offered it until that work ends or the wait lapses, ordered by name.
   repeated HeldBack held_back = 27;
+  // The id of the project the item belongs to, whether or not a decision of it sent the item. Empty
+  // for an item of no project.
+  string project = 29;
+  // Set while the item's project is suspended: no plume is offered the item. A claim on it is kept,
+  // and ends at once if `ends_sessions` says so.
+  Suspension suspended = 30;
+  // The work this item needs that nobody will start, because its project is suspended. Only set
+  // where the server lists the board or one item.
+  repeated SuspendedWork waits_on_suspended = 31;
+}
+
+// A project put aside by a person, so that the plumes work in others.
+message Suspension {
+  // The name a person goes by.
+  string by = 1;
+  int64 at_ms = 2;
+  // True if the sessions working in it end at once, saving their work, and not when it is handed in.
+  bool ends_sessions = 3;
+}
+
+message SuspendedWork {
+  string item = 1;
+  // The id of the suspended project.
+  string project = 2;
 }
 
 message MergeWait {
@@ -287,6 +317,8 @@ message Claimed {
   uint32 failed_tries = 6;
   // What the plume worked with when it was assigned the item. Not set if it did not say.
   Craft craft = 7;
+  // Whether a paused claim is on handed in work whose checks run elsewhere.
+  bool awaits_checks = 8;
 }
 
 // The harness, model and effort behind a piece of work. Empty strings mean the harness's own choice.
@@ -355,6 +387,11 @@ message Links {
   // The design the item waits for. No plume is offered the item until a version of it is signed
   // off. A design that is not drawn yet may be named.
   DesignWait design = 7;
+  // The id of the project the item belongs to. Work that checks, reworks or is split from other work
+  // belongs to that work's project, and naming another is refused with ERROR_REASON_BOUND_ELSEWHERE.
+  // Left empty when adding, it is the only project whose work uses the item's repo; if there is no
+  // such project or more than one, the item belongs to none.
+  string project = 8;
 }
 
 // A design of a project, as the chat names it.
@@ -606,6 +643,7 @@ enum ItemField {
   ITEM_FIELD_REPO = 8;
   ITEM_FIELD_LEVEL = 9;
   ITEM_FIELD_PRIORITY = 10;
+  ITEM_FIELD_PROJECT = 11;
 }
 
 message FieldChange {
@@ -734,6 +772,8 @@ message RenewClaimResponse {
 message PauseClaimRequest {
   string name = 1;
   string plume = 2;
+  // The item is handed in and its checks run elsewhere, so the plume may take other work meanwhile.
+  bool awaits_checks = 3;
 }
 
 message PauseClaimResponse {
@@ -760,6 +800,8 @@ enum ReleaseReason {
   // it is about. Like giving up, it keeps AssignItem from giving the item to that plume again for
   // a while, so that the plume takes other work.
   RELEASE_REASON_OVERLAPPING = 7;
+  // The item's project was suspended and its sessions were to end at once.
+  RELEASE_REASON_PROJECT_SUSPENDED = 8;
 }
 
 message ReleaseClaimRequest {
@@ -832,6 +874,25 @@ message SubmitItemRequest {
   string final_commit = 4;
   // Needed for a verification, and refused for work.
   Verdict verdict = 5;
+  // What a verification found, point by point. Needed when the work has points to judge; each
+  // must have a result, and the verdict must be the one the results make. Refused for work.
+  Results results = 6;
+}
+
+// What a verification found about the points it judges, and a fault that belongs to no point.
+message Results {
+  repeated PointResult points = 1;
+  // A fault that belongs to no point. Empty when there is none.
+  string other = 2;
+}
+
+message PointResult {
+  // The number of the point in the item's list of points to judge; the first is 1.
+  int64 point = 1;
+  bool passed = 2;
+  // For a point that failed: what is wrong, and what the next builder is to do about it.
+  string wrong = 3;
+  string to_do = 4;
 }
 
 message SubmitItemResponse {
@@ -986,6 +1047,10 @@ message EditItemRequest {
   ItemLevel level = 12;
   // Absent leaves the priority as it is.
   optional bool priority = 13;
+  // The id of the project the item belongs to from now on, with everything that checks, reworks or
+  // splits it. Absent leaves it where it is. Changed alone, it is taken whoever holds the item, and
+  // for an item that is done.
+  optional string project = 14;
 }
 
 message EditItemResponse {

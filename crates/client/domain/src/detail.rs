@@ -4,8 +4,8 @@ use std::time::Duration;
 use plumage_kernel::ItemCost;
 use plumage_kernel::{
     BranchName, CheckCommand, CheckOutput, CommitId, Decision, DecisionId, DesignWait, Giver,
-    IssueRef, ItemEdit, ItemName, Line, Outcome, Phase, PlumeName, Prose, Question, QuestionId,
-    RepoName, SessionCost, StepKind, TokenUsage, UnixMillis, VerifyWhen, WorkId,
+    IssueRef, ItemEdit, ItemName, Line, Outcome, Phase, PlumeName, ProjectId, Prose, Question,
+    QuestionId, RepoName, SessionCost, StepKind, TokenUsage, UnixMillis, VerifyWhen, WorkId,
 };
 
 use crate::{Card, CardState, RepoGap, age_label, span_label};
@@ -31,6 +31,7 @@ pub struct Links {
     pub reworks: Option<ItemName>,
     pub decision: Option<Line>,
     pub decided_in: Option<DecisionId>,
+    pub project: Option<ProjectId>,
     pub issues: BTreeSet<IssueRef>,
     pub design: Option<DesignWait>,
 }
@@ -215,7 +216,17 @@ impl ItemDetail {
                     .to_owned(),
             );
         }
-        let unserved = self.repos_unserved();
+        if let Some(gap @ RepoGap::Busy { .. }) = &self.card.repo_gap {
+            return Some(gap.reason());
+        }
+        let unserved: Vec<&RepoWanted> = self
+            .repos_unserved()
+            .into_iter()
+            .filter(|wanted| match &self.card.repo_gap {
+                Some(RepoGap::Unserved(names)) => names.contains(&wanted.repo),
+                None | Some(RepoGap::NamesNone | RepoGap::Busy { .. }) => true,
+            })
+            .collect();
         if unserved.is_empty() {
             return None;
         }
@@ -227,8 +238,8 @@ impl ItemDetail {
             })
             .collect();
         Some(format!(
-            "it waits for a roost with every repo it needs; none asked for work lately in {}; \
-             add a repo to a roost with `plumage repo add NAME REMOTE`",
+            "it waits for a machine with every repo it needs; none asked for work lately in {}; \
+             add the repo with `plumage repo add NAME REMOTE`",
             each.join(" or ")
         ))
     }
@@ -294,9 +305,15 @@ impl ItemDetail {
                 let gate = wait
                     .gate
                     .map_or_else(String::new, |gate| format!(" at the gate {}", gate.title()));
+                let link = wait.pull_request.as_str();
+                let what = if link.contains("/-/merge_requests/") {
+                    "merge request"
+                } else {
+                    "pull request"
+                };
                 format!(
-                    "waits{gate} for a person to merge its pull request, {}: {}",
-                    wait.pull_request, wait.why
+                    "waits{gate} for a person to merge its {what}, {link}: {}",
+                    wait.why
                 )
             }),
             CardState::Open | CardState::Claimed { .. } => None,
@@ -377,10 +394,13 @@ mod tests {
                 to_explain: None,
                 withdrawn: None,
                 waits_on_withdrawn: Vec::new(),
+                suspended: None,
+                waits_on_suspended: Vec::new(),
                 repo_gap: None,
                 needs: Vec::new(),
                 reworks: None,
                 decided_in: None,
+                project: None,
                 decision: None,
                 claimed_before: false,
                 picked_up_at: None,
@@ -468,9 +488,42 @@ mod tests {
         assert_eq!(claimed.waits_for_repos(), None);
         assert_eq!(
             open.waits_for_repos().unwrap(),
-            "it waits for a roost with every repo it needs; none asked for work lately in design \
-             (last 10 min ago) or docs (never); add a repo to a roost with `plumage repo add NAME \
-             REMOTE`"
+            "it waits for a machine with every repo it needs; none asked for work lately in design \
+             (last 10 min ago) or docs (never); add the repo with `plumage repo add NAME REMOTE`"
+        );
+    }
+
+    #[test]
+    fn an_open_item_names_only_the_repo_no_machine_has_when_others_are_busy() {
+        let silent = i64::try_from(ROOST_SILENT.as_millis()).unwrap();
+        let mut mixed = detail(
+            CardState::Open,
+            &[("plumage", Some(60 * MINUTE - silent - 1)), ("docs", None)],
+        );
+        mixed.card.repo_gap = Some(RepoGap::Unserved(vec![RepoName::parse("docs").unwrap()]));
+        assert_eq!(
+            mixed.waits_for_repos().unwrap(),
+            "it waits for a machine with every repo it needs; none asked for work lately in docs \
+             (never); add the repo with `plumage repo add NAME REMOTE`"
+        );
+    }
+
+    #[test]
+    fn an_open_item_whose_repos_are_busy_says_all_plumes_are_busy_or_plumage_is_paused() {
+        let silent = i64::try_from(ROOST_SILENT.as_millis()).unwrap();
+        let mut busy = detail(
+            CardState::Open,
+            &[("plumage", Some(60 * MINUTE - silent - 1))],
+        );
+        busy.card.repo_gap = Some(RepoGap::Busy { paused: false });
+        assert_eq!(
+            busy.waits_for_repos().unwrap(),
+            "All plumes that have the repo are busy, so none can take it yet"
+        );
+        busy.card.repo_gap = Some(RepoGap::Busy { paused: true });
+        assert_eq!(
+            busy.waits_for_repos().unwrap(),
+            "Plumage is paused, so none of the plumes that have the repo can take it"
         );
     }
 
@@ -532,6 +585,18 @@ mod tests {
             Some(
                 "waits at the gate Your approval for a person to merge its pull request, \
                  https://forge.test/pull/7: it changes guarded files: Cargo.toml"
+            )
+        );
+        unmerged.card.merge_wait = Some(plumage_kernel::MergeWait {
+            why: Line::parse("it is a draft").unwrap(),
+            pull_request: Line::parse("https://gitlab.test/a/b/-/merge_requests/7").unwrap(),
+            gate: None,
+        });
+        assert_eq!(
+            unmerged.needs_person_reason().as_deref(),
+            Some(
+                "waits for a person to merge its merge request, \
+                 https://gitlab.test/a/b/-/merge_requests/7: it is a draft"
             )
         );
         assert_eq!(

@@ -3,7 +3,8 @@ use std::process::ExitCode;
 
 use plumage_client_app::{
     BoardActions, BoardApi, BoardView, Brief, Card, CardLinks, CheckReport, ClaimAction, Draft,
-    ItemChanges, Judgement, Links, ModelPrice, PriceChange, Submission, date_label, price_dollars,
+    ItemChanges, Judgement, Links, ModelPrice, PriceChange, RoostControl, Submission, date_label,
+    price_dollars, waiting_work,
 };
 use plumage_kernel::{
     AnswerText, CommitId, DesignWait, ItemEdit, ItemField, ItemName, PlumeName, Prose, QuestionId,
@@ -27,6 +28,17 @@ pub fn report(error: &dyn Error) -> String {
 
 fn finish<E: Error>(result: Result<Card, E>, verb: &str) -> ExitCode {
     say(result.map(|card| format!("{verb} {}", card.name)))
+}
+
+fn added_text(card: &Card) -> String {
+    match &card.project {
+        Some(project) => format!("added {} to {project}", card.name),
+        None => format!(
+            "added {}, which belongs to no project; give it one with `plumage edit {} --project \
+             PROJECT`",
+            card.name, card.name
+        ),
+    }
 }
 
 fn report_text(name: &ItemName, report: &CheckReport) -> String {
@@ -171,6 +183,7 @@ fn draft(args: AddArgs, title: Title) -> Draft {
             reworks: args.reworks,
             decision: args.decision,
             decided_in: None,
+            project: args.project,
             issues: std::collections::BTreeSet::default(),
             design: args
                 .design_project
@@ -236,7 +249,11 @@ async fn judge<A: BoardApi>(
     }))
 }
 
-pub async fn run<A: BoardApi>(api: &A, command: BoardCommand) -> ExitCode {
+pub async fn run<A: BoardApi, R: RoostControl>(
+    api: &A,
+    roost: Option<&R>,
+    command: BoardCommand,
+) -> ExitCode {
     let actions = BoardActions { api };
     match command {
         BoardCommand::Board { withdrawn } => print(
@@ -246,10 +263,15 @@ pub async fn run<A: BoardApi>(api: &A, command: BoardCommand) -> ExitCode {
                 .map(|view| board_text(&view, withdrawn)),
         ),
         BoardCommand::Show { name } => {
-            print(actions.show(&name).await.map(|item| item_text(&item)))
+            let happening = waiting_work(roost, &name).await;
+            let shown = actions.show(&name).await;
+            print(shown.map(|item| item_text(&item, happening.as_deref())))
         }
         BoardCommand::Add(args) => match Title::parse(&args.title) {
-            Ok(title) => finish(actions.add(&draft(*args, title)).await, "added"),
+            Ok(title) => say(actions
+                .add(&draft(*args, title))
+                .await
+                .map(|card| added_text(&card))),
             Err(error) => {
                 eprintln!("plumage: --title: {error}");
                 ExitCode::FAILURE
@@ -300,6 +322,7 @@ pub async fn run<A: BoardApi>(api: &A, command: BoardCommand) -> ExitCode {
                 verdict: verdict.into(),
                 reasons,
                 commit: None,
+                results: None,
             };
             judge(&actions, &name, &plume, &judgement).await
         }
@@ -383,6 +406,7 @@ pub fn field_word(field: ItemField) -> &'static str {
         ItemField::Repo => "repo",
         ItemField::Level => "level",
         ItemField::Priority => "priority",
+        ItemField::Project => "project",
     }
 }
 
@@ -400,6 +424,7 @@ fn changes(args: EditArgs) -> (ItemName, Option<PlumeName>, ItemChanges) {
         tags: replaced(args.tags, &args.clear, Listed::Tags),
         reads: replaced(args.reads, &args.clear, Listed::Reads),
         repo: args.repo,
+        project: args.project,
         level: args.level.map(Into::into),
         priority: match (args.priority, args.no_priority) {
             (true, _) => Some(true),
@@ -409,6 +434,62 @@ fn changes(args: EditArgs) -> (ItemName, Option<PlumeName>, ItemChanges) {
         give_back: args.give_back,
     };
     (args.name, args.person, changes)
+}
+
+#[cfg(test)]
+mod project_tests {
+    use clap::Parser as _;
+    use plumage_client_app::BoardActions;
+    use plumage_client_testing::FakeBoardApi;
+    use plumage_kernel::{Title, UnixMillis};
+
+    use super::{added_text, changes, draft};
+    use crate::{Args, BoardCommand, Command, CurateCommand};
+
+    fn added(options: &[&str]) -> String {
+        let words = [
+            "plumage",
+            "add",
+            "song",
+            "--title",
+            "Sing",
+            "--outcome",
+            "It sings.",
+        ];
+        let parsed = Args::try_parse_from(words.iter().chain(options)).unwrap();
+        let Some(Command::Board(BoardCommand::Add(args))) = parsed.command else {
+            panic!("not an add");
+        };
+        let api = FakeBoardApi::new(UnixMillis::new(0));
+        let new = draft(*args, Title::parse("Sing").unwrap());
+        let card = tokio::runtime::Runtime::new()
+            .unwrap()
+            .block_on(BoardActions { api: &api }.add(&new))
+            .unwrap();
+        added_text(&card)
+    }
+
+    #[test]
+    fn adding_says_which_project_the_item_belongs_to_or_that_it_has_none() {
+        assert_eq!(added(&["--project", "finch"]), "added song to finch");
+        assert_eq!(
+            added(&[]),
+            "added song, which belongs to no project; give it one with `plumage edit song \
+             --project PROJECT`"
+        );
+    }
+
+    #[test]
+    fn an_item_is_moved_to_another_project_by_editing_it() {
+        let words = ["plumage", "edit", "song", "--project", "wren"];
+        let parsed = Args::try_parse_from(words).unwrap();
+        let Some(Command::Curate(CurateCommand::Edit(args))) = parsed.command else {
+            panic!("not an edit");
+        };
+        let (_name, _person, changes) = changes(*args);
+        assert_eq!(changes.project.unwrap().as_str(), "wren");
+        assert_eq!(changes.repo, None);
+    }
 }
 
 #[cfg(test)]

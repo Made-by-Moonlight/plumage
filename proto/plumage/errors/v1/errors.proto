@@ -137,4 +137,16 @@ enum ErrorReason {
   // A designer or a plume tried to sign off a design; only a person does. ErrorInfo.metadata["by"]
   // names who.
   ERROR_REASON_NOT_A_PERSON = 62;
+  // A link would make a feature wait on itself, straight or through others. The status message
+  // names the features of the loop.
+  ERROR_REASON_WORK_WAIT_LOOP = 63;
+  // Work that checks, reworks or is split from other work belongs to that work's project, and another
+  // was named. ErrorInfo.metadata["item"] and metadata["project"] name the work and its project.
+  ERROR_REASON_BOUND_ELSEWHERE = 64;
+  // The item's project is suspended, so no plume takes it. ErrorInfo.metadata["by"] names who
+  // suspended it.
+  ERROR_REASON_PROJECT_SUSPENDED = 65;
+  // A verdict left a point out, gave a result for a point that is not there, or said otherwise
+  // than its results do. The status message says which.
+  ERROR_REASON_RESULTS_REFUSED = 66;
 }

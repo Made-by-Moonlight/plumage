@@ -1,8 +1,7 @@
-use std::collections::BTreeSet;
-
 use plumage_kernel::{
-    AnswerText, Choice, Choices, CommitId, ItemName, Opening, PlumeName, Prose, Question,
-    QuestionId, QuestionText, Remark, ReworkStuck, Statement, Step, UnixMillis,
+    AnswerText, Choice, Choices, CommitId, Finding, ItemName, Line, Opening, PlumeName, Prose,
+    Question, QuestionId, QuestionText, Remark, Results, Said, Statement, Step, StillFailing,
+    UnixMillis,
 };
 
 use crate::{
@@ -13,107 +12,56 @@ use crate::{
 pub struct FailedVerdict<'a> {
     pub verification: &'a ItemName,
     pub reasons: &'a Prose,
+    pub results: Option<&'a Results>,
 }
 
-const SAME_FAULT_SHARE: f64 = 0.6;
-const FEWEST_WORDS_IN_A_FAULT: usize = 3;
-const FEWEST_LETTERS_IN_A_WORD: usize = 3;
-const WORDS_OF_A_POINT_THAT_HOLDS: [&str; 12] = [
-    "pass",
-    "passes",
-    "passed",
-    "passing",
-    "holds",
-    "hold",
-    "true",
-    "met",
-    "satisfied",
-    "correct",
-    "verified",
-    "confirmed",
-];
-const WORDS_OF_A_POINT_THAT_FAILS: [&str; 22] = [
-    "not", "never", "fail", "fails", "failed", "failing", "missing", "without", "doesn", "don",
-    "isn", "didn", "wasn", "aren", "cannot", "wrong", "broken", "still", "but", "however",
-    "except", "only",
-];
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Stuck {
-    pub why: ReworkStuck,
-    pub keeps_failing: Option<String>,
-}
-
-struct Named {
-    line: String,
-    words: BTreeSet<String>,
-}
-
-fn words_of(line: &str) -> Vec<String> {
-    line.split(|c: char| !c.is_alphanumeric())
-        .filter(|word| !word.is_empty())
-        .map(str::to_lowercase)
-        .collect()
-}
-
-fn is_point_that_holds(words: &[String]) -> bool {
-    let says = |list: &[&str]| words.iter().any(|word| list.contains(&word.as_str()));
-    says(&WORDS_OF_A_POINT_THAT_HOLDS) && !says(&WORDS_OF_A_POINT_THAT_FAILS)
-}
-
-fn faults_named(verdict: &Prose) -> Vec<Named> {
-    verdict
-        .as_str()
-        .lines()
-        .map(str::trim)
-        .filter(|line| !line.starts_with('#') && !line.ends_with(':'))
-        .filter(|line| !is_point_that_holds(&words_of(line)))
-        .map(|line| Named {
-            line: line.to_owned(),
-            words: words_of(line)
-                .into_iter()
-                .filter(|word| word.chars().count() >= FEWEST_LETTERS_IN_A_WORD)
-                .collect(),
-        })
-        .filter(|named| named.words.len() >= FEWEST_WORDS_IN_A_FAULT)
-        .collect()
-}
-
-fn same_fault(first: &BTreeSet<String>, second: &BTreeSet<String>) -> bool {
-    let shared = first.intersection(second).count();
-    let either = first.union(second).count();
-    let share =
-        u32::try_from(shared).map_or(1.0, f64::from) / u32::try_from(either).map_or(1.0, f64::from);
-    share >= SAME_FAULT_SHARE
-}
-
-pub fn first_fault(verdict: &Prose) -> Option<String> {
-    faults_named(verdict)
-        .into_iter()
-        .next()
-        .map(|named| named.line)
-}
-
-pub fn why_not_fixed_again(earlier: Option<&Prose>, now: &Prose) -> Option<Stuck> {
-    let named = faults_named(now);
-    if named.is_empty() {
-        return Some(Stuck {
-            why: ReworkStuck::NothingToFix,
-            keeps_failing: None,
-        });
-    }
-    let before = earlier.map(faults_named).unwrap_or_default();
-    named
-        .into_iter()
-        .find(|fault| {
-            before
+pub fn still_failing<'a>(
+    judged: &'a [Line],
+    earlier: &[FailedVerdict<'a>],
+    now: (&'a ItemName, &'a Results),
+) -> Vec<StillFailing<'a>> {
+    let (verification, results) = now;
+    results
+        .points()
+        .iter()
+        .filter_map(|result| {
+            let Finding::Failed { wrong, to_do } = &result.finding else {
+                return None;
+            };
+            let mut said: Vec<Said<'a>> = earlier
                 .iter()
-                .any(|old| same_fault(&fault.words, &old.words))
+                .filter_map(|verdict| {
+                    let before = verdict.results?;
+                    before
+                        .points()
+                        .iter()
+                        .find_map(|found| match &found.finding {
+                            Finding::Failed { wrong, to_do } if found.point == result.point => {
+                                Some(Said {
+                                    by: verdict.verification,
+                                    wrong,
+                                    to_do,
+                                })
+                            }
+                            Finding::Failed { .. } | Finding::Passed => None,
+                        })
+                })
+                .collect();
+            said.push(Said {
+                by: verification,
+                wrong,
+                to_do,
+            });
+            Some(StillFailing {
+                point: result.point,
+                named: result
+                    .point
+                    .checked_sub(1)
+                    .and_then(|index| judged.get(index)),
+                said,
+            })
         })
-        .map(|fault| Stuck {
-            why: ReworkStuck::SameFault,
-            keeps_failing: Some(fault.line),
-        })
+        .collect()
 }
 
 impl Item {
@@ -126,7 +74,7 @@ impl Item {
         self,
         by: &PlumeName,
         at: UnixMillis,
-        stuck: &Stuck,
+        failing: &[StillFailing<'_>],
         verdicts: Prose,
     ) -> Item {
         let question = Question {
@@ -136,8 +84,8 @@ impl Item {
                 by: by.clone(),
                 at,
                 statement: Statement {
-                    question: QuestionText::failed_again(stuck.why),
-                    why_it_matters: Prose::rework_stuck(stuck.why, stuck.keeps_failing.as_deref()),
+                    question: QuestionText::failed_again(),
+                    why_it_matters: Prose::rework_stuck(failing),
                     facts: verdicts,
                     choices: Choices::default(),
                 },
@@ -191,6 +139,7 @@ impl Item {
             summary: statement.facts.clone(),
             final_commit: Some(commit.clone()),
             checked: None,
+            results: None,
         };
         Some((result, Prose::accepted_unchanged(&question.id, commit)))
     }
