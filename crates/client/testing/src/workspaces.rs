@@ -592,6 +592,15 @@ impl FakeWorkspaces {
         world.changes_found.rules = rules.map(str::to_owned);
     }
 
+    pub fn script_in_every_commit(&self, file: &str, text: &str) {
+        let mut world = self.world();
+        world.changes_found.files.push(PathBuf::from(file));
+        world
+            .changes_found
+            .scripts
+            .push((PathBuf::from(file), text.to_owned()));
+    }
+
     pub fn commit_every_change_as(&self, subjects: &[&str]) {
         self.world().changes_found.subjects = subjects.iter().map(|&s| s.to_owned()).collect();
     }

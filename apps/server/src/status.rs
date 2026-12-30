@@ -1100,7 +1100,12 @@ pub fn change_merge_gates(error: &ChangeMergeGatesError) -> Status {
         ChangeMergeGatesError::Refused(refusal) => invalid(&[FieldViolation {
             field: match refusal {
                 GateError::NoSuchPlace { .. } => "place",
-                GateError::Fixed(_) | GateError::AlreadyThere(_) | GateError::NotThere(_) => "gate",
+                GateError::Fixed(_)
+                | GateError::AlreadyThere(_)
+                | GateError::NotThere(_)
+                | GateError::UnknownGate
+                | GateError::NoSetting(_)
+                | GateError::BadSetting(_) => "gate",
             },
             problem: message,
         }]),

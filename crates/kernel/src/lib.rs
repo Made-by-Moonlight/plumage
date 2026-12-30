@@ -47,7 +47,7 @@ pub use design::{
     PreviewFailure, Previewed, SignOff,
 };
 pub use fault::Fault;
-pub use gate::{GateChange, GateError, GateKind, GateRecord, MergeGates};
+pub use gate::{Gate, GateChange, GateError, GateKind, GateRecord, MergeGates};
 pub use idea::{
     Idea, IdeaHost, IdeaHostError, IdeaLevel, IdeaLevelError, IdeaSource, IdeaText, Told,
     TrackerName, TrackerNameError,
