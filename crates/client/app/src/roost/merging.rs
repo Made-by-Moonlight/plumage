@@ -112,10 +112,8 @@ impl<P: RoostPorts> Keeper<P> {
             }
             Landing::Changed(head, why) => self.verify_again(work, &head, &why, pull).await,
             Landing::ChecksFailed(facts) => {
-                let headline = format!(
-                    "the checks of pull request #{} failed at commit {}",
-                    pull.number, pull.head
-                );
+                let headline =
+                    format!("the checks of {} failed at commit {}", pull.name, pull.head);
                 self.rework(work, ReworkReason::CiFailed, &headline, &facts, pull)
                     .await
             }
@@ -288,7 +286,7 @@ impl<P: RoostPorts> Keeper<P> {
         gate: Option<GateKind>,
     ) -> Result<(), Trouble> {
         let link = if pull.url.is_empty() {
-            format!("pull request #{}", pull.number)
+            pull.name.clone()
         } else {
             pull.url.clone()
         };
@@ -528,9 +526,9 @@ impl<P: RoostPorts> Keeper<P> {
             verified
         } else {
             let moved = format!(
-                "the branch of pull request #{} moved on to {} with more than the default branch \
+                "the branch of {} moved on to {} with more than the default branch \
                  since {verified} was verified",
-                pull.number, pull.head
+                pull.name, pull.head
             );
             match self
                 .ports
@@ -604,7 +602,7 @@ impl<P: RoostPorts> Keeper<P> {
                 Ok(Some(Landing::Waiting))
             }
             CiState::Failed => Ok(Some(Landing::ChecksFailed(
-                self.failed_again(repo, commit, pull.number).await,
+                self.failed_again(repo, commit, &pull.name).await,
             ))),
         }
     }
@@ -629,8 +627,8 @@ impl<P: RoostPorts> Keeper<P> {
             .map(|file| file.display().to_string())
             .collect();
         Ok(Some(Landing::Conflicts(format!(
-            "pull request #{} conflicts with the default branch in: {}",
-            pull.number,
+            "{} conflicts with the default branch in: {}",
+            pull.name,
             files.join(", ")
         ))))
     }
@@ -672,8 +670,8 @@ impl<P: RoostPorts> Keeper<P> {
                 Ok(Landing::Merged(landed))
             }
             Err(MergeError::Conflict) => Ok(Landing::Conflicts(format!(
-                "pull request #{} conflicts with the default branch",
-                pull.number
+                "{} conflicts with the default branch",
+                pull.name
             ))),
             Err(MergeError::MethodNotAllowed) => {
                 let now = self.ports.clock().now();
@@ -698,8 +696,8 @@ impl<P: RoostPorts> Keeper<P> {
             }
             Err(MergeError::HeadMoved { .. } | MergeError::Computing) => Ok(Landing::Waiting),
             Err(MergeError::NotClean { state }) => Ok(Landing::Blocked(format!(
-                "pull request #{} is not clean: {state}",
-                pull.number
+                "{} is not clean: {state}",
+                pull.name
             ))),
             Err(MergeError::ForgeUnreachable(why)) => Err(Trouble::Remote(why)),
             Err(error @ MergeError::Unavailable(_)) => Err(Trouble::Checks(full_reason(&error))),
