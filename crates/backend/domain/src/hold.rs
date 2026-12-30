@@ -1,6 +1,6 @@
 use plumage_kernel::{
-    AnswerText, Choice, Choices, CommitId, ItemName, Opening, PlumeName, Prose, Question,
-    QuestionId, QuestionText, Remark, Statement, Step, UnixMillis,
+    AnswerText, Choice, Choices, CommitId, ItemName, Line, Opening, PlumeName, Prose, Question,
+    QuestionId, QuestionText, Remark, Results, ReworkStuck, Statement, Step, UnixMillis,
 };
 
 use crate::{
@@ -11,6 +11,37 @@ use crate::{
 pub struct FailedVerdict<'a> {
     pub verification: &'a ItemName,
     pub reasons: &'a Prose,
+    pub results: Option<&'a Results>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Stuck {
+    pub why: ReworkStuck,
+    pub keeps_failing: Option<String>,
+}
+
+fn named(judged: &[Line], point: usize) -> String {
+    match point.checked_sub(1).and_then(|index| judged.get(index)) {
+        Some(line) => format!("{point}. {line}"),
+        None => format!("point {point}"),
+    }
+}
+
+pub fn first_fault(judged: &[Line], now: Option<&Results>) -> Option<String> {
+    let point = now?.failed().into_iter().next()?;
+    Some(named(judged, point))
+}
+
+pub fn why_not_fixed_again(
+    judged: &[Line],
+    earlier: Option<&Results>,
+    now: Option<&Results>,
+) -> Option<Stuck> {
+    let point = now?.failing_again(earlier?)?;
+    Some(Stuck {
+        why: ReworkStuck::SameFault,
+        keeps_failing: Some(named(judged, point)),
+    })
 }
 
 impl Item {
@@ -19,7 +50,13 @@ impl Item {
     }
 
     #[must_use]
-    pub(crate) fn waiting_for_news(self, by: &PlumeName, at: UnixMillis, verdicts: Prose) -> Item {
+    pub(crate) fn waiting_for_news(
+        self,
+        by: &PlumeName,
+        at: UnixMillis,
+        stuck: &Stuck,
+        verdicts: Prose,
+    ) -> Item {
         let question = Question {
             id: QuestionId::of(&self.name, 1),
             item: self.name.clone(),
@@ -27,8 +64,8 @@ impl Item {
                 by: by.clone(),
                 at,
                 statement: Statement {
-                    question: QuestionText::failed_again(),
-                    why_it_matters: Prose::rework_waits(),
+                    question: QuestionText::failed_again(stuck.why),
+                    why_it_matters: Prose::rework_stuck(stuck.why, stuck.keeps_failing.as_deref()),
                     facts: verdicts,
                     choices: Choices::default(),
                 },
@@ -82,6 +119,7 @@ impl Item {
             summary: statement.facts.clone(),
             final_commit: Some(commit.clone()),
             checked: None,
+            results: None,
         };
         Some((result, Prose::accepted_unchanged(&question.id, commit)))
     }

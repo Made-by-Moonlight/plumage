@@ -137,6 +137,26 @@ impl<B: BrainStore> WriteBrain<'_, B> {
         .await
     }
 
+    /// Writes what a removal keeps, which may belong to no repo.
+    pub async fn write_kept(
+        &self,
+        name: &EntryName,
+        draft: EntryDraft,
+        author: Author,
+    ) -> Result<WriteOutcome, WriteBrainError> {
+        let entry = Entry::write_kept(draft).map_err(|error| match error {
+            EntryError::TooLong { length, max } => WriteBrainError::TooLong { length, max },
+            EntryError::NoRepo => WriteBrainError::NoRepo,
+        })?;
+        self.apply(Edit {
+            name: name.clone(),
+            base: None,
+            entry,
+            author,
+        })
+        .await
+    }
+
     pub async fn confirm(
         &self,
         name: &EntryName,

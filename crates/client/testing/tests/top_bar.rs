@@ -20,6 +20,7 @@ mod top_bar {
 
     fn plume(name: &str, doing: Doing, notices: &[&str]) -> PlumeStatus {
         PlumeStatus {
+            waiting: Vec::new(),
             plume: name.parse().unwrap(),
             harness: "claude".to_owned(),
             repo: Some("plumage".parse().unwrap()),
@@ -209,6 +210,7 @@ mod top_bar {
         let wait = MergeWait {
             why: Line::parse("it changes guarded files: Cargo.toml").unwrap(),
             pull_request: Line::parse("https://forge.test/pull/7").unwrap(),
+            gate: None,
         };
         block_on(scene.board.report_merge(&name, Some(&wait))).unwrap();
         let panel = scene.looked();
@@ -326,7 +328,7 @@ mod top_bar {
             (paused(None), "Paused, nothing in hand", Look::Fine),
             (
                 paused(Some(item())),
-                "token-rotation: paused mid-work",
+                "Paused, keeping: token-rotation",
                 Look::Fine,
             ),
             (held, "Nothing started, next try in 40 s", Look::Problem),

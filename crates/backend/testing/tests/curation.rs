@@ -451,6 +451,7 @@ mod curation {
         stored.item.merge_wait = Some(Box::new(plumage_kernel::MergeWait {
             why: "guarded".parse().unwrap(),
             pull_request: "https://forge.test/pull/1".parse().unwrap(),
+            gate: None,
         }));
         block_on(world.store.update(&stored.item, stored.revision)).unwrap();
 

@@ -3,9 +3,9 @@ use std::time::Duration;
 
 use plumage_kernel::ItemCost;
 use plumage_kernel::{
-    BranchName, CheckCommand, CheckOutput, CommitId, Decision, DecisionId, DesignWait, IssueRef,
-    ItemEdit, ItemName, Line, Outcome, Phase, PlumeName, Prose, Question, RepoName, SessionCost,
-    TokenUsage, UnixMillis, VerifyWhen, WorkId,
+    BranchName, CheckCommand, CheckOutput, CommitId, Decision, DecisionId, DesignWait, Giver,
+    IssueRef, ItemEdit, ItemName, Line, Outcome, Phase, PlumeName, ProjectId, Prose, Question,
+    QuestionId, RepoName, SessionCost, StepKind, TokenUsage, UnixMillis, VerifyWhen, WorkId,
 };
 
 use crate::{Card, CardState, RepoGap, age_label, span_label};
@@ -31,6 +31,7 @@ pub struct Links {
     pub reworks: Option<ItemName>,
     pub decision: Option<Line>,
     pub decided_in: Option<DecisionId>,
+    pub project: Option<ProjectId>,
     pub issues: BTreeSet<IssueRef>,
     pub design: Option<DesignWait>,
 }
@@ -77,6 +78,7 @@ pub struct ItemDetail {
     pub observed: Option<ShownStatus>,
     pub result: Option<WorkResult>,
     pub questions: Vec<Question>,
+    pub answered_by: Vec<(QuestionId, Giver)>,
     pub decision: Option<Decision>,
     pub edits: Vec<ItemEdit>,
     pub repos: Vec<RepoWanted>,
@@ -84,6 +86,14 @@ pub struct ItemDetail {
     pub cost: ItemCost,
     pub shared_design: Vec<SharedDesign>,
     pub taking: Option<Taking>,
+    pub steps: Vec<ItemStep>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ItemStep {
+    pub kind: StepKind,
+    pub started_at: UnixMillis,
+    pub ended_at: Option<UnixMillis>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -171,6 +181,12 @@ pub struct RepoWanted {
 pub use plumage_kernel::ROOST_SILENT;
 
 impl ItemDetail {
+    pub fn answerer(&self, question: &QuestionId) -> Option<&Giver> {
+        self.answered_by
+            .iter()
+            .find_map(|(id, giver)| (id == question).then_some(giver))
+    }
+
     pub fn status_rows(&self) -> Vec<StatusRow> {
         [(&self.reported, "reported"), (&self.observed, "observed")]
             .into_iter()
@@ -276,9 +292,18 @@ impl ItemDetail {
                 Some("No plume may take this item until a person allows it.".to_owned())
             }
             CardState::Done { .. } => self.card.merge_wait.as_ref().map(|wait| {
+                let gate = wait
+                    .gate
+                    .map_or_else(String::new, |gate| format!(" at the gate {}", gate.title()));
+                let link = wait.pull_request.as_str();
+                let what = if link.contains("/-/merge_requests/") {
+                    "merge request"
+                } else {
+                    "pull request"
+                };
                 format!(
-                    "waits for a person to merge its pull request, {}: {}",
-                    wait.pull_request, wait.why
+                    "waits{gate} for a person to merge its {what}, {link}: {}",
+                    wait.why
                 )
             }),
             CardState::Open | CardState::Claimed { .. } => None,
@@ -339,6 +364,7 @@ mod tests {
             cost: plumage_kernel::ItemCost::default(),
             shared_design: Vec::new(),
             taking: None,
+            steps: Vec::new(),
             now: UnixMillis::new(60 * MINUTE),
             card: Card {
                 given_up: Vec::new(),
@@ -358,10 +384,13 @@ mod tests {
                 to_explain: None,
                 withdrawn: None,
                 waits_on_withdrawn: Vec::new(),
+                suspended: None,
+                waits_on_suspended: Vec::new(),
                 repo_gap: None,
                 needs: Vec::new(),
                 reworks: None,
                 decided_in: None,
+                project: None,
                 decision: None,
                 claimed_before: false,
                 picked_up_at: None,
@@ -374,6 +403,7 @@ mod tests {
             observed: None,
             result: None,
             questions: Vec::new(),
+            answered_by: Vec::new(),
             decision: None,
             edits: Vec::new(),
             repos: repos
@@ -493,12 +523,37 @@ mod tests {
         unmerged.card.merge_wait = Some(plumage_kernel::MergeWait {
             why: Line::parse("it changes guarded files: Cargo.toml").unwrap(),
             pull_request: Line::parse("https://forge.test/pull/7").unwrap(),
+            gate: None,
         });
         assert_eq!(
             unmerged.needs_person_reason().as_deref(),
             Some(
                 "waits for a person to merge its pull request, https://forge.test/pull/7: it \
                  changes guarded files: Cargo.toml"
+            )
+        );
+        unmerged.card.merge_wait = Some(plumage_kernel::MergeWait {
+            why: Line::parse("it changes guarded files: Cargo.toml").unwrap(),
+            pull_request: Line::parse("https://forge.test/pull/7").unwrap(),
+            gate: Some(plumage_kernel::GateKind::YourApproval),
+        });
+        assert_eq!(
+            unmerged.needs_person_reason().as_deref(),
+            Some(
+                "waits at the gate Your approval for a person to merge its pull request, \
+                 https://forge.test/pull/7: it changes guarded files: Cargo.toml"
+            )
+        );
+        unmerged.card.merge_wait = Some(plumage_kernel::MergeWait {
+            why: Line::parse("it is a draft").unwrap(),
+            pull_request: Line::parse("https://gitlab.test/a/b/-/merge_requests/7").unwrap(),
+            gate: None,
+        });
+        assert_eq!(
+            unmerged.needs_person_reason().as_deref(),
+            Some(
+                "waits for a person to merge its merge request, \
+                 https://gitlab.test/a/b/-/merge_requests/7: it is a draft"
             )
         );
         assert_eq!(

@@ -8,7 +8,6 @@ import 'package:material_ui/material_ui.dart';
 
 import 'arrivals.dart';
 import 'atlas_screen.dart';
-import 'board_screen.dart';
 import 'brain_desk.dart';
 import 'brain_screen.dart';
 import 'failures.dart';
@@ -19,6 +18,7 @@ import 'project_screen.dart';
 import 'rail.dart';
 import 'settings_screen.dart';
 import 'updates.dart';
+import 'work_screen.dart';
 
 class AppShell extends StatefulWidget {
   const AppShell({
@@ -26,7 +26,12 @@ class AppShell extends StatefulWidget {
     required this.server,
     required this.board,
     required this.boardFailure,
+    this.underWay,
+    this.underWayFailure,
+    this.workView = WorkView.underWay,
+    this.today,
     required this.questions,
+    this.designSignOffs = 0,
     required this.designFailure,
     required this.clusters,
     required this.atlasFailure,
@@ -45,6 +50,7 @@ class AppShell extends StatefulWidget {
     this.brainRefresh,
     this.projectRefresh,
     this.updatesDesk,
+    this.onResume,
     this.updatesRefresh = const Duration(minutes: 5),
     this.imageSources = const SystemImageSources(),
   });
@@ -52,7 +58,12 @@ class AppShell extends StatefulWidget {
   final String server;
   final BoardDto? board;
   final BoardFailure? boardFailure;
+  final UnderWayDto? underWay;
+  final BoardFailure? underWayFailure;
+  final WorkView workView;
+  final DateTime? today;
   final QuestionsDto? questions;
+  final int designSignOffs;
   final BoardFailure? designFailure;
   final ClustersDto? clusters;
   final BoardFailure? atlasFailure;
@@ -71,6 +82,7 @@ class AppShell extends StatefulWidget {
   final Duration? brainRefresh;
   final Duration? projectRefresh;
   final UpdatesDesk? updatesDesk;
+  final Future<String?> Function()? onResume;
   final Duration updatesRefresh;
   final ImageSources imageSources;
 
@@ -79,7 +91,7 @@ class AppShell extends StatefulWidget {
 }
 
 class _AppShellState extends State<AppShell> {
-  Section section = Section.board;
+  Section section = Section.work;
   bool showsPlumes = false;
   String? watching;
   AtlasView atlasView = AtlasView.clusters;
@@ -88,9 +100,13 @@ class _AppShellState extends State<AppShell> {
   List<QuestionDto> arrived = [];
   String? openedQuestion;
   String? openedWork;
+  String? openedFeature;
+  late WorkView workTab = widget.workView;
   int openings = 0;
   bool awaitsQuestions = false;
   String? restartWords;
+  String? resumeFailure;
+  bool isResuming = false;
   Timer? updatesTimer;
 
   @override
@@ -136,6 +152,24 @@ class _AppShellState extends State<AppShell> {
     if (awaitsQuestions && widget.questions != null) {
       awaitsQuestions = false;
       showOldestQuestion();
+    }
+  }
+
+  Future<void> resume() async {
+    final onResume = widget.onResume;
+    if (onResume == null || isResuming) {
+      return;
+    }
+    setState(() {
+      isResuming = true;
+      resumeFailure = null;
+    });
+    final failure = await onResume();
+    if (mounted) {
+      setState(() {
+        isResuming = false;
+        resumeFailure = failure;
+      });
     }
   }
 
@@ -219,12 +253,15 @@ class _AppShellState extends State<AppShell> {
         children: [
           Rail(
             selected: section,
-            designQuestions: switch (widget.questions) {
-              final questions? => waitingQuestionIds(questions).length,
-              null => 0,
-            },
+            designQuestions:
+                switch (widget.questions) {
+                  final questions? => waitingQuestionIds(questions).length,
+                  null => 0,
+                } +
+                widget.designSignOffs,
             onSelect: (chosen) => setState(() {
               section = chosen;
+              openedFeature = null;
               showsPlumes = false;
               watching = null;
               openedWork = null;
@@ -244,12 +281,27 @@ class _AppShellState extends State<AppShell> {
                     Section.settings => showsPlumes ? 'Plumes' : 'Settings',
                     Section.atlas ||
                     Section.design ||
-                    Section.board ||
+                    Section.work ||
                     Section.brain => section.label,
                   },
                   plumesPresent: presentPlumeCount(
                     widget.clusters?.areas ?? const [],
                   ),
+                  pausedWords: widget.plumes?.paused,
+                  resumeFailure: resumeFailure,
+                  isResuming: isResuming,
+                  onResume: widget.onResume == null ? null : resume,
+                  views: section == Section.work && openedFeature == null
+                      ? WorkTabs(
+                          view: workTab,
+                          onView: (chosen) => setState(() => workTab = chosen),
+                          working: widget.underWay?.workingNow ?? 0,
+                          onWorking: () => setState(() {
+                            section = Section.settings;
+                            showsPlumes = true;
+                          }),
+                        )
+                      : null,
                 ),
                 if (restartWords case final words?)
                   RestartLine(words: words, desk: widget.updatesDesk!),
@@ -272,11 +324,14 @@ class _AppShellState extends State<AppShell> {
                       onSelectArea: (tag) => setState(() => focusedArea = tag),
                       board: widget.board,
                       onDiscuss: discuss,
-                      onShowItems: () =>
-                          setState(() => section = Section.board),
+                      onShowItems: () => setState(() {
+                        section = Section.work;
+                        openedFeature = null;
+                      }),
                       desk: widget.atlasDesk,
                       onOpenDesign: openDesign,
                       onOpenQuestion: openQuestion,
+                      isPaused: widget.plumes?.paused != null,
                     ),
                     Section.design => ProjectScreen(
                       key: ValueKey<int>(openings),
@@ -327,12 +382,24 @@ class _AppShellState extends State<AppShell> {
                       desk: widget.brainDesk,
                       refresh: widget.brainRefresh,
                     ),
-                    Section.board => BoardScreen(
+                    Section.work => WorkScreen(
+                      view: workTab,
+                      feature: openedFeature,
+                      onOpenFeature: (name) =>
+                          setState(() => openedFeature = name),
+                      onCloseFeature: () =>
+                          setState(() => openedFeature = null),
+                      today: widget.today,
+                      underWay: widget.underWay,
+                      underWayFailure: widget.underWayFailure,
                       board: widget.board,
-                      failure: widget.boardFailure,
+                      boardFailure: widget.boardFailure,
                       offer: widget.offer,
                       onOpenQuestion: openQuestion,
                       desk: widget.boardDesk,
+                      onSignOff: widget.projectDesk.signOffDesign,
+                      onChangeGates: widget.projectDesk.changeMergeGates,
+                      isPaused: widget.plumes?.paused != null,
                     ),
                   },
                 ),
@@ -351,15 +418,64 @@ class HeaderBar extends StatelessWidget {
     required this.project,
     required this.title,
     required this.plumesPresent,
+    this.pausedWords,
+    this.resumeFailure,
+    this.isResuming = false,
+    this.onResume,
+    this.views,
   });
 
   final String project;
   final String title;
   final int? plumesPresent;
+  final String? pausedWords;
+  final String? resumeFailure;
+  final bool isResuming;
+  final VoidCallback? onResume;
+  final Widget? views;
 
   @override
   Widget build(BuildContext context) {
     final colors = PlumageTheme.of(context);
+    final words = pausedWords;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [_bar(colors), if (words != null) _pausedBand(colors, words)],
+    );
+  }
+
+  Widget _pausedBand(PlumageColors colors, String words) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 4),
+      decoration: BoxDecoration(
+        color: colors.panel,
+        border: Border(bottom: BorderSide(color: colors.line)),
+      ),
+      child: Row(
+        children: [
+          Flexible(
+            child: Text(
+              resumeFailure ?? 'Everything is paused. $words',
+              key: const Key('paused-header'),
+              style: TextStyle(
+                color: colors.attention,
+                fontSize: 13,
+                fontWeight: FontWeight.w500,
+              ),
+            ),
+          ),
+          if (onResume != null)
+            TextButton(
+              key: const Key('resume-all'),
+              onPressed: isResuming ? null : onResume,
+              child: Text(isResuming ? 'Resuming…' : 'Resume'),
+            ),
+        ],
+      ),
+    );
+  }
+
+  Widget _bar(PlumageColors colors) {
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
       decoration: BoxDecoration(
@@ -373,7 +489,7 @@ class HeaderBar extends StatelessWidget {
             height: 8,
             margin: const EdgeInsets.only(left: 8, right: 8),
             decoration: BoxDecoration(
-              color: colors.working,
+              color: pausedWords == null ? colors.working : colors.attention,
               shape: BoxShape.circle,
             ),
           ),
@@ -401,36 +517,78 @@ class HeaderBar extends StatelessWidget {
           ),
           const SizedBox(width: 12),
           Expanded(
-            child: Align(
-              alignment: Alignment.centerRight,
-              child: ConstrainedBox(
-                constraints: const BoxConstraints(maxWidth: 380),
-                child: _SearchField(colors: colors),
+            child: LayoutBuilder(
+              builder: (context, box) => Row(
+                children: [
+                  Expanded(
+                    child: Align(
+                      alignment: Alignment.centerRight,
+                      child: LayoutBuilder(
+                        builder: (context, search) =>
+                            search.maxWidth < _searchMinWidth
+                            ? const SizedBox.shrink()
+                            : ConstrainedBox(
+                                constraints: const BoxConstraints(
+                                  maxWidth: 380,
+                                ),
+                                child: _SearchField(colors: colors),
+                              ),
+                      ),
+                    ),
+                  ),
+                  ConstrainedBox(
+                    constraints: BoxConstraints(maxWidth: box.maxWidth),
+                    child: Padding(
+                      padding: const EdgeInsets.only(left: 12),
+                      child: FittedBox(
+                        fit: BoxFit.scaleDown,
+                        alignment: Alignment.centerRight,
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            if (views case final tabs?) ...[
+                              tabs,
+                              const SizedBox(width: 12),
+                            ],
+                            if (plumesPresent != null) ...[
+                              Container(
+                                width: 8,
+                                height: 8,
+                                decoration: BoxDecoration(
+                                  color: pausedWords == null
+                                      ? colors.working
+                                      : colors.attention,
+                                  shape: BoxShape.circle,
+                                ),
+                              ),
+                              const SizedBox(width: 6),
+                              Text(
+                                pausedWords == null
+                                    ? '$plumesPresent ${plumesPresent == 1 ? 'plume' : 'plumes'} present'
+                                    : '$plumesPresent ${plumesPresent == 1 ? 'plume' : 'plumes'} paused',
+                                maxLines: 1,
+                                style: TextStyle(
+                                  color: colors.text2,
+                                  fontSize: 13,
+                                ),
+                              ),
+                            ],
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
               ),
             ),
           ),
-          const SizedBox(width: 12),
-          if (plumesPresent != null) ...[
-            Container(
-              width: 8,
-              height: 8,
-              decoration: BoxDecoration(
-                color: colors.working,
-                shape: BoxShape.circle,
-              ),
-            ),
-            const SizedBox(width: 6),
-            Text(
-              '$plumesPresent ${plumesPresent == 1 ? 'plume' : 'plumes'} present',
-              maxLines: 1,
-              style: TextStyle(color: colors.text2, fontSize: 13),
-            ),
-          ],
         ],
       ),
     );
   }
 }
+
+const _searchMinWidth = 52.0;
 
 class _SearchField extends StatelessWidget {
   const _SearchField({required this.colors});

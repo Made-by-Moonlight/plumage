@@ -9,7 +9,7 @@ use plumage_client_app::{
     Picture, Place, PrepareError, Prepared, PublishError, Published, Reach, ReachError, ReadOrder,
     Reading, ReadingOrder, RemoteAddress, ReplayError, ReplayOrder, Replayed, RepoSource,
     ResumeError, Resumed, Review, ReviewError, ReviewOrder, SaveError, Saved, SavedKind, SavedWork,
-    SharedCopy, StartFrom, Submitted, Trimmed, UnsavedWork, WorkOrder, Workspaces,
+    SharedCopy, StartFrom, Submitted, Toolchain, Trimmed, UnsavedWork, WorkOrder, Workspaces,
 };
 use plumage_kernel::{BranchName, CommitId, Craft, Fault, ItemName, Line, PlumeName, RepoName};
 
@@ -101,6 +101,7 @@ struct World {
     machine: Option<GitIdentity>,
     identities: HashMap<PlumeName, GitIdentity>,
     crafts: HashMap<PlumeName, Craft>,
+    toolchain: Toolchain,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -420,6 +421,10 @@ impl FakeWorkspaces {
         self.world().identities.get(plume).cloned()
     }
 
+    pub fn toolchain(&self) -> Toolchain {
+        self.world().toolchain.clone()
+    }
+
     pub fn craft_of(&self, plume: &PlumeName) -> Option<Craft> {
         self.world().crafts.get(plume).cloned()
     }
@@ -661,6 +666,18 @@ impl FakeWorkspaces {
         let world = self.world();
         let tip = world.repos.get(repo)?.saved.get(branch)?;
         world.files(tip).get(file).cloned()
+    }
+
+    pub fn published_file(
+        &self,
+        repo: &RepoName,
+        branch: &BranchName,
+        file: &str,
+    ) -> Option<String> {
+        let tip = self.remote_head(branch)?;
+        let world = self.world();
+        world.repos.get(repo)?;
+        world.files(&tip).get(file).cloned()
     }
 
     pub fn pictures(&self, place: &Place) -> Vec<Picture> {
@@ -1434,6 +1451,10 @@ impl Workspaces for FakeWorkspaces {
 
     fn machine_identity(&self) -> impl Future<Output = Option<GitIdentity>> + Send {
         ready(self.world().machine.clone())
+    }
+
+    fn use_toolchain(&self, toolchain: &Toolchain) {
+        self.world().toolchain = toolchain.clone();
     }
 
     fn use_craft(&self, plume: &PlumeName, craft: &Craft) {

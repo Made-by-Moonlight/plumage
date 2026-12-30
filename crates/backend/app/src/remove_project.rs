@@ -1,7 +1,7 @@
 use plumage_backend_domain::{EntryKind, ItemState, Task};
 use plumage_kernel::{
-    CommitId, EntryDraft, EntryName, Fault, Line, NameError, PlumeName, ProjectId, Prose, RepoName,
-    TextError, WorkId, WorkState,
+    CommitId, EntryDraft, EntryName, Fault, ItemName, Line, NameError, PlumeName, ProjectId, Prose,
+    RepoName, TextError, WorkId, WorkState,
 };
 
 use crate::{
@@ -9,13 +9,16 @@ use crate::{
     WriteBrainError, work_ideas,
 };
 
-/// Where and as whom what a removal keeps is written to the brain.
+/// Where and as whom what a removal keeps is written to the brain. With no merged commit on the
+/// board, the decisions are kept unconfirmed; with no repo, they are kept belonging to no repo.
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Keeping {
-    repo: RepoName,
-    commit: CommitId,
+    repo: Option<RepoName>,
+    commit: Option<CommitId>,
     author: Author,
 }
+
+const UNMERGED_AUTHOR_ITEM: &str = "removal";
 
 /// The first repo with work on the board, confirmed by the commit of the latest work of it that
 /// was merged, as the person who removes, whose model is not known.
@@ -23,15 +26,14 @@ async fn keeping_of<S: ItemStore>(store: &S) -> Result<Keeping, RemoveProjectErr
     let listed = store.list().await.map_err(read_fault)?;
     let repo = listed
         .iter()
-        .find_map(|stored| stored.item.brief.repo.clone())
-        .ok_or(RemoveProjectError::NothingMerged)?;
+        .find_map(|stored| stored.item.brief.repo.clone());
     let mut latest = None;
     for stored in &listed {
         let item = &stored.item;
         let ItemState::Done(done) = &item.state else {
             continue;
         };
-        if item.task != Task::Work || item.brief.repo.as_ref() != Some(&repo) {
+        if repo.is_none() || item.task != Task::Work || item.brief.repo != repo {
             continue;
         }
         if latest.as_ref().is_some_and(|(at, _)| *at >= done.at) {
@@ -45,7 +47,13 @@ async fn keeping_of<S: ItemStore>(store: &S) -> Result<Keeping, RemoveProjectErr
             latest = Some((done.at, (item.name.clone(), commit)));
         }
     }
-    let (_, (item, commit)) = latest.ok_or(RemoveProjectError::NothingMerged)?;
+    let (item, commit) = match latest {
+        Some((_, (item, commit))) => (item, Some(commit)),
+        None => (
+            ItemName::parse(UNMERGED_AUTHOR_ITEM).map_err(RemoveProjectError::Unnameable)?,
+            None,
+        ),
+    };
     Ok(Keeping {
         repo,
         commit,
@@ -67,8 +75,6 @@ pub enum RemoveProjectError {
     Unnameable(#[source] NameError),
     #[error("what the removal keeps cannot be worded for the brain")]
     Unwordable(#[source] TextError),
-    #[error("the board has no merged work of a repo to confirm what the removal keeps")]
-    NothingMerged,
     #[error("the brain refused what the removal keeps; nothing was removed")]
     Brain(#[source] WriteBrainError),
     #[error("the chat is unavailable")]
@@ -199,14 +205,14 @@ async fn keep<B: BrainStore>(
     let draft = EntryDraft {
         kind,
         text: Prose::parse(text).map_err(RemoveProjectError::Unwordable)?,
-        repos: vec![keeping.repo.clone()],
+        repos: keeping.repo.iter().cloned().collect(),
         paths: Vec::new(),
         tags: Vec::new(),
         links: Vec::new(),
-        confirmed_by: Some(keeping.commit.clone()),
+        confirmed_by: keeping.commit.clone(),
     };
     writer
-        .write(&name, draft, None, keeping.author.clone())
+        .write_kept(&name, draft, keeping.author.clone())
         .await
         .map(|_| ())
         .map_err(RemoveProjectError::Brain)

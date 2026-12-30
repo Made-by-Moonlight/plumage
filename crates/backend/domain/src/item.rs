@@ -3,7 +3,7 @@ use std::time::Duration;
 
 use plumage_kernel::{
     Craft, ItemKind, ItemLevel, ItemName, Line, MergeWait, Phase, PlumeName, QuestionId,
-    ReleaseReason, Tag, Title, UnixMillis, Verdict,
+    ReleaseReason, Suspension, Tag, Title, UnixMillis, Verdict,
 };
 
 use crate::{Brief, Links, ProgressEntry, ProgressNote, Question, StatusReport};
@@ -42,8 +42,11 @@ impl Claim {
         }
     }
 
-    fn is_live(&self, now: UnixMillis) -> bool {
-        now < self.lapses_at()
+    pub fn keeps_from_other_work(&self) -> bool {
+        match self.term {
+            Term::Leased { .. } => true,
+            Term::Paused { for_checks, .. } => !for_checks,
+        }
     }
 
     fn resumed_at(&self, now: UnixMillis) -> UnixMillis {
@@ -62,6 +65,7 @@ pub enum Term {
     Paused {
         since: UnixMillis,
         until: UnixMillis,
+        for_checks: bool,
     },
 }
 
@@ -138,6 +142,7 @@ pub struct Item {
     pub first_claimed_at: Option<UnixMillis>,
     pub worked: Option<Duration>,
     pub merge_wait: Option<Box<MergeWait>>,
+    pub suspended: Option<Suspension>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -181,6 +186,8 @@ pub enum ClaimError {
     AwaitsAnswer { question: QuestionId },
     #[error("{by} withdrew this item")]
     Withdrawn { by: PlumeName },
+    #[error("its project was suspended by {by}")]
+    Suspended { by: PlumeName },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -237,6 +244,7 @@ impl Item {
             first_claimed_at: None,
             worked: Some(Duration::ZERO),
             merge_wait: None,
+            suspended: None,
         })
     }
 
@@ -252,11 +260,11 @@ impl Item {
 
     pub fn state_at(&self, now: UnixMillis) -> ItemState {
         match &self.state {
-            ItemState::Claimed(claim) if !claim.is_live(now) => ItemState::Open,
-            ItemState::Open
-            | ItemState::Waiting(_)
-            | ItemState::Claimed(_)
-            | ItemState::Done(_) => self.state.clone(),
+            ItemState::Claimed(claim) if self.is_live(claim, now) => {
+                ItemState::Claimed(self.as_of(claim, now))
+            }
+            ItemState::Claimed(_) => ItemState::Open,
+            ItemState::Open | ItemState::Waiting(_) | ItemState::Done(_) => self.state.clone(),
         }
     }
 
@@ -320,8 +328,13 @@ impl Item {
             | ItemState::Claimed(_)
             | ItemState::Done(_) => 0,
         };
-        let continues = matches!(&self.state, ItemState::Claimed(claim) if &claim.plume == plume && claim.is_live(now));
+        let continues = matches!(&self.state, ItemState::Claimed(claim) if &claim.plume == plume && self.is_live(claim, now));
         let claimed_at = match self.state_at(now) {
+            ItemState::Open if let Some(suspension) = &self.suspended => {
+                return Err(ClaimError::Suspended {
+                    by: suspension.by.clone(),
+                });
+            }
             ItemState::Open if self.needs_person => return Err(ClaimError::NeedsPerson),
             ItemState::Open => now,
             ItemState::Waiting(question) => {
@@ -384,13 +397,37 @@ impl Item {
         now: UnixMillis,
         limit: PauseLimit,
     ) -> Result<Item, HoldError> {
+        self.set_down(plume, now, limit, false)
+    }
+
+    pub fn await_checks(
+        &self,
+        plume: &PlumeName,
+        now: UnixMillis,
+        limit: PauseLimit,
+    ) -> Result<Item, HoldError> {
+        self.set_down(plume, now, limit, true)
+    }
+
+    fn set_down(
+        &self,
+        plume: &PlumeName,
+        now: UnixMillis,
+        limit: PauseLimit,
+        for_checks: bool,
+    ) -> Result<Item, HoldError> {
         let claim = self.held_by(plume, now)?;
         let term = match claim.term {
             Term::Leased { .. } => Term::Paused {
                 since: now,
                 until: now.plus(limit.most),
+                for_checks,
             },
-            paused @ Term::Paused { .. } => paused,
+            Term::Paused { since, until, .. } => Term::Paused {
+                since,
+                until,
+                for_checks,
+            },
         };
         Ok(self.stopped(now).with_state(ItemState::Claimed(Claim {
             term,
@@ -465,7 +502,7 @@ impl Item {
             ItemState::Open | ItemState::Waiting(_) => Err(HoldError::NotClaimed),
             ItemState::Done(_) => Err(HoldError::AlreadyDone),
             ItemState::Claimed(claim) if &claim.plume != plume => {
-                if claim.is_live(now) {
+                if self.is_live(claim, now) {
                     Err(HoldError::ClaimedByOther {
                         by: claim.plume.clone(),
                     })
@@ -473,7 +510,7 @@ impl Item {
                     Err(HoldError::NotClaimed)
                 }
             }
-            ItemState::Claimed(claim) if !claim.is_live(now) => Err(HoldError::LeaseExpired),
+            ItemState::Claimed(claim) if !self.is_live(claim, now) => Err(HoldError::LeaseExpired),
             ItemState::Claimed(claim) => Ok(claim),
         }
     }
@@ -673,6 +710,7 @@ mod tests {
         MergeWait {
             why: Line::parse("it changes guarded files").unwrap(),
             pull_request: Line::parse("https://example.test/pull/7").unwrap(),
+            gate: None,
         }
     }
 
@@ -790,6 +828,25 @@ mod tests {
     }
 
     #[test]
+    fn work_that_waits_for_its_checks_keeps_its_plume_from_nothing_until_it_is_renewed() {
+        let tawny = plume("tawny");
+        let paused = paused_at_20();
+        assert!(claim_on(&paused).keeps_from_other_work());
+        let waiting = paused.await_checks(&tawny, at(30), LIMIT).unwrap();
+        assert_eq!(
+            claim_on(&waiting).term,
+            Term::Paused {
+                since: at(20),
+                until: at(1_020),
+                for_checks: true,
+            }
+        );
+        assert!(!claim_on(&waiting).keeps_from_other_work());
+        let renewed = waiting.renew(&tawny, at(40), LEASE).unwrap();
+        assert!(claim_on(&renewed).keeps_from_other_work());
+    }
+
+    #[test]
     fn a_pause_lasts_eight_hours_unless_set() {
         assert_eq!(PauseLimit::default().most, Duration::from_hours(8));
     }
@@ -803,7 +860,8 @@ mod tests {
             claim.term,
             Term::Paused {
                 since: at(20),
-                until: at(1_020)
+                until: at(1_020),
+                for_checks: false,
             }
         );
         assert_eq!((claim.claimed_at, claim.renewed_at), (at(10), at(10)));

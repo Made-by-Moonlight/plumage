@@ -2,9 +2,10 @@ use plumage_backend_domain::{ChatProposalError, DefaultChecks, accept_ideas, dis
 use plumage_kernel::{Decision, Fault, ItemName, PlumeName, ProjectId, ProposalId, WorkId};
 
 use crate::chat_ideas::on_board;
+use crate::following::follow;
 use crate::{
     Change, ChatStore, ChatWriteError, Clock, IdeasWrite, ItemStore, ItemStoreError, MAX_ATTEMPTS,
-    work_ideas,
+    UsageStore, work_ideas,
 };
 
 #[derive(Debug, thiserror::Error)]
@@ -48,7 +49,7 @@ pub struct AcceptChatProposal<'a, S, C> {
     pub default_checks: &'a DefaultChecks,
 }
 
-impl<S: ChatStore + ItemStore, C: Clock> AcceptChatProposal<'_, S, C> {
+impl<S: ChatStore + ItemStore + UsageStore, C: Clock> AcceptChatProposal<'_, S, C> {
     pub async fn run(
         &self,
         project: &ProjectId,
@@ -73,6 +74,7 @@ impl<S: ChatStore + ItemStore, C: Clock> AcceptChatProposal<'_, S, C> {
             }
             let board = on_board(self.store).await.map_err(unavailable)?;
             let accepted = accept_ideas(
+                project,
                 &ideas,
                 id,
                 by,
@@ -99,6 +101,11 @@ impl<S: ChatStore + ItemStore, C: Clock> AcceptChatProposal<'_, S, C> {
                 .await
             {
                 Ok(()) => {
+                    for change in &changes {
+                        follow(self.store, self.clock.now(), None, &change.item)
+                            .await
+                            .map_err(unavailable)?;
+                    }
                     return Ok(AcceptedChatProposal {
                         decision: accepted.decision,
                         items: names,

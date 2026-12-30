@@ -7,24 +7,26 @@ mod board {
     use plumage_backend_app::{
         ActOnClaim, ActOnClaimError, AddItem, AddItemError, AllowItem, AllowItemError,
         AnswerQuestion, AnswerQuestionError, AskQuestion, AskQuestionError, AssignItem,
-        AssignItemError, Change, CheckReport, ClaimAction, ClaimItem, ClaimItemError, EditItem,
-        GetItem, GetItemError, InsertError, ItemStore, ItemStoreError, ListBoard, ListBoardError,
-        ListQuestions, ListQuestionsError, NewItem, OfferAgain, OfferAgainError, OpenRework,
-        OpenReworkError, RepoWanted, ReportChecks, ReportChecksError, ReportMerge,
-        ReportMergeError, ReportStatus, ReportStatusError, RequestContext, RequestContextError,
-        Revision, SaveProgress, SaveProgressError, SplitItem, Submission, SubmitItem,
-        SubmitItemError, TakeError, UpdateError, VerifyAgain, VerifyAgainError, WithdrawItem,
-        WithdrawQuestion, WithdrawQuestionError,
+        AssignItemError, Change, ChatStore, CheckReport, ClaimAction, ClaimItem, ClaimItemError,
+        EditItem, EditItemError, GetItem, GetItemError, InsertError, ItemStore, ItemStoreError,
+        ListBoard, ListBoardError, ListQuestions, ListQuestionsError, NewItem, OfferAgain,
+        OfferAgainError, OpenRework, OpenReworkError, RepoWanted, ReportChecks, ReportChecksError,
+        ReportMerge, ReportMergeError, ReportStatus, ReportStatusError, RequestContext,
+        RequestContextError, Revision, SaveProgress, SaveProgressError, SplitItem, Submission,
+        SubmitItem, SubmitItemError, SuggestItem, TakeError, UpdateError, UsageStore, VerifyAgain,
+        VerifyAgainError, WithdrawItem, WithdrawQuestion, WithdrawQuestionError,
     };
     use plumage_backend_domain::{
         Asking, Assignee, Brief, CheckRun, CheckRuns, DefaultChecks, Item, ItemChanges, ItemState,
-        Lease, Links, PauseLimit, ProgressNote, Question, RepoGap, Stage, Statement, Task,
+        Lease, Links, MarkedStep, PauseLimit, ProgressNote, Question, RepoGap, Stage, Statement,
+        Task,
     };
     use plumage_backend_testing::{FixedClock, InMemoryItemStore, item_store_contract};
     use plumage_kernel::{
-        CheckCommand, Choices, CommitId, DecisionId, ItemName, Line, MergeWait, Outcome, Phase,
-        PlumeName, Prose, QuestionId, QuestionText, ReleaseReason, RepoName, ReworkReason,
-        StatusSource, Title, UnixMillis, Verdict, VerifyAgainReason, VerifyWhen, WorkId,
+        CheckCommand, Choices, CommitId, DecisionId, Finding, ItemName, Line, MergeWait, Outcome,
+        Phase, PlumeName, PointResult, Project, ProjectId, Prose, QuestionId, QuestionText,
+        ReleaseReason, Remark, RepoName, Results, ResultsError, ReworkReason, StatusSource,
+        StepKind, Title, UnixMillis, Verdict, VerifyAgainReason, VerifyWhen, WorkId,
     };
 
     const LEASE: Lease = Lease {
@@ -94,6 +96,10 @@ mod board {
             }
         }
 
+        fn lose_next_update(&self) {
+            self.store.lose_next_updates(1);
+        }
+
         fn add(&self, raw: &str, task: Task) -> Result<(), AddItemError> {
             self.add_new(new_item(raw, task)).map(|_| ())
         }
@@ -124,6 +130,15 @@ mod board {
             block_on(claim.run(&name(raw), &plume(who))).map(|_| ())
         }
 
+        fn suggest(&self, raw: &str, task: Task) -> Result<Item, AddItemError> {
+            let suggest = SuggestItem {
+                store: &self.store,
+                clock: &self.clock,
+                default_checks: &self.default_checks,
+            };
+            block_on(suggest.run(new_item(raw, task)))
+        }
+
         fn add_here(&self, raw: &str, task: Task) {
             let brief = Brief {
                 repo: Some(RepoName::parse("plumage").unwrap()),
@@ -132,6 +147,23 @@ mod board {
             self.add_new(NewItem {
                 brief,
                 ..new_item(raw, task)
+            })
+            .unwrap();
+        }
+
+        fn add_here_judging(&self, raw: &str) {
+            let brief = Brief {
+                repo: Some(RepoName::parse("plumage").unwrap()),
+                judge: vec![
+                    Line::parse("Old tokens stop working").unwrap(),
+                    Line::parse("A new token lasts a day").unwrap(),
+                    Line::parse("The docs name the new limit").unwrap(),
+                ],
+                ..brief()
+            };
+            self.add_new(NewItem {
+                brief,
+                ..new_item(raw, Task::Work)
             })
             .unwrap();
         }
@@ -212,7 +244,66 @@ mod board {
             who: &str,
             verdict: Verdict,
         ) -> Result<Option<ItemName>, SubmitItemError> {
-            self.hand_in(raw, who, "Old tokens still work.", None, Some(verdict))
+            self.judge_failing(raw, who, verdict, &[1])
+        }
+
+        fn judge_failing(
+            &self,
+            raw: &str,
+            who: &str,
+            verdict: Verdict,
+            failing: &[usize],
+        ) -> Result<Option<ItemName>, SubmitItemError> {
+            let judged = match self.get(raw).unwrap().task {
+                Task::Verify(work) => self.get(work.as_str()).unwrap().brief.judge.len(),
+                Task::Work => 0,
+            };
+            let results = (judged > 0).then(|| {
+                let failing = if verdict == Verdict::Fail {
+                    failing
+                } else {
+                    &[]
+                };
+                Self::results_of(judged, failing)
+            });
+            self.judge_with(raw, who, verdict, results)
+        }
+
+        fn results_of(judged: usize, failing: &[usize]) -> Results {
+            let points = (1..=judged)
+                .map(|point| PointResult {
+                    point,
+                    finding: if failing.contains(&point) {
+                        Finding::Failed {
+                            wrong: Prose::parse("Old tokens still work.").unwrap(),
+                            to_do: Prose::parse("Revoke them.").unwrap(),
+                        }
+                    } else {
+                        Finding::Passed
+                    },
+                })
+                .collect();
+            Results::new(points, None).unwrap()
+        }
+
+        fn judge_with(
+            &self,
+            raw: &str,
+            who: &str,
+            verdict: Verdict,
+            results: Option<Results>,
+        ) -> Result<Option<ItemName>, SubmitItemError> {
+            let submit = SubmitItem {
+                store: &self.store,
+                clock: &self.clock,
+            };
+            let submission = Submission {
+                summary: Prose::parse("Old tokens still work.").unwrap(),
+                final_commit: None,
+                verdict: Some(verdict),
+                results,
+            };
+            block_on(submit.run(&name(raw), &plume(who), &submission))
         }
 
         fn hand_in(
@@ -231,6 +322,7 @@ mod board {
                 summary: Prose::parse(summary).unwrap(),
                 final_commit: digit.map(commit),
                 verdict,
+                results: None,
             };
             block_on(submit.run(&name(raw), &plume(who), &submission))
         }
@@ -263,9 +355,20 @@ mod board {
         }
 
         fn fail(&self, raw: &str, builder: &str, verifier: &str) -> ItemName {
+            self.fail_points(raw, builder, verifier, &[1])
+        }
+
+        fn fail_points(
+            &self,
+            raw: &str,
+            builder: &str,
+            verifier: &str,
+            failing: &[usize],
+        ) -> ItemName {
             let verification = self.build(raw, builder);
             self.claim(verification.as_str(), verifier).unwrap();
-            let rework = self.judge(verification.as_str(), verifier, Verdict::Fail);
+            let verdict = Verdict::Fail;
+            let rework = self.judge_failing(verification.as_str(), verifier, verdict, failing);
             rework.unwrap().unwrap()
         }
 
@@ -348,11 +451,19 @@ mod board {
         }
 
         fn report_merge(&self, raw: &str, wait: Option<MergeWait>) -> Result<(), ReportMergeError> {
-            block_on(ReportMerge { store: &self.store }.run(&name(raw), wait))
+            let merge = ReportMerge {
+                store: &self.store,
+                clock: &self.clock,
+            };
+            block_on(merge.run(&name(raw), wait))
         }
 
         fn allow(&self, raw: &str) -> Result<Item, AllowItemError> {
-            block_on(AllowItem { store: &self.store }.run(&name(raw)))
+            let allow = AllowItem {
+                store: &self.store,
+                clock: &self.clock,
+            };
+            block_on(allow.run(&name(raw)))
         }
 
         fn open_rework(
@@ -602,6 +713,7 @@ mod board {
             parent: Some(name("x")),
             needs: [name("x")].into(),
             reworks: Some(name("x")),
+            project: None,
             decision: None,
             decided_in: None,
             issues: std::collections::BTreeSet::default(),
@@ -612,6 +724,164 @@ mod board {
         };
         let added = world.add_new(linked("y", links.clone())).unwrap();
         assert_eq!(added.links, links);
+    }
+
+    fn project(raw: &str) -> ProjectId {
+        ProjectId::parse(raw).unwrap()
+    }
+
+    fn with_projects() -> World {
+        let world = World::new();
+        for raw in ["finch", "heron"] {
+            let made = Project {
+                id: project(raw),
+                title: Title::parse(raw).unwrap(),
+                created_at: UnixMillis::new(0),
+                suspended: None,
+            };
+            block_on(world.store.add_project(&made)).unwrap();
+        }
+        world
+    }
+
+    fn work_in(raw: &str, repo: &str, of: Option<&str>) -> NewItem {
+        NewItem {
+            brief: Brief {
+                repo: Some(RepoName::parse(repo).unwrap()),
+                ..brief()
+            },
+            links: Links {
+                project: of.map(project),
+                ..Links::default()
+            },
+            ..new_item(raw, Task::Work)
+        }
+    }
+
+    fn project_of(world: &World, raw: &str) -> Option<String> {
+        let item = world.get(raw).unwrap();
+        item.links.project.map(|project| project.to_string())
+    }
+
+    #[test]
+    fn added_work_is_in_the_project_named_or_else_the_only_one_that_uses_its_repo() {
+        let world = with_projects();
+        world
+            .add_new(work_in("named", "shell", Some("finch")))
+            .unwrap();
+        world.add_new(work_in("told", "shell", None)).unwrap();
+        world
+            .add_new(work_in("other", "shell", Some("heron")))
+            .unwrap();
+        world.add_new(work_in("untold", "shell", None)).unwrap();
+        world.add_new(work_in("elsewhere", "nest", None)).unwrap();
+
+        assert_eq!(project_of(&world, "told").as_deref(), Some("finch"));
+        assert_eq!(project_of(&world, "other").as_deref(), Some("heron"));
+        assert_eq!(project_of(&world, "untold"), None);
+        assert_eq!(project_of(&world, "elsewhere"), None);
+    }
+
+    #[test]
+    fn work_is_not_added_to_a_project_that_is_not_there_or_not_that_of_what_it_checks() {
+        let world = with_projects();
+        assert!(matches!(
+            world.add_new(work_in("lost", "shell", Some("wren"))),
+            Err(AddItemError::UnknownProject(unknown)) if unknown == project("wren")
+        ));
+        world
+            .add_new(work_in("built", "shell", Some("finch")))
+            .unwrap();
+        let check = NewItem {
+            links: Links {
+                project: Some(project("heron")),
+                ..Links::default()
+            },
+            ..new_item("check", Task::Verify(name("built")))
+        };
+        assert!(matches!(
+            world.add_new(check),
+            Err(AddItemError::BoundElsewhere { item, project: of })
+                if item == name("built") && of == project("finch")
+        ));
+    }
+
+    #[test]
+    fn work_that_checks_or_reworks_other_work_is_in_its_project() {
+        let world = with_projects();
+        world
+            .add_new(work_in("built", "shell", Some("finch")))
+            .unwrap();
+        world
+            .add_new(work_in("other", "shell", Some("heron")))
+            .unwrap();
+        world.add("by-hand", Task::Verify(name("built"))).unwrap();
+        let rework = world.fail("built", "tawny", "snowy");
+        let check = world.build(rework.as_str(), "tawny");
+        world.pass(&check);
+        let again = world.verify_again(rework.as_str(), "7").unwrap();
+        world.pass(&again);
+        let landing = world
+            .open_rework(rework.as_str(), "8", ReworkReason::Conflict)
+            .unwrap();
+        for made in [
+            "by-hand",
+            rework.as_str(),
+            check.as_str(),
+            again.as_str(),
+            landing.as_str(),
+        ] {
+            assert_eq!(project_of(&world, made).as_deref(), Some("finch"), "{made}");
+        }
+    }
+
+    fn move_to(world: &World, raw: &str, of: &str) -> Result<(), EditItemError> {
+        let edit = EditItem {
+            store: &world.store,
+            clock: &world.clock,
+        };
+        let changes = ItemChanges {
+            project: Some(project(of)),
+            ..ItemChanges::default()
+        };
+        block_on(edit.run(&name(raw), &plume("kit"), &changes)).map(drop)
+    }
+
+    #[test]
+    fn moving_an_item_to_a_project_takes_along_what_is_bound_to_it_in_any_state() {
+        let world = with_projects();
+        world
+            .add_new(work_in("built", "shell", Some("finch")))
+            .unwrap();
+        world
+            .add_new(work_in("other", "shell", Some("finch")))
+            .unwrap();
+        let rework = world.fail("built", "tawny", "snowy");
+        world.claim(rework.as_str(), "tawny").unwrap();
+        let held = world.get(rework.as_str()).unwrap().state;
+
+        world.lose_next_update();
+        move_to(&world, "built", "heron").unwrap();
+
+        for moved in ["built", "verify-built", rework.as_str()] {
+            assert_eq!(
+                project_of(&world, moved).as_deref(),
+                Some("heron"),
+                "{moved}"
+            );
+            let edits = world.detail(moved).edits;
+            assert_eq!(edits.len(), 1, "{moved}");
+            assert_eq!(edits[0].changes[0].was, ["finch"], "{moved}");
+        }
+        assert_eq!(world.get(rework.as_str()).unwrap().state, held);
+        assert_eq!(project_of(&world, "other").as_deref(), Some("finch"));
+
+        move_to(&world, rework.as_str(), "finch").unwrap();
+        assert_eq!(project_of(&world, "built").as_deref(), Some("finch"));
+        assert!(matches!(
+            move_to(&world, "built", "wren"),
+            Err(EditItemError::UnknownProject(unknown)) if unknown == project("wren")
+        ));
     }
 
     #[test]
@@ -1153,6 +1423,7 @@ mod board {
         MergeWait {
             why: Line::parse("it changes guarded files: Cargo.toml").unwrap(),
             pull_request: Line::parse("https://example.test/pull/7").unwrap(),
+            gate: None,
         }
     }
 
@@ -1563,6 +1834,74 @@ mod board {
         ));
     }
 
+    fn fail_with(world: &World, raw: &str, digit: &str, summary: &str) -> ItemName {
+        world.claim(raw, "tawny").unwrap();
+        world
+            .hand_in(raw, "tawny", "Done.", Some(digit), None)
+            .unwrap();
+        let verification = world
+            .report(raw, "tawny", digit, &[])
+            .unwrap()
+            .verification
+            .unwrap();
+        world.claim(verification.as_str(), "snowy").unwrap();
+        let judged = world.hand_in(
+            verification.as_str(),
+            "snowy",
+            summary,
+            None,
+            Some(Verdict::Fail),
+        );
+        judged.unwrap().unwrap()
+    }
+
+    fn land_by_rework(world: &World, last: &str) -> ItemName {
+        let rework = world
+            .open_rework(last, "c", ReworkReason::Conflict)
+            .unwrap();
+        world.claim(rework.as_str(), "heron").unwrap();
+        world.submit(rework.as_str(), "heron", "Fixed.").unwrap();
+        world.report(rework.as_str(), "heron", "b", &[]).unwrap();
+        let verification = format!("verify-{rework}");
+        world.claim(&verification, "snowy").unwrap();
+        world.judge(&verification, "snowy", Verdict::Pass).unwrap();
+        rework
+    }
+
+    #[test]
+    fn work_fixed_twice_before_it_passed_is_still_reworked_twice_to_land() {
+        let world = World::new();
+        world.add_here("x", Task::Work);
+        let first = fail_with(&world, "x", "1", "The tokens never rotate.");
+        let second = fail_with(&world, first.as_str(), "2", "The audit log is missing.");
+        assert!(!world.get(second.as_str()).unwrap().is_waiting_for_news());
+        world.verified(second.as_str());
+
+        let first_landing = land_by_rework(&world, second.as_str());
+        let second_landing = land_by_rework(&world, first_landing.as_str());
+        assert!(matches!(
+            world.open_rework(second_landing.as_str(), "d", ReworkReason::Conflict),
+            Err(OpenReworkError::TooOften)
+        ));
+    }
+
+    #[test]
+    fn reworks_to_land_do_not_count_as_failed_verdicts() {
+        let world = World::new();
+        world.add_here("x", Task::Work);
+        world.verified("x");
+        let landing = world.open_rework("x", "c", ReworkReason::Conflict).unwrap();
+        let mut last = landing;
+        for (digit, fault) in [
+            ("1", "The tokens never rotate."),
+            ("2", "The audit log is missing."),
+            ("3", "The docs are stale."),
+        ] {
+            last = fail_with(&world, last.as_str(), digit, fault);
+            assert!(!world.get(last.as_str()).unwrap().is_waiting_for_news());
+        }
+    }
+
     #[test]
     fn only_verified_work_is_reworked_this_way() {
         let world = World::new();
@@ -1803,9 +2142,9 @@ mod board {
     }
 
     #[test]
-    fn a_rework_whose_verification_fails_too_waits_for_an_answer() {
+    fn a_rework_whose_verification_fails_the_same_point_too_waits_for_an_answer() {
         let world = World::new();
-        world.add_here("x", Task::Work);
+        world.add_here_judging("x");
         let first = world.fail("x", "tawny", "snowy");
         assert_eq!(first, name("x-rework-1"));
         assert!(!world.get("x-rework-1").unwrap().needs_person);
@@ -1817,6 +2156,14 @@ mod board {
         assert!(waiting.is_waiting_for_news());
         let question = waiting.open_question().unwrap().clone();
         assert_eq!(question.asked_by(), &plume("barn"));
+        assert!(
+            question
+                .opening
+                .statement
+                .why_it_matters
+                .as_str()
+                .contains("1. Old tokens stop working")
+        );
         let facts = question.opening.statement.facts.as_str();
         assert!(facts.contains("verify-x said:"), "{facts}");
         assert!(facts.contains("verify-x-rework-1 said:"), "{facts}");
@@ -1847,6 +2194,142 @@ mod board {
         );
     }
 
+    #[test]
+    fn a_rework_whose_verification_fails_another_point_is_reworked_without_asking() {
+        let world = World::new();
+        world.add_here_judging("x");
+        world.fail_points("x", "tawny", "snowy", &[1]);
+        world.claim("x-rework-1", "tawny").unwrap();
+
+        let second = world.fail_points("x-rework-1", "tawny", "barn", &[2, 3]);
+
+        assert_eq!(second, name("x-rework-2"));
+        let next = world.get("x-rework-2").unwrap();
+        assert!(!next.is_waiting_for_news());
+        assert_eq!(next.state, ItemState::Open);
+    }
+
+    #[test]
+    fn points_that_passed_are_named_only_as_passed() {
+        let world = World::new();
+        world.add_here_judging("x");
+        world.fail_points("x", "tawny", "snowy", &[2]);
+
+        let told = world.detail("verify-x").result.unwrap().summary;
+        let told = told.as_str();
+        assert!(
+            told.contains("1. Old tokens stop working: passed"),
+            "{told}"
+        );
+        assert!(
+            told.contains("2. A new token lasts a day: FAILED"),
+            "{told}"
+        );
+        assert!(
+            told.contains("3. The docs name the new limit: passed"),
+            "{told}"
+        );
+        assert_eq!(told.matches("Wrong:").count(), 1);
+        let learned = world.detail("x-rework-1").progress[0]
+            .note
+            .learned
+            .clone()
+            .unwrap();
+        assert_eq!(learned.as_str(), told);
+    }
+
+    #[test]
+    fn the_same_point_failing_twice_stops_the_work_and_names_that_point() {
+        let world = World::new();
+        world.add_here_judging("x");
+        world.fail_points("x", "tawny", "snowy", &[1, 3]);
+        world.claim("x-rework-1", "tawny").unwrap();
+
+        world.fail_points("x-rework-1", "tawny", "barn", &[2, 3]);
+
+        let waiting = world.get("x-rework-2").unwrap();
+        assert!(waiting.is_waiting_for_news());
+        let why = waiting
+            .open_question()
+            .unwrap()
+            .opening
+            .statement
+            .why_it_matters
+            .as_str();
+        assert!(why.contains("3. The docs name the new limit"), "{why}");
+        assert!(!why.contains("Old tokens stop working"), "{why}");
+        assert!(!why.contains("A new token lasts a day"), "{why}");
+    }
+
+    #[test]
+    fn a_verdict_leaving_a_point_out_or_against_its_results_is_refused() {
+        let world = World::new();
+        world.add_here_judging("x");
+        let verification = world.build("x", "tawny");
+        world.claim(verification.as_str(), "snowy").unwrap();
+        let verdict = |verdict, failing: &[usize], left_out: usize| {
+            let results = World::results_of(3, failing);
+            let kept: Vec<_> = results
+                .points()
+                .iter()
+                .filter(|result| result.point != left_out)
+                .cloned()
+                .collect();
+            let results = Results::new(kept, None).unwrap();
+            world.judge_with(verification.as_str(), "snowy", verdict, Some(results))
+        };
+
+        assert!(matches!(
+            verdict(Verdict::Pass, &[], 2),
+            Err(SubmitItemError::ResultsRefused(ResultsError::PointsMissing { missing }))
+                if missing == [2]
+        ));
+        assert!(matches!(
+            verdict(Verdict::Pass, &[1], 0),
+            Err(SubmitItemError::ResultsRefused(
+                ResultsError::VerdictAgainst { .. }
+            ))
+        ));
+        assert!(matches!(
+            world.judge_with(verification.as_str(), "snowy", Verdict::Pass, None),
+            Err(SubmitItemError::ResultsRefused(
+                ResultsError::PointsMissing { .. }
+            ))
+        ));
+        let unknown = Results::new(
+            (1..=4)
+                .map(|point| World::results_of(4, &[]).points()[point - 1].clone())
+                .collect(),
+            None,
+        )
+        .unwrap();
+        assert!(matches!(
+            world.judge_with(verification.as_str(), "snowy", Verdict::Pass, Some(unknown)),
+            Err(SubmitItemError::ResultsRefused(
+                ResultsError::PointUnknown { point: 4 }
+            ))
+        ));
+        assert_eq!(world.detail(verification.as_str()).result, None);
+        assert_eq!(verdict(Verdict::Pass, &[], 0).unwrap(), None);
+    }
+
+    #[test]
+    fn a_failed_verification_from_before_results_still_shows_and_never_has_a_fault_come_back() {
+        let world = World::new();
+        world.add_here("x", Task::Work);
+        world.fail("x", "tawny", "snowy");
+        world.claim("x-rework-1", "tawny").unwrap();
+
+        let second = world.fail("x-rework-1", "tawny", "barn");
+
+        let old = world.detail("verify-x").result.unwrap();
+        assert_eq!(old.results, None);
+        assert_eq!(old.summary.as_str(), "Old tokens still work.");
+        let next = world.get(second.as_str()).unwrap();
+        assert!(!next.is_waiting_for_news());
+        assert_eq!(next.state, ItemState::Open);
+    }
+
     fn fail_twice(world: &World, raw: &str) -> ItemName {
         world.fail(raw, "tawny", "snowy");
         let first = format!("{raw}-rework-1");
@@ -1863,6 +2346,7 @@ mod board {
         let decided = |raw: &str| NewItem {
             brief: Brief {
                 repo: Some(RepoName::parse("plumage").unwrap()),
+                judge: vec![Line::parse("Old tokens stop working").unwrap()],
                 ..brief()
             },
             links: Links {
@@ -2525,5 +3009,1097 @@ mod board {
         )
         .unwrap();
         assert!(board.verified.contains(&rework));
+    }
+
+    fn marks(world: &World, raw: &str) -> Vec<MarkedStep> {
+        block_on(world.store.marked_steps(&name(raw))).unwrap()
+    }
+
+    fn mark(kind: StepKind, started: i64, ended: Option<i64>) -> MarkedStep {
+        MarkedStep {
+            kind,
+            started_at: UnixMillis::new(started),
+            ended_at: ended.map(UnixMillis::new),
+        }
+    }
+
+    #[test]
+    fn a_question_is_a_wait_for_the_person_until_it_is_answered() {
+        let world = World::new();
+        world.add_here("x", Task::Work);
+        assert_eq!(world.assign("tawny").unwrap().as_deref(), Some("x"));
+        world.clock.advance(Duration::from_millis(100));
+        let asked = world.ask("x", "tawny", "Which name?").unwrap();
+        assert_eq!(
+            marks(&world, "x"),
+            [
+                mark(StepKind::Waiting, 0, Some(0)),
+                mark(StepKind::WaitingForPerson, 100, None),
+            ]
+        );
+
+        world.clock.advance(Duration::from_millis(50));
+        world
+            .answer(asked.id.as_str(), "owl", "The first.")
+            .unwrap();
+        assert_eq!(
+            marks(&world, "x"),
+            [
+                mark(StepKind::Waiting, 0, Some(0)),
+                mark(StepKind::WaitingForPerson, 100, Some(150)),
+                mark(StepKind::Waiting, 150, None),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_withdrawn_question_ends_the_wait_for_the_person() {
+        let world = World::new();
+        world.add_here("x", Task::Work);
+        world.assign("tawny").unwrap();
+        world.clock.advance(Duration::from_millis(10));
+        world.ask("x", "tawny", "Which name?").unwrap();
+        world.clock.advance(Duration::from_millis(5));
+        world.want_more("x-q1", "barn", None).unwrap();
+        world.clock.advance(Duration::from_millis(5));
+        world.assign("tawny").unwrap();
+        world.clock.advance(Duration::from_millis(10));
+        world.withdraw("x-q1", "tawny").unwrap();
+        assert_eq!(
+            marks(&world, "x"),
+            [
+                mark(StepKind::Waiting, 0, Some(0)),
+                mark(StepKind::WaitingForPerson, 10, Some(15)),
+                mark(StepKind::Waiting, 15, Some(20)),
+            ]
+        );
+    }
+
+    #[test]
+    fn work_waits_for_a_person_to_merge_it_and_is_merged_when_that_is_reported() {
+        let world = World::new();
+        world.add("x", Task::Work).unwrap();
+        world.build("x", "tawny");
+        world.report_merge("x", Some(merge_wait())).unwrap();
+        world.clock.advance(Duration::from_millis(70));
+        world.report_merge("x", Some(merge_wait())).unwrap();
+        world.report_merge("x", None).unwrap();
+        world.report_merge("x", None).unwrap();
+        assert_eq!(
+            marks(&world, "x"),
+            [
+                mark(StepKind::Waiting, 0, Some(0)),
+                mark(StepKind::WaitingForPerson, 0, Some(70)),
+                mark(StepKind::Merged, 70, Some(70)),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_merge_nobody_waited_for_is_recorded_once() {
+        let world = World::new();
+        world.add("x", Task::Work).unwrap();
+        world.build("x", "tawny");
+        world.clock.advance(Duration::from_millis(40));
+        world.report_merge("x", None).unwrap();
+        world.clock.advance(Duration::from_millis(40));
+        world.report_merge("x", None).unwrap();
+        assert_eq!(
+            marks(&world, "x"),
+            [
+                mark(StepKind::Waiting, 0, Some(0)),
+                mark(StepKind::Merged, 40, Some(40)),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_suggested_item_waits_for_a_person_from_the_start_until_it_is_allowed() {
+        let world = World::new();
+        world.suggest("s", Task::Work).unwrap();
+        world.clock.advance(Duration::from_millis(9));
+        world.allow("s").unwrap();
+        assert_eq!(
+            marks(&world, "s"),
+            [
+                mark(StepKind::WaitingForPerson, 0, Some(9)),
+                mark(StepKind::Waiting, 9, None),
+            ]
+        );
+    }
+
+    #[test]
+    fn an_item_given_back_waits_to_be_taken_again() {
+        let world = World::new();
+        world.add_here("y", Task::Work);
+        world.claim("y", "tawny").unwrap();
+        world.clock.advance(Duration::from_millis(6));
+        world
+            .act("y", "tawny", ClaimAction::Release(ReleaseReason::GaveUp))
+            .unwrap();
+        world.clock.advance(Duration::from_millis(4));
+        world.claim("y", "snowy").unwrap();
+        assert_eq!(
+            marks(&world, "y"),
+            [
+                mark(StepKind::Waiting, 0, Some(0)),
+                mark(StepKind::Waiting, 6, Some(10)),
+            ]
+        );
+    }
+
+    #[test]
+    fn allowing_an_item_ends_its_wait_for_the_person() {
+        let world = World::new();
+        world.add_here("y", Task::Work);
+        let gave_up = ClaimAction::Release(ReleaseReason::GaveUp);
+        world.claim("y", "tawny").unwrap();
+        world.act("y", "tawny", gave_up).unwrap();
+        world.claim("y", "snowy").unwrap();
+        world
+            .act("y", "snowy", ClaimAction::Release(ReleaseReason::GaveUp))
+            .unwrap();
+        world.clock.advance(Duration::from_millis(5));
+        world.allow("y").unwrap();
+        assert_eq!(
+            marks(&world, "y"),
+            [
+                mark(StepKind::Waiting, 0, Some(0)),
+                mark(StepKind::Waiting, 0, Some(0)),
+                mark(StepKind::WaitingForPerson, 0, Some(5)),
+                mark(StepKind::Waiting, 5, None),
+            ]
+        );
+    }
+
+    fn withdraw_item(world: &World, raw: &str) {
+        let withdraw = WithdrawItem {
+            store: &world.store,
+            clock: &world.clock,
+        };
+        block_on(withdraw.run(&name(raw), &plume("kite"), &Remark::pull_request_closed())).unwrap();
+    }
+
+    fn merged_marks(world: &World, raw: &str) -> usize {
+        marks(world, raw)
+            .iter()
+            .filter(|step| step.kind == StepKind::Merged)
+            .count()
+    }
+
+    #[test]
+    fn work_withdrawn_with_its_pull_request_closed_is_not_merged() {
+        let world = World::new();
+        world.add("x", Task::Work).unwrap();
+        world.build("x", "tawny");
+        world.report_merge("x", Some(merge_wait())).unwrap();
+        world.clock.advance(Duration::from_millis(10));
+        withdraw_item(&world, "x");
+        world.report_merge("x", None).unwrap();
+        assert_eq!(merged_marks(&world, "x"), 0);
+        assert!(
+            marks(&world, "x")
+                .iter()
+                .all(|step| step.ended_at.is_some() || step.kind == StepKind::Waiting)
+        );
+
+        world.clock.advance(Duration::from_millis(10));
+        world.report_merge("x", Some(merge_wait())).unwrap();
+        world.clock.advance(Duration::from_millis(10));
+        world.report_merge("x", None).unwrap();
+        assert_eq!(merged_marks(&world, "x"), 1);
+    }
+
+    #[test]
+    fn two_steps_of_one_kind_that_begin_in_the_same_millisecond_are_both_kept() {
+        let world = World::new();
+        world.add_here("y", Task::Work);
+        world.claim("y", "tawny").unwrap();
+        world
+            .act("y", "tawny", ClaimAction::Release(ReleaseReason::GaveUp))
+            .unwrap();
+        world.claim("y", "snowy").unwrap();
+        world
+            .act("y", "snowy", ClaimAction::Release(ReleaseReason::GaveUp))
+            .unwrap();
+        let waits = marks(&world, "y")
+            .iter()
+            .filter(|step| step.kind == StepKind::Waiting)
+            .count();
+        assert_eq!(waits, 2);
+    }
+
+    struct Drifting(std::sync::atomic::AtomicI64);
+
+    impl plumage_backend_app::Clock for Drifting {
+        fn now(&self) -> UnixMillis {
+            UnixMillis::new(self.0.fetch_add(1, std::sync::atomic::Ordering::SeqCst))
+        }
+    }
+
+    #[test]
+    fn a_new_item_and_its_first_step_share_one_timestamp_on_a_clock_that_moves() {
+        let world = World::new();
+        world.add_here("x", Task::Work);
+        world.verified("x");
+        let drifting = Drifting(std::sync::atomic::AtomicI64::new(500));
+        let again = VerifyAgain {
+            store: &world.store,
+            clock: &drifting,
+        };
+        let reason = VerifyAgainReason::DiffChanged;
+        let opened = block_on(again.run(&name("x"), &commit("c"), reason, &plume("kite"))).unwrap();
+        let added = world.get(opened.as_str()).unwrap().added_at;
+        assert_eq!(
+            marks(&world, opened.as_str()),
+            [mark(StepKind::Waiting, added.get(), None)]
+        );
+        let view = block_on(
+            GetItem {
+                store: &world.store,
+                clock: &drifting,
+            }
+            .run(&opened),
+        )
+        .unwrap();
+        let waits = view
+            .steps
+            .iter()
+            .filter(|step| step.kind == StepKind::Waiting && step.ended_at.is_none())
+            .count();
+        assert_eq!(waits, 1);
+    }
+
+    #[test]
+    fn a_lapsed_claim_starts_the_wait_when_it_lapsed_when_shown_and_when_kept() {
+        let world = World::new();
+        world.add("x", Task::Work).unwrap();
+        world.claim("x", "tawny").unwrap();
+        world.clock.advance(Duration::from_secs(100));
+        let lapsed = UnixMillis::new(60_000);
+        let shown = |world: &World| {
+            let view = block_on(
+                GetItem {
+                    store: &world.store,
+                    clock: &world.clock,
+                }
+                .run(&name("x")),
+            )
+            .unwrap();
+            view.steps
+                .iter()
+                .filter(|step| step.kind == StepKind::Waiting && step.started_at == lapsed)
+                .count()
+        };
+        assert_eq!(shown(&world), 1);
+
+        world.clock.advance(Duration::from_secs(10));
+        world.claim("x", "snowy").unwrap();
+        assert_eq!(
+            marks(&world, "x"),
+            [
+                mark(StepKind::Waiting, 0, Some(0)),
+                mark(StepKind::Waiting, 60_000, Some(110_000)),
+            ]
+        );
+        assert_eq!(shown(&world), 1);
+    }
+
+    #[test]
+    fn work_already_on_main_when_it_is_checked_is_recorded_as_merged_once() {
+        let world = World::new();
+        world.add("x", Task::Work).unwrap();
+        world.build("x", "tawny");
+        world.report_merge("x", None).unwrap();
+        world.report_merge("x", None).unwrap();
+        assert_eq!(merged_marks(&world, "x"), 1);
+    }
+
+    fn spec_world() -> World {
+        let world = World::new();
+        let id = plumage_kernel::ProjectId::parse("plumage").unwrap();
+        let work = plumage_kernel::WorkId::parse("tokens").unwrap();
+        block_on(plumage_backend_app::ChatStore::add_project(
+            &world.store,
+            &plumage_kernel::Project {
+                id: id.clone(),
+                title: Title::parse("Plumage").unwrap(),
+                created_at: UnixMillis::new(1),
+                suspended: None,
+            },
+        ))
+        .unwrap();
+        block_on(plumage_backend_app::ChatStore::add_work(
+            &world.store,
+            &plumage_kernel::Work {
+                id: work,
+                project: id,
+                label: Title::parse("Tokens").unwrap(),
+                state: plumage_kernel::WorkState::Open,
+                waiting: None,
+                archived: false,
+                awaited: None,
+            },
+        ))
+        .unwrap();
+        world
+    }
+
+    fn agreed() -> plumage_kernel::SpecCause {
+        plumage_kernel::SpecCause::Agreed(DecisionId::of(&work_id(), 1))
+    }
+
+    fn work_id() -> plumage_kernel::WorkId {
+        plumage_kernel::WorkId::parse("tokens").unwrap()
+    }
+
+    fn spec_project() -> plumage_kernel::ProjectId {
+        plumage_kernel::ProjectId::parse("plumage").unwrap()
+    }
+
+    fn decide_tokens(world: &World) {
+        use plumage_kernel::{ChatProposal, Decision, Handled, ProposalId, Recorded, Ruling};
+        let ruling = Ruling {
+            decided: Line::parse("Tokens live a day").unwrap(),
+            why: Prose::parse("It limits a leak.").unwrap(),
+            considered: Vec::new(),
+        };
+        let at = UnixMillis::new(5);
+        let proposal = ProposalId::of(&work_id(), 1);
+        block_on(plumage_backend_app::ChatStore::write_ideas(
+            &world.store,
+            &spec_project(),
+            &work_id(),
+            &plumage_backend_app::IdeasWrite::Propose(ChatProposal {
+                id: proposal.clone(),
+                by: plume("aerie"),
+                at,
+                ruling: Some(ruling.clone()),
+                drafts: Vec::new(),
+                handled: None,
+            }),
+            &[],
+        ))
+        .unwrap();
+        block_on(plumage_backend_app::ChatStore::write_ideas(
+            &world.store,
+            &spec_project(),
+            &work_id(),
+            &plumage_backend_app::IdeasWrite::Accept {
+                proposal,
+                decision: Some(Decision {
+                    id: DecisionId::of(&work_id(), 1),
+                    answers: None,
+                    first: Recorded {
+                        by: plume("tawny"),
+                        at,
+                        ruling,
+                    },
+                    edits: Vec::new(),
+                }),
+                sent: Vec::new(),
+                handled: Handled {
+                    by: plume("tawny"),
+                    at,
+                    accepted: true,
+                },
+            },
+            &[],
+        ))
+        .unwrap();
+    }
+
+    fn write_line(
+        world: &World,
+        text: &str,
+        cause: &plumage_kernel::SpecCause,
+    ) -> Result<plumage_kernel::SpecLine, plumage_backend_app::WriteSpecLineError> {
+        block_on(
+            plumage_backend_app::WriteSpecLine {
+                store: &world.store,
+                clock: &world.clock,
+            }
+            .run(
+                &spec_project(),
+                &work_id(),
+                &plume("aerie"),
+                &Line::parse(text).unwrap(),
+                cause,
+            ),
+        )
+    }
+
+    fn rewrite_line(
+        world: &World,
+        number: u32,
+        text: &str,
+        cause: &plumage_kernel::SpecCause,
+    ) -> Result<plumage_kernel::SpecLine, plumage_backend_app::RewriteSpecLineError> {
+        block_on(
+            plumage_backend_app::RewriteSpecLine {
+                store: &world.store,
+                clock: &world.clock,
+            }
+            .run(
+                &spec_project(),
+                &plumage_kernel::SpecLineId::of(&work_id(), number),
+                &plume("aerie"),
+                &Line::parse(text).unwrap(),
+                cause,
+            ),
+        )
+    }
+
+    fn read_spec(
+        world: &World,
+    ) -> Result<plumage_kernel::Spec, plumage_backend_app::ReadSpecError> {
+        block_on(
+            plumage_backend_app::ReadSpec {
+                store: &world.store,
+            }
+            .run(&spec_project(), &work_id()),
+        )
+    }
+
+    #[test]
+    fn a_spec_is_separate_lines_each_with_its_cause() {
+        use plumage_backend_app::{SpecCauseError, WriteSpecLineError};
+        let world = spec_world();
+        decide_tokens(&world);
+        let first = write_line(&world, "Tokens live a day", &agreed()).unwrap();
+        let second = write_line(&world, "Tokens rotate at midnight", &agreed()).unwrap();
+        assert_eq!((first.id.number(), second.id.number()), (1, 2));
+        let view = read_spec(&world).unwrap();
+        assert_eq!(view.lines, vec![first, second]);
+        assert_eq!(view.answers.len(), 0);
+
+        let unknown = plumage_kernel::SpecCause::Agreed(DecisionId::of(&work_id(), 9));
+        assert!(matches!(
+            write_line(&world, "Nope", &unknown),
+            Err(WriteSpecLineError::Cause(SpecCauseError::NoSuchDecision(_)))
+        ));
+        let other = plumage_kernel::WorkId::parse("other").unwrap();
+        let elsewhere = block_on(
+            plumage_backend_app::WriteSpecLine {
+                store: &world.store,
+                clock: &world.clock,
+            }
+            .run(
+                &spec_project(),
+                &other,
+                &plume("aerie"),
+                &Line::parse("Nope").unwrap(),
+                &agreed(),
+            ),
+        );
+        assert!(matches!(elsewhere, Err(WriteSpecLineError::UnknownWork(_))));
+        world.store.set_unavailable(true);
+        assert!(matches!(
+            write_line(&world, "Nope", &agreed()),
+            Err(WriteSpecLineError::Unavailable(_))
+        ));
+        assert!(matches!(
+            rewrite_line(&world, 1, "Nope", &agreed()),
+            Err(plumage_backend_app::RewriteSpecLineError::Unavailable(_))
+        ));
+        assert!(matches!(
+            read_spec(&world),
+            Err(plumage_backend_app::ReadSpecError::Unavailable(_))
+        ));
+        world.store.set_unavailable(false);
+        let nowhere = block_on(
+            plumage_backend_app::ReadSpec {
+                store: &world.store,
+            }
+            .run(
+                &spec_project(),
+                &plumage_kernel::WorkId::parse("other").unwrap(),
+            ),
+        );
+        assert!(matches!(
+            nowhere,
+            Err(plumage_backend_app::ReadSpecError::UnknownWork(_))
+        ));
+    }
+
+    #[test]
+    fn an_answer_rewrites_a_line_and_the_old_wording_and_the_giver_stay() {
+        use plumage_backend_app::{RewriteSpecLineError, SpecCauseError};
+        use plumage_kernel::{Giver, SpecCause};
+        let world = spec_world();
+        decide_tokens(&world);
+        write_line(&world, "Tokens live a day", &agreed()).unwrap();
+        world.add_here("x", Task::Work);
+        world.claim("x", "tawny").unwrap();
+        let asked = world.ask("x", "tawny", "How long?").unwrap();
+        let cause = SpecCause::Answered(asked.id.clone());
+        assert!(matches!(
+            rewrite_line(&world, 1, "Tokens live an hour", &cause),
+            Err(RewriteSpecLineError::Cause(SpecCauseError::NoSuchAnswer(_)))
+        ));
+        world
+            .answer(asked.id.as_str(), "kite-for-ethan", "An hour.")
+            .unwrap();
+
+        let line = rewrite_line(&world, 1, "Tokens live an hour", &cause).unwrap();
+        assert_eq!(line.latest().text.as_str(), "Tokens live an hour");
+        assert_eq!(line.first.text.as_str(), "Tokens live a day");
+        assert_eq!(line.latest().cause, cause);
+        assert!(matches!(
+            rewrite_line(&world, 1, "Tokens live an hour", &cause),
+            Err(RewriteSpecLineError::Unchanged(_))
+        ));
+        assert!(matches!(
+            rewrite_line(&world, 7, "Anything", &cause),
+            Err(RewriteSpecLineError::UnknownLine(_))
+        ));
+
+        let view = read_spec(&world).unwrap();
+        assert_eq!(view.lines, vec![line]);
+        let [given] = view.answers.as_slice() else {
+            panic!("one answer behind the rewrite");
+        };
+        assert_eq!(given.question, asked.id);
+        assert_eq!(
+            given.giver,
+            Giver::Agent {
+                plume: plume("kite"),
+                for_person: Some(plume("ethan")),
+            }
+        );
+    }
+
+    #[test]
+    fn a_failed_check_rewrites_a_line_and_links_the_failing_item() {
+        use plumage_backend_app::{RewriteSpecLineError, SpecCauseError};
+        use plumage_kernel::SpecCause;
+        let world = spec_world();
+        decide_tokens(&world);
+        write_line(&world, "Tokens live a day", &agreed()).unwrap();
+        world.add_here("x", Task::Work);
+        let verification = world.build("x", "tawny");
+        let cause = SpecCause::FailedCheck(verification.clone());
+        assert!(matches!(
+            rewrite_line(&world, 1, "Tokens live an hour", &cause),
+            Err(RewriteSpecLineError::Cause(SpecCauseError::NoFailedCheck(
+                _
+            )))
+        ));
+        world.claim(verification.as_str(), "snowy").unwrap();
+        world
+            .judge(verification.as_str(), "snowy", Verdict::Fail)
+            .unwrap();
+        let line = rewrite_line(&world, 1, "Tokens live an hour", &cause).unwrap();
+        assert_eq!(line.latest().cause, cause);
+        assert_eq!(line.wordings().count(), 2);
+    }
+
+    #[test]
+    fn rewriting_retries_a_lost_race_and_reports_a_busy_spec() {
+        use plumage_backend_app::{RewriteSpecLineError, WriteSpecLineError};
+        let world = spec_world();
+        decide_tokens(&world);
+        world.store.lose_next_updates(2);
+        let line = write_line(&world, "Tokens live a day", &agreed()).unwrap();
+        world.store.lose_next_updates(2);
+        let cause = agreed();
+        assert!(rewrite_line(&world, 1, "Tokens live an hour", &cause).is_ok());
+        world.store.lose_next_updates(3);
+        assert!(matches!(
+            rewrite_line(&world, 1, "Tokens live a minute", &cause),
+            Err(RewriteSpecLineError::Contended)
+        ));
+        world.store.lose_next_updates(3);
+        assert!(matches!(
+            write_line(&world, "More", &cause),
+            Err(WriteSpecLineError::Contended)
+        ));
+        assert_eq!(line.id.number(), 1);
+    }
+
+    fn add_work_to(world: &World, project: &str, work: &str) {
+        let id = plumage_kernel::ProjectId::parse(project).unwrap();
+        if block_on(plumage_backend_app::ChatStore::projects(&world.store))
+            .unwrap()
+            .iter()
+            .all(|known| known.id != id)
+        {
+            block_on(plumage_backend_app::ChatStore::add_project(
+                &world.store,
+                &plumage_kernel::Project {
+                    id: id.clone(),
+                    title: Title::parse(project).unwrap(),
+                    created_at: UnixMillis::new(1),
+                    suspended: None,
+                },
+            ))
+            .unwrap();
+        }
+        block_on(plumage_backend_app::ChatStore::add_work(
+            &world.store,
+            &plumage_kernel::Work {
+                id: plumage_kernel::WorkId::parse(work).unwrap(),
+                project: id,
+                label: Title::parse(work).unwrap(),
+                state: plumage_kernel::WorkState::Open,
+                waiting: None,
+                archived: false,
+                awaited: None,
+            },
+        ))
+        .unwrap();
+    }
+
+    fn spec_texts(world: &World, project: &str, work: &str) -> Vec<String> {
+        let spec = block_on(
+            plumage_backend_app::ReadSpec {
+                store: &world.store,
+            }
+            .run(
+                &plumage_kernel::ProjectId::parse(project).unwrap(),
+                &plumage_kernel::WorkId::parse(work).unwrap(),
+            ),
+        );
+        spec.map_or_else(
+            |_unknown| Vec::new(),
+            |view| {
+                view.lines
+                    .iter()
+                    .map(|line| line.latest().text.as_str().to_owned())
+                    .collect()
+            },
+        )
+    }
+
+    fn put_line(world: &World, project: &str, work: &str, text: &str) {
+        let work_id = plumage_kernel::WorkId::parse(work).unwrap();
+        block_on(plumage_backend_app::SpecStore::add_spec_line(
+            &world.store,
+            &plumage_kernel::ProjectId::parse(project).unwrap(),
+            &plumage_kernel::SpecLine {
+                id: plumage_kernel::SpecLineId::of(
+                    &work_id,
+                    u32::try_from(spec_texts(world, project, work).len()).unwrap() + 1,
+                ),
+                first: plumage_kernel::SpecWording {
+                    by: plume("aerie"),
+                    at: UnixMillis::new(1),
+                    text: Line::parse(text).unwrap(),
+                    cause: plumage_kernel::SpecCause::Agreed(DecisionId::of(&work_id, 1)),
+                },
+                rewrites: Vec::new(),
+            },
+        ))
+        .unwrap();
+    }
+
+    #[test]
+    fn two_projects_with_the_same_work_id_keep_their_own_spec() {
+        let world = World::new();
+        add_work_to(&world, "ours", "general");
+        add_work_to(&world, "theirs", "general");
+        put_line(&world, "ours", "general", "Ours");
+        put_line(&world, "theirs", "general", "Theirs");
+        assert_eq!(spec_texts(&world, "ours", "general"), ["Ours"]);
+        assert_eq!(spec_texts(&world, "theirs", "general"), ["Theirs"]);
+        let ours = plumage_kernel::ProjectId::parse("ours").unwrap();
+        let general = plumage_kernel::WorkId::parse("general").unwrap();
+        block_on(plumage_backend_app::ChatStore::remove_work(
+            &world.store,
+            &ours,
+            &general,
+        ))
+        .unwrap();
+        add_work_to(&world, "ours", "general");
+        assert_eq!(spec_texts(&world, "ours", "general"), Vec::<String>::new());
+        assert_eq!(spec_texts(&world, "theirs", "general"), ["Theirs"]);
+        block_on(plumage_backend_app::ChatStore::remove_project(
+            &world.store,
+            &plumage_kernel::ProjectId::parse("theirs").unwrap(),
+        ))
+        .unwrap();
+        add_work_to(&world, "theirs", "general");
+        assert_eq!(
+            spec_texts(&world, "theirs", "general"),
+            Vec::<String>::new()
+        );
+    }
+
+    #[test]
+    fn joining_and_refiling_work_carry_its_spec_lines_over() {
+        let world = World::new();
+        add_work_to(&world, "plumage", "tokens");
+        add_work_to(&world, "plumage", "sessions");
+        let project = plumage_kernel::ProjectId::parse("plumage").unwrap();
+        put_line(&world, "plumage", "tokens", "Tokens live a day");
+        put_line(&world, "plumage", "sessions", "Sessions end at night");
+        put_line(&world, "plumage", "sessions", "Sessions are signed");
+        block_on(plumage_backend_app::ChatStore::join_work(
+            &world.store,
+            &project,
+            &plumage_kernel::WorkId::parse("sessions").unwrap(),
+            &plumage_kernel::WorkId::parse("tokens").unwrap(),
+        ))
+        .unwrap();
+        assert_eq!(
+            spec_texts(&world, "plumage", "tokens"),
+            [
+                "Tokens live a day",
+                "Sessions end at night",
+                "Sessions are signed"
+            ]
+        );
+        assert_eq!(
+            spec_texts(&world, "plumage", "sessions"),
+            Vec::<String>::new()
+        );
+        block_on(plumage_backend_app::ChatStore::refile_work(
+            &world.store,
+            &project,
+            &plumage_kernel::WorkId::parse("tokens").unwrap(),
+            &plumage_kernel::Work {
+                id: plumage_kernel::WorkId::parse("renamed").unwrap(),
+                project: project.clone(),
+                label: Title::parse("Renamed").unwrap(),
+                state: plumage_kernel::WorkState::Open,
+                waiting: None,
+                archived: false,
+                awaited: None,
+            },
+        ))
+        .unwrap();
+        assert_eq!(spec_texts(&world, "plumage", "renamed").len(), 3);
+        assert_eq!(
+            spec_texts(&world, "plumage", "tokens"),
+            Vec::<String>::new()
+        );
+    }
+
+    #[test]
+    fn a_failed_check_still_causes_a_rewrite_once_the_item_was_given_up() {
+        use plumage_kernel::SpecCause;
+        let world = spec_world();
+        decide_tokens(&world);
+        write_line(&world, "Tokens live a day", &agreed()).unwrap();
+        let brief = Brief {
+            repo: Some(RepoName::parse("plumage").unwrap()),
+            checks: CHECKS.map(|raw| raw.parse().unwrap()).into(),
+            ..brief()
+        };
+        world
+            .add_new(NewItem {
+                brief,
+                ..new_item("x", Task::Work)
+            })
+            .unwrap();
+        world.claim("x", "tawny").unwrap();
+        world
+            .hand_in("x", "tawny", "Done.", Some("a"), None)
+            .unwrap();
+        world.report("x", "tawny", "a", &FAILED).unwrap();
+        world
+            .act("x", "tawny", ClaimAction::Release(ReleaseReason::GaveUp))
+            .unwrap();
+        assert!(matches!(world.get("x").unwrap().state, ItemState::Open));
+        let line = rewrite_line(
+            &world,
+            1,
+            "Tokens live an hour",
+            &SpecCause::FailedCheck(name("x")),
+        )
+        .unwrap();
+        assert_eq!(line.wordings().count(), 2);
+    }
+
+    #[test]
+    fn every_answered_question_says_who_gave_the_answer_in_the_list_and_on_the_item() {
+        use plumage_kernel::{Giver, PlumePresence, PlumeRole};
+        let world = World::new();
+        block_on(plumage_backend_app::PresenceStore::note_plume(
+            &world.store,
+            &PlumePresence {
+                plume: plume("aerie"),
+                role: PlumeRole::Designer,
+                repos: std::collections::BTreeSet::new(),
+                tags: std::collections::BTreeSet::new(),
+                asked_at: UnixMillis::new(1),
+                craft: None,
+            },
+        ))
+        .unwrap();
+        let answers = [
+            ("a", "ethan", Giver::Person(plume("ethan"))),
+            (
+                "b",
+                "kite-for-ethan",
+                Giver::Agent {
+                    plume: plume("kite"),
+                    for_person: Some(plume("ethan")),
+                },
+            ),
+            (
+                "c",
+                "aerie",
+                Giver::Agent {
+                    plume: plume("aerie"),
+                    for_person: None,
+                },
+            ),
+        ];
+        for (item, by, _) in &answers {
+            world.add_here(item, Task::Work);
+            world.claim(item, "tawny").unwrap();
+            let asked = world.ask(item, "tawny", "How long?").unwrap();
+            world.answer(asked.id.as_str(), by, "An hour.").unwrap();
+        }
+        world.add_here("open", Task::Work);
+        world.claim("open", "tawny").unwrap();
+        world.ask("open", "tawny", "Which?").unwrap();
+
+        let listed = block_on(
+            ListQuestions {
+                store: &world.store,
+                clock: &world.clock,
+            }
+            .run(),
+        )
+        .unwrap();
+        for (item, _, giver) in &answers {
+            let found = listed
+                .asked
+                .iter()
+                .find(|asked| asked.question.item == name(item))
+                .unwrap();
+            assert_eq!(found.given.as_ref().map(|given| &given.giver), Some(giver));
+            let view = block_on(
+                GetItem {
+                    store: &world.store,
+                    clock: &world.clock,
+                }
+                .run(&name(item)),
+            )
+            .unwrap();
+            let [given] = view.answers.as_slice() else {
+                panic!("one answer on the item");
+            };
+            assert_eq!(&given.giver, giver);
+            assert_eq!(given.question, found.question.id);
+        }
+        let open = listed
+            .asked
+            .iter()
+            .find(|asked| asked.question.item == name("open"))
+            .unwrap();
+        assert!(open.given.is_none());
+    }
+
+    #[test]
+    fn the_designer_answering_as_itself_is_shown_as_an_agent() {
+        use plumage_kernel::{Giver, PlumePresence, PlumeRole, SpecCause};
+        let world = spec_world();
+        decide_tokens(&world);
+        write_line(&world, "Tokens live a day", &agreed()).unwrap();
+        block_on(plumage_backend_app::PresenceStore::note_plume(
+            &world.store,
+            &PlumePresence {
+                plume: plume("aerie"),
+                role: PlumeRole::Designer,
+                repos: std::collections::BTreeSet::new(),
+                tags: std::collections::BTreeSet::new(),
+                asked_at: UnixMillis::new(1),
+                craft: None,
+            },
+        ))
+        .unwrap();
+        world.add_here("x", Task::Work);
+        world.claim("x", "tawny").unwrap();
+        let asked = world.ask("x", "tawny", "How long?").unwrap();
+        world
+            .answer(asked.id.as_str(), "aerie", "An hour.")
+            .unwrap();
+        rewrite_line(
+            &world,
+            1,
+            "Tokens live an hour",
+            &SpecCause::Answered(asked.id.clone()),
+        )
+        .unwrap();
+        let view = read_spec(&world).unwrap();
+        assert_eq!(
+            view.answers.first().map(|given| given.giver.clone()),
+            Some(Giver::Agent {
+                plume: plume("aerie"),
+                for_person: None,
+            })
+        );
+    }
+
+    fn say_built_differently(
+        world: &World,
+        item: &str,
+        line: u32,
+        settled: &plumage_kernel::Settlement,
+    ) -> Result<plumage_kernel::BuiltDifferently, plumage_backend_app::ReportBuiltDifferentlyError>
+    {
+        block_on(
+            plumage_backend_app::ReportBuiltDifferently {
+                store: &world.store,
+                clock: &world.clock,
+            }
+            .run(
+                &spec_project(),
+                &name(item),
+                &plume("tawny"),
+                &plumage_kernel::SpecLineId::of(&work_id(), line),
+                &Line::parse("Tokens live an hour").unwrap(),
+                settled,
+            ),
+        )
+    }
+
+    #[test]
+    fn building_other_than_a_line_says_is_kept_with_what_agreed_or_the_question_asked() {
+        use plumage_backend_app::ReportBuiltDifferentlyError;
+        use plumage_kernel::Settlement;
+        let world = spec_world();
+        decide_tokens(&world);
+        write_line(&world, "Tokens live a day", &agreed()).unwrap();
+        world.add_here("x", Task::Work);
+        world.claim("x", "tawny").unwrap();
+        let asked = world.ask("x", "tawny", "How long?").unwrap();
+
+        let unknown_decision = Settlement::Agreed(DecisionId::of(&work_id(), 9));
+        assert!(matches!(
+            say_built_differently(&world, "x", 1, &unknown_decision),
+            Err(ReportBuiltDifferentlyError::NoSuchDecision(_))
+        ));
+        let nobodys = Settlement::Asked(plumage_kernel::QuestionId::of(&name("x"), 7));
+        assert!(matches!(
+            say_built_differently(&world, "x", 1, &nobodys),
+            Err(ReportBuiltDifferentlyError::NoSuchQuestion { .. })
+        ));
+        let settled = Settlement::Asked(asked.id.clone());
+        assert!(matches!(
+            say_built_differently(&world, "x", 4, &settled),
+            Err(ReportBuiltDifferentlyError::UnknownLine(_))
+        ));
+        assert!(matches!(
+            say_built_differently(&world, "missing", 1, &settled),
+            Err(ReportBuiltDifferentlyError::UnknownItem)
+        ));
+
+        let kept = say_built_differently(&world, "x", 1, &settled).unwrap();
+        assert_eq!(kept.settled, settled);
+        let again = say_built_differently(
+            &world,
+            "x",
+            1,
+            &Settlement::Agreed(DecisionId::of(&work_id(), 1)),
+        )
+        .unwrap();
+        assert_eq!(again, kept);
+        assert_eq!(read_spec(&world).unwrap().built_differently, vec![kept]);
+
+        world.add_here("y", Task::Work);
+        let agreed_to = Settlement::Agreed(DecisionId::of(&work_id(), 1));
+        assert_eq!(
+            say_built_differently(&world, "y", 1, &agreed_to)
+                .unwrap()
+                .settled,
+            agreed_to
+        );
+    }
+
+    #[test]
+    fn a_withdrawn_question_cannot_settle_what_was_built_differently() {
+        use plumage_backend_app::ReportBuiltDifferentlyError;
+        use plumage_kernel::Settlement;
+        let world = spec_world();
+        decide_tokens(&world);
+        write_line(&world, "Tokens live a day", &agreed()).unwrap();
+        world.add_here("x", Task::Work);
+        world.claim("x", "tawny").unwrap();
+        let asked = world.ask("x", "tawny", "How long?").unwrap();
+        world.want_more(asked.id.as_str(), "barn", None).unwrap();
+        world.assign("tawny").unwrap();
+        world.withdraw(asked.id.as_str(), "tawny").unwrap();
+        let withdrawn = Settlement::Asked(asked.id.clone());
+        assert!(matches!(
+            say_built_differently(&world, "x", 1, &withdrawn),
+            Err(ReportBuiltDifferentlyError::QuestionWithdrawn { .. })
+        ));
+        assert_eq!(read_spec(&world).unwrap().built_differently.len(), 0);
+    }
+
+    #[test]
+    fn the_answer_to_a_question_a_note_links_says_who_gave_it_though_the_line_was_not_rewritten() {
+        use plumage_kernel::{Giver, Settlement};
+        let world = spec_world();
+        decide_tokens(&world);
+        write_line(&world, "Tokens live a day", &agreed()).unwrap();
+        world.add_here("x", Task::Work);
+        world.claim("x", "tawny").unwrap();
+        let asked = world.ask("x", "tawny", "How long?").unwrap();
+        let settled = Settlement::Asked(asked.id.clone());
+        say_built_differently(&world, "x", 1, &settled).unwrap();
+        assert_eq!(read_spec(&world).unwrap().answers.len(), 0);
+        world
+            .answer(asked.id.as_str(), "kite-for-ethan", "An hour.")
+            .unwrap();
+        let view = read_spec(&world).unwrap();
+        assert_eq!(view.lines.len(), 1);
+        assert_eq!(view.lines[0].rewrites.len(), 0);
+        let [given] = view.answers.as_slice() else {
+            panic!("one answer behind the note");
+        };
+        assert_eq!(given.question, asked.id);
+        assert_eq!(
+            given.giver,
+            Giver::Agent {
+                plume: plume("kite"),
+                for_person: Some(plume("ethan")),
+            }
+        );
+    }
+
+    #[test]
+    fn saying_it_was_built_differently_reports_a_missing_work_and_a_failing_board() {
+        use plumage_backend_app::ReportBuiltDifferentlyError;
+        let world = spec_world();
+        decide_tokens(&world);
+        write_line(&world, "Tokens live a day", &agreed()).unwrap();
+        world.add_here("x", Task::Work);
+        let settled = plumage_kernel::Settlement::Agreed(DecisionId::of(&work_id(), 1));
+        let elsewhere = block_on(
+            plumage_backend_app::ReportBuiltDifferently {
+                store: &world.store,
+                clock: &world.clock,
+            }
+            .run(
+                &spec_project(),
+                &name("x"),
+                &plume("tawny"),
+                &plumage_kernel::SpecLineId::of(
+                    &plumage_kernel::WorkId::parse("other").unwrap(),
+                    1,
+                ),
+                &Line::parse("Anything").unwrap(),
+                &settled,
+            ),
+        );
+        assert!(matches!(
+            elsewhere,
+            Err(ReportBuiltDifferentlyError::UnknownWork(_))
+        ));
+        world.store.lose_next_updates(3);
+        assert!(matches!(
+            say_built_differently(&world, "x", 1, &settled),
+            Err(ReportBuiltDifferentlyError::Contended)
+        ));
+        world.store.set_unavailable(true);
+        assert!(matches!(
+            say_built_differently(&world, "x", 1, &settled),
+            Err(ReportBuiltDifferentlyError::Unavailable(_))
+        ));
     }
 }

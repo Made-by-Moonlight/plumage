@@ -7,6 +7,7 @@ import 'package:design_system/design_system.dart';
 import 'package:plumage_gui/app_shell.dart';
 import 'package:plumage_gui/atlas_screen.dart';
 import 'package:plumage_gui/brain_desk.dart';
+import 'package:plumage_gui/feature_page.dart';
 import 'package:plumage_gui/image_sources.dart';
 import 'package:plumage_gui/plume_watch_screen.dart';
 import 'package:plumage_gui/project_screen.dart';
@@ -17,6 +18,7 @@ import 'package:plumage_gui/markdown_text.dart';
 import 'package:plumage_gui/plumes_screen.dart';
 import 'package:plumage_gui/settings_screen.dart';
 import 'package:plumage_gui/updates.dart';
+import 'package:plumage_gui/work_screen.dart';
 
 const waitingCard = CardDto(
   name: 'greeting',
@@ -46,6 +48,7 @@ const mergeCard = CardDto(
   when: 'verified 1 min ago',
   tags: [],
   mergeWhy: 'It changes tools/rules.toml.',
+  mergeGate: 'Your approval',
   mergePullRequest: 'https://forge.test/pull/1',
   withdrawn: false,
   canDelete: false,
@@ -200,7 +203,12 @@ Finder get designPage => find.byKey(const Key('new-project'));
 PlumageApp app({
   BoardDto? board,
   BoardFailure? boardFailure,
+  UnderWayDto? underWay,
+  BoardFailure? underWayFailure,
+  WorkView workView = WorkView.planned,
+  DateTime? today,
   QuestionsDto? questions,
+  int designSignOffs = 0,
   BoardFailure? designFailure,
   ClustersDto? clusters,
   BoardFailure? atlasFailure,
@@ -224,6 +232,7 @@ PlumageApp app({
   ImageSources? imageSources,
   int revision = 0,
   OpenLink? linkOpener,
+  Future<String?> Function()? onResume,
 }) => PlumageApp(
   colors: colors,
   linkOpener: linkOpener ?? (_) async {},
@@ -232,7 +241,12 @@ PlumageApp app({
     server: 'http://127.0.0.1:7457',
     board: board ?? boardWith(const []),
     boardFailure: boardFailure,
+    underWay: underWay,
+    underWayFailure: underWayFailure,
+    workView: workView,
+    today: today,
     questions: questions,
+    designSignOffs: designSignOffs,
     designFailure: designFailure,
     clusters: clusters,
     atlasFailure: atlasFailure,
@@ -246,6 +260,7 @@ PlumageApp app({
     watchDesk: watchDesk ?? FakePlumeWatchDesk(),
     brainDesk: brainDesk ?? FakeBrainDesk(),
     updatesDesk: updatesDesk,
+    onResume: onResume,
     offer: StartOffer(
       server: server,
       isStarting: isStarting,
@@ -267,6 +282,7 @@ final longQuestion = question(
 const workSample = WorkDto(
   id: 'plume-status',
   label: 'plume status',
+  awaitingSignOff: [],
   archived: false,
   replies: 0,
   waiting: [
@@ -291,6 +307,7 @@ const workSample = WorkDto(
 const quietWork = WorkDto(
   id: 'tray-on-mac',
   label: 'tray on Mac',
+  awaitingSignOff: [],
   archived: false,
   waiting: [],
   replies: 0,
@@ -416,6 +433,7 @@ class FakeProjectDesk implements ProjectDesk {
     return WorkDto(
       id: work.id,
       label: work.label,
+      awaitingSignOff: const [],
       archived: archivedWork.contains(work.id),
       waiting: work.waiting,
       designer: work.designer,
@@ -474,6 +492,7 @@ class FakeProjectDesk implements ProjectDesk {
         WorkDto(
           id: to,
           label: label,
+          awaitingSignOff: const [],
           archived: false,
           waiting: const [],
           replies: 0,
@@ -657,6 +676,14 @@ class FakeProjectDesk implements ProjectDesk {
   ) => did('sign off $project $name $version');
 
   @override
+  Future<ProjectFailure?> changeMergeGates(
+    String project,
+    GateOperation operation,
+    String gate,
+    int place,
+  ) => did('gates $project ${operation.name} $gate $place');
+
+  @override
   Future<ProjectFailure?> acceptProposal(String project, String proposal) =>
       did('accept $project $proposal');
 
@@ -745,9 +772,93 @@ const sampleItem = ItemDto(
   ],
 );
 
-class FakeBoardDesk implements BoardDesk {
-  FakeBoardDesk({this.item = sampleItem, this.failure});
+final sampleFeaturePage = FeaturePageDto(
+  name: 'tickets',
+  title: 'Idle tickets on the board',
+  project: 'Plumage',
+  what: 'The board lists only work that is really open.',
+  why: 'Half of the 17 open tickets were withdrawn.',
+  stretches: const [
+    StretchDto(kind: StepKindDto.built, from: 0, to: 800),
+    StretchDto(kind: StepKindDto.waiting, from: 800, to: 5000),
+    StretchDto(kind: StepKindDto.waitingForPerson, from: 5000, to: 9000),
+    StretchDto(kind: StepKindDto.merged, from: 9000, to: 10000),
+  ],
+  began: '2026-12-25 11:47',
+  waited: null,
+  ended: 'passed 2026-12-26 16:55',
+  events: const [
+    FeatureEventDto(
+      number: 1,
+      kind: EventKindDto.agreed,
+      place: 0,
+      title: 'You asked, and it was agreed',
+      when: '2026-12-25 11:47, in the chat',
+      body: 'Withdrawn work leaves the open list.',
+      choices: [],
+      did: 'Added 2 lines',
+    ),
+    FeatureEventDto(
+      number: 2,
+      kind: EventKindDto.question,
+      place: 5000,
+      title: 'Should tickets with no repo give a reason too?',
+      when: '2026-12-26 03:02, asked by wren',
+      body: 'Two cases still show nothing.',
+      choices: [
+        EventChoiceDto(text: 'Pass it as it is', chosen: false),
+        EventChoiceDto(text: 'Require both', chosen: true),
+      ],
+      answer: EventAnswerDto(
+        by: 'Answered by claude, an agent, for tawny, 12 h later',
+        text: 'Require both.',
+        byAgent: true,
+      ),
+      did: 'Added 1 line, changed 1 line',
+    ),
+    FeatureEventDto(
+      number: 3,
+      kind: EventKindDto.merged,
+      place: 10000,
+      title: 'It merged',
+      when: '2026-12-26 16:55',
+      body: 'Every check passed.',
+      choices: [],
+      did: 'No change to the spec',
+    ),
+  ],
+  lines: [
+    FeatureLineDto(
+      first: 'Withdrawn work is not open.',
+      now: 'Withdrawn work is not listed.',
+      was: 'Withdrawn work is not open.',
+      flag: 'Built differently: it shows a line but asks nothing.',
+      agreedAtStart: true,
+      changedBy: 2,
+      causedBy: Uint32List.fromList([1, 2]),
+    ),
+    FeatureLineDto(
+      first: 'Work with no repo says so.',
+      now: 'Work with no repo says so.',
+      agreedAtStart: false,
+      addedBy: 2,
+      causedBy: Uint32List.fromList([2]),
+    ),
+    FeatureLineDto(
+      first: 'Every ticket gives its reason.',
+      now: 'Every ticket gives its reason.',
+      agreedAtStart: true,
+      causedBy: Uint32List.fromList([1]),
+    ),
+  ],
+  leftOut: const ['The live terminal'],
+  hasSpec: true,
+);
 
+class FakeBoardDesk implements BoardDesk {
+  FakeBoardDesk({this.item = sampleItem, this.failure, this.featurePage});
+
+  FeaturePageDto? featurePage;
   ItemDto item;
   CurateFailure? failure;
   final List<String> calls = [];
@@ -764,6 +875,12 @@ class FakeBoardDesk implements BoardDesk {
   Future<Opened> open(String name) async {
     calls.add('open $name');
     return (item: item, failure: null);
+  }
+
+  @override
+  Future<FeatureOpened> openFeature(String name) async {
+    calls.add('openFeature $name');
+    return (page: featurePage ?? sampleFeaturePage, failure: null);
   }
 
   @override
@@ -2049,3 +2166,99 @@ class FakeImageSources implements ImageSources {
   @override
   Future<List<ImageDto>> paste() async => pasted;
 }
+
+Uint32List emptyActivity() => Uint32List(activityBuckets * 7);
+
+FeatureDto feature(
+  String name, {
+  AttentionDto attention = AttentionDto.moving,
+  String? reason,
+  bool priority = false,
+  String waited = '3 h',
+  List<StretchDto>? stretches,
+  List<int> specChanges = const [],
+  SignOffDto? signOff,
+  GateStopDto? gate,
+}) => FeatureDto(
+  name: name,
+  title: 'Title of $name',
+  priority: priority,
+  attention: attention,
+  reason: reason,
+  waited: waited,
+  signOff: signOff,
+  gate: gate,
+  specChanges: Uint32List.fromList(specChanges),
+  stretches:
+      stretches ??
+      const [
+        StretchDto(kind: StepKindDto.built, from: 5000, to: 8000),
+        StretchDto(kind: StepKindDto.checked, from: 8000, to: 10000),
+      ],
+);
+
+ProjectFeaturesDto project(
+  String? title,
+  List<FeatureDto> features, {
+  Uint32List? activity,
+  List<GateDto> gates = const [],
+  List<GateAddDto> addable = const [],
+}) => ProjectFeaturesDto(
+  id: title?.toLowerCase(),
+  title: title,
+  features: features,
+  gates: gates,
+  addableGates: addable,
+  needingYou: features
+      .where((one) => one.attention == AttentionDto.needsYou)
+      .length,
+  waiting: features
+      .where((one) => one.attention == AttentionDto.waiting)
+      .length,
+  activity: activity ?? emptyActivity(),
+);
+
+UnderWayDto underWayOf(List<ProjectFeaturesDto> projects, {int working = 0}) =>
+    UnderWayDto(
+      projects: projects,
+      features: projects.fold(0, (sum, one) => sum + one.features.length),
+      needingYou: projects.fold(0, (sum, one) => sum + one.needingYou),
+      workingNow: working,
+    );
+
+GateDto gateOf(
+  String slug,
+  String title,
+  GateWho who, {
+  bool earlier = false,
+  bool later = false,
+  bool removable = false,
+}) => GateDto(
+  slug: slug,
+  title: title,
+  detail: 'About $title',
+  who: who,
+  canMoveEarlier: earlier,
+  canMoveLater: later,
+  canRemove: removable,
+);
+
+final standardGates = [
+  gateOf('fits-on-main', 'Fits onto main', GateWho.plumage),
+  gateOf('checks-are-green', 'Checks are green', GateWho.plumage),
+  gateOf('matches-its-spec', 'Matches its spec', GateWho.aPlume),
+  gateOf(
+    'design-sign-off',
+    'Design sign-off',
+    GateWho.you,
+    later: true,
+    removable: true,
+  ),
+  gateOf(
+    'your-approval',
+    'Your approval',
+    GateWho.you,
+    earlier: true,
+    removable: true,
+  ),
+];

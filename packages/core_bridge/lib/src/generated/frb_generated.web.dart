@@ -8,8 +8,10 @@
 
 import 'api.dart';
 import 'api/brain.dart';
+import 'api/feature_page.dart';
 import 'api/folds.dart';
 import 'api/project.dart';
+import 'api/under_way.dart';
 import 'api/updates.dart';
 
 import 'dart:async';
@@ -77,6 +79,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   AtlasProblem dco_decode_atlas_problem(dynamic raw);
 
   @protected
+  AttentionDto dco_decode_attention_dto(dynamic raw);
+
+  @protected
+  AwaitingDesignDto dco_decode_awaiting_design_dto(dynamic raw);
+
+  @protected
   BoardDto dco_decode_board_dto(dynamic raw);
 
   @protected
@@ -95,6 +103,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   EditInput dco_decode_box_autoadd_edit_input(dynamic raw);
 
   @protected
+  EventAnswerDto dco_decode_box_autoadd_event_answer_dto(dynamic raw);
+
+  @protected
+  GateStopDto dco_decode_box_autoadd_gate_stop_dto(dynamic raw);
+
+  @protected
   ImageDto dco_decode_box_autoadd_image_dto(dynamic raw);
 
   @protected
@@ -108,6 +122,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   RowHow dco_decode_box_autoadd_row_how(dynamic raw);
+
+  @protected
+  SignOffDto dco_decode_box_autoadd_sign_off_dto(dynamic raw);
 
   @protected
   StatementDto dco_decode_box_autoadd_statement_dto(dynamic raw);
@@ -206,13 +223,55 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   EditInput dco_decode_edit_input(dynamic raw);
 
   @protected
+  EventAnswerDto dco_decode_event_answer_dto(dynamic raw);
+
+  @protected
+  EventChoiceDto dco_decode_event_choice_dto(dynamic raw);
+
+  @protected
+  EventKindDto dco_decode_event_kind_dto(dynamic raw);
+
+  @protected
   double dco_decode_f_32(dynamic raw);
+
+  @protected
+  FeatureDto dco_decode_feature_dto(dynamic raw);
+
+  @protected
+  FeatureEventDto dco_decode_feature_event_dto(dynamic raw);
+
+  @protected
+  FeatureLineDto dco_decode_feature_line_dto(dynamic raw);
+
+  @protected
+  FeaturePageDto dco_decode_feature_page_dto(dynamic raw);
+
+  @protected
+  FeaturePageFailure dco_decode_feature_page_failure(dynamic raw);
+
+  @protected
+  FeaturePageProblem dco_decode_feature_page_problem(dynamic raw);
 
   @protected
   FocusDto dco_decode_focus_dto(dynamic raw);
 
   @protected
   FoldsFailure dco_decode_folds_failure(dynamic raw);
+
+  @protected
+  GateAddDto dco_decode_gate_add_dto(dynamic raw);
+
+  @protected
+  GateDto dco_decode_gate_dto(dynamic raw);
+
+  @protected
+  GateOperation dco_decode_gate_operation(dynamic raw);
+
+  @protected
+  GateStopDto dco_decode_gate_stop_dto(dynamic raw);
+
+  @protected
+  GateWho dco_decode_gate_who(dynamic raw);
 
   @protected
   GraphClusterBy dco_decode_graph_cluster_by(dynamic raw);
@@ -278,6 +337,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<AreaLinkDto> dco_decode_list_area_link_dto(dynamic raw);
 
   @protected
+  List<AwaitingDesignDto> dco_decode_list_awaiting_design_dto(dynamic raw);
+
+  @protected
   List<BrainCountDto> dco_decode_list_brain_count_dto(dynamic raw);
 
   @protected
@@ -323,6 +385,24 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<DesignPictureDto> dco_decode_list_design_picture_dto(dynamic raw);
 
   @protected
+  List<EventChoiceDto> dco_decode_list_event_choice_dto(dynamic raw);
+
+  @protected
+  List<FeatureDto> dco_decode_list_feature_dto(dynamic raw);
+
+  @protected
+  List<FeatureEventDto> dco_decode_list_feature_event_dto(dynamic raw);
+
+  @protected
+  List<FeatureLineDto> dco_decode_list_feature_line_dto(dynamic raw);
+
+  @protected
+  List<GateAddDto> dco_decode_list_gate_add_dto(dynamic raw);
+
+  @protected
+  List<GateDto> dco_decode_list_gate_dto(dynamic raw);
+
+  @protected
   List<GraphEdgeDto> dco_decode_list_graph_edge_dto(dynamic raw);
 
   @protected
@@ -356,7 +436,13 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   Float32List dco_decode_list_prim_f_32_strict(dynamic raw);
 
   @protected
+  Uint32List dco_decode_list_prim_u_32_strict(dynamic raw);
+
+  @protected
   Uint8List dco_decode_list_prim_u_8_strict(dynamic raw);
+
+  @protected
+  List<ProjectFeaturesDto> dco_decode_list_project_features_dto(dynamic raw);
 
   @protected
   List<ProjectSummaryDto> dco_decode_list_project_summary_dto(dynamic raw);
@@ -372,6 +458,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   List<SectionDto> dco_decode_list_section_dto(dynamic raw);
+
+  @protected
+  List<StretchDto> dco_decode_list_stretch_dto(dynamic raw);
 
   @protected
   List<TreeRowDto> dco_decode_list_tree_row_dto(dynamic raw);
@@ -401,6 +490,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   CardLevel? dco_decode_opt_box_autoadd_card_level(dynamic raw);
 
   @protected
+  EventAnswerDto? dco_decode_opt_box_autoadd_event_answer_dto(dynamic raw);
+
+  @protected
+  GateStopDto? dco_decode_opt_box_autoadd_gate_stop_dto(dynamic raw);
+
+  @protected
   ImageDto? dco_decode_opt_box_autoadd_image_dto(dynamic raw);
 
   @protected
@@ -411,6 +506,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   RowHow? dco_decode_opt_box_autoadd_row_how(dynamic raw);
+
+  @protected
+  SignOffDto? dco_decode_opt_box_autoadd_sign_off_dto(dynamic raw);
 
   @protected
   StatementDto? dco_decode_opt_box_autoadd_statement_dto(dynamic raw);
@@ -461,6 +559,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   ProjectFailure dco_decode_project_failure(dynamic raw);
 
   @protected
+  ProjectFeaturesDto dco_decode_project_features_dto(dynamic raw);
+
+  @protected
   ProjectProblem dco_decode_project_problem(dynamic raw);
 
   @protected
@@ -491,10 +592,19 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   ServerHere dco_decode_server_here(dynamic raw);
 
   @protected
+  SignOffDto dco_decode_sign_off_dto(dynamic raw);
+
+  @protected
   StartFailure dco_decode_start_failure(dynamic raw);
 
   @protected
   StatementDto dco_decode_statement_dto(dynamic raw);
+
+  @protected
+  StepKindDto dco_decode_step_kind_dto(dynamic raw);
+
+  @protected
+  StretchDto dco_decode_stretch_dto(dynamic raw);
 
   @protected
   TreeRowDto dco_decode_tree_row_dto(dynamic raw);
@@ -510,6 +620,15 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   int dco_decode_u_8(dynamic raw);
+
+  @protected
+  UnderWayDto dco_decode_under_way_dto(dynamic raw);
+
+  @protected
+  UnderWayFailure dco_decode_under_way_failure(dynamic raw);
+
+  @protected
+  UnderWayProblem dco_decode_under_way_problem(dynamic raw);
 
   @protected
   void dco_decode_unit(dynamic raw);
@@ -598,6 +717,14 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   AtlasProblem sse_decode_atlas_problem(SseDeserializer deserializer);
 
   @protected
+  AttentionDto sse_decode_attention_dto(SseDeserializer deserializer);
+
+  @protected
+  AwaitingDesignDto sse_decode_awaiting_design_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   BoardDto sse_decode_board_dto(SseDeserializer deserializer);
 
   @protected
@@ -614,6 +741,16 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   EditInput sse_decode_box_autoadd_edit_input(SseDeserializer deserializer);
+
+  @protected
+  EventAnswerDto sse_decode_box_autoadd_event_answer_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  GateStopDto sse_decode_box_autoadd_gate_stop_dto(
+    SseDeserializer deserializer,
+  );
 
   @protected
   ImageDto sse_decode_box_autoadd_image_dto(SseDeserializer deserializer);
@@ -633,6 +770,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   RowHow sse_decode_box_autoadd_row_how(SseDeserializer deserializer);
+
+  @protected
+  SignOffDto sse_decode_box_autoadd_sign_off_dto(SseDeserializer deserializer);
 
   @protected
   StatementDto sse_decode_box_autoadd_statement_dto(
@@ -739,13 +879,59 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   EditInput sse_decode_edit_input(SseDeserializer deserializer);
 
   @protected
+  EventAnswerDto sse_decode_event_answer_dto(SseDeserializer deserializer);
+
+  @protected
+  EventChoiceDto sse_decode_event_choice_dto(SseDeserializer deserializer);
+
+  @protected
+  EventKindDto sse_decode_event_kind_dto(SseDeserializer deserializer);
+
+  @protected
   double sse_decode_f_32(SseDeserializer deserializer);
+
+  @protected
+  FeatureDto sse_decode_feature_dto(SseDeserializer deserializer);
+
+  @protected
+  FeatureEventDto sse_decode_feature_event_dto(SseDeserializer deserializer);
+
+  @protected
+  FeatureLineDto sse_decode_feature_line_dto(SseDeserializer deserializer);
+
+  @protected
+  FeaturePageDto sse_decode_feature_page_dto(SseDeserializer deserializer);
+
+  @protected
+  FeaturePageFailure sse_decode_feature_page_failure(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  FeaturePageProblem sse_decode_feature_page_problem(
+    SseDeserializer deserializer,
+  );
 
   @protected
   FocusDto sse_decode_focus_dto(SseDeserializer deserializer);
 
   @protected
   FoldsFailure sse_decode_folds_failure(SseDeserializer deserializer);
+
+  @protected
+  GateAddDto sse_decode_gate_add_dto(SseDeserializer deserializer);
+
+  @protected
+  GateDto sse_decode_gate_dto(SseDeserializer deserializer);
+
+  @protected
+  GateOperation sse_decode_gate_operation(SseDeserializer deserializer);
+
+  @protected
+  GateStopDto sse_decode_gate_stop_dto(SseDeserializer deserializer);
+
+  @protected
+  GateWho sse_decode_gate_who(SseDeserializer deserializer);
 
   @protected
   GraphClusterBy sse_decode_graph_cluster_by(SseDeserializer deserializer);
@@ -815,6 +1001,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<AreaLinkDto> sse_decode_list_area_link_dto(SseDeserializer deserializer);
 
   @protected
+  List<AwaitingDesignDto> sse_decode_list_awaiting_design_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   List<BrainCountDto> sse_decode_list_brain_count_dto(
     SseDeserializer deserializer,
   );
@@ -880,6 +1071,30 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  List<EventChoiceDto> sse_decode_list_event_choice_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  List<FeatureDto> sse_decode_list_feature_dto(SseDeserializer deserializer);
+
+  @protected
+  List<FeatureEventDto> sse_decode_list_feature_event_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  List<FeatureLineDto> sse_decode_list_feature_line_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  List<GateAddDto> sse_decode_list_gate_add_dto(SseDeserializer deserializer);
+
+  @protected
+  List<GateDto> sse_decode_list_gate_dto(SseDeserializer deserializer);
+
+  @protected
   List<GraphEdgeDto> sse_decode_list_graph_edge_dto(
     SseDeserializer deserializer,
   );
@@ -927,7 +1142,15 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   Float32List sse_decode_list_prim_f_32_strict(SseDeserializer deserializer);
 
   @protected
+  Uint32List sse_decode_list_prim_u_32_strict(SseDeserializer deserializer);
+
+  @protected
   Uint8List sse_decode_list_prim_u_8_strict(SseDeserializer deserializer);
+
+  @protected
+  List<ProjectFeaturesDto> sse_decode_list_project_features_dto(
+    SseDeserializer deserializer,
+  );
 
   @protected
   List<ProjectSummaryDto> sse_decode_list_project_summary_dto(
@@ -945,6 +1168,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   List<SectionDto> sse_decode_list_section_dto(SseDeserializer deserializer);
+
+  @protected
+  List<StretchDto> sse_decode_list_stretch_dto(SseDeserializer deserializer);
 
   @protected
   List<TreeRowDto> sse_decode_list_tree_row_dto(SseDeserializer deserializer);
@@ -980,6 +1206,16 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  EventAnswerDto? sse_decode_opt_box_autoadd_event_answer_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  GateStopDto? sse_decode_opt_box_autoadd_gate_stop_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   ImageDto? sse_decode_opt_box_autoadd_image_dto(SseDeserializer deserializer);
 
   @protected
@@ -994,6 +1230,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   RowHow? sse_decode_opt_box_autoadd_row_how(SseDeserializer deserializer);
+
+  @protected
+  SignOffDto? sse_decode_opt_box_autoadd_sign_off_dto(
+    SseDeserializer deserializer,
+  );
 
   @protected
   StatementDto? sse_decode_opt_box_autoadd_statement_dto(
@@ -1052,6 +1293,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   ProjectFailure sse_decode_project_failure(SseDeserializer deserializer);
 
   @protected
+  ProjectFeaturesDto sse_decode_project_features_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   ProjectProblem sse_decode_project_problem(SseDeserializer deserializer);
 
   @protected
@@ -1084,10 +1330,19 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   ServerHere sse_decode_server_here(SseDeserializer deserializer);
 
   @protected
+  SignOffDto sse_decode_sign_off_dto(SseDeserializer deserializer);
+
+  @protected
   StartFailure sse_decode_start_failure(SseDeserializer deserializer);
 
   @protected
   StatementDto sse_decode_statement_dto(SseDeserializer deserializer);
+
+  @protected
+  StepKindDto sse_decode_step_kind_dto(SseDeserializer deserializer);
+
+  @protected
+  StretchDto sse_decode_stretch_dto(SseDeserializer deserializer);
 
   @protected
   TreeRowDto sse_decode_tree_row_dto(SseDeserializer deserializer);
@@ -1103,6 +1358,15 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   int sse_decode_u_8(SseDeserializer deserializer);
+
+  @protected
+  UnderWayDto sse_decode_under_way_dto(SseDeserializer deserializer);
+
+  @protected
+  UnderWayFailure sse_decode_under_way_failure(SseDeserializer deserializer);
+
+  @protected
+  UnderWayProblem sse_decode_under_way_problem(SseDeserializer deserializer);
 
   @protected
   void sse_decode_unit(SseDeserializer deserializer);
@@ -1198,6 +1462,15 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_atlas_problem(AtlasProblem self, SseSerializer serializer);
 
   @protected
+  void sse_encode_attention_dto(AttentionDto self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_awaiting_design_dto(
+    AwaitingDesignDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_board_dto(BoardDto self, SseSerializer serializer);
 
   @protected
@@ -1218,6 +1491,18 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_box_autoadd_edit_input(
     EditInput self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_box_autoadd_event_answer_dto(
+    EventAnswerDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_box_autoadd_gate_stop_dto(
+    GateStopDto self,
     SseSerializer serializer,
   );
 
@@ -1247,6 +1532,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_box_autoadd_row_how(RowHow self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_box_autoadd_sign_off_dto(
+    SignOffDto self,
+    SseSerializer serializer,
+  );
 
   @protected
   void sse_encode_box_autoadd_statement_dto(
@@ -1369,13 +1660,76 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_edit_input(EditInput self, SseSerializer serializer);
 
   @protected
+  void sse_encode_event_answer_dto(
+    EventAnswerDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_event_choice_dto(
+    EventChoiceDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_event_kind_dto(EventKindDto self, SseSerializer serializer);
+
+  @protected
   void sse_encode_f_32(double self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_feature_dto(FeatureDto self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_feature_event_dto(
+    FeatureEventDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_feature_line_dto(
+    FeatureLineDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_feature_page_dto(
+    FeaturePageDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_feature_page_failure(
+    FeaturePageFailure self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_feature_page_problem(
+    FeaturePageProblem self,
+    SseSerializer serializer,
+  );
 
   @protected
   void sse_encode_focus_dto(FocusDto self, SseSerializer serializer);
 
   @protected
   void sse_encode_folds_failure(FoldsFailure self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_gate_add_dto(GateAddDto self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_gate_dto(GateDto self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_gate_operation(GateOperation self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_gate_stop_dto(GateStopDto self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_gate_who(GateWho self, SseSerializer serializer);
 
   @protected
   void sse_encode_graph_cluster_by(
@@ -1458,6 +1812,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_list_area_link_dto(
     List<AreaLinkDto> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_awaiting_design_dto(
+    List<AwaitingDesignDto> self,
     SseSerializer serializer,
   );
 
@@ -1549,6 +1909,39 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_list_event_choice_dto(
+    List<EventChoiceDto> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_feature_dto(
+    List<FeatureDto> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_feature_event_dto(
+    List<FeatureEventDto> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_feature_line_dto(
+    List<FeatureLineDto> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_gate_add_dto(
+    List<GateAddDto> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_gate_dto(List<GateDto> self, SseSerializer serializer);
+
+  @protected
   void sse_encode_list_graph_edge_dto(
     List<GraphEdgeDto> self,
     SseSerializer serializer,
@@ -1609,8 +2002,20 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_list_prim_u_32_strict(
+    Uint32List self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_list_prim_u_8_strict(
     Uint8List self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_project_features_dto(
+    List<ProjectFeaturesDto> self,
     SseSerializer serializer,
   );
 
@@ -1638,6 +2043,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_list_section_dto(
     List<SectionDto> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_stretch_dto(
+    List<StretchDto> self,
     SseSerializer serializer,
   );
 
@@ -1684,6 +2095,18 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_opt_box_autoadd_event_answer_dto(
+    EventAnswerDto? self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_opt_box_autoadd_gate_stop_dto(
+    GateStopDto? self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_opt_box_autoadd_image_dto(
     ImageDto? self,
     SseSerializer serializer,
@@ -1704,6 +2127,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_opt_box_autoadd_row_how(
     RowHow? self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_opt_box_autoadd_sign_off_dto(
+    SignOffDto? self,
     SseSerializer serializer,
   );
 
@@ -1774,6 +2203,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_project_features_dto(
+    ProjectFeaturesDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_project_problem(
     ProjectProblem self,
     SseSerializer serializer,
@@ -1810,10 +2245,19 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_server_here(ServerHere self, SseSerializer serializer);
 
   @protected
+  void sse_encode_sign_off_dto(SignOffDto self, SseSerializer serializer);
+
+  @protected
   void sse_encode_start_failure(StartFailure self, SseSerializer serializer);
 
   @protected
   void sse_encode_statement_dto(StatementDto self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_step_kind_dto(StepKindDto self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_stretch_dto(StretchDto self, SseSerializer serializer);
 
   @protected
   void sse_encode_tree_row_dto(TreeRowDto self, SseSerializer serializer);
@@ -1829,6 +2273,21 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_u_8(int self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_under_way_dto(UnderWayDto self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_under_way_failure(
+    UnderWayFailure self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_under_way_problem(
+    UnderWayProblem self,
+    SseSerializer serializer,
+  );
 
   @protected
   void sse_encode_unit(void self, SseSerializer serializer);

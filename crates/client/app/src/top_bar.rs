@@ -606,7 +606,7 @@ fn plume_line(plume: &PlumeStatus, is_paused: bool, now: UnixMillis, seen: &Seen
         return match &plume.doing {
             Doing::Paused {
                 item: Some(item), ..
-            } => format!("{}: paused mid-work", feature(item)),
+            } => format!("Paused, keeping: {}", feature(item)),
             Doing::Paused { item: None, .. }
             | Doing::ClearingUp
             | Doing::LookingForWork
@@ -616,6 +616,7 @@ fn plume_line(plume: &PlumeStatus, is_paused: bool, now: UnixMillis, seen: &Seen
             | Doing::Answering { .. }
             | Doing::AwaitingCheck { .. }
             | Doing::Checking { .. }
+            | Doing::Merging { .. }
             | Doing::WaitingForUpdate
             | Doing::WaitingForPlace { .. }
             | Doing::Held { .. }
@@ -633,6 +634,7 @@ fn plume_line(plume: &PlumeStatus, is_paused: bool, now: UnixMillis, seen: &Seen
         Doing::AwaitingCheck { item } | Doing::Checking { item, .. } => {
             format!("{}: being checked", feature(item))
         }
+        Doing::Merging { work } => format!("{}: being merged", feature(work)),
         Doing::LookingForWork => "Looking for work".to_owned(),
         Doing::Idle => idle_line(&seen.waiting),
         Doing::WaitingForUpdate => "An update is waiting to be installed".to_owned(),
@@ -645,7 +647,7 @@ fn plume_line(plume: &PlumeStatus, is_paused: bool, now: UnixMillis, seen: &Seen
         Doing::Faulty { why } => format!("Stuck until you step in: {why}"),
         Doing::Paused {
             item: Some(item), ..
-        } => format!("{}: paused mid-work", feature(item)),
+        } => format!("Paused, keeping: {}", feature(item)),
         Doing::Paused { item: None, .. } => "Paused, nothing in hand".to_owned(),
         Doing::Removing { .. } => "Being removed".to_owned(),
         Doing::Stopped => "Stopped".to_owned(),

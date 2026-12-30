@@ -183,6 +183,30 @@ message Item {
   // The plumes that put the item back because it changes the same files as work in progress, and
   // are not offered it until that work ends or the wait lapses, ordered by name.
   repeated HeldBack held_back = 27;
+  // The id of the project the item belongs to, whether or not a decision of it sent the item. Empty
+  // for an item of no project.
+  string project = 29;
+  // Set while the item's project is suspended: no plume is offered the item. A claim on it is kept,
+  // and ends at once if `ends_sessions` says so.
+  Suspension suspended = 30;
+  // The work this item needs that nobody will start, because its project is suspended. Only set
+  // where the server lists the board or one item.
+  repeated SuspendedWork waits_on_suspended = 31;
+}
+
+// A project put aside by a person, so that the plumes work in others.
+message Suspension {
+  // The name a person goes by.
+  string by = 1;
+  int64 at_ms = 2;
+  // True if the sessions working in it end at once, saving their work, and not when it is handed in.
+  bool ends_sessions = 3;
+}
+
+message SuspendedWork {
+  string item = 1;
+  // The id of the suspended project.
+  string project = 2;
 }
 
 message MergeWait {
@@ -190,6 +214,8 @@ message MergeWait {
   string why = 1;
   // The address of the work's pull request.
   string pull_request = 2;
+  // The slug of the merge gate that holds the work, such as "your-approval"; empty if no gate does.
+  string gate = 3;
 }
 
 enum ItemLevel {
@@ -285,6 +311,8 @@ message Claimed {
   uint32 failed_tries = 6;
   // What the plume worked with when it was assigned the item. Not set if it did not say.
   Craft craft = 7;
+  // Whether a paused claim is on handed in work whose checks run elsewhere.
+  bool awaits_checks = 8;
 }
 
 // The harness, model and effort behind a piece of work. Empty strings mean the harness's own choice.
@@ -353,6 +381,11 @@ message Links {
   // The design the item waits for. No plume is offered the item until a version of it is signed
   // off. A design that is not drawn yet may be named.
   DesignWait design = 7;
+  // The id of the project the item belongs to. Work that checks, reworks or is split from other work
+  // belongs to that work's project, and naming another is refused with ERROR_REASON_BOUND_ELSEWHERE.
+  // Left empty when adding, it is the only project whose work uses the item's repo; if there is no
+  // such project or more than one, the item belongs to none.
+  string project = 8;
 }
 
 // A design of a project, as the chat names it.
@@ -468,6 +501,43 @@ message GetItemResponse {
   // How long the item took with its reworks and verifications. Not set until one was picked up
   // with its time kept.
   Taking taking = 16;
+  // Every step the item went through, with its reworks and verifications, oldest first. Work from
+  // before steps were kept shows only what was known: older runs have no end, and waits that were
+  // not noted are left out.
+  repeated WorkStep steps = 17;
+  // Who gave the answer of each answered question in `questions`, one for each.
+  repeated Answerer answers = 18;
+}
+
+enum StepKind {
+  STEP_KIND_UNSPECIFIED = 0;
+  STEP_KIND_WORKED_OUT = 1;
+  STEP_KIND_WAITING = 2;
+  STEP_KIND_BUILT = 3;
+  STEP_KIND_CHECKED = 4;
+  STEP_KIND_FIXED = 5;
+  STEP_KIND_WAITING_FOR_PERSON = 6;
+  STEP_KIND_MERGED = 7;
+}
+
+// One step of an item: what it was, when it began and ended, who did it, on which harness and
+// model, and what it cost. Waits and merges have no plume, harness, model or cost.
+message WorkStep {
+  StepKind kind = 1;
+  int64 started_at_ms = 2;
+  // Not set while the step goes on, and for runs from before ends were kept.
+  optional int64 ended_at_ms = 3;
+  optional string plume = 4;
+  optional string harness = 5;
+  optional string model = 6;
+  // Not set for a step that costs nothing, and for a designer's run in work that sent several
+  // items, whose cost is in shared_design.
+  oneof price {
+    // Millionths of a dollar.
+    uint64 priced_micros = 7;
+    Unpriced unpriced = 8;
+    NotReported not_reported = 9;
+  }
 }
 
 // Where the time of an item went, from the first pickup of it or what followed it.
@@ -567,6 +637,7 @@ enum ItemField {
   ITEM_FIELD_REPO = 8;
   ITEM_FIELD_LEVEL = 9;
   ITEM_FIELD_PRIORITY = 10;
+  ITEM_FIELD_PROJECT = 11;
 }
 
 message FieldChange {
@@ -695,6 +766,8 @@ message RenewClaimResponse {
 message PauseClaimRequest {
   string name = 1;
   string plume = 2;
+  // The item is handed in and its checks run elsewhere, so the plume may take other work meanwhile.
+  bool awaits_checks = 3;
 }
 
 message PauseClaimResponse {
@@ -721,6 +794,8 @@ enum ReleaseReason {
   // it is about. Like giving up, it keeps AssignItem from giving the item to that plume again for
   // a while, so that the plume takes other work.
   RELEASE_REASON_OVERLAPPING = 7;
+  // The item's project was suspended and its sessions were to end at once.
+  RELEASE_REASON_PROJECT_SUSPENDED = 8;
 }
 
 message ReleaseClaimRequest {
@@ -793,6 +868,25 @@ message SubmitItemRequest {
   string final_commit = 4;
   // Needed for a verification, and refused for work.
   Verdict verdict = 5;
+  // What a verification found, point by point. Needed when the work has points to judge; each
+  // must have a result, and the verdict must be the one the results make. Refused for work.
+  Results results = 6;
+}
+
+// What a verification found about the points it judges, and a fault that belongs to no point.
+message Results {
+  repeated PointResult points = 1;
+  // A fault that belongs to no point. Empty when there is none.
+  string other = 2;
+}
+
+message PointResult {
+  // The number of the point in the item's list of points to judge; the first is 1.
+  int64 point = 1;
+  bool passed = 2;
+  // For a point that failed: what is wrong, and what the next builder is to do about it.
+  string wrong = 3;
+  string to_do = 4;
 }
 
 message SubmitItemResponse {
@@ -880,6 +974,19 @@ message AskedQuestion {
   string outcome = 3;
   // The plume at work on explaining it, if one is.
   string explainer = 4;
+  // Who answered it, if it was answered.
+  Answerer answered_by = 5;
+}
+
+// Who gave the answer of a question.
+message Answerer {
+  string question = 1;
+  // The name the answer was given under.
+  string by = 2;
+  // True when a plume or the designer gave it, not a person.
+  bool by_agent = 3;
+  // Whom an agent answered for, when its name says; empty otherwise.
+  string for_person = 4;
 }
 
 message ListQuestionsResponse {
@@ -934,6 +1041,10 @@ message EditItemRequest {
   ItemLevel level = 12;
   // Absent leaves the priority as it is.
   optional bool priority = 13;
+  // The id of the project the item belongs to from now on, with everything that checks, reworks or
+  // splits it. Absent leaves it where it is. Changed alone, it is taken whoever holds the item, and
+  // for an item that is done.
+  optional string project = 14;
 }
 
 message EditItemResponse {
@@ -1064,6 +1175,8 @@ message ReportUsageRequest {
   optional string model = 6;
   // Not set if the harness reported no tokens.
   optional TokenUsage tokens = 7;
+  // When this run ended. Not set for a report from before runs were told to end.
+  optional int64 ended_at_ms = 8;
 }
 
 message ReportUsageResponse {}
@@ -1082,6 +1195,8 @@ message ReportDesignUsageRequest {
   optional string model = 6;
   // Not set if the harness reported no tokens.
   optional TokenUsage tokens = 7;
+  // When this run ended. Not set for a report from before runs were told to end.
+  optional int64 ended_at_ms = 9;
 }
 
 message ReportDesignUsageResponse {}

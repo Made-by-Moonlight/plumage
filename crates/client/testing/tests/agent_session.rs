@@ -6,12 +6,12 @@ mod agent_session {
         AssignItemError, Assignee, Assignment, Beginning, BoardApi, BoardApiError, BrainApiError,
         BrainCallError, BrainLearn, CheckoutError, ClaimAction, Crossing, Division, Draft,
         FilesKept, GiveBackError, Handoff, Inquiry, IssueReading, IssueText, Job, JudgeItemError,
-        LinkedIssue, LoadBoardError, OpenSessionError, Overlap, PrepareError, ProgressNote,
-        ReachError, RemoteAddress, RepoSource, ReportStatusError, ResumeError, ReviewError,
-        SaveError, SaveHandoffError, SaveProgressError, SayStatusError, Seat, ShowItemError,
-        SplitItemError, SplitWorkError, Standing, StatusSaid, Submission, SubmitItemError,
-        SubmitWorkError, SuggestWorkError, UnreadIssue, Weight, Whoami, WhoamiError, WithdrawError,
-        WithdrawQuestionError, WorkspaceProblem,
+        LinkedIssue, LoadBoardError, OpenSessionError, Overlap, PointAnswer, PrepareError,
+        ProgressNote, ReachError, RemoteAddress, RepoSource, ReportStatusError, ResumeError,
+        ReviewError, SaveError, SaveHandoffError, SaveProgressError, SayStatusError, Seat,
+        ShowItemError, SplitItemError, SplitWorkError, Standing, StatusSaid, Submission,
+        SubmitItemError, SubmitWorkError, SuggestWorkError, UnreadIssue, Weight, Whoami,
+        WhoamiError, WithdrawError, WithdrawQuestionError, WorkspaceProblem,
     };
     use std::time::Duration;
 
@@ -20,9 +20,10 @@ mod agent_session {
     use plumage_client_testing::{FakeBoardApi, FakeClock, FakeWorkspaces, InjectedFault};
     use plumage_kernel::{
         BrainEntry, BrainFreshness, BranchName, CheckCommand, Choice, Choices, CommitId, Decision,
-        DecisionId, DesignVersion, DesignWait, EntryKind, EntryName, Fault, IssueRef, ItemName,
-        KeptDesign, Line, Outcome, Phase, PlumeName, ProjectId, Prose, Recorded, Remark, RepoName,
-        Ruling, Statement, StatusSource, Tag, Title, UnixMillis, Verdict,
+        DecisionId, DesignVersion, DesignWait, EntryKind, EntryName, Fault, Finding, IssueRef,
+        ItemName, KeptDesign, Line, Outcome, Phase, PlumeName, PointResult, ProjectId, Prose,
+        Recorded, Remark, RepoName, Results, ResultsError, Ruling, Statement, StatusSource, Tag,
+        Title, UnixMillis, Verdict,
     };
 
     type Session = AgentSession<FakeBoardApi, FakeWorkspaces>;
@@ -146,6 +147,12 @@ mod agent_session {
             block_on(self.board.add(&draft)).unwrap();
         }
 
+        fn add_judging(&self, raw: &str, points: &[&str]) {
+            let mut draft = self.draft(raw, None, Links::default());
+            draft.brief.judge = points.iter().map(|point| point.parse().unwrap()).collect();
+            block_on(self.board.add(&draft)).unwrap();
+        }
+
         fn add(&self, raw: &str, verifies: Option<&str>, links: Links) {
             block_on(self.board.add(&self.draft(raw, verifies, links))).unwrap();
         }
@@ -161,7 +168,6 @@ mod agent_session {
                 brief: Brief {
                     outcome: Some(Outcome::parse(&outcome).unwrap()),
                     repo: Some(self.repo.clone()),
-                    judge: vec!["Old tokens stop working".parse().unwrap()],
                     ..Brief::default()
                 },
                 links,
@@ -314,6 +320,8 @@ mod agent_session {
                 verdict: None,
                 commit: None,
                 evidence: None,
+                points: Vec::new(),
+                results: None,
             },
             AgentCall::Ask(inquiry()),
             withdrawal(),
@@ -564,6 +572,8 @@ mod agent_session {
                 verdict: None,
                 commit: None,
                 evidence: None,
+                points: Vec::new(),
+                results: None,
             },
         );
         assert!(answer.failed && answer.text.contains("`whoami`"));
@@ -585,6 +595,8 @@ mod agent_session {
                 verdict: None,
                 commit: None,
                 evidence: None,
+                points: Vec::new(),
+                results: None,
             },
         );
 
@@ -682,8 +694,62 @@ mod agent_session {
     }
 
     #[test]
-    fn a_verifier_gets_the_commit_and_what_to_judge_but_keeps_nothing() {
+    fn a_builder_with_no_matching_entries_is_still_told_when_to_recall_and_learn() {
         let world = World::with_item("a");
+        let mut session = world.open("tawny");
+
+        let text = say(&mut session, AgentCall::Whoami).text;
+
+        let look = text.find("`recall` what the brain holds about it").unwrap();
+        let steps = text.find("Do this:").unwrap();
+        let write = text.find("5. Before you submit, use `learn`").unwrap();
+        let submit = text.find("6. Call `submit`").unwrap();
+        assert!(look < steps && steps < write && write < submit, "{text}");
+        for part in [
+            "where something lives, why it is built that way, or a trap and its way out",
+            "One fact per entry, in a sentence or two",
+            "several facts are several entries, never a summary",
+            "Update the entry that already holds a fact instead of adding another",
+            "Do not write what the code, the item's notes or git history already say, progress on the item, or a rule a check can enforce",
+            "If nothing is worth keeping, write nothing",
+        ] {
+            assert!(text.contains(part), "{part:?} missing from {text}");
+        }
+        assert!(!text.contains("Matching entries from the brain"), "{text}");
+    }
+
+    #[test]
+    fn a_builder_that_wrote_nothing_can_still_submit() {
+        let world = World::with_item("a");
+        let mut session = world.working("tawny");
+        world.files.write(session.folder(), "feature", "done");
+
+        block_on(session.submit(prose("Done."), None, None)).unwrap();
+
+        assert_eq!(world.board.submissions(), 1);
+    }
+
+    #[test]
+    fn a_verifier_is_told_to_recall_first_and_not_to_write() {
+        let world = World::with_item("a");
+        let reviewed = world.land("feature", "done");
+        world.finish("a", "Tokens rotate.", Some(reviewed));
+        world.add("verify-a", Some("a"), Links::default());
+        let mut session = world.open("tawny");
+
+        let text = say(&mut session, AgentCall::Whoami).text;
+
+        assert!(
+            text.contains("`recall` what the brain holds about it")
+                && !text.contains("Before you submit, use `learn`"),
+            "{text}"
+        );
+    }
+
+    #[test]
+    fn a_verifier_gets_the_commit_and_what_to_judge_but_keeps_nothing() {
+        let world = World::new();
+        world.add_judging("a", &["Old tokens stop working"]);
         let reviewed = world.land("feature", "done");
         world.land("feature", "changed since");
         world.finish("a", "Tokens rotate.", Some(reviewed.clone()));
@@ -697,7 +763,7 @@ mod agent_session {
             reviewed.as_str(),
             "| The work to verify: a",
             "| Outcome: The outcome of a.",
-            "| The verifier will judge:\n| - Old tokens stop working",
+            "| The verifier will judge:\n| - 1. Old tokens stop working",
             "| What its builder says: Tokens rotate.",
         ] {
             assert!(text.contains(part), "{part:?} is not in {text}");
@@ -711,7 +777,16 @@ mod agent_session {
             block_on(session.save_handoff(handoff("Halfway."))),
             Ok(FilesKept::ThrownAway)
         ));
-        block_on(session.submit(prose("Seen it."), Some(Verdict::Pass), None)).unwrap();
+        let results = Results::new(vec![point_passed(1)], None).unwrap();
+        block_on(session.submit_with_results(
+            prose("Seen it."),
+            Some(Verdict::Pass),
+            None,
+            None,
+            &[],
+            Some(results),
+        ))
+        .unwrap();
         let result = world.item("verify-a").result.unwrap();
         assert_eq!(result.final_commit, Some(reviewed));
         assert_eq!(world.count("save"), 0);
@@ -744,6 +819,8 @@ mod agent_session {
             verdict,
             commit: None,
             evidence: None,
+            points: Vec::new(),
+            results: None,
         }
     }
 
@@ -1105,6 +1182,525 @@ mod agent_session {
     }
 
     #[test]
+    fn a_rework_brief_asks_for_each_point_of_the_verdict_to_be_gone_through() {
+        let world = World::with_item("a");
+        let mut first = world.working("barn");
+        world.files.write(first.folder(), "feature", "half right");
+        block_on(first.submit(prose("Done."), None, None)).unwrap();
+        world.board.finish(&name("a"));
+        let failed = world.item("a").result.unwrap().final_commit.unwrap();
+        let links = Links {
+            reworks: Some(name("a")),
+            ..Links::default()
+        };
+        world.add_from("a-rework-1", links, Some(failed));
+
+        let mut session = world.open("tawny");
+        let brief = say(&mut session, AgentCall::Whoami).text;
+        assert!(brief.contains("Go through each point of the verdict against the code"));
+    }
+
+    #[test]
+    fn a_rework_brief_gives_the_whole_of_a_long_verdict() {
+        let world = World::with_item("a");
+        let mut first = world.working("barn");
+        world.files.write(first.folder(), "feature", "half right");
+        block_on(first.submit(prose("Done."), None, None)).unwrap();
+        world.board.finish(&name("a"));
+        let failed = world.item("a").result.unwrap().final_commit.unwrap();
+        let links = Links {
+            reworks: Some(name("a")),
+            ..Links::default()
+        };
+        world.add_from("a-rework-1", links, Some(failed));
+        let verdict = format!(
+            "{}\nThe expiry check ignores the clock.",
+            "The docs still name the old limit.\n".repeat(40)
+        );
+        let note = ProgressNote {
+            done: prose("snowy judged a for verify-a, and it failed."),
+            learned: Some(prose(&verdict)),
+            left: None,
+            branch: None,
+            commit: None,
+        };
+        block_on(world.board.claim(&name("a-rework-1"), &plume("snowy"))).unwrap();
+        block_on(
+            world
+                .board
+                .save_progress(&name("a-rework-1"), &plume("snowy"), &note),
+        )
+        .unwrap();
+        block_on(world.board.act(
+            &name("a-rework-1"),
+            &plume("snowy"),
+            ClaimAction::Release(plumage_kernel::ReleaseReason::GaveUp),
+        ))
+        .unwrap();
+
+        let mut session = world.open("tawny");
+        let brief = say(&mut session, AgentCall::Whoami).text;
+        assert!(
+            brief.contains("The expiry check ignores the clock."),
+            "{brief}"
+        );
+        assert!(brief.contains("Go through each point of the verdict against the code"));
+    }
+
+    fn answer(point: usize, met: &str, test: &str) -> PointAnswer {
+        PointAnswer {
+            point,
+            met: prose(met),
+            test: prose(test),
+        }
+    }
+
+    const POINTS: [&str; 2] = ["Old tokens stop working", "A new token lasts a day"];
+
+    fn submit_answering(
+        session: &mut Session,
+        points: &[PointAnswer],
+    ) -> Result<(), SubmitWorkError> {
+        block_on(session.submit_answering(prose("Done."), None, None, None, points))
+    }
+
+    #[test]
+    fn a_builder_is_told_to_check_its_own_work_before_it_submits() {
+        let world = World::new();
+        world.add_judging("a", &POINTS);
+        let mut session = world.open("tawny");
+
+        let brief = say(&mut session, AgentCall::Whoami).text;
+
+        let step = |part: &str| {
+            brief
+                .find(part)
+                .unwrap_or_else(|| panic!("{part:?}: {brief}"))
+        };
+        assert!(step("Run the item's checks") < step("Check your own work"));
+        assert!(step("Check your own work") < step("Commit on that branch"));
+        assert!(step("Commit on that branch") < step("Call `submit`"));
+        for part in [
+            "every point of the linked issues",
+            "not from memory",
+            "the failure path",
+            "fails without your change",
+            "Give `points`",
+            "| - 1. Old tokens stop working",
+            "| - 2. A new token lasts a day",
+        ] {
+            assert!(brief.contains(part), "{part:?} is not in {brief}");
+        }
+    }
+
+    #[test]
+    fn a_submit_that_leaves_out_a_point_is_refused_with_the_missing_points_named() {
+        let world = World::new();
+        world.add_judging("a", &POINTS);
+        let mut session = world.working("tawny");
+        world.files.write(session.folder(), "feature", "done");
+
+        let refused = submit_answering(&mut session, &[answer(2, "It lasts.", "token_lasts")]);
+
+        let Err(SubmitWorkError::PointsMissing { points }) = refused else {
+            panic!("expected a refusal, got {refused:?}");
+        };
+        assert_eq!(points, [(1, "Old tokens stop working".parse().unwrap())]);
+        assert!(world.is_held("a", "tawny"));
+        assert_eq!(world.item("a").result, None);
+        let text = say(
+            &mut session,
+            AgentCall::Submit {
+                summary: prose("Done."),
+                verdict: None,
+                commit: None,
+                evidence: None,
+                points: Vec::new(),
+                results: None,
+            },
+        );
+        assert!(text.failed);
+        assert!(
+            text.text.contains("1: Old tokens stop working"),
+            "{}",
+            text.text
+        );
+        assert!(
+            text.text.contains("2: A new token lasts a day"),
+            "{}",
+            text.text
+        );
+        assert!(text.text.contains("Nothing is lost"));
+    }
+
+    #[test]
+    fn a_submit_with_an_answer_for_each_point_gives_them_to_the_checker_as_claims() {
+        let world = World::new();
+        world.add_judging("a", &POINTS);
+        let mut builder = world.working("barn");
+        world.files.write(builder.folder(), "feature", "done");
+
+        submit_answering(
+            &mut builder,
+            &[
+                answer(2, "The expiry is a day.", "token_lasts_a_day"),
+                answer(
+                    1,
+                    "Rotation revokes the old one.",
+                    "no test: nothing to run",
+                ),
+            ],
+        )
+        .unwrap();
+
+        world.board.finish(&name("a"));
+        world.add("verify-a", Some("a"), Links::default());
+        let mut checker = world.open("tawny");
+        let brief = say(&mut checker, AgentCall::Whoami).text;
+        for part in [
+            "take every answer as a claim to test, not as proof",
+            "to be tested and not taken as proof",
+            "1. Old tokens stop working",
+            "Met: Rotation revokes the old one.",
+            "Test: no test: nothing to run",
+            "2. A new token lasts a day",
+            "Met: The expiry is a day.",
+            "Test: token_lasts_a_day",
+            "even after one has failed",
+        ] {
+            assert!(brief.contains(part), "{part:?} is not in {brief}");
+        }
+    }
+
+    fn point_passed(point: usize) -> PointResult {
+        PointResult {
+            point,
+            finding: Finding::Passed,
+        }
+    }
+
+    fn point_failed(point: usize) -> PointResult {
+        PointResult {
+            point,
+            finding: Finding::Failed {
+                wrong: prose("The expiry ignores the clock."),
+                to_do: prose("Read the clock."),
+            },
+        }
+    }
+
+    fn checking_two_points() -> (World, Session) {
+        let world = World::new();
+        world.add_judging("a", &POINTS);
+        let reviewed = world.land("feature", "done");
+        world.finish("a", "Tokens rotate.", Some(reviewed));
+        world.add("verify-a", Some("a"), Links::default());
+        let session = world.working("tawny");
+        (world, session)
+    }
+
+    fn judge_by_points(
+        session: &mut Session,
+        verdict: Verdict,
+        points: Vec<PointResult>,
+        other: Option<&str>,
+    ) -> Result<(), SubmitWorkError> {
+        let results = Results::new(points, other.map(prose)).unwrap();
+        block_on(session.submit_with_results(
+            prose("Seen it."),
+            Some(verdict),
+            None,
+            None,
+            &[],
+            Some(results),
+        ))
+    }
+
+    #[test]
+    fn a_checker_that_leaves_a_point_out_is_refused_and_nothing_is_recorded() {
+        let (world, mut session) = checking_two_points();
+
+        let refused = judge_by_points(&mut session, Verdict::Pass, vec![point_passed(2)], None);
+
+        assert!(matches!(
+            refused,
+            Err(SubmitWorkError::ResultsRefused(ResultsError::PointsMissing { missing }))
+                if missing == [1]
+        ));
+        assert!(world.is_held("verify-a", "tawny"));
+        assert_eq!(world.item("verify-a").result, None);
+        let told = say(
+            &mut session,
+            AgentCall::Submit {
+                summary: prose("Seen it."),
+                verdict: Some(Verdict::Pass),
+                commit: None,
+                evidence: None,
+                points: Vec::new(),
+                results: None,
+            },
+        );
+        assert!(told.failed);
+        assert!(
+            told.text.contains("no result for points 1, 2"),
+            "{}",
+            told.text
+        );
+        assert!(told.text.contains("Nothing is lost"));
+    }
+
+    #[test]
+    fn a_verdict_against_its_results_is_refused() {
+        let (world, mut session) = checking_two_points();
+
+        let passing_a_failure = judge_by_points(
+            &mut session,
+            Verdict::Pass,
+            vec![point_passed(1), point_failed(2)],
+            None,
+        );
+        let failing_every_point_passed = judge_by_points(
+            &mut session,
+            Verdict::Fail,
+            vec![point_passed(1), point_passed(2)],
+            None,
+        );
+        let passing_with_another_fault = judge_by_points(
+            &mut session,
+            Verdict::Pass,
+            vec![point_passed(1), point_passed(2)],
+            Some("The docs are stale."),
+        );
+
+        for refused in [
+            passing_a_failure,
+            failing_every_point_passed,
+            passing_with_another_fault,
+        ] {
+            assert!(matches!(
+                refused,
+                Err(SubmitWorkError::ResultsRefused(
+                    ResultsError::VerdictAgainst { .. }
+                ))
+            ));
+        }
+        assert_eq!(world.item("verify-a").result, None);
+    }
+
+    #[test]
+    fn a_result_for_a_point_that_is_not_there_is_refused() {
+        let (_world, mut session) = checking_two_points();
+
+        let refused = judge_by_points(
+            &mut session,
+            Verdict::Pass,
+            vec![point_passed(1), point_passed(2), point_passed(3)],
+            None,
+        );
+
+        assert!(matches!(
+            refused,
+            Err(SubmitWorkError::ResultsRefused(
+                ResultsError::PointUnknown { point: 3 }
+            ))
+        ));
+    }
+
+    #[test]
+    fn a_verdict_that_follows_from_its_results_is_recorded() {
+        let (world, mut session) = checking_two_points();
+
+        judge_by_points(
+            &mut session,
+            Verdict::Fail,
+            vec![point_passed(1), point_failed(2)],
+            None,
+        )
+        .unwrap();
+
+        assert!(matches!(
+            session.standing(),
+            Standing::Judged {
+                verdict: Verdict::Fail,
+                ..
+            }
+        ));
+        assert!(matches!(
+            world.item("verify-a").card.state,
+            CardState::Done {
+                verdict: Some(Verdict::Fail),
+                ..
+            }
+        ));
+    }
+
+    #[test]
+    fn work_with_no_points_to_judge_is_submitted_without_answers() {
+        let world = World::with_item("a");
+        let mut session = world.working("barn");
+        world.files.write(session.folder(), "feature", "done");
+
+        submit_answering(&mut session, &[]).unwrap();
+
+        assert_eq!(world.item("a").result.unwrap().summary.as_str(), "Done.");
+    }
+
+    #[test]
+    fn the_checker_of_a_rework_is_given_the_last_verdict() {
+        let world = World::new();
+        world.add_judging("a", &POINTS);
+        let mut first = world.working("barn");
+        world.files.write(first.folder(), "feature", "half right");
+        submit_answering(
+            &mut first,
+            &[answer(1, "Yes.", "one"), answer(2, "Yes.", "two")],
+        )
+        .unwrap();
+        world.board.finish(&name("a"));
+        let failed = world.item("a").result.unwrap().final_commit.unwrap();
+        let links = Links {
+            reworks: Some(name("a")),
+            ..Links::default()
+        };
+        world.add_from("a-rework-1", links, Some(failed.clone()));
+        let note = ProgressNote {
+            done: prose("snowy judged a for verify-a, and it failed."),
+            learned: Some(prose("Point 2 fails: the expiry ignores the clock.")),
+            left: None,
+            branch: None,
+            commit: Some(failed),
+        };
+        block_on(world.board.claim(&name("a-rework-1"), &plume("snowy"))).unwrap();
+        block_on(
+            world
+                .board
+                .save_progress(&name("a-rework-1"), &plume("snowy"), &note),
+        )
+        .unwrap();
+        block_on(world.board.act(
+            &name("a-rework-1"),
+            &plume("snowy"),
+            ClaimAction::Release(plumage_kernel::ReleaseReason::GaveUp),
+        ))
+        .unwrap();
+        let mut second = world.working("barn");
+        world.files.write(second.folder(), "feature", "all right");
+        submit_answering(
+            &mut second,
+            &[answer(1, "Yes.", "one"), answer(2, "Yes.", "two")],
+        )
+        .unwrap();
+        world.board.finish(&name("a-rework-1"));
+        world.add("verify-a-rework-1", Some("a-rework-1"), Links::default());
+
+        let mut checker = world.open("tawny");
+        let brief = say(&mut checker, AgentCall::Whoami).text;
+
+        for part in [
+            "The last verdict, on the work this one puts right:",
+            "| Point 2 fails: the expiry ignores the clock.",
+            "A point that verdict did not fault passed then. If you fail one now, say what changed since.",
+        ] {
+            assert!(brief.contains(part), "{part:?} is not in {brief}");
+        }
+    }
+
+    fn checker_brief_of_rework_noted(notes: &[(&str, &str)]) -> String {
+        let world = World::new();
+        world.add_judging("a", &POINTS);
+        let mut first = world.working("barn");
+        world.files.write(first.folder(), "feature", "half right");
+        submit_answering(
+            &mut first,
+            &[answer(1, "Yes.", "one"), answer(2, "Yes.", "two")],
+        )
+        .unwrap();
+        world.board.finish(&name("a"));
+        let failed = world.item("a").result.unwrap().final_commit.unwrap();
+        let links = Links {
+            reworks: Some(name("a")),
+            ..Links::default()
+        };
+        world.add_from("a-rework-1", links, Some(failed.clone()));
+        block_on(world.board.claim(&name("a-rework-1"), &plume("snowy"))).unwrap();
+        for (done, learned) in notes {
+            let note = ProgressNote {
+                done: prose(done),
+                learned: Some(prose(learned)),
+                left: None,
+                branch: None,
+                commit: Some(failed.clone()),
+            };
+            block_on(
+                world
+                    .board
+                    .save_progress(&name("a-rework-1"), &plume("snowy"), &note),
+            )
+            .unwrap();
+        }
+        block_on(world.board.act(
+            &name("a-rework-1"),
+            &plume("snowy"),
+            ClaimAction::Release(plumage_kernel::ReleaseReason::GaveUp),
+        ))
+        .unwrap();
+        let mut second = world.working("barn");
+        world.files.write(second.folder(), "feature", "all right");
+        submit_answering(
+            &mut second,
+            &[answer(1, "Yes.", "one"), answer(2, "Yes.", "two")],
+        )
+        .unwrap();
+        world.board.finish(&name("a-rework-1"));
+        world.add("verify-a-rework-1", Some("a-rework-1"), Links::default());
+        let mut checker = world.open("tawny");
+        say(&mut checker, AgentCall::Whoami).text
+    }
+
+    #[test]
+    fn a_later_note_that_is_no_verdict_does_not_replace_the_last_verdict() {
+        let brief = checker_brief_of_rework_noted(&[
+            (
+                "snowy judged a for verify-a, and it failed.",
+                "Point 2 fails: the expiry ignores the clock.",
+            ),
+            (
+                "Asked a person, as q1: is this fine?",
+                "The builder's own summary.",
+            ),
+        ]);
+
+        assert!(brief.contains("| Point 2 fails: the expiry ignores the clock."));
+        assert!(!brief.contains("| The builder's own summary."));
+    }
+
+    #[test]
+    fn a_rework_opened_for_a_conflict_is_given_no_last_verdict() {
+        let brief = checker_brief_of_rework_noted(&[(
+            "Opened because the verified work no longer merges cleanly into the default branch.",
+            "CONFLICT in feature",
+        )]);
+
+        assert!(!brief.contains("The last verdict"));
+        assert!(!brief.contains("CONFLICT in feature"));
+    }
+
+    #[test]
+    fn the_checker_of_first_work_is_given_no_last_verdict() {
+        let world = World::with_item("a");
+        let mut builder = world.working("barn");
+        world.files.write(builder.folder(), "feature", "done");
+        block_on(builder.submit(prose("Done."), None, None)).unwrap();
+        world.board.finish(&name("a"));
+        world.add("verify-a", Some("a"), Links::default());
+
+        let mut checker = world.open("tawny");
+        let brief = say(&mut checker, AgentCall::Whoami).text;
+
+        assert!(!brief.contains("The last verdict"));
+    }
+
+    #[test]
     fn a_rework_starts_from_the_failed_commit_with_the_reasons() {
         let world = World::with_item("a");
         let mut first = world.working("barn");
@@ -1375,6 +1971,52 @@ mod agent_session {
     }
 
     #[test]
+    fn a_builder_is_told_to_draw_its_screens_and_open_them_beside_the_designs_pictures() {
+        let world = World::new();
+        world
+            .files
+            .push_from_elsewhere(&design(), DEFAULT_BRANCH, "spec", "tokens live a day")
+            .unwrap();
+        world.add_reading("a", &[design()]);
+        let mut session = world.open("tawny");
+
+        let text = say(&mut session, AgentCall::Whoami).text;
+
+        for part in [
+            "draw the ones you changed, open each beside the design's picture",
+            "put right what differs before you submit. Say what still differs.",
+        ] {
+            assert!(text.contains(part), "{part:?} is not in {text}");
+        }
+        assert!(!text.contains("open the kept pictures"), "{text}");
+    }
+
+    #[test]
+    fn a_checker_is_told_to_open_the_kept_pictures_beside_the_designs_and_go_by_them() {
+        let world = World::with_item("a");
+        world
+            .files
+            .push_from_elsewhere(&design(), DEFAULT_BRANCH, "spec", "tokens live a day")
+            .unwrap();
+        let commit = world.land("feature", "done");
+        world.finish("a", "Tokens rotate.", Some(commit));
+        let mut check = world.draft("verify-a", Some("a"), Links::default());
+        check.brief.reads = vec![design()];
+        block_on(world.board.add(&check)).unwrap();
+        let mut session = world.working("tawny");
+
+        let text = say(&mut session, AgentCall::Whoami).text;
+
+        for part in [
+            "open the kept pictures of the work's screens beside the design's pictures",
+            "go by what they show, not by reading the code",
+        ] {
+            assert!(text.contains(part), "{part:?} is not in {text}");
+        }
+        assert!(!text.contains("draw the ones you changed"), "{text}");
+    }
+
+    #[test]
     fn an_item_in_another_repo_or_one_to_read_that_fails_is_given_back() {
         let world = World::new();
         let mut draft = world.draft("a", None, Links::default());
@@ -1512,6 +2154,8 @@ mod agent_session {
                 verdict: None,
                 commit: None,
                 evidence: None,
+                points: Vec::new(),
+                results: None,
             },
             AgentCall::Release { why: prose("x") },
         ] {
@@ -1545,6 +2189,8 @@ mod agent_session {
                     verdict: None,
                     commit: None,
                     evidence: None,
+                    points: Vec::new(),
+                    results: None,
                 }
             )
             .failed
@@ -2254,6 +2900,8 @@ mod agent_session {
             verdict: Some(Verdict::Fail),
             commit: None,
             evidence: None,
+            points: Vec::new(),
+            results: None,
         };
         assert!(!say(&mut judging, missed).failed);
         assert!(matches!(
@@ -2441,6 +3089,36 @@ mod agent_session {
     }
 
     #[test]
+    fn a_suggestion_is_in_the_project_of_the_plumes_own_item_unless_it_is_about_another_repo() {
+        let world = World::new();
+        let finch = || Links {
+            project: Some("finch".parse().unwrap()),
+            ..Links::default()
+        };
+        world.add("greeting", None, finch());
+        let mut session = world.working("tawny");
+        let project = |raw: &str| world.item(raw).card.project.map(|id| id.to_string());
+
+        block_on(session.suggest(piece("beside"))).unwrap();
+        assert_eq!(project("beside").as_deref(), Some("finch"));
+
+        let mut elsewhere = piece("elsewhere");
+        elsewhere.brief.repo = Some("far-away".parse().unwrap());
+        block_on(session.suggest(elsewhere)).unwrap();
+        assert_eq!(project("elsewhere"), None);
+
+        let mut named = piece("named");
+        named.links.project = Some("wren".parse().unwrap());
+        block_on(session.suggest(named)).unwrap();
+        assert_eq!(project("named").as_deref(), Some("wren"));
+
+        let mut bound = piece("bound");
+        bound.links.parent = Some(name("elsewhere"));
+        block_on(session.suggest(bound)).unwrap();
+        assert_eq!(project("bound"), None);
+    }
+
+    #[test]
     fn nothing_is_suggested_without_an_item_or_when_the_board_refuses() {
         let world = World::with_item("greeting");
         let mut session = world.open("tawny");
@@ -2531,6 +3209,8 @@ mod agent_session {
             verdict: None,
             commit: None,
             evidence: None,
+            points: Vec::new(),
+            results: None,
         };
         let said = say(&mut session, guess);
         assert!(said.failed && said.text.contains("greeting-q1 is still open"));
@@ -2829,6 +3509,8 @@ mod agent_session {
             verdict: Some(Verdict::Pass),
             commit: None,
             evidence: None,
+            points: Vec::new(),
+            results: None,
         };
         assert!(!say(&mut session, pass).failed);
     }
@@ -2884,6 +3566,8 @@ mod agent_session {
             verdict: Some(Verdict::Pass),
             commit: None,
             evidence: None,
+            points: Vec::new(),
+            results: None,
         };
         let refused = say(&mut session, pass);
         assert!(
@@ -2897,6 +3581,8 @@ mod agent_session {
             verdict: Some(Verdict::Fail),
             commit: None,
             evidence: None,
+            points: Vec::new(),
+            results: None,
         };
         assert!(!say(&mut session, fail).failed);
     }

@@ -4,6 +4,7 @@ import 'package:core_bridge/core_bridge.dart';
 import 'package:design_system/design_system.dart';
 import 'package:material_ui/material_ui.dart';
 
+import 'feature_page.dart';
 import 'form_dialog.dart';
 import 'labels.dart';
 import 'markdown_text.dart';
@@ -13,6 +14,8 @@ typedef Opened = ({ItemDto? item, CurateFailure? failure});
 abstract interface class BoardDesk {
   Future<Opened> open(String name);
 
+  Future<FeatureOpened> openFeature(String name);
+
   Future<CurateFailure?> withdraw(String name, String reason);
 
   Future<CurateFailure?> edit(String name, EditInput changes);
@@ -20,17 +23,27 @@ abstract interface class BoardDesk {
   Future<CurateFailure?> delete(List<String> names);
 }
 
-Future<void> showItem(BuildContext context, BoardDesk desk, String name) =>
-    showDialog<void>(
-      context: context,
-      builder: (context) => ItemSheet(desk: desk, name: name),
-    );
+Future<void> showItem(
+  BuildContext context,
+  BoardDesk desk,
+  String name, {
+  bool isPaused = false,
+}) => showDialog<void>(
+  context: context,
+  builder: (context) => ItemSheet(desk: desk, name: name, isPaused: isPaused),
+);
 
 class ItemSheet extends StatefulWidget {
-  const ItemSheet({super.key, required this.desk, required this.name});
+  const ItemSheet({
+    super.key,
+    required this.desk,
+    required this.name,
+    this.isPaused = false,
+  });
 
   final BoardDesk desk;
   final String name;
+  final bool isPaused;
 
   @override
   State<ItemSheet> createState() => _ItemSheetState();
@@ -338,7 +351,11 @@ class _ItemSheetState extends State<ItemSheet> {
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              ItemHeading(name: widget.name, item: shown),
+              ItemHeading(
+                name: widget.name,
+                item: shown,
+                isPaused: widget.isPaused,
+              ),
               if (shown != null) ...[
                 const SizedBox(height: 8),
                 LabelsView(
@@ -496,9 +513,15 @@ class LevelRow extends StatelessWidget {
 }
 
 class ItemHeading extends StatelessWidget {
-  const ItemHeading({super.key, required this.name, required this.item});
+  const ItemHeading({
+    super.key,
+    required this.name,
+    required this.item,
+    this.isPaused = false,
+  });
 
   final String name;
+  final bool isPaused;
   final ItemDto? item;
 
   @override
@@ -543,7 +566,9 @@ class ItemHeading extends StatelessWidget {
           ),
           const SizedBox(height: 4),
           Text(
-            shown.state,
+            isPaused && shown.state.startsWith('in progress')
+                ? shown.state.replaceFirst('in progress', 'paused')
+                : shown.state,
             style: TextStyle(color: colors.textMuted, fontSize: 13),
           ),
         ],

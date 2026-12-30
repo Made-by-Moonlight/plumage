@@ -4,7 +4,9 @@
 // ignore_for_file: invalid_use_of_internal_member, unused_import, unnecessary_import
 
 import 'api/brain.dart';
+import 'api/feature_page.dart';
 import 'api/project.dart';
+import 'api/under_way.dart';
 import 'frb_generated.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
@@ -63,6 +65,13 @@ abstract class BoardClient implements RustOpaqueInterface {
     required String query,
   });
 
+  Future<void> changeMergeGates({
+    required String project,
+    required GateOperation operation,
+    required String gate,
+    required int place,
+  });
+
   Future<void> checkChatImage({required ImageDto image});
 
   static Future<BoardClient> connect({required String server}) =>
@@ -76,6 +85,8 @@ abstract class BoardClient implements RustOpaqueInterface {
   });
 
   Future<bool> editItem({required String name, required EditInput changes});
+
+  Future<FeaturePageDto> featurePage({required String name});
 
   Future<ItemDto> item({required String name});
 
@@ -113,6 +124,8 @@ abstract class BoardClient implements RustOpaqueInterface {
 
   Future<void> resumePlume({required String plume});
 
+  Future<void> resumeRoost();
+
   Future<void> sayInProject({
     required String project,
     String? work,
@@ -136,6 +149,8 @@ abstract class BoardClient implements RustOpaqueInterface {
   Future<void> startPlumage();
 
   Future<ProjectSummaryDto> startProject({required String title});
+
+  Future<UnderWayDto> underWay();
 
   Stream<BoardPulse> watch();
 
@@ -321,6 +336,7 @@ class CardDto {
   final List<String> tags;
   final String? questionId;
   final String? mergeWhy;
+  final String? mergeGate;
   final String? mergePullRequest;
   final bool withdrawn;
   final bool canDelete;
@@ -342,6 +358,7 @@ class CardDto {
     required this.tags,
     this.questionId,
     this.mergeWhy,
+    this.mergeGate,
     this.mergePullRequest,
     required this.withdrawn,
     required this.canDelete,
@@ -365,6 +382,7 @@ class CardDto {
       tags.hashCode ^
       questionId.hashCode ^
       mergeWhy.hashCode ^
+      mergeGate.hashCode ^
       mergePullRequest.hashCode ^
       withdrawn.hashCode ^
       canDelete.hashCode ^
@@ -390,6 +408,7 @@ class CardDto {
           tags == other.tags &&
           questionId == other.questionId &&
           mergeWhy == other.mergeWhy &&
+          mergeGate == other.mergeGate &&
           mergePullRequest == other.mergePullRequest &&
           withdrawn == other.withdrawn &&
           canDelete == other.canDelete &&

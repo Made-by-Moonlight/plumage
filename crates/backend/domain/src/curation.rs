@@ -2,7 +2,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use plumage_kernel::{
     CheckCommand, FieldChange, ItemEdit, ItemField, ItemLevel, ItemName, Line, Outcome, PlumeName,
-    QuestionId, Remark, RepoName, Tag, UnixMillis, Withdrawal,
+    ProjectId, QuestionId, Remark, RepoName, Tag, UnixMillis, Withdrawal,
 };
 
 use crate::{Item, ItemState, Listing, Task};
@@ -19,7 +19,19 @@ pub struct ItemChanges {
     pub repo: Option<RepoName>,
     pub level: Option<ItemLevel>,
     pub priority: Option<bool>,
+    pub project: Option<ProjectId>,
     pub gives_back: bool,
+}
+
+impl ItemChanges {
+    pub fn only_moves_it(&self) -> bool {
+        self.project.is_some()
+            && *self
+                == Self {
+                    project: self.project.clone(),
+                    ..Self::default()
+                }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -110,6 +122,35 @@ impl Item {
         })
     }
 
+    pub fn moved_to(
+        &self,
+        by: &PlumeName,
+        now: UnixMillis,
+        project: &ProjectId,
+    ) -> Option<(Item, ItemEdit)> {
+        let was = self.links.project.as_ref();
+        if was == Some(project) {
+            return None;
+        }
+        let change = FieldChange {
+            field: ItemField::Project,
+            was: texts(was.into_iter().map(ProjectId::as_str)),
+        };
+        let item = self.put_in(project, now);
+        let edit = ItemEdit {
+            by: by.clone(),
+            at: now,
+            changes: vec![change],
+        };
+        Some((item, edit))
+    }
+
+    fn put_in(&self, project: &ProjectId, now: UnixMillis) -> Item {
+        let mut item = self.taken_up_again(now);
+        item.links.project = Some(project.clone());
+        item
+    }
+
     pub fn edit(
         &self,
         by: &PlumeName,
@@ -194,6 +235,14 @@ impl Item {
             let was = std::mem::replace(&mut item.priority, priority);
             note(ItemField::Priority, vec![priority_word(was).to_owned()]);
         }
+        let own = self.links.project.as_ref();
+        if let Some(project) = changes.project.as_ref().filter(|new| own != Some(*new)) {
+            item = item.put_in(project, now);
+            note(
+                ItemField::Project,
+                texts(own.map(ProjectId::as_str).into_iter()),
+            );
+        }
         if made.is_empty() {
             return Ok((self.clone(), None));
         }
@@ -203,7 +252,7 @@ impl Item {
             changes: made,
         };
         let edited = if keeps_claim {
-            item.with_state(self.state.clone())
+            item
         } else {
             item.stopped(now).with_state(ItemState::Open).allowed()
         };
@@ -216,6 +265,9 @@ impl Item {
         now: UnixMillis,
         changes: &ItemChanges,
     ) -> Result<bool, CurateError> {
+        if changes.only_moves_it() {
+            return Ok(true);
+        }
         if let Some(withdrawal) = &self.withdrawn {
             return Err(CurateError::Withdrawn {
                 by: withdrawal.by.clone(),
@@ -458,6 +510,7 @@ mod tests {
             .waiting_to_merge(plumage_kernel::MergeWait {
                 why: "guarded".parse().unwrap(),
                 pull_request: "https://forge.test/pull/1".parse().unwrap(),
+                gate: None,
             })
             .unwrap();
         let withdrawn = waiting
@@ -483,6 +536,7 @@ mod tests {
             .waiting_to_merge(plumage_kernel::MergeWait {
                 why: "guarded".parse().unwrap(),
                 pull_request: "https://forge.test/pull/1".parse().unwrap(),
+                gate: None,
             })
             .unwrap();
         let removed = waiting
@@ -602,6 +656,7 @@ mod tests {
             level: Some(plumage_kernel::ItemLevel::Deep),
             gives_back: false,
             priority: Some(true),
+            project: Some("finch".parse().unwrap()),
         };
         let (edited, edit) = item.edit(&plume("kit"), at(5), &changes).unwrap();
         let edit = edit.unwrap();
@@ -623,6 +678,7 @@ mod tests {
                 was(ItemField::Repo, &["plumage"]),
                 was(ItemField::Level, &["standard"]),
                 was(ItemField::Priority, &["ordinary"]),
+                was(ItemField::Project, &[]),
             ]
         );
         assert_eq!(edited.level, plumage_kernel::ItemLevel::Deep);

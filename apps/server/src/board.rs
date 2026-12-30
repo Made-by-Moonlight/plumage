@@ -3,7 +3,7 @@ use std::sync::Arc;
 
 use plumage_backend_app::{
     ActOnClaim, AddItem, AllowItem, AnswerQuestion, AskQuestion, AssignItem, ChatStore,
-    ClaimAction, ClaimItem, Clock, DeleteItems, EditItem, GetItem, ItemStore, ListBoard,
+    ClaimAction, ClaimItem, Clock, DeleteItems, EditItem, GetItem, IdeaStore, ItemStore, ListBoard,
     ListPlumeCosts, ListPlumes, ListPrices, ListQuestions, NewItem, OfferAgain, OpenRework,
     PresenceStore, ReadLinkedIssues, ReportChecks, ReportDesignUsage, ReportMerge, ReportStatus,
     ReportUsage, RequestContext, SaveProgress, SetPrice, SplitItem, Submission, SubmitItem,
@@ -326,8 +326,11 @@ fn handed_in(request: &pb::SubmitItemRequest) -> Result<HandedIn, Status> {
     let summary = reader.one("summary", Prose::parse(&request.summary));
     let final_commit = reader.optional("final_commit", &request.final_commit, CommitId::parse);
     let verdict = reader.one("verdict", wire::verdict(request.verdict));
-    match (item, plume, summary, verdict) {
-        (Some(item), Some(plume), Some(summary), Some(verdict)) if reader.violations.is_empty() => {
+    let results = reader.one("results", wire::results(request.results.as_ref()));
+    match (item, plume, summary, verdict, results) {
+        (Some(item), Some(plume), Some(summary), Some(verdict), Some(results))
+            if reader.violations.is_empty() =>
+        {
             Ok(HandedIn {
                 item,
                 plume,
@@ -335,6 +338,7 @@ fn handed_in(request: &pb::SubmitItemRequest) -> Result<HandedIn, Status> {
                     summary,
                     final_commit,
                     verdict,
+                    results,
                 },
             })
         }
@@ -371,7 +375,7 @@ fn tested(request: &pb::ReportChecksRequest) -> Result<Tested, Status> {
 
 impl<S, C, T> BoardHandler<S, C, T>
 where
-    S: ItemStore + ChatStore + PresenceStore + UsageStore + 'static,
+    S: ItemStore + ChatStore + IdeaStore + PresenceStore + UsageStore + 'static,
     C: Clock + 'static,
     T: Tracker + 'static,
 {
@@ -403,7 +407,7 @@ where
 #[tonic::async_trait]
 impl<S, C, T> BoardService for BoardHandler<S, C, T>
 where
-    S: ItemStore + ChatStore + PresenceStore + UsageStore + 'static,
+    S: ItemStore + ChatStore + IdeaStore + PresenceStore + UsageStore + 'static,
     C: Clock + 'static,
     T: Tracker + 'static,
 {
@@ -424,13 +428,16 @@ where
                 .items
                 .iter()
                 .map(|item| {
-                    wire::waiting(
-                        item,
-                        board.waits_on_withdrawn.get(&item.name),
-                        board.verified.contains(&item.name),
-                        board.repo_gaps.get(&item.name),
-                        &board.in_progress,
-                        board.awaiting_design.contains(&item.name),
+                    wire::behind_suspended(
+                        wire::waiting(
+                            item,
+                            board.waits_on_withdrawn.get(&item.name),
+                            board.verified.contains(&item.name),
+                            board.repo_gaps.get(&item.name),
+                            &board.in_progress,
+                            board.awaiting_design.contains(&item.name),
+                        ),
+                        board.waits_on_suspended.get(&item.name),
                     )
                 })
                 .collect(),
@@ -614,8 +621,17 @@ where
         &self,
         request: Request<pb::PauseClaimRequest>,
     ) -> Result<Response<pb::PauseClaimResponse>, Status> {
-        let pb::PauseClaimRequest { name, plume } = request.get_ref();
-        let item = self.act(name, plume, ClaimAction::Pause).await?;
+        let pb::PauseClaimRequest {
+            name,
+            plume,
+            awaits_checks,
+        } = request.get_ref();
+        let action = if *awaits_checks {
+            ClaimAction::AwaitChecks
+        } else {
+            ClaimAction::Pause
+        };
+        let item = self.act(name, plume, action).await?;
         Ok(Response::new(pb::PauseClaimResponse {
             item: Some(wire::item(&item)),
         }))
@@ -820,6 +836,7 @@ where
             .map_err(|violation| status::invalid(&[violation]))?;
         let item = AllowItem {
             store: &*self.store,
+            clock: &*self.clock,
         }
         .run(&name)
         .await
@@ -915,6 +932,7 @@ where
         }
         ReportMerge {
             store: &*self.store,
+            clock: &*self.clock,
         }
         .run(&item, wait)
         .await

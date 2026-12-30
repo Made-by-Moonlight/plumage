@@ -85,6 +85,7 @@ mod project_chat {
             summary: prose("Done."),
             final_commit: Some(commit(digit)),
             verdict: None,
+            results: None,
         };
         block_on(
             SubmitItem {
@@ -129,6 +130,7 @@ mod project_chat {
             id: id.clone(),
             title: Title::parse("Plumage").unwrap(),
             created_at: UnixMillis::new(1),
+            suspended: None,
         }))
         .unwrap();
         block_on(store.add_work(&work(&id, "store", WorkState::Open))).unwrap();
@@ -670,28 +672,90 @@ mod project_chat {
     }
 
     #[test]
-    fn a_removal_needs_merged_work_to_file_what_it_keeps_under() {
+    fn a_removal_with_no_repo_on_the_board_still_removes_and_keeps_what_it_keeps_with_no_repo() {
         let store = InMemoryItemStore::new();
         let id = project("plumage");
         block_on(store.add_project(&Project {
             id: id.clone(),
             title: Title::parse("Plumage").unwrap(),
             created_at: UnixMillis::new(1),
+            suspended: None,
         }))
+        .unwrap();
+        block_on(store.add_work(&work(&id, "store", WorkState::Open))).unwrap();
+        decide(&store, "store", "One chat is easier to follow.");
+        let brain = brain();
+
+        block_on(
+            RemoveProject {
+                store: &store,
+                brain: &brain,
+            }
+            .run(&id),
+        )
+        .unwrap();
+
+        let kept = block_on(brain.brain()).unwrap();
+        assert_eq!(kept.entries.len(), 2);
+        for kept in &kept.entries {
+            let entry = kept.entry.as_ref().unwrap();
+            assert_eq!(entry.repos, Vec::new());
+            assert_eq!(entry.confirmed_by, None);
+        }
+        assert_eq!(block_on(store.projects()).unwrap().len(), 0);
+    }
+
+    #[test]
+    fn a_removal_with_a_repo_but_no_merged_commit_keeps_what_it_keeps_unconfirmed() {
+        let store = InMemoryItemStore::new();
+        let id = project("plumage");
+        block_on(store.add_project(&Project {
+            id: id.clone(),
+            title: Title::parse("Plumage").unwrap(),
+            created_at: UnixMillis::new(1),
+            suspended: None,
+        }))
+        .unwrap();
+        block_on(
+            AddItem {
+                store: &store,
+                clock: &clock(),
+                default_checks: &DefaultChecks::default(),
+            }
+            .run(NewItem {
+                name: ItemName::parse("first-piece").unwrap(),
+                title: Title::parse("A piece of work").unwrap(),
+                task: Task::Work,
+                level: ItemLevel::Standard,
+                tags: BTreeSet::new(),
+                brief: Brief {
+                    outcome: Some(Outcome::parse("It works.").unwrap()),
+                    repo: Some(RepoName::parse("made-by-moonlight/plumage").unwrap()),
+                    ..Brief::default()
+                },
+                links: Links::default(),
+            }),
+        )
         .unwrap();
         let brain = brain();
 
-        assert!(matches!(
-            block_on(
-                RemoveProject {
-                    store: &store,
-                    brain: &brain,
-                }
-                .run(&id)
-            ),
-            Err(RemoveProjectError::NothingMerged)
-        ));
-        assert_eq!(block_on(store.projects()).unwrap().len(), 1);
+        block_on(
+            RemoveProject {
+                store: &store,
+                brain: &brain,
+            }
+            .run(&id),
+        )
+        .unwrap();
+
+        let kept = block_on(brain.brain()).unwrap();
+        let summary = kept.entries[0].entry.as_ref().unwrap();
+        assert_eq!(
+            summary.repos,
+            vec![RepoName::parse("made-by-moonlight/plumage").unwrap()]
+        );
+        assert_eq!(summary.confirmed_by, None);
+        assert_eq!(block_on(store.projects()).unwrap().len(), 0);
     }
 
     #[test]

@@ -2,9 +2,9 @@ import 'package:design_system/design_system.dart';
 import 'package:material_ui/material_ui.dart';
 
 enum Section {
+  work('Work', RailGlyph.work),
   atlas('Atlas', RailGlyph.atlas),
   design('Chat', RailGlyph.design),
-  board('Board', RailGlyph.board),
   brain('Brains', RailGlyph.brain),
   settings('Settings', RailGlyph.settings);
 
@@ -16,8 +16,8 @@ enum Section {
 
 String waitingWords(int count) => switch (count) {
   0 => '',
-  1 => ', 1 waits for your answer',
-  _ => ', $count wait for your answer',
+  1 => ', 1 waits for you',
+  _ => ', $count wait for you',
 };
 
 class Rail extends StatelessWidget {

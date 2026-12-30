@@ -85,6 +85,7 @@ mod updates {
 
     fn plume(doing: Doing) -> PlumeStatus {
         PlumeStatus {
+            waiting: Vec::new(),
             plume: "tawny".parse().unwrap(),
             harness: "claude".to_owned(),
             repo: None,
@@ -281,6 +282,60 @@ mod updates {
             ["close_intake", "close_design", "open_design", "open_intake"]
         );
         assert!(!scene.roost.is_intake_closed());
+    }
+
+    #[test]
+    fn a_release_that_came_out_during_the_wait_is_installed_in_one_go() {
+        let scene = scene(vec![plume(Doing::Idle)]);
+        let found = scene.look().unwrap().unwrap();
+        scene.packages.offer("0.10.0");
+        let updater = scene.updater();
+        let installed = scene.clock.run(updater.install_in_turn(&found)).unwrap();
+        assert_eq!(installed.unwrap().unwrap().version, "0.10.0");
+        assert_eq!(scene.packages.version(), "0.10.0");
+        assert_eq!(scene.look().unwrap(), None);
+        assert_eq!(scene.orders(), stopped_then_started());
+    }
+
+    #[test]
+    fn a_failed_second_look_installs_the_release_found_first() {
+        let scene = scene(vec![plume(Doing::Idle)]);
+        let found = scene.look().unwrap().unwrap();
+        scene
+            .packages
+            .refuse_next(PackagesError::Unavailable(Fault::new(InjectedFault)));
+        let updater = scene.updater();
+        let installed = scene.clock.run(updater.install_in_turn(&found)).unwrap();
+        assert_eq!(installed.unwrap().unwrap().version, "0.9.0");
+        assert_eq!(scene.packages.version(), "0.9.0");
+    }
+
+    #[test]
+    fn a_newer_release_that_was_rolled_back_before_is_not_installed() {
+        let scene = scene(vec![plume(Doing::Idle)]);
+        let found = scene.look().unwrap().unwrap();
+        scene.packages.offer("0.10.0");
+        scene
+            .clock
+            .run(scene.notes.write(&UpdateOutcome::RolledBack {
+                version: "0.10.0".to_owned(),
+                kept: "0.8.2".to_owned(),
+                why: "did not come up".to_owned(),
+                at: UnixMillis::new(1),
+            }))
+            .unwrap()
+            .unwrap();
+        let updater = scene.updater();
+        let installed = scene.clock.run(updater.install_in_turn(&found)).unwrap();
+        assert!(installed.is_none());
+        assert_eq!(scene.packages.version(), "0.8.2");
+        assert_eq!(scene.orders().len(), 0);
+        assert!(matches!(
+            scene.notes.last_outcome(),
+            Some(UpdateOutcome::RolledBack { ref version, .. }) if version == "0.10.0"
+        ));
+        assert!(!scene.roost.is_intake_closed());
+        assert!(!scene.roost.is_design_closed());
     }
 
     #[test]

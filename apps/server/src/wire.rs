@@ -9,16 +9,17 @@ use plumage_backend_app::{
 use plumage_backend_domain::{
     Brief, CheckRun, CheckRuns, DesignUsage, GIVING_UP_LASTS, HELD_BACK_LASTS, Item, ItemChanges,
     ItemState, Links, ModelPrice, Opening, ProgressEntry, Question, RepoGap, SessionUsage,
-    Statement, StatusReport, Step, Taking, Task, Term, WorkResult,
+    Statement, StatusReport, Step, Taking, Task, Term, WorkResult, WorkStep,
 };
 use plumage_kernel::{
     CheckCommand, CheckOutput, Choice, Choices, CommitId, Craft, Decision, DesignWait, EffortLevel,
-    HarnessName, IssueRef, ItemCost, ItemLevel, ItemName, Line, Micros, ModelName, Outcome, Phase,
-    PlumeName, PlumePresence, PlumeRole, ProjectId, Prose, QuestionText, ReleaseReason, RepoName,
-    ReworkReason, Ruling, SessionCost, StatusSource, Tag, TokenUsage, UnixMillis, Verdict,
-    VerifyAgainReason, VerifyWhen, WorkId,
+    Finding, Given, Giver, HarnessName, IssueRef, ItemCost, ItemLevel, ItemName, Line, Micros,
+    ModelName, Outcome, Phase, PlumeName, PlumePresence, PlumeRole, PointResult, ProjectId, Prose,
+    QuestionText, ReleaseReason, RepoName, Results, ResultsError, ReworkReason, Ruling,
+    SessionCost, StatusSource, StepKind, Suspension, Tag, TextError, TokenUsage, UnixMillis,
+    Verdict, VerifyAgainReason, VerifyWhen, WorkId,
 };
-use plumage_kernel::{ItemEdit, ItemField, MergeWait, Withdrawal};
+use plumage_kernel::{GateKind, ItemEdit, ItemField, MergeWait, Withdrawal};
 use plumage_protocol::board::v1 as pb;
 
 pub fn linked_issue(linked: &LinkedIssue) -> pb::LinkedIssue {
@@ -59,6 +60,7 @@ pub fn item(item: &Item) -> pb::Item {
             },
             failed_tries: claim.failed_tries,
             craft: claim.craft.as_ref().map(craft),
+            awaits_checks: !claim.keeps_from_other_work(),
         }),
         ItemState::Done(done) => pb::item::State::Done(pb::Done {
             plume: done.by.to_string(),
@@ -91,6 +93,9 @@ pub fn item(item: &Item) -> pb::Item {
         needs: texts(&item.links.needs),
         reworks: text(item.links.reworks.as_ref()),
         decided_in: text(item.links.decided_in.as_ref()),
+        project: text(item.links.project.as_ref()),
+        suspended: item.suspended.as_ref().map(suspension),
+        waits_on_suspended: Vec::new(),
         decision: text(item.links.decision.as_ref()),
         claimed_before: item.claimed_before,
         picked_up_at_ms: item.picked_up_at().map(UnixMillis::get),
@@ -126,6 +131,29 @@ pub fn item(item: &Item) -> pb::Item {
     }
 }
 
+pub fn suspension(suspension: &Suspension) -> pb::Suspension {
+    pb::Suspension {
+        by: suspension.by.to_string(),
+        at_ms: suspension.at.get(),
+        ends_sessions: suspension.ends_sessions,
+    }
+}
+
+pub fn behind_suspended(shown: pb::Item, behind: Option<&Vec<(ItemName, ProjectId)>>) -> pb::Item {
+    let waits_on_suspended = behind
+        .into_iter()
+        .flatten()
+        .map(|(item, project)| pb::SuspendedWork {
+            item: item.to_string(),
+            project: project.to_string(),
+        })
+        .collect();
+    pb::Item {
+        waits_on_suspended,
+        ..shown
+    }
+}
+
 fn design_wait(wait: &DesignWait, signed_off: bool) -> pb::DesignWait {
     pb::DesignWait {
         project: wait.project.to_string(),
@@ -138,6 +166,9 @@ fn merge_wait(wait: &MergeWait) -> pb::MergeWait {
     pb::MergeWait {
         why: wait.why.as_str().to_owned(),
         pull_request: wait.pull_request.as_str().to_owned(),
+        gate: wait
+            .gate
+            .map_or_else(String::new, |gate| gate.slug().to_owned()),
     }
 }
 
@@ -207,6 +238,7 @@ fn field(field: ItemField) -> pb::ItemField {
         ItemField::Repo => pb::ItemField::Repo,
         ItemField::Level => pb::ItemField::Level,
         ItemField::Priority => pb::ItemField::Priority,
+        ItemField::Project => pb::ItemField::Project,
     }
 }
 
@@ -310,6 +342,7 @@ fn links(links: &Links, awaiting_design: bool) -> pb::Links {
         reworks: text(links.reworks.as_ref()),
         decision: text(links.decision.as_ref()),
         decided_in: text(links.decided_in.as_ref()),
+        project: text(links.project.as_ref()),
         issues: texts(&links.issues),
         design: links
             .design
@@ -370,6 +403,20 @@ pub fn asked(asked: &AskedQuestion) -> pb::AskedQuestion {
         title: asked.title.as_str().to_owned(),
         outcome: text(asked.outcome.as_ref()),
         explainer: text(asked.explainer.as_ref()),
+        answered_by: asked.given.as_ref().map(answerer),
+    }
+}
+
+pub fn answerer(given: &Given) -> pb::Answerer {
+    let (by, by_agent, for_person) = match &given.giver {
+        Giver::Person(person) => (person.to_string(), false, String::new()),
+        Giver::Agent { plume, for_person } => (plume.to_string(), true, text(for_person.as_ref())),
+    };
+    pb::Answerer {
+        question: given.question.to_string(),
+        by,
+        by_agent,
+        for_person,
     }
 }
 
@@ -411,13 +458,16 @@ pub fn item_view(view: &ItemView) -> pb::GetItemResponse {
     let detail = &view.detail;
     pb::GetItemResponse {
         now_ms: view.now.get(),
-        item: Some(waiting(
-            &detail.item,
-            Some(&view.waits_on_withdrawn),
-            view.verified,
-            view.repo_gap.as_ref(),
-            &view.in_progress,
-            view.awaiting_design,
+        item: Some(behind_suspended(
+            waiting(
+                &detail.item,
+                Some(&view.waits_on_withdrawn),
+                view.verified,
+                view.repo_gap.as_ref(),
+                &view.in_progress,
+                view.awaiting_design,
+            ),
+            Some(&view.waits_on_suspended),
         )),
         brief: Some(brief(&detail.item.brief)),
         links: Some(links(&detail.item.links, view.awaiting_design)),
@@ -426,6 +476,7 @@ pub fn item_view(view: &ItemView) -> pb::GetItemResponse {
         observed: detail.observed.as_ref().map(status),
         result: detail.result.as_ref().map(result),
         questions: detail.questions.iter().map(question).collect(),
+        answers: view.answers.iter().map(answerer).collect(),
         decision: view.decision.as_ref().map(decision),
         edits: view.detail.edits.iter().map(edit).collect(),
         repos: view
@@ -445,6 +496,35 @@ pub fn item_view(view: &ItemView) -> pb::GetItemResponse {
         cost: Some(item_cost(&view.cost)),
         shared_design: view.shared_design.iter().map(shared_design).collect(),
         taking: view.taking.as_ref().map(taking),
+        steps: view.steps.iter().map(step).collect(),
+    }
+}
+
+fn step(step: &WorkStep) -> pb::WorkStep {
+    pb::WorkStep {
+        kind: step_kind(step.kind).into(),
+        started_at_ms: step.started_at.get(),
+        ended_at_ms: step.ended_at.map(UnixMillis::get),
+        plume: step.by.as_ref().map(ToString::to_string),
+        harness: step.harness.clone(),
+        model: step.model.clone(),
+        price: step.cost.map(|cost| match cost {
+            SessionCost::Priced(cost) => pb::work_step::Price::PricedMicros(cost.0),
+            SessionCost::Unpriced => pb::work_step::Price::Unpriced(pb::Unpriced {}),
+            SessionCost::NotReported => pb::work_step::Price::NotReported(pb::NotReported {}),
+        }),
+    }
+}
+
+fn step_kind(kind: StepKind) -> pb::StepKind {
+    match kind {
+        StepKind::WorkedOut => pb::StepKind::WorkedOut,
+        StepKind::Waiting => pb::StepKind::Waiting,
+        StepKind::Built => pb::StepKind::Built,
+        StepKind::Checked => pb::StepKind::Checked,
+        StepKind::Fixed => pb::StepKind::Fixed,
+        StepKind::WaitingForPerson => pb::StepKind::WaitingForPerson,
+        StepKind::Merged => pb::StepKind::Merged,
     }
 }
 
@@ -544,6 +624,7 @@ pub fn session_usage(request: &pb::ReportUsageRequest) -> Result<SessionUsage, t
         plume,
         session: request.session.clone(),
         started_at: UnixMillis::new(request.started_at_ms),
+        ended_at: request.ended_at_ms.map(UnixMillis::new),
         harness: request.harness.clone(),
         model: request.model.clone(),
         usage: request.tokens.as_ref().map(|used| TokenUsage {
@@ -567,6 +648,7 @@ pub fn design_usage(request: &pb::ReportDesignUsageRequest) -> Result<DesignUsag
         plume,
         session: request.session.clone(),
         started_at: UnixMillis::new(request.started_at_ms),
+        ended_at: request.ended_at_ms.map(UnixMillis::new),
         harness: request.harness.clone(),
         model: request.model.clone(),
         usage: request.tokens.as_ref().map(|used| TokenUsage {
@@ -609,6 +691,7 @@ pub fn release_reason(field: &'static str, raw: i32) -> Result<ReleaseReason, Fi
             pb::ReleaseReason::PausedTooLong => ReleaseReason::PausedTooLong,
             pb::ReleaseReason::PlumeRemoved => ReleaseReason::PlumeRemoved,
             pb::ReleaseReason::Overlapping => ReleaseReason::Overlapping,
+            pb::ReleaseReason::ProjectSuspended => ReleaseReason::ProjectSuspended,
         })
         .map_err(|error| violation(field, &error))
 }
@@ -619,6 +702,54 @@ pub fn verdict(raw: i32) -> Result<Option<Verdict>, impl Display> {
         pb::Verdict::Pass => Some(Verdict::Pass),
         pb::Verdict::Fail => Some(Verdict::Fail),
     })
+}
+
+pub fn results(given: Option<&pb::Results>) -> Result<Option<Results>, ResultsReadError> {
+    let Some(given) = given else {
+        return Ok(None);
+    };
+    let points = given
+        .points
+        .iter()
+        .map(|point| {
+            let number = usize::try_from(point.point)
+                .map_err(|_negative| ResultsReadError::Point { point: point.point })?;
+            let finding = if point.passed {
+                Finding::Passed
+            } else {
+                Finding::Failed {
+                    wrong: Prose::parse(&point.wrong).map_err(ResultsReadError::Wrong)?,
+                    to_do: Prose::parse(&point.to_do).map_err(ResultsReadError::ToDo)?,
+                }
+            };
+            Ok(PointResult {
+                point: number,
+                finding,
+            })
+        })
+        .collect::<Result<Vec<_>, ResultsReadError>>()?;
+    let other = if given.other.trim().is_empty() {
+        None
+    } else {
+        Some(Prose::parse(&given.other).map_err(ResultsReadError::Other)?)
+    };
+    Results::new(points, other)
+        .map(Some)
+        .map_err(ResultsReadError::Twice)
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum ResultsReadError {
+    #[error("point {point} is not a number a point can have")]
+    Point { point: i64 },
+    #[error("what is wrong with a failed point: {0}")]
+    Wrong(TextError),
+    #[error("what to do about a failed point: {0}")]
+    ToDo(TextError),
+    #[error("the other fault: {0}")]
+    Other(TextError),
+    #[error(transparent)]
+    Twice(ResultsError),
 }
 
 pub fn level(raw: i32) -> Result<ItemLevel, impl Display> {
@@ -756,10 +887,23 @@ impl Reader {
         let wait = wait?;
         let why = self.one("wait.why", Line::parse(&wait.why));
         let pull_request = self.one("wait.pull_request", Line::parse(&wait.pull_request));
+        let gate = if wait.gate.is_empty() {
+            None
+        } else {
+            Some(self.gate("wait.gate", &wait.gate)?)
+        };
         Some(MergeWait {
             why: why?,
             pull_request: pull_request?,
+            gate,
         })
+    }
+
+    pub fn gate(&mut self, field: &'static str, slug: &str) -> Option<GateKind> {
+        self.one(
+            field,
+            GateKind::from_slug(slug).ok_or("is not the name of a merge gate"),
+        )
     }
 
     pub fn optional<T, E: Display>(
@@ -866,6 +1010,10 @@ impl Reader {
                 .and_then(|raw| self.one("repo", RepoName::parse(raw))),
             level: self.one("level", edited_level(request.level)).flatten(),
             priority: request.priority,
+            project: request
+                .project
+                .as_deref()
+                .and_then(|raw| self.one("project", ProjectId::parse(raw))),
             gives_back: request.give_back,
         }
     }
@@ -946,6 +1094,7 @@ impl Reader {
             reworks: self.optional("reworks", &links.reworks, ItemName::parse),
             decision: self.optional("decision", &links.decision, Line::parse),
             decided_in: None,
+            project: self.optional("project", &links.project, ProjectId::parse),
             issues: self.many("issues", &links.issues, IssueRef::parse),
             design: self.design(links.design.as_ref()),
         }

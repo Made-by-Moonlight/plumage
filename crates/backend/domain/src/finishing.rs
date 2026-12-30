@@ -1,4 +1,7 @@
-use plumage_kernel::{CommitId, Craft, PlumeName, Prose, QuestionId, UnixMillis, Verdict};
+use plumage_kernel::{
+    CommitId, Craft, Line, PlumeName, PointResult, Prose, QuestionId, Results, ResultsError,
+    UnixMillis, Verdict,
+};
 
 use crate::{CheckRuns, Checked, Claim, Completion, HoldError, Item, ItemState, Task, WorkResult};
 
@@ -26,6 +29,8 @@ pub enum JudgeError {
     OtherCommit,
     #[error("{question} is still open")]
     QuestionOpen { question: QuestionId },
+    #[error(transparent)]
+    Results(ResultsError),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -47,6 +52,7 @@ pub struct Judgement {
     pub verdict: Verdict,
     pub reasons: Prose,
     pub commit: Option<CommitId>,
+    pub results: Option<Results>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -89,6 +95,7 @@ impl Item {
             summary,
             final_commit,
             checked: None,
+            results: None,
         };
         Ok((self.worked_on_by(plume), result))
     }
@@ -191,14 +198,42 @@ impl Item {
         if judgement.commit.is_some() && judgement.commit.as_ref() != reviewed.commit {
             return Err(JudgeError::OtherCommit);
         }
+        let (summary, results) = Self::told(judgement, &reviewed.work.brief.judge)?;
         let result = WorkResult {
             by: Some(plume.clone()),
-            summary: judgement.reasons.clone(),
+            summary,
             final_commit: reviewed.commit.cloned(),
             checked: None,
+            results,
         };
         let state = closed(plume, now, Some(judgement.verdict), claim.craft.clone());
         Ok((self.stopped(now).with_state(state), result))
+    }
+}
+
+impl Item {
+    fn told(
+        judgement: &Judgement,
+        judged: &[Line],
+    ) -> Result<(Prose, Option<Results>), JudgeError> {
+        let Some(results) = &judgement.results else {
+            if judged.is_empty() {
+                return Ok((judgement.reasons.clone(), None));
+            }
+            return Err(JudgeError::Results(ResultsError::PointsMissing {
+                missing: (1..=judged.len()).collect(),
+            }));
+        };
+        results
+            .agree(judged.len(), judgement.verdict)
+            .map_err(JudgeError::Results)?;
+        let points: Vec<(&Line, &PointResult)> = results
+            .points()
+            .iter()
+            .filter_map(|result| Some((judged.get(result.point.checked_sub(1)?)?, result)))
+            .collect();
+        let summary = Prose::judged_point_by_point(&judgement.reasons, &points, results.other());
+        Ok((summary, Some(results.clone())))
     }
 }
 
@@ -225,6 +260,8 @@ mod tests {
         CheckCommand, CommitId, Craft, ItemName, Outcome, PlumeName, Prose, ReleaseReason, Title,
         UnixMillis, Verdict,
     };
+
+    use plumage_kernel::{Finding, Line, PointResult, Results, ResultsError};
 
     use super::{CheckError, JudgeError, Judgement, Reviewed, SubmitError};
     use crate::{
@@ -502,6 +539,7 @@ mod tests {
             verdict: Verdict::Pass,
             reasons: prose("Seen it."),
             commit: None,
+            results: None,
         };
         let (item, _) = held(verification(), "snowy")
             .crafted_with(Some(&craft))
@@ -545,6 +583,7 @@ mod tests {
                 verdict,
                 reasons: prose("Seen it."),
                 commit: None,
+                results: None,
             };
             let (item, result) = held(verification(), "snowy")
                 .judge(&plume("snowy"), at(2), &judgement, &reviewed)
@@ -589,6 +628,7 @@ mod tests {
                 verdict: Verdict::Pass,
                 reasons: prose("Seen it."),
                 commit: Some(commit(on)),
+                results: None,
             };
             item.judge(&plume(by), at(2), &judgement, &reviewed)
                 .map(|_| ())
@@ -612,6 +652,132 @@ mod tests {
         assert_eq!(
             judge(&held(Task::Work, "snowy"), "snowy", &built, "a"),
             Err(JudgeError::VerdictOnWork)
+        );
+    }
+
+    fn judged_work() -> Item {
+        let built = done();
+        Item {
+            brief: crate::Brief {
+                judge: vec![
+                    Line::parse("It parses").unwrap(),
+                    Line::parse("It prints").unwrap(),
+                ],
+                ..built.brief.clone()
+            },
+            ..built
+        }
+    }
+
+    fn point(point: usize, passed: bool) -> PointResult {
+        PointResult {
+            point,
+            finding: if passed {
+                Finding::Passed
+            } else {
+                Finding::Failed {
+                    wrong: prose("Nothing is printed."),
+                    to_do: prose("Print the table."),
+                }
+            },
+        }
+    }
+
+    fn judge_by_points(
+        verdict: Verdict,
+        points: Option<Vec<PointResult>>,
+        other: Option<Prose>,
+    ) -> Result<(Item, WorkResult), JudgeError> {
+        let work = judged_work();
+        let reviewed = Reviewed {
+            work: &work,
+            commit: Some(&commit("a")),
+        };
+        let judgement = Judgement {
+            verdict,
+            reasons: prose("Seen it."),
+            commit: None,
+            results: points.map(|points| Results::new(points, other).unwrap()),
+        };
+        held(verification(), "snowy").judge(&plume("snowy"), at(2), &judgement, &reviewed)
+    }
+
+    #[test]
+    fn a_verdict_is_kept_with_its_results_and_names_the_points_that_failed() {
+        let (item, result) = judge_by_points(
+            Verdict::Fail,
+            Some(vec![point(1, true), point(2, false)]),
+            None,
+        )
+        .unwrap();
+        assert!(item.has_judged(&plume("snowy"), Verdict::Fail));
+        assert_eq!(result.results.as_ref().map(Results::failed), Some(vec![2]));
+        let told = result.summary.as_str();
+        assert!(told.contains("1. It parses: passed"));
+        assert!(told.contains("2. It prints: FAILED"));
+        assert!(told.contains("Wrong: Nothing is printed."));
+    }
+
+    #[test]
+    fn a_verdict_leaving_a_point_out_is_refused_and_says_which() {
+        assert_eq!(
+            judge_by_points(Verdict::Pass, Some(vec![point(2, true)]), None).map(|_| ()),
+            Err(JudgeError::Results(ResultsError::PointsMissing {
+                missing: vec![1]
+            }))
+        );
+        assert_eq!(
+            judge_by_points(Verdict::Pass, None, None).map(|_| ()),
+            Err(JudgeError::Results(ResultsError::PointsMissing {
+                missing: vec![1, 2]
+            }))
+        );
+    }
+
+    #[test]
+    fn a_verdict_against_its_results_is_refused() {
+        let against = Err(JudgeError::Results(ResultsError::VerdictAgainst {
+            expected: Verdict::Fail,
+            given: Verdict::Pass,
+        }));
+        assert_eq!(
+            judge_by_points(
+                Verdict::Pass,
+                Some(vec![point(1, true), point(2, false)]),
+                None
+            )
+            .map(|_| ()),
+            against
+        );
+        assert_eq!(
+            judge_by_points(
+                Verdict::Pass,
+                Some(vec![point(1, true), point(2, true)]),
+                Some(prose("The docs are stale."))
+            )
+            .map(|_| ()),
+            against
+        );
+        assert!(
+            judge_by_points(
+                Verdict::Pass,
+                Some(vec![point(1, true), point(2, true)]),
+                None
+            )
+            .is_ok()
+        );
+    }
+
+    #[test]
+    fn a_result_for_a_point_that_does_not_exist_is_refused() {
+        assert_eq!(
+            judge_by_points(
+                Verdict::Pass,
+                Some(vec![point(1, true), point(2, true), point(3, true)]),
+                None
+            )
+            .map(|_| ()),
+            Err(JudgeError::Results(ResultsError::PointUnknown { point: 3 }))
         );
     }
 }

@@ -28,6 +28,7 @@ WaitingDto asking(
 WorkDto threadOn(String id, String label, List<WaitingDto> waiting) => WorkDto(
   id: id,
   label: label,
+  awaitingSignOff: const [],
   archived: false,
   waiting: waiting,
   replies: 0,

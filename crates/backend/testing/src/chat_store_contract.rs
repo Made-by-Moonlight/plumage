@@ -4,9 +4,10 @@ use plumage_backend_app::{ChatStore, ChatWriteError, IdeasWrite, ItemStore};
 use plumage_backend_domain::Task;
 use plumage_kernel::{
     Awaited, ChatImage, ChatMessage, ChatProposal, Decision, DecisionId, Design, DesignPreview,
-    DraftItem, Handled, ItemName, Line, Outcome, PlumeName, Preview, PreviewFailure, Previewed,
-    Project, ProjectId, Prose, QuestionId, Recorded, ReplyHold, RepoName, Ruling, SentItem,
-    SignOff, Title, UnixMillis, Work, WorkId, WorkIdeas, WorkState,
+    DraftItem, GateChange, GateKind, GateRecord, Handled, ItemName, Line, MergeGates, Outcome,
+    PlumeName, Preview, PreviewFailure, Previewed, Project, ProjectId, Prose, QuestionId, Recorded,
+    ReplyHold, RepoName, Ruling, SentItem, SignOff, Title, UnixMillis, Work, WorkId, WorkIdeas,
+    WorkState,
 };
 
 pub use crate::item_store_contract::Breach;
@@ -29,6 +30,7 @@ fn project(raw: &str, at: i64) -> Result<Project, Breach> {
         id: project_id(raw)?,
         title: valid(Title::parse("Plumage, the whole of it"))?,
         created_at: UnixMillis::new(at),
+        suspended: None,
     })
 }
 
@@ -311,6 +313,60 @@ async fn keeps_every_version_of_a_design<S: ChatStore>(store: &S) -> Result<(), 
     let gone = must(store.designs(&sketchy).await, check)?;
     ensure(gone.is_empty(), check, &gone)?;
     must(store.remove_project(&project_id("clean")?).await, check)
+}
+
+async fn keeps_the_gates_of_a_project_with_each_change<S: ChatStore>(
+    store: &S,
+) -> Result<(), Breach> {
+    let check = "starts a project with the standard gates, keeps changed gates and who changed them, refuses a change made on stale gates, and drops them with the project";
+    let gated = project_id("gated")?;
+    let other = project_id("ungated")?;
+    ensure(
+        must(store.merge_gates(&gated).await, check)?.is_none(),
+        check,
+        "gates of a project that is not there",
+    )?;
+    must(store.add_project(&project("gated", 1)?).await, check)?;
+    must(store.add_project(&project("ungated", 1)?).await, check)?;
+    let standard = MergeGates::standard();
+    let start = must(store.merge_gates(&gated).await, check)?;
+    ensure(start.as_ref() == Some(&standard), check, &start)?;
+
+    let without = valid(standard.changed(GateChange::Remove(GateKind::DesignSignOff)))?;
+    let record = GateRecord::of(
+        GateChange::Remove(GateKind::DesignSignOff),
+        valid(PlumeName::parse("sam"))?,
+        UnixMillis::new(9),
+    );
+    must(
+        store
+            .change_merge_gates(&gated, &standard, &without, &record)
+            .await,
+        check,
+    )?;
+    let kept = must(store.merge_gates(&gated).await, check)?;
+    ensure(kept.as_ref() == Some(&without), check, &kept)?;
+    let untouched = must(store.merge_gates(&other).await, check)?;
+    ensure(untouched.as_ref() == Some(&standard), check, &untouched)?;
+    let changes = must(store.merge_gate_changes(&gated).await, check)?;
+    ensure(changes == vec![record.clone()], check, &changes)?;
+
+    let stale = store
+        .change_merge_gates(&gated, &standard, &standard, &record)
+        .await;
+    ensure(matches!(stale, Err(ChatWriteError::Changed)), check, &stale)?;
+    let missing = store
+        .change_merge_gates(&project_id("nowhere")?, &standard, &without, &record)
+        .await;
+    ensure(
+        matches!(missing, Err(ChatWriteError::UnknownProject)),
+        check,
+        &missing,
+    )?;
+    must(store.remove_project(&gated).await, check)?;
+    let gone = must(store.merge_gate_changes(&gated).await, check)?;
+    ensure(gone.is_empty(), check, &gone)?;
+    must(store.remove_project(&other).await, check)
 }
 
 async fn keeps_one_sign_off_for_each_design<S: ChatStore>(store: &S) -> Result<(), Breach> {
@@ -1111,6 +1167,7 @@ pub async fn run<S: ChatStore + ItemStore>(store: &S) -> Result<(), Breach> {
     keeps_every_version_of_a_design(store).await?;
     keeps_a_preview_for_each_version_of_a_design(store).await?;
     keeps_one_sign_off_for_each_design(store).await?;
+    keeps_the_gates_of_a_project_with_each_change(store).await?;
     archives_work_and_brings_it_back(store).await?;
     removes_work_with_its_messages(store).await?;
     removes_a_project_with_all_of_it(store).await?;

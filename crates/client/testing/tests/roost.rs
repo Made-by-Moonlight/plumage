@@ -12,6 +12,8 @@ mod roost {
     mod pull_request;
     mod removal;
     mod repos;
+    mod suspended;
+    mod waiting;
     mod watch;
 
     use std::future::{Future, poll_fn};
@@ -91,6 +93,8 @@ mod roost {
             verdict: None,
             commit: None,
             evidence: None,
+            points: Vec::new(),
+            results: None,
         })
     }
 
@@ -453,6 +457,7 @@ mod roost {
         let built = plumage_client_app::RunReport {
             session: "built".to_owned(),
             started_at: plumage_kernel::UnixMillis::new(1),
+            ended_at: plumage_kernel::UnixMillis::new(2),
             harness: "claude".to_owned(),
             model: Some("sonnet".to_owned()),
             tokens: None,
@@ -541,6 +546,7 @@ mod roost {
         let built = plumage_client_app::RunReport {
             session: "again".to_owned(),
             started_at: plumage_kernel::UnixMillis::new(2),
+            ended_at: plumage_kernel::UnixMillis::new(2),
             harness: "codex".to_owned(),
             model: None,
             tokens: None,
@@ -582,6 +588,8 @@ mod roost {
             verdict: Some(Verdict::Pass),
             commit: None,
             evidence: None,
+            points: Vec::new(),
+            results: None,
         });
         agent([WHOAMI, verdict])
     }
@@ -768,6 +776,8 @@ mod roost {
                 verdict: Some(verdict),
                 commit: None,
                 evidence: None,
+                points: Vec::new(),
+                results: None,
             });
             world.0.harnesses.next_agent(agent([WHOAMI, judge]));
             world.0.harnesses.next_agent(agent([

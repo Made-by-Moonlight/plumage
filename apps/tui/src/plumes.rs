@@ -171,6 +171,8 @@ fn plumes_text(
             let spent = today.get(&plume.plume).copied().unwrap_or_default();
             lines.push(format!("    today: {}", total_text(&spent)));
         }
+        let waiting = plume.waiting.iter();
+        lines.extend(waiting.map(|one| format!("    {}", one.words)));
         let notices = plume.notices.iter();
         lines.extend(notices.map(|notice| format!("    note: {notice}")));
     }
@@ -634,6 +636,7 @@ mod tests {
     use plumage_client_app::{
         BoardView, Card, CardState, ChosenIdentity, Doing, GaveUp, GitIdentity, HeldBack,
         IdentitySource, PlumeStatus, RemoteAddress, Removed, RepoSource, RoostStatus, Toolchain,
+        WaitingWork,
     };
     use plumage_kernel::{ItemCost, ItemKind, ItemName, Micros, RepoName, Title, UnixMillis};
 
@@ -668,6 +671,7 @@ mod tests {
             Doing::Working { .. }
             | Doing::AwaitingCheck { .. }
             | Doing::Checking { .. }
+            | Doing::Merging { .. }
             | Doing::Held { .. }
             | Doing::Faulty { .. }
             | Doing::ClearingUp
@@ -685,6 +689,7 @@ mod tests {
     fn prints_one_line_for_each_plume() {
         let item = || ItemName::parse("token-rotation").unwrap();
         let plume = |name: &str, doing: Doing, notices: &[&str]| PlumeStatus {
+            waiting: Vec::new(),
             plume: name.parse().unwrap(),
             harness: "claude".to_owned(),
             repo: repo_while(&doing),
@@ -785,6 +790,43 @@ mod tests {
     }
 
     #[test]
+    fn shows_what_waits_under_the_plume_that_does_something_else() {
+        let status = PlumeStatus {
+            waiting: vec![WaitingWork {
+                work: "tokens".parse().unwrap(),
+                words: "merging tokens: waiting for its checks".to_owned(),
+            }],
+            plume: "barn".parse().unwrap(),
+            harness: "claude".to_owned(),
+            repo: Some("plumage".parse().unwrap()),
+            doing: Doing::Working {
+                item: "paint".parse().unwrap(),
+            },
+            identity: None,
+            notices: Vec::new(),
+        };
+        let roost = RoostStatus {
+            designer: None,
+            paused: None,
+            plumes: vec![status],
+            advice: Vec::new(),
+            toolchain: Toolchain::default(),
+            work_limit: None,
+            resource_limit: None,
+            enforcement: None,
+            identity: None,
+            repos: Vec::new(),
+        };
+        let now = UnixMillis::new(0);
+        insta::assert_snapshot!(plumes_text(&roost, &BTreeMap::new(), &[], None, now), @"
+        no repos here yet; add one with `plumage repo add NAME REMOTE`
+        barn           claude       plumage          working on paint
+            commits as: nobody yet; `plumage identity` says how to set one
+            merging tokens: waiting for its checks
+        ");
+    }
+
+    #[test]
     fn says_how_many_items_an_idle_plume_gave_back_and_is_skipping() {
         let now = UnixMillis::new(1_000);
         let card = |name: &str| Card {
@@ -800,10 +842,13 @@ mod tests {
             to_explain: None,
             withdrawn: None,
             waits_on_withdrawn: Vec::new(),
+            suspended: None,
+            waits_on_suspended: Vec::new(),
             repo_gap: None,
             needs: Vec::new(),
             reworks: None,
             decided_in: None,
+            project: None,
             decision: None,
             claimed_before: true,
             picked_up_at: None,
@@ -823,6 +868,7 @@ mod tests {
         };
         let board = BoardView::arrange(now, vec![card("a"), card("b")]);
         let idle = |name: &str| PlumeStatus {
+            waiting: Vec::new(),
             plume: name.parse().unwrap(),
             harness: "claude".to_owned(),
             repo: None,
@@ -902,6 +948,7 @@ mod tests {
     #[test]
     fn says_who_each_plume_commits_as_and_how_to_change_it() {
         let plume = |name: &str, identity| PlumeStatus {
+            waiting: Vec::new(),
             plume: name.parse().unwrap(),
             harness: "claude".to_owned(),
             repo: None,
@@ -939,6 +986,7 @@ mod tests {
     fn says_that_the_machine_is_paused_even_without_plumes() {
         let since = Some(UnixMillis::new(0));
         let plume = |name: &str, item: Option<&str>, untold: Option<&str>| PlumeStatus {
+            waiting: Vec::new(),
             plume: name.parse().unwrap(),
             harness: "claude".to_owned(),
             repo: item.map(|_| "plumage".parse().unwrap()),
@@ -986,6 +1034,7 @@ mod tests {
     #[test]
     fn shows_what_each_plume_spent_today_and_what_reported_nothing() {
         let plume = |name: &str| PlumeStatus {
+            waiting: Vec::new(),
             plume: name.parse().unwrap(),
             harness: "claude".to_owned(),
             repo: None,
@@ -1036,6 +1085,7 @@ mod tests {
     #[test]
     fn names_the_features_waiting_when_every_plume_is_idle() {
         let idle = |name: &str| PlumeStatus {
+            waiting: Vec::new(),
             plume: name.parse().unwrap(),
             harness: "claude".to_owned(),
             repo: None,
