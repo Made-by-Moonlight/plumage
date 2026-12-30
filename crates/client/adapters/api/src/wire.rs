@@ -464,6 +464,7 @@ fn claimed_state(claim: &pb::Claimed) -> Result<CardState, WireError> {
         paused: claim.paused_at_ms.map(|since| Pausing {
             since: UnixMillis::new(since),
             until: UnixMillis::new(claim.expires_at_ms),
+            for_checks: claim.awaits_checks,
         }),
         failed_tries: claim.failed_tries,
         craft: claim.craft.as_ref().map(craft_of).transpose()?,
@@ -1506,6 +1507,7 @@ mod tests {
             renewed_at_ms: 2,
             expires_at_ms: 3,
             paused_at_ms: None,
+            awaits_checks: false,
             failed_tries: 2,
         }))))
         .unwrap();
@@ -1588,6 +1590,7 @@ mod tests {
             renewed_at_ms: 2,
             expires_at_ms: 3,
             paused_at_ms: None,
+            awaits_checks: false,
             failed_tries: 0,
             craft: Some(sent),
         }))))

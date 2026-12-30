@@ -503,7 +503,7 @@ impl InMemoryItemStore {
         }
         let mut items = self.items();
         let holding = items.values().any(|entry| {
-            matches!(entry.item.state_at(now), ItemState::Claimed(claim) if &claim.plume == plume)
+            matches!(entry.item.state_at(now), ItemState::Claimed(claim) if &claim.plume == plume && claim.keeps_from_other_work())
         });
         if holding {
             return Err(TakeError::AlreadyHolding);

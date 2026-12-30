@@ -59,6 +59,7 @@ pub fn item(item: &Item) -> pb::Item {
             },
             failed_tries: claim.failed_tries,
             craft: claim.craft.as_ref().map(craft),
+            awaits_checks: !claim.keeps_from_other_work(),
         }),
         ItemState::Done(done) => pb::item::State::Done(pb::Done {
             plume: done.by.to_string(),

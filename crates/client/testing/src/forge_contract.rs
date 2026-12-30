@@ -67,6 +67,22 @@ async fn pulls(
         let forge = stage.forge(Scene::Pull(state));
         let found = must(forge.pull_state(repo, branch).await, "the state is read")?;
         ensure(found == state, "the state is the forge's", (found, state))?;
+        let forge = stage.forge(Scene::Pull(state));
+        let pull = must(
+            forge.find(repo, branch).await,
+            "a pull request is looked for",
+        )?;
+        let found = match &pull {
+            None => PullState::Missing,
+            Some(pull) if pull.closed => PullState::Closed,
+            Some(pull) if pull.merged => PullState::Merged,
+            Some(_) => PullState::Open,
+        };
+        ensure(
+            found == state,
+            "looking for a pull request finds it as it stands and opens none",
+            (pull, state),
+        )?;
     }
     for merged in [false, true] {
         let forge = stage.forge(Scene::Pull(if merged {
