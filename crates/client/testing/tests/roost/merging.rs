@@ -1329,6 +1329,18 @@ fn held_at_your_approval(world: &World) -> (ProjectId, CommitId) {
     (project, commit)
 }
 
+impl World {
+    fn change_gate(&self, project: &ProjectId, change: GateChange) {
+        block_on(
+            self.0
+                .projects
+                .change_merge_gates(project, change, &plume("tawny")),
+        )
+        .unwrap();
+        self.doing_after(HOUR);
+    }
+}
+
 fn drop_your_approval(world: &World, project: &ProjectId) {
     block_on(world.0.projects.change_merge_gates(
         project,
@@ -1731,6 +1743,121 @@ fn cost_limit_is_set_per_project() {
     world.verify_with(Verdict::Pass);
 
     assert_eq!(world.0.forge.merges().len(), 1);
+}
+
+fn cost_of(world: &World, item: &str, dollars: u64) {
+    world.0.board.note_item_cost(
+        &name(item),
+        ItemCost {
+            priced: Micros(dollars * 1_000_000),
+            ..ItemCost::default()
+        },
+    );
+}
+
+#[test]
+fn cost_limit_counts_what_the_verification_cost_once_because_the_server_already_adds_it() {
+    let world = World::with_item("a");
+    in_project(
+        &world,
+        "frugal",
+        &[adds(Gate::CostLimit(Micros(5_000_000)))],
+    );
+    world.built_by_someone_else();
+    cost_of(&world, "a", 4);
+    cost_of(&world, "verify-a", 2);
+
+    world.verify_with(Verdict::Pass);
+
+    assert_eq!(world.0.forge.merges().len(), 1);
+    assert_eq!(world.item("a").card.merge_wait, None);
+}
+
+#[test]
+fn cost_limit_counts_a_reworked_piece_from_the_work_it_started_with() {
+    let world = World::with_item("a");
+    let project = in_project(
+        &world,
+        "frugal",
+        &[adds(Gate::CostLimit(Micros(5_000_000)))],
+    );
+    world.0.projects.item_sent_by(&name("a-rework-1"), &project);
+    let fixed = submitted_rework(&world);
+    cost_of(&world, "a", 7);
+    cost_of(&world, "a-rework-1", 1);
+    world.0.forge.push(&branch(), &fixed);
+    world.0.forge.report_ci(&fixed, CiState::Passed);
+    world.add_verification("verify-a-rework-1", Some("a-rework-1"));
+    world.0.harnesses.next_agent(judges(Verdict::Pass));
+
+    world.doing_after(HOUR);
+
+    assert_eq!(world.0.forge.merges(), []);
+    let wait = world.item("a-rework-1").card.merge_wait.expect("it waits");
+    assert_eq!(wait.gate, Some(GateKind::CostLimit));
+    assert!(wait.why.as_str().contains("$7.00"), "{}", wait.why);
+}
+
+#[test]
+fn work_held_at_cost_limit_merges_once_the_limit_is_raised_over_what_it_cost() {
+    let world = World::with_item("a");
+    let project = in_project(
+        &world,
+        "frugal",
+        &[adds(Gate::CostLimit(Micros(5_000_000)))],
+    );
+    world.built_by_someone_else();
+    cost_of_a(&world, 7);
+    world.verify_with(Verdict::Pass);
+    assert_eq!(world.0.forge.merges(), []);
+
+    world.change_gate(
+        &project,
+        GateChange::Set(Gate::CostLimit(Micros(10_000_000))),
+    );
+
+    assert_eq!(world.0.forge.merges().len(), 1);
+    assert_eq!(world.item("a").card.merge_wait, None);
+}
+
+#[test]
+fn work_held_at_cost_limit_stays_held_when_the_limit_is_raised_but_not_enough() {
+    let world = World::with_item("a");
+    let project = in_project(
+        &world,
+        "frugal",
+        &[adds(Gate::CostLimit(Micros(5_000_000)))],
+    );
+    world.built_by_someone_else();
+    cost_of_a(&world, 7);
+    world.verify_with(Verdict::Pass);
+
+    world.change_gate(
+        &project,
+        GateChange::Set(Gate::CostLimit(Micros(6_000_000))),
+    );
+
+    assert_eq!(world.0.forge.merges(), []);
+    let wait = world.item("a").card.merge_wait.expect("it waits");
+    assert_eq!(wait.gate, Some(GateKind::CostLimit));
+}
+
+#[test]
+fn run_a_command_leaves_no_checkout_behind_whether_it_passes_or_fails() {
+    for exit in [0, 1] {
+        let world = World::with_item("a");
+        in_project(&world, "gated", &[adds(command_gate("just gate"))]);
+        world.built_by_someone_else();
+        world.0.checks.on(
+            "just gate",
+            FakeCheck::Ends(CheckEnd::Exited(exit), b"out".to_vec()),
+        );
+
+        world.verify_with(Verdict::Pass);
+
+        assert_eq!(world.0.checks.ran().len(), 1);
+        assert_eq!(world.0.workspaces.checkouts(), 0, "exit {exit}");
+    }
 }
 
 const DROPS_DATA: &str = "ALTER TABLE items DROP COLUMN note;";

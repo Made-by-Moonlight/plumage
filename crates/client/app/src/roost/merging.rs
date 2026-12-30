@@ -13,17 +13,16 @@ use super::pulling::{merging, opened, read};
 use super::trouble::Trouble;
 use crate::{
     CheckOrder, CheckRunner as _, CheckoutOrder, CiState, Clock as _, Duty, Forge as _, MergeError,
-    MergeMethod, Mergeability, MergeabilityError, OpenPullRequestError, OpenReworkError,
+    MergeMethod, Mergeability, MergeabilityError, OpenPullRequestError, OpenReworkError, Place,
     ProjectApi as _, PullRequest, PullState, RepoSource, ReportMergeError, RoostPorts,
     VerifyAgainError, WithdrawItemError, Workspaces as _, full_reason,
 };
 
 const MOST_LINE: usize = 500;
 
-/// The work that is landed, and the verification that passed it, whose sessions it cost.
+/// The work that is landed.
 pub(super) struct Piece<'a> {
     pub work: &'a ItemName,
-    pub verification: Option<&'a ItemName>,
 }
 
 fn money(amount: Micros) -> String {
@@ -101,10 +100,7 @@ impl<P: RoostPorts> Keeper<P> {
             Err(error) => return Err(opened(error)),
         };
         let gates = self.gates_of(&work).await?;
-        let piece = Piece {
-            work: &work,
-            verification: Some(&verification.card.name),
-        };
+        let piece = Piece { work: &work };
         let landing = self.land(&source, &commit, &pull, &gates, &piece).await?;
         self.after_landing(&work, landing, &pull).await
     }
@@ -460,7 +456,20 @@ impl<P: RoostPorts> Keeper<P> {
     ) -> Result<Option<ItemName>, Trouble> {
         let gates = self.gates_of(work).await?;
         if gates.in_order().contains(&gate) {
-            return Ok(None);
+            let limit = gates.gates().iter().find_map(|held| match held {
+                Gate::CostLimit(limit) if gate == GateKind::CostLimit => Some(*limit),
+                Gate::CostLimit(_)
+                | Gate::FitsOnMain
+                | Gate::ChecksAreGreen
+                | Gate::MatchesItsSpec
+                | Gate::DesignSignOff
+                | Gate::YourApproval
+                | Gate::RunCommand(_) => None,
+            });
+            match limit {
+                Some(limit) if self.spent_on(work).await? <= limit => {}
+                Some(_) | None => return Ok(None),
+            }
         }
         Ok(cards
             .iter()
@@ -668,8 +677,9 @@ impl<P: RoostPorts> Keeper<P> {
         if self.ran.as_ref() == Some(&(commit.clone(), command.clone())) {
             return Ok(None);
         }
+        let order_plume = self.ledger.record().setup.plume;
         let order = CheckoutOrder {
-            plume: self.ledger.record().setup.plume,
+            plume: order_plume.clone(),
             repo: repo.clone(),
             commit: commit.clone(),
             keep_ignored: false,
@@ -682,9 +692,15 @@ impl<P: RoostPorts> Keeper<P> {
             toolchain: self.toolchain(),
         };
         let scribe = Arc::new(Scribe::new(Arc::clone(&self.ledger)));
-        let outcome = self.ports.checks().run(&order, scribe).await?;
+        let outcome = self.ports.checks().run(&order, scribe).await;
+        let place = Place {
+            plume: order_plume,
+            repo: repo.name.clone(),
+        };
+        let closed = self.ports.workspaces().close_checkout(&place).await;
+        let outcome = outcome?;
         self.ledger.clear_away().await?;
-        self.clean_up().await?;
+        closed?;
         let run = outcome.into_run(&order, 1);
         if run.passed {
             self.ran = Some((commit.clone(), command.clone()));
@@ -695,15 +711,20 @@ impl<P: RoostPorts> Keeper<P> {
         Ok(Some(Landing::CommandFailed(facts)))
     }
 
+    async fn spent_on(&self, work: &ItemName) -> Result<Micros, Trouble> {
+        let mut first = self.read(work).await?;
+        while let Some(reworked) = first.card.reworks.clone() {
+            first = self.read(&reworked).await?;
+        }
+        Ok(first.cost.priced)
+    }
+
     async fn within_cost(
         &self,
         piece: &Piece<'_>,
         limit: Micros,
     ) -> Result<Option<Landing>, Trouble> {
-        let mut spent = self.read(piece.work).await?.cost.priced;
-        if let Some(verification) = piece.verification {
-            spent = spent + self.read(verification).await?.cost.priced;
-        }
+        let spent = self.spent_on(piece.work).await?;
         Ok((spent > limit).then(|| {
             Landing::OverCost(format!(
                 "it cost more than the limit of ${}: ${} was spent",

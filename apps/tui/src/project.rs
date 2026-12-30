@@ -1128,6 +1128,36 @@ mod tests {
     }
 
     #[test]
+    fn gates_with_a_setting_are_listed_with_it_and_who_decides() {
+        let gates = plumage_kernel::MergeGates::standard()
+            .changed(plumage_kernel::GateChange::Add {
+                gate: plumage_kernel::Gate::parse("run-command:just gate").unwrap(),
+                place: None,
+            })
+            .unwrap()
+            .changed(plumage_kernel::GateChange::Add {
+                gate: plumage_kernel::Gate::parse("cost-limit:5.00").unwrap(),
+                place: None,
+            })
+            .unwrap();
+        let shown = plumage_client_app::ProjectGates {
+            gates,
+            changes: Vec::new(),
+        };
+        let text = gates_text(&plumage_kernel::ProjectId::parse("shop").unwrap(), &shown);
+        assert!(
+            text.contains(
+                "6. Run a command (just gate) (run-command:just gate): decided by Plumage\n"
+            ),
+            "{text}"
+        );
+        assert!(
+            text.contains("7. Cost limit ($5.00) (cost-limit:5.00): decided by Plumage, then by a person if it costs more"),
+            "{text}"
+        );
+    }
+
+    #[test]
     fn gates_are_listed_in_order_with_who_changed_them_and_when() {
         let gates = plumage_kernel::MergeGates::standard()
             .changed(plumage_kernel::GateChange::Remove(

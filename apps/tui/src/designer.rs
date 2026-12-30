@@ -287,11 +287,14 @@ mod tests {
             vec!["gates", "add", "careful", "your-approval"],
             vec!["gates", "remove", "careful", "your-approval"],
             vec!["gates", "move", "careful", "your-approval", "4"],
+            vec!["gates", "add", "careful", "cost-limit:5.00"],
+            vec!["gates", "set", "careful", "cost-limit:8.00"],
         ] {
             let mut change = command(&args);
             kite().prepare(&mut change).unwrap();
             let Command::Project(ProjectCommand::Gates(
                 GatesCommand::Add { person, .. }
+                | GatesCommand::Set { person, .. }
                 | GatesCommand::Remove { person, .. }
                 | GatesCommand::Move { person, .. },
             )) = change

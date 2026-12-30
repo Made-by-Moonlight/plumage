@@ -216,10 +216,7 @@ impl<P: RoostPorts> Keeper<P> {
         pull: &PullRequest,
     ) -> Result<Ready, Trouble> {
         let gates = self.gates_of(name).await?;
-        let piece = Piece {
-            work: name,
-            verification: None,
-        };
+        let piece = Piece { work: name };
         let landing = self.land(repo, commit, pull, &gates, &piece).await?;
         self.ready_after_landing(name, landing)
     }
