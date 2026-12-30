@@ -7,8 +7,8 @@ use plumage_client_domain::{Brief, Links};
 use plumage_kernel::{
     ChatFiling, CheckCommand, Choice, Choices, ChoicesError, CommitId, CommitIdError, DecisionId,
     DraftItem, EntryKind, EntryName, Finding, ItemName, Line, NameError, Outcome, Phase,
-    PointResult, Prose, QuestionText, Remark, RepoName, Results, ResultsError, Ruling, Statement,
-    StatusSource, Tag, TextError, Title, TitleError, Verdict, WorkId,
+    PointResult, Prose, QuestionText, Remark, RepoName, Results, ResultsError, Ruling,
+    SmallDifference, Statement, StatusSource, Tag, TextError, Title, TitleError, Verdict, WorkId,
 };
 use rmcp::model::Tool;
 use serde::Deserialize;
@@ -46,6 +46,7 @@ const CHOICES: &str = "choices";
 const POINTS: &str = "points";
 const RESULTS: &str = "results";
 const OTHER_FAULT: &str = "other_fault";
+const SMALL_DIFFERENCES: &str = "small_differences";
 
 const DEFAULT_RECALL_LIMIT: usize = 10;
 const MAX_RECALL_LIMIT: usize = 50;
@@ -90,6 +91,8 @@ pub(crate) enum CallProblem {
     FileUnder,
     #[error("`results` is wrong: {0}")]
     Results(#[source] ResultsError),
+    #[error("`small_differences` is wrong: {0}")]
+    SmallDifference(#[source] TextError),
     #[error("`results` is wrong: point {0} failed, so it needs `wrong` and `to_do`")]
     FailedWithoutWords(usize),
 }
@@ -120,6 +123,14 @@ struct SubmitArguments {
     points: Option<Vec<PointArgument>>,
     results: Option<Vec<ResultArgument>>,
     other_fault: Option<String>,
+    small_differences: Option<Vec<SmallDifferenceArgument>>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SmallDifferenceArgument {
+    screen: String,
+    what: String,
 }
 
 #[derive(Deserialize)]
@@ -617,12 +628,27 @@ fn status_tool() -> Tool {
 fn found(
     results: Option<Vec<ResultArgument>>,
     other_fault: Option<String>,
+    small_differences: Option<Vec<SmallDifferenceArgument>>,
 ) -> Result<Option<Results>, CallProblem> {
     let other = optional("other_fault", other_fault)?;
+    let small = small_differences
+        .unwrap_or_default()
+        .into_iter()
+        .map(|given| {
+            Ok(SmallDifference {
+                screen: Line::parse(&given.screen).map_err(CallProblem::SmallDifference)?,
+                what: Prose::parse(&given.what).map_err(CallProblem::SmallDifference)?,
+            })
+        })
+        .collect::<Result<Vec<_>, CallProblem>>()?;
     let Some(given) = results else {
-        return other
-            .map(|other| Results::new(Vec::new(), Some(other)).map_err(CallProblem::Results))
-            .transpose();
+        return if other.is_none() && small.is_empty() {
+            Ok(None)
+        } else {
+            Results::new(Vec::new(), other)
+                .map(|results| Some(results.with_small(small)))
+                .map_err(CallProblem::Results)
+        };
     };
     let points = given
         .into_iter()
@@ -645,7 +671,7 @@ fn found(
         })
         .collect::<Result<Vec<_>, CallProblem>>()?;
     Results::new(points, other)
-        .map(Some)
+        .map(|results| Some(results.with_small(small)))
         .map_err(CallProblem::Results)
 }
 
@@ -658,8 +684,9 @@ fn submit_call(arguments: Map<String, Value>) -> Result<AgentCall, CallProblem> 
         points,
         results,
         other_fault,
+        small_differences,
     } = read(arguments)?;
-    let results = found(results, other_fault)?;
+    let results = found(results, other_fault, small_differences)?;
     let points = points
         .unwrap_or_default()
         .iter()
@@ -726,6 +753,14 @@ fn submit_tool() -> Tool {
             (
                 OTHER_FAULT,
                 "Verifier only: a fault that belongs to no point. Any makes the verdict `fail`.",
+            ),
+            (
+                SMALL_DIFFERENCES,
+                "Verifier only: what differs from the design on a screen, and is small: nothing \
+                     is missing, unreadable, misleading, out of reach by keyboard or cut off, such \
+                     as a shade or a gap. Give the `screen` and `what` for each. They are not \
+                     faults: work with only these passes, and they are gathered in one follow-up \
+                     item for the screen. Anything bigger is a fault.",
             ),
             (
                 POINTS,
@@ -1139,6 +1174,23 @@ fn results_schema(meaning: &str) -> Value {
     )
 }
 
+fn small_differences_schema(meaning: &str) -> Value {
+    answers_schema(
+        &[
+            (
+                "screen",
+                json!({"type": "string", "description": "The screen it is on."}),
+            ),
+            (
+                "what",
+                json!({"type": "string", "description": "What differs, and what it should be."}),
+            ),
+        ],
+        &["screen", "what"],
+        meaning,
+    )
+}
+
 fn points_schema(meaning: &str) -> Value {
     answers_schema(
         &[
@@ -1185,6 +1237,7 @@ fn field_schema(field: &str, meaning: &str) -> Value {
             json!({"type": "array", "items": items, "description": meaning})
         }
         RESULTS => results_schema(meaning),
+        SMALL_DIFFERENCES => small_differences_schema(meaning),
         POINTS => points_schema(meaning),
         PARTS => parts_schema(meaning),
         DECISION => {
@@ -1488,6 +1541,7 @@ mod tests {
                 | CallProblem::Commit { .. }
                 | CallProblem::NoDecision(_)
                 | CallProblem::Results(_)
+                | CallProblem::SmallDifference(_)
                 | CallProblem::FailedWithoutWords(_)
                 | CallProblem::FileUnder => "other",
             };
@@ -1655,6 +1709,38 @@ mod tests {
             panic!("expected a submit");
         };
         assert_eq!(results.unwrap().verdict(), Verdict::Fail);
+    }
+
+    #[test]
+    fn a_submit_carries_small_differences_that_do_not_change_the_verdict() {
+        let arguments = json!({
+            "summary": "x",
+            "verdict": "pass",
+            "results": [{"point": 1, "passed": true}],
+            "small_differences": [
+                {"screen": "Under way", "what": "The gap is 8, not 12."},
+            ],
+        });
+        let AgentCall::Submit { results, .. } = parse("submit", object(arguments)).unwrap() else {
+            panic!("expected a submit");
+        };
+        let results = results.unwrap();
+        assert_eq!(results.verdict(), Verdict::Pass);
+        assert_eq!(results.small().len(), 1);
+        let alone = json!({
+            "summary": "x",
+            "small_differences": [{"screen": "Planned", "what": "Grey, not black."}],
+        });
+        let AgentCall::Submit { results, .. } = parse("submit", object(alone)).unwrap() else {
+            panic!("expected a submit");
+        };
+        assert_eq!(results.unwrap().small().len(), 1);
+        let blank = json!({"summary": "x", "small_differences": [{"screen": " ", "what": "x"}]});
+        let problem = parse("submit", object(blank)).unwrap_err().to_string();
+        assert!(
+            problem.contains("`small_differences` is wrong"),
+            "{problem}"
+        );
     }
 
     #[test]

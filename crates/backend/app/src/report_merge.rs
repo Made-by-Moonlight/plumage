@@ -2,6 +2,7 @@ use plumage_backend_domain::{ItemState, Task};
 use plumage_kernel::{Fault, ItemName, MergeWait};
 
 use crate::following::{follow, merged};
+use crate::small_differences::file_on_merge;
 use crate::{ChatStore, Clock, ItemStore, ItemStoreError, MAX_ATTEMPTS, UpdateError, UsageStore};
 use plumage_backend_domain::MergeWaitError;
 
@@ -57,12 +58,24 @@ impl<S: ItemStore + UsageStore + ChatStore, C: Clock> ReportMerge<'_, S, C> {
                         (Task::Work, ItemState::Done(_))
                     );
                 if landed {
+                    file_on_merge(self.store, name, now)
+                        .await
+                        .map_err(unavailable)?;
                     merged(self.store, name, now).await.map_err(unavailable)?;
                 }
                 return Ok(());
             }
             match self.store.update(&changed, stored.revision).await {
                 Ok(()) => {
+                    if wait.is_none()
+                        && stored.item.merge_wait.is_some()
+                        && changed.withdrawn.is_none()
+                        && matches!(changed.task, Task::Work)
+                    {
+                        file_on_merge(self.store, name, now)
+                            .await
+                            .map_err(unavailable)?;
+                    }
                     follow(self.store, now, Some(&stored.item), &changed)
                         .await
                         .map_err(unavailable)?;

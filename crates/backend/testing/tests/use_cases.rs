@@ -25,8 +25,8 @@ mod board {
     use plumage_kernel::{
         CheckCommand, Choices, CommitId, DecisionId, Finding, ItemName, Line, MergeWait, Outcome,
         Phase, PlumeName, PointResult, Project, ProjectId, Prose, QuestionId, QuestionText,
-        ReleaseReason, Remark, RepoName, Results, ResultsError, ReworkReason, StatusSource,
-        StepKind, Title, UnixMillis, Verdict, VerifyAgainReason, VerifyWhen, WorkId,
+        ReleaseReason, Remark, RepoName, Results, ResultsError, ReworkReason, SmallDifference,
+        StatusSource, StepKind, Title, UnixMillis, Verdict, VerifyAgainReason, VerifyWhen, WorkId,
     };
 
     const LEASE: Lease = Lease {
@@ -3053,6 +3053,184 @@ mod board {
         )
         .unwrap();
         assert!(board.verified.contains(&rework));
+    }
+
+    fn small(screen: &str, what: &str) -> SmallDifference {
+        SmallDifference {
+            screen: Line::parse(screen).unwrap(),
+            what: Prose::parse(what).unwrap(),
+        }
+    }
+
+    fn pass_with_small(world: &World, raw: &str, found: Vec<SmallDifference>) {
+        let verification = world.build(raw, "tawny");
+        world.claim(verification.as_str(), "snowy").unwrap();
+        let results = Results::new(Vec::new(), None).unwrap().with_small(found);
+        let passed = world.judge_with(verification.as_str(), "snowy", Verdict::Pass, Some(results));
+        assert_eq!(passed.unwrap(), None);
+    }
+
+    fn follow_ups(world: &World) -> Vec<Item> {
+        block_on(world.store.list())
+            .unwrap()
+            .into_iter()
+            .map(|stored| stored.item)
+            .filter(|item| {
+                matches!(item.task, Task::Work)
+                    && item
+                        .tags
+                        .iter()
+                        .any(|tag| tag.as_str() == "small-differences")
+            })
+            .collect()
+    }
+
+    #[test]
+    fn work_with_only_small_differences_passes_and_one_follow_up_holds_them_when_it_merges() {
+        let world = World::new();
+        world.add("x", Task::Work).unwrap();
+        pass_with_small(
+            &world,
+            "x",
+            vec![
+                small("Under way", "The gap is 8, not 12."),
+                small("Under way", "The title is grey, not black."),
+            ],
+        );
+        assert!(matches!(world.get("x").unwrap().state, ItemState::Done(_)));
+        assert_eq!(follow_ups(&world), Vec::new());
+
+        world.report_merge("x", None).unwrap();
+        world.report_merge("x", None).unwrap();
+
+        let [follow_up] = follow_ups(&world).try_into().unwrap();
+        assert_eq!(follow_up.title.as_str(), "Small differences on Under way");
+        assert!(!follow_up.priority);
+        assert!(matches!(follow_up.state, ItemState::Open));
+        let why = follow_up.brief.why.unwrap();
+        assert!(why.as_str().contains("The gap is 8, not 12."));
+        assert!(why.as_str().contains("The title is grey, not black."));
+    }
+
+    #[test]
+    fn small_differences_of_several_screens_make_one_follow_up_for_each() {
+        let world = World::new();
+        world.add("x", Task::Work).unwrap();
+        pass_with_small(
+            &world,
+            "x",
+            vec![small("Under way", "A."), small("Planned", "B.")],
+        );
+
+        world.report_merge("x", None).unwrap();
+
+        assert_eq!(follow_ups(&world).len(), 2);
+    }
+
+    #[test]
+    fn a_second_set_of_small_differences_joins_the_follow_up_that_is_still_open() {
+        let world = World::new();
+        world.add("x", Task::Work).unwrap();
+        world.add("y", Task::Work).unwrap();
+        pass_with_small(&world, "x", vec![small("Under way", "First difference.")]);
+        world.report_merge("x", None).unwrap();
+        pass_with_small(&world, "y", vec![small("Under way", "Second difference.")]);
+
+        world.report_merge("y", None).unwrap();
+
+        let [follow_up] = follow_ups(&world).try_into().unwrap();
+        let why = follow_up.brief.why.unwrap();
+        assert!(why.as_str().contains("First difference."));
+        assert!(why.as_str().contains("Second difference."));
+    }
+
+    #[test]
+    fn small_differences_found_after_the_work_merged_are_filed_when_the_verdict_passes() {
+        let world = World::new();
+        world.add("x", Task::Work).unwrap();
+        let verification = world.build("x", "tawny");
+        world.report_merge("x", None).unwrap();
+        assert_eq!(follow_ups(&world), Vec::new());
+
+        world.claim(verification.as_str(), "snowy").unwrap();
+        let results = Results::new(Vec::new(), None)
+            .unwrap()
+            .with_small(vec![small("Planned", "The gap is 8, not 12.")]);
+        world
+            .judge_with(verification.as_str(), "snowy", Verdict::Pass, Some(results))
+            .unwrap();
+
+        assert_eq!(follow_ups(&world).len(), 1);
+    }
+
+    #[test]
+    fn a_follow_up_whose_work_has_small_differences_makes_no_follow_up_of_its_own() {
+        let world = World::new();
+        world.add("x", Task::Work).unwrap();
+        pass_with_small(&world, "x", vec![small("Under way", "First difference.")]);
+        world.report_merge("x", None).unwrap();
+        let [follow_up] = follow_ups(&world).try_into().unwrap();
+
+        pass_with_small(
+            &world,
+            follow_up.name.as_str(),
+            vec![small("Under way", "Another difference.")],
+        );
+        world.report_merge(follow_up.name.as_str(), None).unwrap();
+
+        assert_eq!(follow_ups(&world).len(), 1);
+    }
+
+    #[test]
+    fn a_real_fault_still_fails_and_its_small_differences_go_to_the_next_builder() {
+        let world = World::new();
+        world.add_here_judging("x");
+        let verification = world.build("x", "tawny");
+        world.claim(verification.as_str(), "snowy").unwrap();
+        let results = Results::new(
+            vec![
+                PointResult {
+                    point: 1,
+                    finding: Finding::Failed {
+                        wrong: Prose::parse("Old tokens still work.").unwrap(),
+                        to_do: Prose::parse("Revoke them.").unwrap(),
+                    },
+                },
+                PointResult {
+                    point: 2,
+                    finding: Finding::Passed,
+                },
+                PointResult {
+                    point: 3,
+                    finding: Finding::Passed,
+                },
+            ],
+            None,
+        )
+        .unwrap()
+        .with_small(vec![small("Under way", "The gap is 8, not 12.")]);
+
+        let rework = world
+            .judge_with(verification.as_str(), "snowy", Verdict::Fail, Some(results))
+            .unwrap()
+            .unwrap();
+
+        let told = block_on(world.store.detail(&rework)).unwrap().unwrap();
+        let learned: Vec<String> = told
+            .progress
+            .iter()
+            .filter_map(|entry| entry.note.learned.as_ref())
+            .map(|learned| learned.as_str().to_owned())
+            .collect();
+        assert!(
+            learned
+                .iter()
+                .any(|learned| learned.contains("The gap is 8, not 12.")),
+            "{learned:?}"
+        );
+        assert_eq!(follow_ups(&world), Vec::new());
+        world.report_merge("x", None).unwrap();
+        assert_eq!(follow_ups(&world), Vec::new());
     }
 
     fn marks(world: &World, raw: &str) -> Vec<MarkedStep> {
