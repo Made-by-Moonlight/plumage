@@ -1,5 +1,8 @@
-use plumage_kernel::{DesignVersion, SignOff};
+use crate::{DesignVersion, SignOff};
 
+/// The latest version of each named design that no person has signed off since it was drawn: it
+/// has no sign-off, or a newer version was drawn after the last one. A sign-off stays on the
+/// version it picked.
 pub fn awaiting_sign_off(versions: &[DesignVersion], sign_offs: &[SignOff]) -> Vec<DesignVersion> {
     let mut latest: Vec<&DesignVersion> = Vec::new();
     for version in versions {
@@ -24,7 +27,7 @@ pub fn awaiting_sign_off(versions: &[DesignVersion], sign_offs: &[SignOff]) -> V
 #[cfg(test)]
 mod tests {
     use super::*;
-    use plumage_kernel::{Line, PlumeName, UnixMillis};
+    use crate::{Line, PlumeName, UnixMillis};
 
     fn version(name: &str, version: u32, at: i64) -> DesignVersion {
         DesignVersion {
