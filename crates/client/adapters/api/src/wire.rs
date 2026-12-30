@@ -14,7 +14,7 @@ use plumage_client_domain::{
 };
 use plumage_kernel::{
     AnswerText, BranchName, CheckCommand, CheckOutput, Choice, Choices, ChoicesError, CommitId,
-    CommitIdError, Craft, Decision, DecisionId, DesignWait, EntryName, FieldChange, Finding,
+    CommitIdError, Craft, Decision, DecisionId, DesignWait, EntryName, FieldChange, Finding, Gate,
     GateError, GateKind, Giver, ImageError, IssueRef, IssueRefError, ItemCost, ItemEdit, ItemField,
     ItemKind, ItemLevel, ItemName, Line, MergeWait, Micros, NameError, Opening, Outcome, Phase,
     PlumeName, PlumePresence, PlumeRole, ProjectId, Prose, Question, QuestionId, QuestionText,
@@ -243,6 +243,13 @@ pub fn work_id(field: &'static str, raw: &str) -> Result<WorkId, WireError> {
 
 pub fn gate(field: &'static str, raw: &str) -> Result<GateKind, WireError> {
     GateKind::from_slug(raw).ok_or_else(|| WireError::UnknownGate {
+        field,
+        raw: raw.to_owned(),
+    })
+}
+
+pub fn gate_with_setting(field: &'static str, raw: &str) -> Result<Gate, WireError> {
+    Gate::parse(raw).map_err(|_unreadable| WireError::UnknownGate {
         field,
         raw: raw.to_owned(),
     })
