@@ -503,6 +503,7 @@ pub struct AgentSession<B, W> {
     unrecorded: Vec<Leftovers>,
     /// Set for a designer's session that answers in the chat of one piece of work.
     pub(super) chatting: Option<Box<WorkBrief>>,
+    pub(super) known: String,
     /// How current the folder a designer reads is.
     pub(super) freshness: Freshness,
     /// Tells a command a designer proposes as a check from a sentence. Unset, nothing is refused.
@@ -549,6 +550,7 @@ impl<B: BoardApi, W: Workspaces> AgentSession<B, W> {
             programs: None,
             watch: None,
             seen_entries: BTreeMap::new(),
+            known: String::new(),
         })
     }
 
@@ -573,7 +575,15 @@ impl<B: BoardApi, W: Workspaces> AgentSession<B, W> {
             programs: None,
             watch: None,
             seen_entries: BTreeMap::new(),
+            known: String::new(),
         }
+    }
+
+    /// Gives a designer's session what Plumage knows that fits the message and the project.
+    #[must_use]
+    pub fn knowing(mut self, known: String) -> Self {
+        self.known = known;
+        self
     }
 
     /// Tells a designer's session that its folder is not the latest default branch.

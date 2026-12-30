@@ -9,12 +9,14 @@ mod chain;
 mod cost;
 mod detail;
 mod feature_page;
+mod found;
 mod guarded;
 mod issue;
 mod lineage;
 mod overlap;
 mod question;
 mod semantic;
+mod standing;
 mod under_way;
 
 pub use age::{age_label, span_label};
@@ -40,6 +42,7 @@ pub use detail::{
 pub use feature_page::{
     EventAnswer, EventChoice, EventKind, FeatureEvent, FeatureLine, FeaturePage,
 };
+pub use found::{MOST_FOUND_LINES, Said, Searchable, find_lines, read_in_full_hint};
 pub use guarded::Guarded;
 pub use issue::{IssueReading, IssueText, LinkedIssue, UnreadIssue};
 pub use lineage::{
@@ -48,6 +51,7 @@ pub use lineage::{
 pub use overlap::{Footprint, Overlap, Weight, overlap};
 pub use question::{AskedQuestion, QuestionsView};
 pub use semantic::{is_semantic, pull_title};
+pub use standing::{CONTEXT_LIMIT, KnownFact, OpenThread, clipped, knowing, standing_line};
 pub use under_way::{
     Attention, BUCKETS, Feature, GateStop, Home, ProjectFeatures, SignOff, Stretch, Thread,
     UnderWay, family_names,

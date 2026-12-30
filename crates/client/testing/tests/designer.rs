@@ -9,18 +9,19 @@ mod designer {
     use futures_executor::block_on;
     use plumage_client_app::{
         AgentAnswer, AgentCall, AgentSession, Assignee, BrainCallError, CheckRunner as _,
-        CheckoutError, Clock as _, CommandAccess, DrawError, Freshness, Keeper, Place,
-        PlumageCommand, PlumeSetup, ProjectApi as _, REMOTE_CUT_OFF, ReadRepoError, ReadingOrder,
-        RemoteAddress, Reply, RepoSource, Role, Roost, Seat, Standing, Toolchain, Workspaces,
-        WriteReplyError,
+        CheckoutError, Clock as _, CommandAccess, DesignerContext, DrawError, Freshness, Keeper,
+        Place, PlumageCommand, PlumeSetup, ProjectApi as _, REMOTE_CUT_OFF, ReadRepoError,
+        ReadingOrder, RemoteAddress, Reply, RepoSource, Role, Roost, Seat, Standing, Toolchain,
+        Workspaces, WriteReplyError,
     };
     use plumage_client_testing::workspace_contract::{DEFAULT_BRANCH, Hands as _};
     use plumage_client_testing::{
         FakeAgent, FakeBoardApi, FakeClock, FakeEnding, FakeRoostPorts, FakeStep, FakeWorkspaces,
     };
     use plumage_kernel::{
-        ChatFiling, ChatImage, DecisionId, DraftItem, ItemName, PlumeName, Preview, Project,
-        ProjectId, Prose, RepoName, Ruling, Title, TokenUsage, UnixMillis, Work, WorkId, WorkState,
+        BrainEntry, ChatFiling, ChatImage, DecisionId, DraftItem, EntryKind, EntryName, ItemName,
+        PlumeName, Preview, Project, ProjectId, Prose, RepoName, Ruling, Title, TokenUsage,
+        UnixMillis, Work, WorkId, WorkState,
     };
 
     const HOUR: Duration = Duration::from_hours(1);
@@ -380,6 +381,157 @@ mod designer {
         ] {
             assert!(text.contains(told), "{told:?} missing from {text}");
         }
+    }
+
+    fn fact(name: &str, text: &str) -> BrainEntry {
+        BrainEntry {
+            name: EntryName::parse(name).unwrap(),
+            kind: EntryKind::Feature,
+            text: Prose::parse(text).unwrap(),
+            repos: vec![repo()],
+            paths: Vec::new(),
+            tags: Vec::new(),
+            links: Vec::new(),
+            confirmed_by: None,
+            stale: false,
+            over_limit: false,
+            retired: false,
+        }
+    }
+
+    fn chatting_with(ports: &FakeRoostPorts, known: &str) -> String {
+        let brief = block_on(
+            ports
+                .projects
+                .read_work_brief(&project(), &WorkId::parse("store").unwrap()),
+        )
+        .unwrap();
+        let mut session = AgentSession::chatting(
+            ports.board.clone(),
+            FakeWorkspaces::new(),
+            seat(),
+            "/checks/owl/plumage".into(),
+            brief,
+        )
+        .knowing(known.to_owned());
+        block_on(session.answer(AgentCall::Whoami)).text
+    }
+
+    fn known_for(ports: &FakeRoostPorts) -> String {
+        let brief = block_on(
+            ports
+                .projects
+                .read_work_brief(&project(), &WorkId::parse("store").unwrap()),
+        )
+        .unwrap();
+        block_on(
+            DesignerContext {
+                brain: &ports.board,
+                projects: &ports.projects,
+            }
+            .run(&brief, &[repo()]),
+        )
+    }
+
+    #[test]
+    fn a_chat_designer_is_given_the_facts_it_holds_and_how_things_stand() {
+        let ports = chat_ports();
+        ports.board.put_brain_entry(fact(
+            "likes-short-answers",
+            "The person wants short answers and no lists.",
+        ));
+        said(&ports, "store");
+        let known = known_for(&ports);
+        assert!(
+            known.contains("| - likes-short-answers: The person wants short answers and no lists."),
+            "{known}"
+        );
+        assert!(
+            known.contains("How things stand: 2 open. Waiting for the person: none."),
+            "{known}"
+        );
+        assert!(known.contains("`plumage find WORDS`"), "{known}");
+        let text = chatting_with(&ports, &known);
+        assert!(text.contains(&known), "{text}");
+    }
+
+    #[test]
+    fn a_chat_designer_is_told_about_the_work_that_waits_for_the_person_and_the_work_that_is_stuck()
+    {
+        let mut ports = chat_ports();
+        let mut waiting = work_named("login");
+        waiting.waiting = Some(plumage_kernel::QuestionId::parse("login-q1").unwrap());
+        ports.projects = ports.projects.clone().with_work(waiting);
+        said(&ports, "store");
+        let known = known_for(&ports);
+        assert!(
+            known.contains("3 open. Waiting for the person (1): \"The login\"."),
+            "{known}"
+        );
+    }
+
+    #[test]
+    fn what_a_designer_is_given_never_passes_two_thousand_characters_however_much_is_held() {
+        let mut ports = chat_ports();
+        for number in 0..60 {
+            ports.board.put_brain_entry(fact(
+                &format!("fact-{number}"),
+                &format!("{number} {}", "wide ".repeat(115)),
+            ));
+            ports.projects = ports
+                .projects
+                .clone()
+                .with_work(work_named(&format!("thread-{number}-{}", "long".repeat(5))));
+        }
+        said(&ports, "store");
+        let known = known_for(&ports);
+        assert!(
+            known.chars().count() <= plumage_client_app::CONTEXT_LIMIT,
+            "{known}"
+        );
+        assert!(known.contains("| - fact-"), "{known}");
+        let without = chatting_with(&ports, "");
+        let with = chatting_with(&ports, &known);
+        assert!(
+            with.chars().count() - without.chars().count() <= plumage_client_app::CONTEXT_LIMIT,
+            "{with}"
+        );
+    }
+
+    #[test]
+    fn a_designer_is_given_the_standing_alone_when_the_brain_cannot_be_read() {
+        let ports = chat_ports();
+        ports
+            .board
+            .fail_next_brain(plumage_client_app::BrainApiError::BrainUnavailable);
+        said(&ports, "store");
+        let known = known_for(&ports);
+        assert!(known.contains("How things stand: 2 open."), "{known}");
+        assert!(!known.contains("What is known"), "{known}");
+    }
+
+    #[test]
+    fn a_roost_gives_each_designer_session_what_the_brain_holds_for_the_message() {
+        let ports = chat_ports();
+        ports.board.put_brain_entry(fact(
+            "likes-short-answers",
+            "The person wants short answers and no lists.",
+        ));
+        said(&ports, "store");
+        ports.harnesses.every_agent(agent([
+            WHOAMI,
+            FakeStep::Call(AgentCall::Reply(chat_reply("Yes."))),
+        ]));
+
+        run_roost(&ports);
+
+        let answers = ports.harnesses.answers().join("\n");
+        assert!(
+            answers
+                .contains("| - likes-short-answers: The person wants short answers and no lists."),
+            "{answers}"
+        );
+        assert!(answers.contains("| How things stand: 2 open."), "{answers}");
     }
 
     #[test]
