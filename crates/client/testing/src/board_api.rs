@@ -70,12 +70,12 @@ fn done(
     }
 }
 
-fn paused(now: UnixMillis, state: &CardState) -> CardState {
+fn paused(now: UnixMillis, state: &CardState, for_checks: bool) -> CardState {
     match state {
         CardState::Claimed {
             plume,
             renewed_at,
-            paused: None,
+            paused,
             failed_tries,
             craft,
         } => CardState::Claimed {
@@ -84,14 +84,12 @@ fn paused(now: UnixMillis, state: &CardState) -> CardState {
             failed_tries: *failed_tries,
             craft: craft.clone(),
             paused: Some(Pausing {
-                since: now,
-                until: now.plus(PAUSE_LIMIT),
+                since: paused.map_or(now, |pausing| pausing.since),
+                until: paused.map_or_else(|| now.plus(PAUSE_LIMIT), |pausing| pausing.until),
+                for_checks,
             }),
         },
-        CardState::Claimed { .. }
-        | CardState::Open
-        | CardState::Waiting(_)
-        | CardState::Done { .. } => state.clone(),
+        CardState::Open | CardState::Waiting(_) | CardState::Done { .. } => state.clone(),
     }
 }
 
@@ -654,6 +652,64 @@ impl FakeBoardApi {
         Ok(())
     }
 
+    fn moved_with_its_family(
+        state: &mut State,
+        name: &ItemName,
+        by: &PlumeName,
+        project: &plumage_kernel::ProjectId,
+    ) -> Result<Edited, BoardApiError> {
+        state.called("edit")?;
+        let now = state.clock.now();
+        let bonds: Vec<(ItemName, ItemName)> = state
+            .items
+            .iter()
+            .flat_map(|item| {
+                let origins = [&item.card.verifies, &item.links.reworks, &item.links.parent];
+                let origins = origins.into_iter().flatten().cloned();
+                origins.map(|origin| (item.card.name.clone(), origin))
+            })
+            .collect();
+        let mut family = vec![name.clone()];
+        let mut seen = 0;
+        while let Some(next) = family.get(seen).cloned() {
+            for (one, other) in &bonds {
+                for (near, far) in [(one, other), (other, one)] {
+                    if *near == next && !family.contains(far) {
+                        family.push(far.clone());
+                    }
+                }
+            }
+            seen += 1;
+        }
+        let mut made = None;
+        for item in &mut state.items {
+            if !family.contains(&item.card.name) || item.links.project.as_ref() == Some(project) {
+                continue;
+            }
+            let was = item.links.project.replace(project.clone());
+            item.card.project = Some(project.clone());
+            let edit = ItemEdit {
+                by: by.clone(),
+                at: now,
+                changes: vec![FieldChange {
+                    field: ItemField::Project,
+                    was: was.iter().map(ToString::to_string).collect(),
+                }],
+            };
+            item.edits.push(edit.clone());
+            if item.card.name == *name {
+                made = Some(edit);
+            }
+        }
+        let moved = state.items.iter().find(|item| item.card.name == *name);
+        moved
+            .map(|item| Edited {
+                card: item.card.clone(),
+                edit: made,
+            })
+            .ok_or(BoardApiError::NotFound)
+    }
+
     fn edit_now(
         &self,
         name: &ItemName,
@@ -709,6 +765,9 @@ impl FakeBoardApi {
         if let Some(lines) = &changes.out_of_scope {
             let was = std::mem::replace(&mut item.brief.out_of_scope, lines.clone());
             note(ItemField::OutOfScope, texts(&was), texts(lines));
+        }
+        if let Some(priority) = changes.priority {
+            item.card.priority = priority;
         }
         if let Some(tags) = &changes.tags {
             let was = std::mem::replace(&mut item.card.tags, tags.clone());
@@ -885,10 +944,13 @@ impl FakeBoardApi {
             .iter()
             .map(|item| state.as_seen(&item.card))
             .collect();
-        if let Some(held) = seen
-            .iter()
-            .find(|card| matches!(&card.state, CardState::Claimed { plume: by, .. } if by == plume))
-        {
+        if let Some(held) = seen.iter().find(|card| {
+            matches!(
+                &card.state,
+                CardState::Claimed { plume: by, paused, .. }
+                    if by == plume && !paused.is_some_and(|pausing| pausing.for_checks)
+            )
+        }) {
             let issues = state.issues.get(&held.name).cloned().unwrap_or_default();
             return Ok(Some(Assigned {
                 card: held.clone(),
@@ -939,12 +1001,14 @@ impl FakeBoardApi {
         let call = match action {
             ClaimAction::Renew => "renew",
             ClaimAction::Pause => "pause",
+            ClaimAction::AwaitChecks => "await_checks",
             ClaimAction::Release(_) => "release",
         };
         let held = |state: &State| state.check_hold(name, plume);
         let card = self.change(call, name, held, |now, state| match action {
             ClaimAction::Renew => claimed(plume, now, state),
-            ClaimAction::Pause => paused(now, state),
+            ClaimAction::Pause => paused(now, state, false),
+            ClaimAction::AwaitChecks => paused(now, state, true),
             ClaimAction::Release(_) => CardState::Open,
         })?;
         if matches!(action, ClaimAction::Release(reason) if reason.is_giving_up() || reason.is_holding_back())
@@ -1670,6 +1734,15 @@ impl BoardApi for FakeBoardApi {
         changes: &ItemChanges,
     ) -> Result<Edited, BoardApiError> {
         self.answering().await;
+        if let Some(project) = &changes.project {
+            let only_moves = ItemChanges {
+                project: Some(project.clone()),
+                ..ItemChanges::default()
+            };
+            if *changes == only_moves {
+                return Self::moved_with_its_family(&mut self.state(), name, by, project);
+            }
+        }
         self.edit_now(name, by, changes)
     }
 

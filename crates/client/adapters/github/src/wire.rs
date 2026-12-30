@@ -59,6 +59,7 @@ impl PullRequestSummary {
 
     pub fn into_pull_request(self) -> Result<PullRequest, GithubFault> {
         let merged = self.is_merged();
+        let closed = !merged && !self.is_open();
         let branch =
             BranchName::parse(&self.head.branch).map_err(|source| GithubFault::BadBranchName {
                 raw: self.head.branch,
@@ -84,6 +85,7 @@ impl PullRequestSummary {
             branch,
             head,
             merged,
+            closed,
             merge_commit,
             url: self.html_url.unwrap_or_default(),
         })

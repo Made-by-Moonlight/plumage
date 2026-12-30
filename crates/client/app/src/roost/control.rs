@@ -4,8 +4,8 @@ use std::num::NonZeroU32;
 use plumage_kernel::{CheckCommand, Fault, ItemName, PlumeName, RepoName, UnixMillis, WorkId};
 
 use crate::{
-    ChosenIdentity, Enforcement, GitIdentity, HarnessMissing, PlumeSetup, RepoSource,
-    ResourceLimit, Toolchain, Transcript, UnsavedWork, age_label,
+    Awaited, ChosenIdentity, Enforcement, GitIdentity, HarnessMissing, PlumeSetup, RepoSource,
+    ResourceLimit, Toolchain, Transcript, UnsavedWork, Waiting, age_label,
 };
 
 /// What a plume is busy with.
@@ -37,6 +37,10 @@ pub enum Doing {
         /// Counted from 1.
         number: usize,
         of: usize,
+    },
+    /// Work it verified is about to be merged.
+    Merging {
+        work: ItemName,
     },
     /// The whole roost is paused. Nothing of the plume runs.
     Paused {
@@ -100,6 +104,7 @@ impl Doing {
                 number,
                 of,
             } => format!("checking {item}, {number} of {of}: {check}"),
+            Self::Merging { work } => format!("merging {work}"),
             Self::Paused { item, untold } => {
                 let keeping = item.as_ref().map(|item| format!(", keeping {item}"));
                 let untold = untold
@@ -148,6 +153,7 @@ impl Doing {
             | Self::Working { .. }
             | Self::Answering { .. }
             | Self::AwaitingCheck { .. }
+            | Self::Merging { .. }
             | Self::WaitingForUpdate
             | Self::WaitingForPlace { .. }
             | Self::Removing { waiting: None }
@@ -162,6 +168,7 @@ impl Doing {
             | Self::Working { item }
             | Self::AwaitingCheck { item }
             | Self::Checking { item, .. }
+            | Self::Merging { work: item }
             | Self::Paused {
                 item: Some(item), ..
             } => Some(item.to_string()),
@@ -186,7 +193,8 @@ impl Doing {
             | Self::Working { .. }
             | Self::Answering { .. }
             | Self::AwaitingCheck { .. }
-            | Self::Checking { .. } => true,
+            | Self::Checking { .. }
+            | Self::Merging { .. } => true,
             Self::ClearingUp
             | Self::LookingForWork
             | Self::Idle
@@ -212,6 +220,7 @@ impl Doing {
             | Self::Answering { .. }
             | Self::AwaitingCheck { .. }
             | Self::Checking { .. }
+            | Self::Merging { .. }
             | Self::Paused { .. }
             | Self::WaitingForUpdate
             | Self::WaitingForPlace { .. }
@@ -219,6 +228,98 @@ impl Doing {
             | Self::Stopped => false,
         }
     }
+}
+
+/// How far work that waits for the forge has got.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Stage {
+    /// Nothing is known yet, or the forge has not made up its mind.
+    Looking,
+    /// The checks of its pull request run.
+    Checks,
+    /// Its branch was behind the default branch and is brought up to date, for this time.
+    Updating { times: u32 },
+    /// Other work of the same repo is merged first.
+    InLine { behind: ItemName },
+    /// Only a person may merge it.
+    Person,
+    /// Something is in the way. It is tried again by itself.
+    Trouble { why: String },
+}
+
+/// Work that waits while its plume does something else, for a person to look at.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WaitingWork {
+    pub work: ItemName,
+    /// What is happening, in one line that names the work.
+    pub words: String,
+}
+
+impl WaitingWork {
+    /// `stage` is `None` while the plume is paused, when nobody looks.
+    pub fn of(waiting: &Waiting, stage: Option<&Stage>) -> Self {
+        let (work, words) = match &waiting.what {
+            Awaited::Merge { work } => (work, merging_words(work, stage)),
+            Awaited::Checks { .. } => {
+                let work = &waiting.item;
+                let words = match stage {
+                    Some(Stage::Updating { .. } | Stage::InLine { .. } | Stage::Person) => {
+                        merging_words(work, stage)
+                    }
+                    Some(Stage::Trouble { why }) => {
+                        format!("waiting for {work} to be checked: {why}")
+                    }
+                    Some(Stage::Looking | Stage::Checks) | None => {
+                        format!("waiting for {work} to be checked")
+                    }
+                };
+                (work, words)
+            }
+            Awaited::PutRight { .. } => (
+                &waiting.item,
+                format!("putting {} right next", waiting.item),
+            ),
+            Awaited::Rework => (
+                &waiting.item,
+                format!(
+                    "taking {} next, because what it reworks could not be merged",
+                    waiting.item
+                ),
+            ),
+        };
+        Self {
+            work: work.clone(),
+            words,
+        }
+    }
+}
+
+fn merging_words(work: &ItemName, stage: Option<&Stage>) -> String {
+    let how = match stage {
+        None => ": paused".to_owned(),
+        Some(Stage::Looking) => String::new(),
+        Some(Stage::Checks) => ": waiting for its checks".to_owned(),
+        Some(Stage::Updating { times: 0 | 1 }) => ": bringing it up to date with main".to_owned(),
+        Some(Stage::Updating { times }) => format!(
+            ": bringing it up to date with main, {} time",
+            ordinal(*times)
+        ),
+        Some(Stage::InLine { behind }) => format!(": waiting for {behind} to be merged first"),
+        Some(Stage::Person) => ": waiting for a person to merge it".to_owned(),
+        Some(Stage::Trouble { why }) => format!(": {why}"),
+    };
+    format!("merging {work}{how}")
+}
+
+fn ordinal(number: u32) -> String {
+    let ending = match (number % 100, number % 10) {
+        (11..=13, _) => "th",
+        (_, 1) => "st",
+        (_, 2) => "nd",
+        (_, 3) => "rd",
+        (_, _) => "th",
+    };
+    format!("{number}{ending}")
 }
 
 /// One plume, for a person to look at.
@@ -229,6 +330,8 @@ pub struct PlumeStatus {
     /// The repo of the item it holds, if it holds one.
     pub repo: Option<RepoName>,
     pub doing: Doing,
+    /// Work of it that waits while it does something else, oldest first.
+    pub waiting: Vec<WaitingWork>,
     /// What it commits with, or `None` while nothing sets an identity.
     pub identity: Option<ChosenIdentity>,
     /// What a person should know, oldest first.
@@ -236,6 +339,19 @@ pub struct PlumeStatus {
 }
 
 impl RoostStatus {
+    /// What happens to this work here while no plume works on it: it is merged, or it waits.
+    pub fn waiting_work(&self, work: &ItemName) -> Option<String> {
+        self.plumes.iter().find_map(|plume| {
+            if let Doing::Merging { work: merging } = &plume.doing
+                && merging == work
+            {
+                return Some(format!("merging {work}"));
+            }
+            let found = plume.waiting.iter().find(|one| one.work == *work);
+            found.map(|one| one.words.clone())
+        })
+    }
+
     /// The line for the chat of a project, while a plume here is held up by the remote.
     pub fn chat_notice(&self) -> Option<&'static str> {
         self.advice
@@ -251,6 +367,15 @@ pub async fn chat_notice<R: RoostControl>(roost: Option<&R>) -> Option<&'static 
     let roost = roost?;
     match roost.status().await {
         Ok(status) => status.chat_notice(),
+        Err(_unreachable) => None,
+    }
+}
+
+/// What this machine's roost, if there is one to ask, does for this work while no plume works on
+/// it. The board knows nothing of it, and shows the work without it.
+pub async fn waiting_work<R: RoostControl>(roost: Option<&R>, work: &ItemName) -> Option<String> {
+    match roost?.status().await {
+        Ok(status) => status.waiting_work(work),
         Err(_unreachable) => None,
     }
 }

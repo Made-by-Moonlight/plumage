@@ -4,9 +4,10 @@ use std::path::PathBuf;
 use std::str::FromStr;
 
 use plumage_client_app::{
-    Conversation, Duty, GitIdentity, IdentityError, KnownProcess, Offered, PlumeRecord, PlumeSetup,
-    RemoteAddress, Removal, RepoSource, ResourceLimit, Role, SessionId, SessionMarker,
-    SessionTrace, Submission, Tally, Toolchain, ToolchainError, ToolchainVariable, UnsavedWork,
+    Awaited, CheckRun, Conversation, Duty, GitIdentity, IdentityError, KnownProcess, Offered,
+    PlumeRecord, PlumeSetup, RemoteAddress, Removal, RepoSource, ResourceLimit, Role, SessionId,
+    SessionMarker, SessionTrace, Submission, Tally, Toolchain, ToolchainError, ToolchainVariable,
+    UnsavedWork, Waiting,
 };
 use plumage_kernel::UnixMillis;
 use serde::{Deserialize, Serialize};
@@ -44,6 +45,8 @@ pub struct Stored {
     designer: bool,
     session: Option<StoredSession>,
     duty: StoredDuty,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    waiting: Vec<StoredWaiting>,
     #[serde(default)]
     conversation: Option<StoredConversation>,
     tally: StoredTally,
@@ -426,12 +429,168 @@ impl StoredPause {
     }
 }
 
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct StoredWaiting {
+    item: String,
+    repo: String,
+    since: i64,
+    priority: bool,
+    updates: u32,
+    awaits: StoredAwaited,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(tag = "state", rename_all = "snake_case", deny_unknown_fields)]
+enum StoredAwaited {
+    Checks {
+        commit: String,
+        runs: Vec<StoredRun>,
+        failed_checks: u32,
+        conversation: Option<StoredConversation>,
+    },
+    PutRight {
+        facts: Vec<String>,
+        failed_checks: u32,
+        conversation: Option<StoredConversation>,
+    },
+    Merge {
+        work: String,
+    },
+    Rework {},
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct StoredRun {
+    command: String,
+    passed: bool,
+    output: Option<String>,
+}
+
+impl StoredConversation {
+    fn of(conversation: &Conversation) -> Self {
+        Self {
+            session: conversation.session.as_str().to_owned(),
+            item: conversation.item.to_string(),
+            submitted: conversation.submitted,
+        }
+    }
+
+    fn parse(self) -> Result<Conversation, Nonsense> {
+        Ok(Conversation {
+            session: SessionId::new(self.session),
+            item: parse("item", &self.item)?,
+            submitted: self.submitted,
+        })
+    }
+}
+
+impl StoredRun {
+    fn of(run: &CheckRun) -> Self {
+        Self {
+            command: run.command.to_string(),
+            passed: run.passed,
+            output: run.output.as_ref().map(|output| output.as_str().to_owned()),
+        }
+    }
+
+    fn parse(self) -> Result<CheckRun, Nonsense> {
+        Ok(CheckRun {
+            command: parse("waiting.runs.command", &self.command)?,
+            passed: self.passed,
+            output: match self.output {
+                None => None,
+                Some(output) => Some(parse("waiting.runs.output", &output)?),
+            },
+        })
+    }
+}
+
+impl StoredWaiting {
+    fn of(waiting: &Waiting) -> Self {
+        Self {
+            item: waiting.item.to_string(),
+            repo: waiting.repo.to_string(),
+            since: waiting.since.get(),
+            priority: waiting.priority,
+            updates: waiting.updates,
+            awaits: match &waiting.what {
+                Awaited::Checks {
+                    commit,
+                    runs,
+                    failed_checks,
+                    conversation,
+                } => StoredAwaited::Checks {
+                    commit: commit.to_string(),
+                    runs: runs.iter().map(StoredRun::of).collect(),
+                    failed_checks: *failed_checks,
+                    conversation: conversation.as_ref().map(StoredConversation::of),
+                },
+                Awaited::PutRight {
+                    facts,
+                    failed_checks,
+                    conversation,
+                } => StoredAwaited::PutRight {
+                    facts: facts.clone(),
+                    failed_checks: *failed_checks,
+                    conversation: conversation.as_ref().map(StoredConversation::of),
+                },
+                Awaited::Merge { work } => StoredAwaited::Merge {
+                    work: work.to_string(),
+                },
+                Awaited::Rework => StoredAwaited::Rework {},
+            },
+        }
+    }
+
+    fn parse(self) -> Result<Waiting, Nonsense> {
+        Ok(Waiting {
+            item: parse("waiting.item", &self.item)?,
+            repo: parse("waiting.repo", &self.repo)?,
+            since: UnixMillis::new(self.since),
+            priority: self.priority,
+            updates: self.updates,
+            what: match self.awaits {
+                StoredAwaited::Checks {
+                    commit,
+                    runs,
+                    failed_checks,
+                    conversation,
+                } => Awaited::Checks {
+                    commit: parse("waiting.commit", &commit)?,
+                    runs: runs
+                        .into_iter()
+                        .map(StoredRun::parse)
+                        .collect::<Result<_, _>>()?,
+                    failed_checks,
+                    conversation: conversation.map(StoredConversation::parse).transpose()?,
+                },
+                StoredAwaited::PutRight {
+                    facts,
+                    failed_checks,
+                    conversation,
+                } => Awaited::PutRight {
+                    facts,
+                    failed_checks,
+                    conversation: conversation.map(StoredConversation::parse).transpose()?,
+                },
+                StoredAwaited::Merge { work } => Awaited::Merge {
+                    work: parse("waiting.work", &work)?,
+                },
+                StoredAwaited::Rework {} => Awaited::Rework,
+            },
+        })
+    }
+}
+
 impl Stored {
     pub fn of(record: &PlumeRecord) -> Self {
         let PlumeRecord {
             setup,
             session,
             duty,
+            waiting,
             conversation,
             tally,
             faulty,
@@ -462,11 +621,8 @@ impl Stored {
                     .collect(),
             }),
             duty: StoredDuty::of(duty),
-            conversation: conversation.as_ref().map(|cut_short| StoredConversation {
-                session: cut_short.session.as_str().to_owned(),
-                item: cut_short.item.to_string(),
-                submitted: cut_short.submitted,
-            }),
+            waiting: waiting.iter().map(StoredWaiting::of).collect(),
+            conversation: conversation.as_ref().map(StoredConversation::of),
             tally: StoredTally {
                 never_asked: tally.never_asked,
                 unfinished: tally.unfinished,
@@ -548,14 +704,15 @@ impl Stored {
                     .collect(),
             }),
             duty: self.duty.parse(legacy.as_ref())?,
-            conversation: match self.conversation {
-                None => None,
-                Some(cut_short) => Some(Conversation {
-                    session: SessionId::new(cut_short.session),
-                    item: parse("item", &cut_short.item)?,
-                    submitted: cut_short.submitted,
-                }),
-            },
+            waiting: self
+                .waiting
+                .into_iter()
+                .map(StoredWaiting::parse)
+                .collect::<Result<_, _>>()?,
+            conversation: self
+                .conversation
+                .map(StoredConversation::parse)
+                .transpose()?,
             tally: Tally {
                 never_asked: self.tally.never_asked,
                 unfinished: self.tally.unfinished,

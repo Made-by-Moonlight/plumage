@@ -1102,6 +1102,12 @@ fn start(mut args: Args) -> Result<ExitCode, StartError> {
     let api = GrpcBoardApi::new(&args.server).map_err(StartError::Server)?;
     Ok(match board {
         None => interactive::run(&runtime, &api, &args.server),
-        Some(command) => runtime.block_on(commands::run(&api, command)),
+        Some(command) => {
+            let home = args
+                .home
+                .or_else(|| default_home(|name| std::env::var_os(name).map(PathBuf::from)));
+            let roost = home.map(|home| RoostSocket::of(&home));
+            runtime.block_on(commands::run(&api, roost.as_ref(), command))
+        }
     })
 }
