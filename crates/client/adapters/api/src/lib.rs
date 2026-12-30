@@ -14,9 +14,9 @@ use plumage_client_app::{
 };
 use plumage_client_domain::{Card, CheckRun, ItemDetail};
 use plumage_kernel::{
-    AnswerText, CommitId, DesignWait, Fault, ItemCost, ItemName, KeptDesign, MergeWait, PlumeName,
-    PlumePresence, Prose, Question, QuestionId, Remark, ReworkReason, UnixMillis,
-    VerifyAgainReason, WorkId,
+    AnswerText, CommitId, DesignVersion, DesignWait, Fault, ItemCost, ItemName, KeptDesign,
+    MergeWait, PlumeName, PlumePresence, Prose, Question, QuestionId, Remark, ReworkReason,
+    UnixMillis, VerifyAgainReason, WorkId, awaiting_sign_off,
 };
 use plumage_protocol::board::v1 as pb;
 use plumage_protocol::board::v1::board_service_client::BoardServiceClient;
@@ -206,6 +206,23 @@ impl BoardApi for GrpcBoardApi {
             .await
             .map(Some)
             .map_err(design_unread)
+    }
+
+    async fn unsigned_design(
+        &self,
+        wait: &DesignWait,
+    ) -> Result<Option<DesignVersion>, BoardApiError> {
+        let signed = self
+            .list_sign_offs(&wait.project)
+            .await
+            .map_err(design_unread)?;
+        let versions = self
+            .list_designs(&wait.project)
+            .await
+            .map_err(design_unread)?;
+        Ok(awaiting_sign_off(&versions, &signed)
+            .into_iter()
+            .find(|newest| newest.name == wait.name))
     }
 
     async fn detail(&self, name: &ItemName) -> Result<ItemDetail, BoardApiError> {

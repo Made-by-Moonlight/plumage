@@ -331,6 +331,7 @@ mod agent_session {
         let saved = std::fs::read(folder.join("greeting")).unwrap();
         assert_eq!(saved, b"to be named");
         std::fs::write(folder.join("greeting"), answer.as_str()).unwrap();
+        git(&folder, &["commit", "-qam", "Greet"]);
         snowy
             .submit(prose("It says it."), None, None)
             .await

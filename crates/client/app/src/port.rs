@@ -10,7 +10,9 @@ use plumage_kernel::{
     QuestionId, ReleaseReason, Remark, RepoName, Results, ReworkReason, Ruling, Statement,
     StatusSource, Tag, Title, TokenUsage, UnixMillis, Verdict, VerifyAgainReason, WorkId,
 };
-use plumage_kernel::{CheckCommand, DesignWait, ItemEdit, KeptDesign, Line, Outcome};
+use plumage_kernel::{
+    CheckCommand, DesignVersion, DesignWait, ItemEdit, KeptDesign, Line, Outcome,
+};
 
 /// The board as the server last saw it, with the server's own clock.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -402,6 +404,14 @@ pub trait BoardApi: Send + Sync {
         &self,
         wait: &DesignWait,
     ) -> impl Future<Output = Result<Option<KeptDesign>, BoardApiError>> + Send;
+
+    /// The newest version of the awaited design when it was drawn after the last sign-off, or
+    /// after none, so that no person has signed it off yet. `None` when the newest version is
+    /// signed off.
+    fn unsigned_design(
+        &self,
+        wait: &DesignWait,
+    ) -> impl Future<Output = Result<Option<DesignVersion>, BoardApiError>> + Send;
 
     fn add(&self, draft: &Draft) -> impl Future<Output = Result<Card, BoardApiError>> + Send;
 

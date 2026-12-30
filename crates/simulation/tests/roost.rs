@@ -908,7 +908,7 @@ mod roost {
             &world.mirror(),
             &["log", "-1", "--format=%B", commit.as_str()],
         );
-        assert!(message.starts_with("Submitted work on draft"), "{message}");
+        assert!(message.starts_with("feat: write the draft"), "{message}");
         assert!(!message.contains("Unfinished work"), "{message}");
         assert_eq!(git(&world.mirror(), &["branch"]), "");
 
