@@ -85,6 +85,7 @@ mod updates {
 
     fn plume(doing: Doing) -> PlumeStatus {
         PlumeStatus {
+            waiting: Vec::new(),
             plume: "tawny".parse().unwrap(),
             harness: "claude".to_owned(),
             repo: None,

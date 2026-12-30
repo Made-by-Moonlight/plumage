@@ -42,6 +42,13 @@ impl Claim {
         }
     }
 
+    pub fn keeps_from_other_work(&self) -> bool {
+        match self.term {
+            Term::Leased { .. } => true,
+            Term::Paused { for_checks, .. } => !for_checks,
+        }
+    }
+
     fn resumed_at(&self, now: UnixMillis) -> UnixMillis {
         match self.term {
             Term::Leased { .. } => self.claimed_at,
@@ -58,6 +65,7 @@ pub enum Term {
     Paused {
         since: UnixMillis,
         until: UnixMillis,
+        for_checks: bool,
     },
 }
 
@@ -362,13 +370,37 @@ impl Item {
         now: UnixMillis,
         limit: PauseLimit,
     ) -> Result<Item, HoldError> {
+        self.set_down(plume, now, limit, false)
+    }
+
+    pub fn await_checks(
+        &self,
+        plume: &PlumeName,
+        now: UnixMillis,
+        limit: PauseLimit,
+    ) -> Result<Item, HoldError> {
+        self.set_down(plume, now, limit, true)
+    }
+
+    fn set_down(
+        &self,
+        plume: &PlumeName,
+        now: UnixMillis,
+        limit: PauseLimit,
+        for_checks: bool,
+    ) -> Result<Item, HoldError> {
         let claim = self.held_by(plume, now)?;
         let term = match claim.term {
             Term::Leased { .. } => Term::Paused {
                 since: now,
                 until: now.plus(limit.most),
+                for_checks,
             },
-            paused @ Term::Paused { .. } => paused,
+            Term::Paused { since, until, .. } => Term::Paused {
+                since,
+                until,
+                for_checks,
+            },
         };
         Ok(self.stopped(now).with_state(ItemState::Claimed(Claim {
             term,
@@ -769,6 +801,25 @@ mod tests {
     }
 
     #[test]
+    fn work_that_waits_for_its_checks_keeps_its_plume_from_nothing_until_it_is_renewed() {
+        let tawny = plume("tawny");
+        let paused = paused_at_20();
+        assert!(claim_on(&paused).keeps_from_other_work());
+        let waiting = paused.await_checks(&tawny, at(30), LIMIT).unwrap();
+        assert_eq!(
+            claim_on(&waiting).term,
+            Term::Paused {
+                since: at(20),
+                until: at(1_020),
+                for_checks: true,
+            }
+        );
+        assert!(!claim_on(&waiting).keeps_from_other_work());
+        let renewed = waiting.renew(&tawny, at(40), LEASE).unwrap();
+        assert!(claim_on(&renewed).keeps_from_other_work());
+    }
+
+    #[test]
     fn a_pause_lasts_eight_hours_unless_set() {
         assert_eq!(PauseLimit::default().most, Duration::from_hours(8));
     }
@@ -782,7 +833,8 @@ mod tests {
             claim.term,
             Term::Paused {
                 since: at(20),
-                until: at(1_020)
+                until: at(1_020),
+                for_checks: false,
             }
         );
         assert_eq!((claim.claimed_at, claim.renewed_at), (at(10), at(10)));

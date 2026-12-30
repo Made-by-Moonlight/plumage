@@ -311,6 +311,8 @@ message Claimed {
   uint32 failed_tries = 6;
   // What the plume worked with when it was assigned the item. Not set if it did not say.
   Craft craft = 7;
+  // Whether a paused claim is on handed in work whose checks run elsewhere.
+  bool awaits_checks = 8;
 }
 
 // The harness, model and effort behind a piece of work. Empty strings mean the harness's own choice.
@@ -764,6 +766,8 @@ message RenewClaimResponse {
 message PauseClaimRequest {
   string name = 1;
   string plume = 2;
+  // The item is handed in and its checks run elsewhere, so the plume may take other work meanwhile.
+  bool awaits_checks = 3;
 }
 
 message PauseClaimResponse {

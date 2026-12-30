@@ -16,6 +16,7 @@ use crate::{age_label, span_label};
 pub struct Pausing {
     pub since: UnixMillis,
     pub until: UnixMillis,
+    pub for_checks: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -339,6 +340,18 @@ impl Card {
                         "waits for more context on its question",
                 },
                 age_label(now, question.opening.at)
+            ),
+            CardState::Claimed {
+                paused:
+                    Some(Pausing {
+                        since,
+                        for_checks: true,
+                        ..
+                    }),
+                ..
+            } => format!(
+                "handed in {} ago, waiting for its checks",
+                age_label(now, *since)
             ),
             CardState::Claimed {
                 paused: Some(Pausing { since, .. }),

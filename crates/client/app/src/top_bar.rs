@@ -616,6 +616,7 @@ fn plume_line(plume: &PlumeStatus, is_paused: bool, now: UnixMillis, seen: &Seen
             | Doing::Answering { .. }
             | Doing::AwaitingCheck { .. }
             | Doing::Checking { .. }
+            | Doing::Merging { .. }
             | Doing::WaitingForUpdate
             | Doing::WaitingForPlace { .. }
             | Doing::Held { .. }
@@ -633,6 +634,7 @@ fn plume_line(plume: &PlumeStatus, is_paused: bool, now: UnixMillis, seen: &Seen
         Doing::AwaitingCheck { item } | Doing::Checking { item, .. } => {
             format!("{}: being checked", feature(item))
         }
+        Doing::Merging { work } => format!("{}: being merged", feature(work)),
         Doing::LookingForWork => "Looking for work".to_owned(),
         Doing::Idle => idle_line(&seen.waiting),
         Doing::WaitingForUpdate => "An update is waiting to be installed".to_owned(),

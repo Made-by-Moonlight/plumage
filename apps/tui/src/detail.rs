@@ -116,7 +116,7 @@ fn scope_text(card: &Card, brief: &plumage_client_app::Brief) -> String {
     )
 }
 
-pub fn item_text(item: &ItemDetail) -> String {
+pub fn item_text(item: &ItemDetail, happening: Option<&str>) -> String {
     let ItemDetail {
         now,
         card,
@@ -144,6 +144,9 @@ pub fn item_text(item: &ItemDetail) -> String {
             card.name,
             state(card, *now)
         ),
+        happening
+            .map(|words| format!("{words}\n"))
+            .unwrap_or_default(),
         withdrawn_text(card),
         waiting_text(item),
         status_text(item),
@@ -469,7 +472,7 @@ mod tests {
         item.reported = Some(said(Phase::Building, "Writing the job.", None, 90));
         item.observed = Some(said(Phase::Stuck, "in a tool", Some("gone quiet"), 5));
 
-        let text = item_text(&item);
+        let text = item_text(&item, None);
 
         assert!(text.contains("Status\n"));
         assert!(text.contains("reported       building: Writing the job., 1 min ago"));
@@ -482,11 +485,11 @@ mod tests {
         let mut item = bare();
         item.observed = Some(said(Phase::Reading, "between tool calls", None, 2));
 
-        let text = item_text(&item);
+        let text = item_text(&item, None);
 
         assert!(text.contains("observed       reading: between tool calls, 2 s ago"));
         assert!(!text.contains("reported"));
-        assert!(!item_text(&bare()).contains("Status"));
+        assert!(!item_text(&bare(), None).contains("Status"));
     }
 
     #[test]
@@ -515,7 +518,7 @@ mod tests {
             not_reported: 1,
         };
 
-        let text = item_text(&item);
+        let text = item_text(&item, None);
 
         assert!(text.contains("\nCost\n"));
         assert!(text.contains("wren, claude, claude-sonnet-5-5: tokens 41k, cost $0.09"));
@@ -540,7 +543,7 @@ mod tests {
             },
         }];
 
-        let text = item_text(&item);
+        let text = item_text(&item, None);
 
         assert!(text.contains("\nCost\n"));
         assert!(text.contains("design, shared with 3 items (not in the total): $0.12 + 1 not reported, on work plume-identity"));
@@ -558,7 +561,7 @@ mod tests {
             wait: wait.clone(),
             signed_off: false,
         }));
-        assert!(item_text(&item).contains(
+        assert!(item_text(&item, None).contains(
             "waits for design: checkout in shop, held at the gate Design sign-off until a person signs it off"
         ));
 
@@ -566,7 +569,7 @@ mod tests {
             wait,
             signed_off: true,
         }));
-        assert!(item_text(&item).contains("checkout in shop, it no longer holds the work"));
+        assert!(item_text(&item, None).contains("checkout in shop, it no longer holds the work"));
     }
 
     #[test]
@@ -576,7 +579,7 @@ mod tests {
         item.card.state = CardState::Open;
         item.card.waits_on_suspended =
             vec![(ItemName::parse("song").unwrap(), "finch".parse().unwrap())];
-        assert!(item_text(&item).contains("Waits on song in finch, which is suspended"));
+        assert!(item_text(&item, None).contains("Waits on song in finch, which is suspended"));
         item.card.project = Some("wren".parse().unwrap());
         item.card.suspended = Some(Box::new(Suspension {
             by: PlumeName::parse("ana").unwrap(),
@@ -584,17 +587,17 @@ mod tests {
             ends_sessions: false,
         }));
         assert!(
-            item_text(&item).contains(
+            item_text(&item, None).contains(
                 "wren was suspended by ana 2 min ago; no plume takes it until `plumage unsuspend`"
             ),
             "{}",
-            item_text(&item)
+            item_text(&item, None)
         );
     }
 
     #[test]
     fn prints_no_cost_for_an_item_no_session_worked_on() {
-        assert!(!item_text(&bare()).contains("Cost"));
+        assert!(!item_text(&bare(), None).contains("Cost"));
     }
 
     #[test]
@@ -626,7 +629,7 @@ mod tests {
             ],
         }];
         item.card.level = ItemLevel::Deep;
-        insta::assert_snapshot!(item_text(&item));
+        insta::assert_snapshot!(item_text(&item, None));
     }
 
     #[test]
@@ -636,12 +639,26 @@ mod tests {
             plume: PlumeName::parse("wren").unwrap(),
             until: UnixMillis::new(120_000 + 30 * 60_000),
         }];
-        insta::assert_snapshot!(item_text(&item), @r"
+        insta::assert_snapshot!(item_text(&item, None), @r"
         Rotate plume tokens daily (token-rotation)
         unclaimed, added 2 min ago
 
         Waiting
           given back     A plume that gave it up is not offered it for 30 min more, unless it changes first
+
+        Scope
+          level          standard
+          project        none
+        ");
+    }
+
+    #[test]
+    fn says_what_happens_to_work_no_plume_is_at() {
+        let merging = "merging token-rotation: waiting for its checks";
+        insta::assert_snapshot!(item_text(&bare(), Some(merging)), @"
+        Rotate plume tokens daily (token-rotation)
+        unclaimed, added 2 min ago
+        merging token-rotation: waiting for its checks
 
         Scope
           level          standard
@@ -657,7 +674,7 @@ mod tests {
             until: UnixMillis::new(120_000 + 4 * 60_000),
             behind: vec![ItemName::parse("other").unwrap()],
         }];
-        insta::assert_snapshot!(item_text(&item), @r"
+        insta::assert_snapshot!(item_text(&item, None), @r"
         Rotate plume tokens daily (token-rotation)
         unclaimed, waits for other to end
 
@@ -685,7 +702,7 @@ mod tests {
                 asked_at: None,
             },
         ];
-        insta::assert_snapshot!(item_text(&item), @r"
+        insta::assert_snapshot!(item_text(&item, None), @r"
         Rotate plume tokens daily (token-rotation)
         unclaimed, added 2 min ago
 
@@ -702,7 +719,7 @@ mod tests {
 
     #[test]
     fn prints_an_item_from_before_briefs() {
-        insta::assert_snapshot!(item_text(&bare()));
+        insta::assert_snapshot!(item_text(&bare(), None));
     }
 
     #[test]
@@ -777,7 +794,7 @@ mod tests {
 
         item.questions = vec![answered("token-rotation", 1)];
 
-        insta::assert_snapshot!(item_text(&item));
+        insta::assert_snapshot!(item_text(&item, None));
     }
 
     #[test]
@@ -785,7 +802,7 @@ mod tests {
         use plumage_kernel::{Giver, QuestionId};
         let mut item = bare();
         item.questions = vec![answered("token-rotation", 1)];
-        assert!(!item_text(&item).contains("answered by"));
+        assert!(!item_text(&item, None).contains("answered by"));
         let question = QuestionId::of(&ItemName::parse("token-rotation").unwrap(), 1);
         item.answered_by = vec![(
             question,
@@ -794,6 +811,6 @@ mod tests {
                 for_person: Some(PlumeName::parse("tawny").unwrap()),
             },
         )];
-        assert!(item_text(&item).contains("answered by    kite, an agent, for tawny"));
+        assert!(item_text(&item, None).contains("answered by    kite, an agent, for tawny"));
     }
 }

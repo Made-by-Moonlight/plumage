@@ -1,11 +1,11 @@
 use std::num::NonZeroU32;
 use std::path::PathBuf;
 
-use plumage_kernel::{Craft, Fault, ItemName, PlumeName, RepoName, Tag, UnixMillis};
+use plumage_kernel::{CommitId, Craft, Fault, ItemName, PlumeName, RepoName, Tag, UnixMillis};
 
 use crate::{
-    Assignee, GitIdentity, ItemDetail, RepoSource, ResourceChoice, ResourceLimit, SessionId,
-    SessionTrace, Submission, Toolchain, UnsavedWork,
+    Assignee, CheckRun, GitIdentity, ItemDetail, RepoSource, ResourceChoice, ResourceLimit,
+    SessionId, SessionTrace, Submission, Toolchain, UnsavedWork,
 };
 
 /// What a person decides about a plume when adding it.
@@ -89,7 +89,8 @@ pub enum Duty {
     },
     /// A verifier of this plume passed the work, and its pull request has to be merged. Nothing is
     /// held, and no session runs. It is written down before the merge, so that a roost that
-    /// stops meanwhile merges it once, whichever side of the merge it stopped on.
+    /// stops meanwhile merges it once, whichever side of the merge it stopped on. If it cannot be
+    /// merged at once, it becomes [`Awaited::Merge`] and the plume goes on.
     Merging {
         /// The verification that passed.
         item: ItemName,
@@ -105,6 +106,65 @@ impl Duty {
             Self::Working { item, repo, .. } | Self::Submitted { item, repo } => Some((item, repo)),
         }
     }
+}
+
+/// Work of the plume that the roost looks after while the plume does something else.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Waiting {
+    pub item: ItemName,
+    pub repo: RepoName,
+    pub since: UnixMillis,
+    /// Whether the board says that the work goes before other work, when last looked.
+    pub priority: bool,
+    /// How often the forge was asked to bring its branch up to date with the default branch.
+    pub updates: u32,
+    pub what: Awaited,
+}
+
+impl Waiting {
+    /// Whether the forge has to be asked how it is going.
+    pub fn is_with_the_forge(&self) -> bool {
+        match self.what {
+            Awaited::Checks { .. } | Awaited::Merge { .. } => true,
+            Awaited::PutRight { .. } | Awaited::Rework => false,
+        }
+    }
+
+    /// Whether the plume still has the claim on the item.
+    pub fn is_claimed(&self) -> bool {
+        match self.what {
+            Awaited::Checks { .. } | Awaited::PutRight { .. } => true,
+            Awaited::Merge { .. } | Awaited::Rework => false,
+        }
+    }
+}
+
+/// What work of a plume waits for.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Awaited {
+    /// The item is handed in at this commit and passed its checks here. The checks of its pull
+    /// request run. The claim is kept, in a way that lets the plume take other work.
+    Checks {
+        commit: CommitId,
+        /// What its checks said here, to be reported once the pull request can be verified.
+        runs: Vec<CheckRun>,
+        /// Earlier submissions of it that failed.
+        failed_checks: u32,
+        /// The session that handed it in.
+        conversation: Option<Conversation>,
+    },
+    /// The item could not be verified as it was handed in, for these reasons, and the plume takes
+    /// it back before anything new. Without reasons, its submission is looked at anew.
+    PutRight {
+        facts: Vec<String>,
+        failed_checks: u32,
+        conversation: Option<Conversation>,
+    },
+    /// The item is a verification that passed this work, whose pull request is to be merged.
+    Merge { work: ItemName },
+    /// The item was opened because verified work could not be merged. The plume takes it before
+    /// anything new, unless another plume has it by then. Nothing is claimed yet.
+    Rework,
 }
 
 /// A session that the next one on the same item carries on, because it was cut short or has to
@@ -151,6 +211,8 @@ pub struct PlumeRecord {
     /// Set from before a session starts until nothing of it is left.
     pub session: Option<SessionTrace>,
     pub duty: Duty,
+    /// Work that waits beside the duty, oldest first.
+    pub waiting: Vec<Waiting>,
     pub conversation: Option<Conversation>,
     pub tally: Tally,
     /// Why nothing more is started for the plume until a person steps in.
@@ -172,6 +234,7 @@ impl PlumeRecord {
             setup,
             session: None,
             duty: Duty::Free,
+            waiting: Vec::new(),
             conversation: None,
             tally: Tally::default(),
             faulty: None,
