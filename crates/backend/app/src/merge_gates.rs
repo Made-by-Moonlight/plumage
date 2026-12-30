@@ -88,9 +88,9 @@ impl<S: ChatStore + PresenceStore, C: Clock> ChangeMergeGates<'_, S, C> {
             .map_err(change_unavailable)?
             .ok_or(ChangeMergeGatesError::UnknownProject)?;
         let after = before
-            .changed(change)
+            .changed(change.clone())
             .map_err(ChangeMergeGatesError::Refused)?;
-        let record = GateRecord::of(change, by.clone(), self.clock.now());
+        let record = GateRecord::of(&change, by.clone(), self.clock.now());
         self.store
             .change_merge_gates(project, &before, &after, &record)
             .await

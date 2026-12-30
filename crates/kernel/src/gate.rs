@@ -1,4 +1,4 @@
-use crate::{Line, PlumeName, UnixMillis};
+use crate::{CheckCommand, Line, Micros, PlumeName, UnixMillis};
 
 /// Something a piece of work must pass before it reaches the default branch.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -11,12 +11,17 @@ pub enum GateKind {
     MatchesItsSpec,
     /// The person signed off the design; only for work that adds or changes a screen.
     DesignSignOff,
-    /// The person approves; only for work that touches what the repo guards.
+    /// The person approves; only for work that touches what the repo guards or deletes or converts
+    /// stored data.
     YourApproval,
+    /// A command the project gives succeeds on the exact commit.
+    RunCommand,
+    /// It cost less than the set amount, or the person approves.
+    CostLimit,
 }
 
 impl GateKind {
-    /// Every kind, in the order a new project starts with them.
+    /// The kinds a new project starts with, in order.
     pub const ALL: [Self; 5] = [
         Self::FitsOnMain,
         Self::ChecksAreGreen,
@@ -24,6 +29,9 @@ impl GateKind {
         Self::DesignSignOff,
         Self::YourApproval,
     ];
+
+    /// The kinds a project can add, which take a setting.
+    pub const ADDED: [Self; 2] = [Self::RunCommand, Self::CostLimit];
 
     /// The name a person reads.
     pub fn title(self) -> &'static str {
@@ -33,6 +41,8 @@ impl GateKind {
             Self::MatchesItsSpec => "Matches its spec",
             Self::DesignSignOff => "Design sign-off",
             Self::YourApproval => "Your approval",
+            Self::RunCommand => "Run a command",
+            Self::CostLimit => "Cost limit",
         }
     }
 
@@ -44,12 +54,22 @@ impl GateKind {
             Self::MatchesItsSpec => "matches-its-spec",
             Self::DesignSignOff => "design-sign-off",
             Self::YourApproval => "your-approval",
+            Self::RunCommand => "run-command",
+            Self::CostLimit => "cost-limit",
         }
+    }
+
+    /// Whether it needs a setting: the command to run, or the most it may cost.
+    pub fn takes_setting(self) -> bool {
+        Self::ADDED.contains(&self)
     }
 
     /// The kind with this slug.
     pub fn from_slug(slug: &str) -> Option<Self> {
-        Self::ALL.into_iter().find(|kind| kind.slug() == slug)
+        Self::ALL
+            .into_iter()
+            .chain(Self::ADDED)
+            .find(|kind| kind.slug() == slug)
     }
 
     /// Whether every project has it where it is: it cannot be removed or moved.
@@ -62,7 +82,10 @@ impl GateKind {
 
     /// Whether a person decides it.
     pub fn waits_for_a_person(self) -> bool {
-        matches!(self, Self::DesignSignOff | Self::YourApproval)
+        matches!(
+            self,
+            Self::DesignSignOff | Self::YourApproval | Self::CostLimit
+        )
     }
 }
 
@@ -77,14 +100,145 @@ pub enum GateError {
     NotThere(GateKind),
     #[error("there is no place {place}: the gates after the first three are places 4 to {last}")]
     NoSuchPlace { place: usize, last: usize },
+    #[error("that is not the name of a merge gate")]
+    UnknownGate,
+    #[error("{} takes no setting", .0.title())]
+    NoSetting(GateKind),
+    #[error("{} needs {}", .0.title(), setting_needed(*.0))]
+    BadSetting(GateKind),
+}
+
+fn setting_needed(kind: GateKind) -> &'static str {
+    match kind {
+        GateKind::RunCommand => "a command, such as run-command:just test",
+        GateKind::CostLimit => "an amount in dollars, such as cost-limit:5.00",
+        GateKind::FitsOnMain
+        | GateKind::ChecksAreGreen
+        | GateKind::MatchesItsSpec
+        | GateKind::DesignSignOff
+        | GateKind::YourApproval => "no setting",
+    }
+}
+
+/// One gate of a project, with the setting it was given.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Gate {
+    FitsOnMain,
+    ChecksAreGreen,
+    MatchesItsSpec,
+    DesignSignOff,
+    YourApproval,
+    /// Passed when this command, run on the exact commit, succeeds.
+    RunCommand(CheckCommand),
+    /// Passed when the work cost no more than this, or the person approves.
+    CostLimit(Micros),
+}
+
+impl Gate {
+    pub fn kind(&self) -> GateKind {
+        match self {
+            Self::FitsOnMain => GateKind::FitsOnMain,
+            Self::ChecksAreGreen => GateKind::ChecksAreGreen,
+            Self::MatchesItsSpec => GateKind::MatchesItsSpec,
+            Self::DesignSignOff => GateKind::DesignSignOff,
+            Self::YourApproval => GateKind::YourApproval,
+            Self::RunCommand(_) => GateKind::RunCommand,
+            Self::CostLimit(_) => GateKind::CostLimit,
+        }
+    }
+
+    /// The gate of a kind that takes no setting.
+    pub fn of(kind: GateKind) -> Result<Self, GateError> {
+        match kind {
+            GateKind::FitsOnMain => Ok(Self::FitsOnMain),
+            GateKind::ChecksAreGreen => Ok(Self::ChecksAreGreen),
+            GateKind::MatchesItsSpec => Ok(Self::MatchesItsSpec),
+            GateKind::DesignSignOff => Ok(Self::DesignSignOff),
+            GateKind::YourApproval => Ok(Self::YourApproval),
+            GateKind::RunCommand | GateKind::CostLimit => Err(GateError::BadSetting(kind)),
+        }
+    }
+
+    /// The gate as a command takes it and a store keeps it: the slug, and for a gate with a
+    /// setting a colon and the setting, as in `run-command:just test` or `cost-limit:5.00`.
+    pub fn text(&self) -> String {
+        match self {
+            Self::RunCommand(command) => format!("{}:{command}", self.kind().slug()),
+            Self::CostLimit(limit) => format!("{}:{}", self.kind().slug(), dollars(*limit)),
+            Self::FitsOnMain
+            | Self::ChecksAreGreen
+            | Self::MatchesItsSpec
+            | Self::DesignSignOff
+            | Self::YourApproval => self.kind().slug().to_owned(),
+        }
+    }
+
+    /// The gate from its text.
+    pub fn parse(text: &str) -> Result<Self, GateError> {
+        let (slug, setting) = match text.split_once(':') {
+            Some((slug, setting)) => (slug, Some(setting)),
+            None => (text, None),
+        };
+        let kind = GateKind::from_slug(slug.trim()).ok_or(GateError::UnknownGate)?;
+        match (kind, setting) {
+            (GateKind::RunCommand, Some(command)) => CheckCommand::parse(command)
+                .map(Self::RunCommand)
+                .map_err(|_unusable| GateError::BadSetting(kind)),
+            (GateKind::CostLimit, Some(amount)) => parse_dollars(amount.trim())
+                .map(|limit| Self::CostLimit(Micros(limit)))
+                .ok_or(GateError::BadSetting(kind)),
+            (GateKind::RunCommand | GateKind::CostLimit, None) => Err(GateError::BadSetting(kind)),
+            (_, Some(_)) => Err(GateError::NoSetting(kind)),
+            (_, None) => Self::of(kind),
+        }
+    }
+
+    /// What a person reads: the name, and the setting if it has one.
+    pub fn label(&self) -> String {
+        match self {
+            Self::RunCommand(command) => format!("{} ({command})", self.kind().title()),
+            Self::CostLimit(limit) => format!("{} (${})", self.kind().title(), dollars(*limit)),
+            Self::FitsOnMain
+            | Self::ChecksAreGreen
+            | Self::MatchesItsSpec
+            | Self::DesignSignOff
+            | Self::YourApproval => self.kind().title().to_owned(),
+        }
+    }
+}
+
+const MICROS_A_DOLLAR: u64 = 1_000_000;
+
+fn dollars(amount: Micros) -> String {
+    let whole = amount.0 / MICROS_A_DOLLAR;
+    let part = amount.0 % MICROS_A_DOLLAR;
+    let cents = format!("{part:06}");
+    let kept = cents.trim_end_matches('0');
+    format!("{whole}.{kept:0<2}")
+}
+
+fn parse_dollars(text: &str) -> Option<u64> {
+    let text = text.strip_prefix('$').unwrap_or(text);
+    let (whole, part) = text.split_once('.').unwrap_or((text, ""));
+    let digits = |text: &str| text.chars().all(|c| c.is_ascii_digit());
+    if whole.is_empty() || !digits(whole) || !digits(part) || part.len() > 6 {
+        return None;
+    }
+    let Ok(whole) = whole.parse::<u64>() else {
+        return None;
+    };
+    let Ok(part) = format!("{part:0<6}").parse::<u64>() else {
+        return None;
+    };
+    whole.checked_mul(MICROS_A_DOLLAR)?.checked_add(part)
 }
 
 /// A change a person makes to the gates of a project.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum GateChange {
     /// Puts a gate at a place, counted from 1, or last without one.
     Add {
-        gate: GateKind,
+        gate: Gate,
         place: Option<usize>,
     },
     Remove(GateKind),
@@ -93,19 +247,22 @@ pub enum GateChange {
         gate: GateKind,
         place: usize,
     },
+    /// Gives a gate the project has a new setting, where it is.
+    Set(Gate),
 }
 
 impl GateChange {
     /// What the change did, in words, as it is kept.
-    pub fn describe(self) -> String {
+    pub fn describe(&self) -> String {
         match self {
             Self::Add {
                 gate,
                 place: Some(place),
-            } => format!("added {} at place {place}", gate.title()),
-            Self::Add { gate, place: None } => format!("added {} last", gate.title()),
+            } => format!("added {} at place {place}", gate.label()),
+            Self::Add { gate, place: None } => format!("added {} last", gate.label()),
             Self::Remove(gate) => format!("removed {}", gate.title()),
             Self::Move { gate, place } => format!("moved {} to place {place}", gate.title()),
+            Self::Set(gate) => format!("set {}", gate.label()),
         }
     }
 }
@@ -114,7 +271,7 @@ impl GateChange {
 /// matches its spec; the others are the person's to add, remove and reorder, each at most once.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MergeGates {
-    gates: Vec<GateKind>,
+    gates: Vec<Gate>,
 }
 
 impl MergeGates {
@@ -123,37 +280,53 @@ impl MergeGates {
     /// What a new project starts with: all five, in order.
     pub fn standard() -> Self {
         Self {
-            gates: GateKind::ALL.to_vec(),
+            gates: vec![
+                Gate::FitsOnMain,
+                Gate::ChecksAreGreen,
+                Gate::MatchesItsSpec,
+                Gate::DesignSignOff,
+                Gate::YourApproval,
+            ],
         }
     }
 
     /// The gates as kept, if they begin with the fixed three and none repeats.
-    pub fn parse(gates: Vec<GateKind>) -> Result<Self, GateError> {
+    pub fn parse(gates: Vec<Gate>) -> Result<Self, GateError> {
         let fixed: Vec<GateKind> = GateKind::ALL
             .into_iter()
             .filter(|kind| kind.fixed())
             .collect();
         for (place, kind) in fixed.iter().enumerate() {
-            if gates.get(place) != Some(kind) {
+            if gates.get(place).map(Gate::kind) != Some(*kind) {
                 return Err(GateError::Fixed(*kind));
             }
         }
         let mut seen = Vec::new();
-        for kind in &gates {
-            if seen.contains(kind) {
-                return Err(GateError::AlreadyThere(*kind));
+        for gate in &gates {
+            if seen.contains(&gate.kind()) {
+                return Err(GateError::AlreadyThere(gate.kind()));
             }
-            seen.push(*kind);
+            seen.push(gate.kind());
         }
         Ok(Self { gates })
     }
 
-    pub fn in_order(&self) -> &[GateKind] {
+    /// The kinds of the gates, in order.
+    pub fn in_order(&self) -> Vec<GateKind> {
+        self.gates.iter().map(Gate::kind).collect()
+    }
+
+    /// The gates with their settings, in order.
+    pub fn gates(&self) -> &[Gate] {
         &self.gates
     }
 
     pub fn has(&self, gate: GateKind) -> bool {
-        self.gates.contains(&gate)
+        self.gates.iter().any(|kept| kept.kind() == gate)
+    }
+
+    fn position(&self, kind: GateKind) -> Option<usize> {
+        self.gates.iter().position(|kept| kept.kind() == kind)
     }
 
     /// These gates once the change is made.
@@ -161,8 +334,8 @@ impl MergeGates {
         let mut gates = self.gates.clone();
         match change {
             GateChange::Add { gate, place } => {
-                if gates.contains(&gate) {
-                    return Err(GateError::AlreadyThere(gate));
+                if self.has(gate.kind()) {
+                    return Err(GateError::AlreadyThere(gate.kind()));
                 }
                 let at =
                     place.map_or(Ok(gates.len()), |place| Self::index(place, gates.len() + 1))?;
@@ -172,23 +345,27 @@ impl MergeGates {
                 if gate.fixed() {
                     return Err(GateError::Fixed(gate));
                 }
-                let at = gates
-                    .iter()
-                    .position(|kept| *kept == gate)
-                    .ok_or(GateError::NotThere(gate))?;
+                let at = self.position(gate).ok_or(GateError::NotThere(gate))?;
                 gates.remove(at);
             }
             GateChange::Move { gate, place } => {
                 if gate.fixed() {
                     return Err(GateError::Fixed(gate));
                 }
-                let from = gates
-                    .iter()
-                    .position(|kept| *kept == gate)
-                    .ok_or(GateError::NotThere(gate))?;
+                let from = self.position(gate).ok_or(GateError::NotThere(gate))?;
                 let to = Self::index(place, gates.len())?;
-                gates.remove(from);
-                gates.insert(to, gate);
+                let moved = gates.remove(from);
+                gates.insert(to, moved);
+            }
+            GateChange::Set(gate) => {
+                let slot = gates
+                    .iter_mut()
+                    .find(|kept| kept.kind() == gate.kind())
+                    .ok_or(GateError::NotThere(gate.kind()))?;
+                if *slot == gate {
+                    return Err(GateError::AlreadyThere(gate.kind()));
+                }
+                *slot = gate;
             }
         }
         Ok(Self { gates })
@@ -221,7 +398,7 @@ pub struct GateRecord {
 
 impl GateRecord {
     /// The record of `change` made by `by` at `at`.
-    pub fn of(change: GateChange, by: PlumeName, at: UnixMillis) -> Self {
+    pub fn of(change: &GateChange, by: PlumeName, at: UnixMillis) -> Self {
         Self {
             by,
             at,
@@ -232,10 +409,15 @@ impl GateRecord {
 
 #[cfg(test)]
 mod tests {
-    use super::{GateChange, GateError, GateKind, MergeGates};
+    use super::{Gate, GateChange, GateError, GateKind, MergeGates};
+    use crate::{CheckCommand, Micros};
 
     fn kinds(gates: &MergeGates) -> Vec<GateKind> {
-        gates.in_order().to_vec()
+        gates.in_order()
+    }
+
+    fn command(text: &str) -> Gate {
+        Gate::RunCommand(CheckCommand::parse(text).unwrap())
     }
 
     #[test]
@@ -279,14 +461,14 @@ mod tests {
         );
         let back = without
             .changed(GateChange::Add {
-                gate: GateKind::DesignSignOff,
+                gate: Gate::DesignSignOff,
                 place: None,
             })
             .unwrap();
         assert_eq!(back.in_order().last(), Some(&GateKind::DesignSignOff));
         assert_eq!(
             back.changed(GateChange::Add {
-                gate: GateKind::DesignSignOff,
+                gate: Gate::DesignSignOff,
                 place: Some(4)
             }),
             Err(GateError::AlreadyThere(GateKind::DesignSignOff))
@@ -303,26 +485,29 @@ mod tests {
     #[test]
     fn gates_that_do_not_begin_with_the_fixed_three_or_repeat_are_refused() {
         assert_eq!(
-            MergeGates::parse(vec![GateKind::ChecksAreGreen]),
+            MergeGates::parse(vec![Gate::ChecksAreGreen]),
             Err(GateError::Fixed(GateKind::FitsOnMain))
         );
-        let mut repeated = GateKind::ALL.to_vec();
-        repeated.push(GateKind::YourApproval);
+        let mut repeated = MergeGates::standard().gates().to_vec();
+        repeated.push(Gate::YourApproval);
         assert_eq!(
             MergeGates::parse(repeated),
             Err(GateError::AlreadyThere(GateKind::YourApproval))
         );
-        assert!(MergeGates::parse(GateKind::ALL[..3].to_vec()).is_ok());
+        assert!(MergeGates::parse(MergeGates::standard().gates()[..3].to_vec()).is_ok());
     }
 
     #[test]
     fn a_kind_is_found_from_its_slug() {
-        for kind in GateKind::ALL {
+        for kind in GateKind::ALL.into_iter().chain(GateKind::ADDED) {
             assert_eq!(GateKind::from_slug(kind.slug()), Some(kind));
         }
         assert_eq!(GateKind::from_slug("nothing"), None);
         assert!(GateKind::YourApproval.waits_for_a_person());
+        assert!(GateKind::CostLimit.waits_for_a_person());
         assert!(!GateKind::ChecksAreGreen.waits_for_a_person());
+        assert!(GateKind::RunCommand.takes_setting());
+        assert!(!GateKind::YourApproval.takes_setting());
     }
 
     #[test]
@@ -330,6 +515,93 @@ mod tests {
         assert_eq!(
             GateChange::Remove(GateKind::DesignSignOff).describe(),
             "removed Design sign-off"
+        );
+        assert_eq!(
+            GateChange::Add {
+                gate: command("just test"),
+                place: None
+            }
+            .describe(),
+            "added Run a command (just test) last"
+        );
+        assert_eq!(
+            GateChange::Set(Gate::CostLimit(Micros(2_500_000))).describe(),
+            "set Cost limit ($2.50)"
+        );
+    }
+
+    #[test]
+    fn a_gate_with_a_setting_is_kept_as_text_and_read_back() {
+        for gate in [
+            command("just test --all"),
+            Gate::CostLimit(Micros(5_000_000)),
+            Gate::CostLimit(Micros(1)),
+            Gate::YourApproval,
+        ] {
+            assert_eq!(Gate::parse(&gate.text()), Ok(gate));
+        }
+        assert_eq!(command("a:b").text(), "run-command:a:b");
+        assert_eq!(Gate::parse("run-command:a:b"), Ok(command("a:b")));
+        assert_eq!(
+            Gate::parse("cost-limit:$5"),
+            Ok(Gate::CostLimit(Micros(5_000_000)))
+        );
+    }
+
+    #[test]
+    fn a_gate_text_that_is_not_one_is_refused() {
+        assert_eq!(Gate::parse("lunch"), Err(GateError::UnknownGate));
+        assert_eq!(
+            Gate::parse("run-command"),
+            Err(GateError::BadSetting(GateKind::RunCommand))
+        );
+        assert_eq!(
+            Gate::parse("run-command: "),
+            Err(GateError::BadSetting(GateKind::RunCommand))
+        );
+        for amount in [
+            "cost-limit:",
+            "cost-limit:-1",
+            "cost-limit:1.0000001",
+            "cost-limit:x",
+        ] {
+            assert_eq!(
+                Gate::parse(amount),
+                Err(GateError::BadSetting(GateKind::CostLimit))
+            );
+        }
+        assert_eq!(
+            Gate::parse("your-approval:yes"),
+            Err(GateError::NoSetting(GateKind::YourApproval))
+        );
+        assert_eq!(
+            Gate::of(GateKind::CostLimit),
+            Err(GateError::BadSetting(GateKind::CostLimit))
+        );
+        assert_eq!(Gate::of(GateKind::YourApproval), Ok(Gate::YourApproval));
+    }
+
+    #[test]
+    fn a_setting_is_changed_where_the_gate_is() {
+        let with = MergeGates::standard()
+            .changed(GateChange::Add {
+                gate: command("just test"),
+                place: Some(4),
+            })
+            .unwrap();
+        assert_eq!(with.in_order()[3], GateKind::RunCommand);
+        let set = with
+            .changed(GateChange::Set(command("just check")))
+            .unwrap();
+        assert_eq!(set.gates()[3], command("just check"));
+        assert_eq!(set.in_order(), with.in_order());
+        assert_eq!(
+            set.changed(GateChange::Set(command("just check"))),
+            Err(GateError::AlreadyThere(GateKind::RunCommand))
+        );
+        assert_eq!(
+            MergeGates::standard().changed(GateChange::Set(Gate::CostLimit(Micros(1)))),
+            Err(GateError::NotThere(GateKind::CostLimit))
         );
     }
 }

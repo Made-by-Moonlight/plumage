@@ -227,7 +227,24 @@ impl<P: RoostPorts> Desk<P> {
                 ))?;
                 Ok(Ready::Waiting(Stage::Person))
             }
-            Landing::ChecksFailed(facts) => Ok(Ready::Blocked(facts)),
+            Landing::StoredData(files) => {
+                self.notice(format!(
+                    "{name} is ready to merge before its verification, but deletes or converts \
+                     stored data, so a person has to merge it: {}",
+                    files.join(", ")
+                ))?;
+                Ok(Ready::Waiting(Stage::Person))
+            }
+            Landing::OverCost(why) => {
+                self.notice(format!(
+                    "{name} is ready to merge before its verification, but a person has to \
+                     merge it: {why}"
+                ))?;
+                Ok(Ready::Waiting(Stage::Person))
+            }
+            Landing::ChecksFailed(facts) | Landing::CommandFailed(facts) => {
+                Ok(Ready::Blocked(facts))
+            }
             Landing::Changed(_, why) | Landing::Conflicts(why) | Landing::Blocked(why) => {
                 Ok(Ready::Blocked(vec![why]))
             }

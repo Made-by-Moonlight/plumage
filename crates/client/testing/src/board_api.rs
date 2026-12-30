@@ -117,6 +117,7 @@ struct State {
     plumes: BTreeMap<PlumeName, PlumePresence>,
     plumes_lost: bool,
     plume_costs: BTreeMap<PlumeName, plumage_kernel::ItemCost>,
+    item_costs: BTreeMap<ItemName, plumage_kernel::ItemCost>,
     plume_costs_since: Option<UnixMillis>,
     usage: Vec<(ItemName, PlumeName, RunReport)>,
     prices: BTreeMap<String, ModelPrice>,
@@ -443,6 +444,10 @@ impl FakeBoardApi {
         self.state().plumes_lost = lost;
     }
 
+    pub fn note_item_cost(&self, item: &ItemName, cost: plumage_kernel::ItemCost) {
+        self.state().item_costs.insert(item.clone(), cost);
+    }
+
     pub fn note_plume_cost(&self, plume: PlumeName, cost: plumage_kernel::ItemCost) {
         self.state().plume_costs.insert(plume, cost);
     }
@@ -530,7 +535,7 @@ impl FakeBoardApi {
         Ok(ItemDetail {
             sessions,
             answered_by,
-            cost: plumage_kernel::ItemCost::default(),
+            cost: state.item_costs.get(name).copied().unwrap_or_default(),
             now,
             card: state.as_seen(&item.card),
             repos,

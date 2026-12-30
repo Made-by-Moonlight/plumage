@@ -10,8 +10,8 @@ mod merge_gates {
     use plumage_backend_domain::{Brief, Item, Links, Task};
     use plumage_backend_testing::{FixedClock, InMemoryItemStore};
     use plumage_kernel::{
-        GateChange, GateError, GateKind, ItemName, Outcome, PlumeName, PlumePresence, PlumeRole,
-        Project, ProjectId, Title, UnixMillis,
+        CheckCommand, Gate, GateChange, GateError, GateKind, ItemName, Micros, Outcome, PlumeName,
+        PlumePresence, PlumeRole, Project, ProjectId, Title, UnixMillis,
     };
 
     fn project(raw: &str) -> ProjectId {
@@ -113,7 +113,7 @@ mod merge_gates {
             &store,
             "careful",
             GateChange::Add {
-                gate: GateKind::DesignSignOff,
+                gate: Gate::DesignSignOff,
                 place: Some(4),
             },
             "wren-for-sam",
@@ -145,6 +145,83 @@ mod merge_gates {
     }
 
     #[test]
+    fn a_project_adds_changes_orders_and_removes_gates_with_settings() {
+        let store = stocked();
+        let command = |text: &str| Gate::RunCommand(CheckCommand::parse(text).unwrap());
+        change(
+            &store,
+            "careful",
+            GateChange::Add {
+                gate: command("just test"),
+                place: Some(4),
+            },
+            "sam",
+        )
+        .unwrap();
+        change(
+            &store,
+            "careful",
+            GateChange::Add {
+                gate: Gate::CostLimit(Micros(5_000_000)),
+                place: None,
+            },
+            "sam",
+        )
+        .unwrap();
+        change(
+            &store,
+            "careful",
+            GateChange::Set(command("just check")),
+            "sam",
+        )
+        .unwrap();
+        let ordered = change(
+            &store,
+            "careful",
+            GateChange::Move {
+                gate: GateKind::CostLimit,
+                place: 4,
+            },
+            "sam",
+        )
+        .unwrap();
+        assert_eq!(
+            ordered.gates.gates()[3..5],
+            [Gate::CostLimit(Micros(5_000_000)), command("just check")]
+        );
+        let shown: Vec<&str> = ordered
+            .changes
+            .iter()
+            .map(|record| record.what.as_str())
+            .collect();
+        assert_eq!(
+            shown,
+            [
+                "added Run a command (just test) at place 4",
+                "added Cost limit ($5.00) last",
+                "set Run a command (just check)",
+                "moved Cost limit to place 4"
+            ]
+        );
+        let removed = change(
+            &store,
+            "careful",
+            GateChange::Remove(GateKind::RunCommand),
+            "sam",
+        )
+        .unwrap();
+        assert!(!removed.gates.has(GateKind::RunCommand));
+        assert!(
+            read(&store, "easygoing")
+                .unwrap()
+                .gates
+                .gates()
+                .iter()
+                .all(|gate| !gate.kind().takes_setting())
+        );
+    }
+
+    #[test]
     fn the_first_three_gates_and_repeats_are_refused_and_nothing_is_kept() {
         let store = stocked();
         assert!(matches!(
@@ -161,7 +238,7 @@ mod merge_gates {
                 &store,
                 "careful",
                 GateChange::Add {
-                    gate: GateKind::YourApproval,
+                    gate: Gate::YourApproval,
                     place: None
                 },
                 "sam"
@@ -224,7 +301,7 @@ mod merge_gates {
         )
         .unwrap();
         let record = plumage_kernel::GateRecord::of(
-            GateChange::Remove(GateKind::DesignSignOff),
+            &GateChange::Remove(GateKind::DesignSignOff),
             person("sam"),
             UnixMillis::new(1),
         );
@@ -265,7 +342,6 @@ mod merge_gates {
         block_on(ItemMergeGates { store }.run(&ItemName::parse(raw).unwrap()))
             .unwrap()
             .in_order()
-            .to_vec()
     }
 
     #[test]
