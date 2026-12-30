@@ -524,6 +524,15 @@ pub trait ProjectApi: Send + Sync {
         by: &PlumeName,
     ) -> impl Future<Output = Result<AerieSwitches, ProjectApiError>> + Send;
 
+    /// Sets how many sessions of Aerie the project allows in a day, for `by`; zero allows none.
+    /// Refused with `NotAPerson` for a plume or a designer. Gives the limit now set.
+    fn set_aerie_limit(
+        &self,
+        project: &ProjectId,
+        wakes_a_day: u32,
+        by: &PlumeName,
+    ) -> impl Future<Output = Result<u32, ProjectApiError>> + Send;
+
     /// Keeps what Aerie did by itself. Refused with `AerieTurnedOff` when a person turned that kind
     /// off for the project.
     fn record_aerie_act(

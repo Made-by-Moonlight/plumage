@@ -8,8 +8,9 @@ use plumage_backend_app::{
     ProjectOpen, ProjectView, ReadAerie, ReadDesign, ReadIdeas, ReadMergeGates, ReadPreview,
     ReadProject, ReadSpec, ReadWorkBrief, ReadWorkWaits, RecordAerieAct, RemoveProject, RemoveWork,
     RemoveWorkWait, Reply, ReportBuiltDifferently, RestoreWork, RewriteSpecLine, SayInProject,
-    SetAerieAllowed, SetIdeaLevel, SignOffDesign, SpecStore, StartProject, SuspendProject,
-    TakeWork, UnsuspendProject, UsageStore, WorkBrief, WorkWaitStore, WriteSpecLine,
+    SetAerieAllowed, SetAerieLimit, SetIdeaLevel, SignOffDesign, SpecStore, StartProject,
+    SuspendProject, TakeWork, UnsuspendProject, UsageStore, WorkBrief, WorkWaitStore,
+    WriteSpecLine,
 };
 use plumage_backend_domain::{Assignee, ChatProposed, DefaultChecks, Lease};
 use plumage_kernel::{AerieAct, AerieKind, AerieSwitches, MergeGates};
@@ -1311,6 +1312,26 @@ where
         Ok(Response::new(pb::SetAerieAllowedResponse {
             turned_off: aerie_slugs(&switches),
         }))
+    }
+
+    async fn set_aerie_limit(
+        &self,
+        request: Request<pb::SetAerieLimitRequest>,
+    ) -> Result<Response<pb::SetAerieLimitResponse>, Status> {
+        let request = request.get_ref();
+        let mut reader = Reader::default();
+        let id = reader.one("project", ProjectId::parse(&request.project));
+        let by = reader.one("by", PlumeName::parse(&request.by));
+        let (Some(id), Some(by)) = (id, by) else {
+            return Err(invalid(&reader));
+        };
+        let wakes_a_day = SetAerieLimit {
+            store: &*self.store,
+        }
+        .run(&id, request.wakes_a_day, &by)
+        .await
+        .map_err(|error| status::set_aerie_limit(&error))?;
+        Ok(Response::new(pb::SetAerieLimitResponse { wakes_a_day }))
     }
 
     async fn record_aerie_act(

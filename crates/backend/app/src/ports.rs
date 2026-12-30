@@ -6,11 +6,12 @@ use plumage_backend_domain::{
 };
 use plumage_kernel::ItemEdit;
 use plumage_kernel::{
-    AerieAct, AerieKind, AerieSwitches, Awaited, BuiltDifferently, ChatMessage, ChatProposal,
-    Decision, Design, DesignPreview, DesignVersion, Fault, GateRecord, Handled, Idea, IdeaSource,
-    IssueRef, ItemName, KeptDesign, Line, MergeGates, PastSuspension, PlumeName, PlumePresence,
-    Previewed, Project, ProjectId, ProposalId, QuestionId, RepoName, SentItem, SignOff, SpecLine,
-    SpecLineId, SpecWording, StepKind, Suspension, UnixMillis, Work, WorkId, WorkIdeas, WorkWait,
+    AerieAct, AerieKind, AerieSwitches, AerieWake, Awaited, BuiltDifferently, ChatMessage,
+    ChatProposal, Decision, Design, DesignPreview, DesignVersion, Fault, GateRecord, Handled, Idea,
+    IdeaSource, IssueRef, ItemName, KeptDesign, Line, MergeGates, PastSuspension, PlumeName,
+    PlumePresence, Previewed, Project, ProjectId, ProposalId, QuestionId, RepoName, SentItem,
+    SignOff, SpecLine, SpecLineId, SpecWording, StepKind, Suspension, UnixMillis, Work, WorkId,
+    WorkIdeas, WorkWait,
 };
 
 /// The time now. Comes in through a port so tests and simulations control it.
@@ -689,6 +690,34 @@ pub trait AerieStore: Send + Sync {
         &self,
         project: &ProjectId,
         act: &AerieAct,
+    ) -> impl Future<Output = Result<bool, ItemStoreError>> + Send;
+
+    /// How many sessions of Aerie a project allows in a day; the default for a project that
+    /// never set it.
+    fn aerie_limit(
+        &self,
+        project: &ProjectId,
+    ) -> impl Future<Output = Result<u32, ItemStoreError>> + Send;
+
+    /// Sets how many sessions of Aerie a project allows in a day. Zero allows none.
+    fn set_aerie_limit(
+        &self,
+        project: &ProjectId,
+        wakes_a_day: u32,
+    ) -> impl Future<Output = Result<(), ItemStoreError>> + Send;
+
+    /// Every event of a project that a rule settled or that woke Aerie, oldest first.
+    fn aerie_wakes(
+        &self,
+        project: &ProjectId,
+    ) -> impl Future<Output = Result<Vec<AerieWake>, ItemStoreError>> + Send;
+
+    /// Keeps an event, unless one with its key is kept already, decided in the same step so the
+    /// same event never counts twice. It says whether the event was kept.
+    fn keep_aerie_wake(
+        &self,
+        project: &ProjectId,
+        wake: &AerieWake,
     ) -> impl Future<Output = Result<bool, ItemStoreError>> + Send;
 
     /// The newest acts of a project, newest first, at most `most`.

@@ -7,7 +7,7 @@ use plumage_backend_domain::{DesignUsage, Item, MarkedStep, ModelPrice, Question
 use plumage_backend_postgres::PgItemStore;
 use plumage_backend_sqlite::SqliteItemStore;
 use plumage_kernel::{
-    AerieAct, AerieKind, AerieSwitches, Awaited, BuiltDifferently, ChatMessage, Design,
+    AerieAct, AerieKind, AerieSwitches, AerieWake, Awaited, BuiltDifferently, ChatMessage, Design,
     DesignPreview, DesignVersion, GateRecord, Idea, IdeaSource, ItemName, KeptDesign, Line,
     MergeGates, PastSuspension, PlumeName, PlumePresence, Previewed, Project, ProjectId,
     QuestionId, SignOff, SpecLine, SpecLineId, SpecWording, StepKind, Suspension, UnixMillis, Work,
@@ -323,6 +323,42 @@ impl AerieStore for AnyStore {
         match self {
             AnyStore::Sqlite(store) => store.record_aerie_act(project, act).await,
             AnyStore::Postgres(store) => store.record_aerie_act(project, act).await,
+        }
+    }
+
+    async fn aerie_limit(&self, project: &ProjectId) -> Result<u32, ItemStoreError> {
+        match self {
+            AnyStore::Sqlite(store) => store.aerie_limit(project).await,
+            AnyStore::Postgres(store) => store.aerie_limit(project).await,
+        }
+    }
+
+    async fn set_aerie_limit(
+        &self,
+        project: &ProjectId,
+        wakes_a_day: u32,
+    ) -> Result<(), ItemStoreError> {
+        match self {
+            AnyStore::Sqlite(store) => store.set_aerie_limit(project, wakes_a_day).await,
+            AnyStore::Postgres(store) => store.set_aerie_limit(project, wakes_a_day).await,
+        }
+    }
+
+    async fn aerie_wakes(&self, project: &ProjectId) -> Result<Vec<AerieWake>, ItemStoreError> {
+        match self {
+            AnyStore::Sqlite(store) => store.aerie_wakes(project).await,
+            AnyStore::Postgres(store) => store.aerie_wakes(project).await,
+        }
+    }
+
+    async fn keep_aerie_wake(
+        &self,
+        project: &ProjectId,
+        wake: &AerieWake,
+    ) -> Result<bool, ItemStoreError> {
+        match self {
+            AnyStore::Sqlite(store) => store.keep_aerie_wake(project, wake).await,
+            AnyStore::Postgres(store) => store.keep_aerie_wake(project, wake).await,
         }
     }
 

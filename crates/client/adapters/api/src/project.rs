@@ -1398,6 +1398,26 @@ impl ProjectApi for GrpcBoardApi {
         aerie_switches(&response.turned_off).map_err(unreadable)
     }
 
+    async fn set_aerie_limit(
+        &self,
+        project: &ProjectId,
+        wakes_a_day: u32,
+        by: &PlumeName,
+    ) -> Result<u32, ProjectApiError> {
+        let response = self
+            .project
+            .clone()
+            .set_aerie_limit(pb::SetAerieLimitRequest {
+                project: project.to_string(),
+                by: by.to_string(),
+                wakes_a_day,
+            })
+            .await
+            .map_err(into_project_error)?
+            .into_inner();
+        Ok(response.wakes_a_day)
+    }
+
     async fn record_aerie_act(
         &self,
         project: &ProjectId,

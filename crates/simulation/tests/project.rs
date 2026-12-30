@@ -1275,6 +1275,23 @@ mod project {
     }
 
     #[tokio::test]
+    async fn how_often_aerie_is_woken_is_set_over_the_wire_by_a_person_only() {
+        let (_chat, api) = designer_chat().await;
+        let sam = PlumeName::parse("sam").unwrap();
+        let designer = PlumeName::parse("owl-for-sam").unwrap();
+        assert!(matches!(
+            api.set_aerie_limit(&project(), 4, &designer).await,
+            Err(ProjectApiError::NotAPerson { .. })
+        ));
+        assert_eq!(api.set_aerie_limit(&project(), 4, &sam).await.unwrap(), 4);
+        assert!(matches!(
+            api.set_aerie_limit(&ProjectId::parse("nowhere").unwrap(), 4, &sam)
+                .await,
+            Err(ProjectApiError::UnknownProject)
+        ));
+    }
+
+    #[tokio::test]
     async fn the_roost_reads_designs_and_uploads_a_picture_or_why_there_is_none() {
         let (mut chat, api) = designer_chat().await;
         wait_for_the_designer(&mut chat, &api).await;

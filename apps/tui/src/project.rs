@@ -337,6 +337,16 @@ async fn aerie_switch<A: ProjectApi>(
 
 async fn aerie_command<A: ProjectApi>(api: &A, command: AerieCommand) -> ExitCode {
     match command {
+        AerieCommand::Limit {
+            project,
+            wakes_a_day,
+            person,
+        } => {
+            let set = api
+                .set_aerie_limit(&project, wakes_a_day, &named(person))
+                .await;
+            say(set.map(|limit| format!("Aerie is woken at most {limit} times a day in {project}")))
+        }
         AerieCommand::Show { project } => aerie_show(api, &project).await,
         AerieCommand::Stop {
             project,
