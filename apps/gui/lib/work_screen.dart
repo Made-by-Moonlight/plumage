@@ -654,9 +654,12 @@ class ProjectSection extends StatelessWidget {
                         children: [
                           SizedBox(
                             width: 20,
-                            child: Text(
-                              isOpen ? '▾' : '▸',
-                              style: TextStyle(color: colors.textMuted),
+                            child: Icon(
+                              isOpen
+                                  ? Icons.arrow_drop_down
+                                  : Icons.arrow_right,
+                              size: 20,
+                              color: colors.textMuted,
                             ),
                           ),
                           Flexible(
