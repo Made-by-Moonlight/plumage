@@ -29,6 +29,7 @@ class AppShell extends StatefulWidget {
     this.underWay,
     this.underWayFailure,
     this.workView = WorkView.underWay,
+    this.today,
     required this.questions,
     this.designSignOffs = 0,
     required this.designFailure,
@@ -60,6 +61,7 @@ class AppShell extends StatefulWidget {
   final UnderWayDto? underWay;
   final BoardFailure? underWayFailure;
   final WorkView workView;
+  final DateTime? today;
   final QuestionsDto? questions;
   final int designSignOffs;
   final BoardFailure? designFailure;
@@ -365,6 +367,7 @@ class _AppShellState extends State<AppShell> {
                     ),
                     Section.work => WorkScreen(
                       initialView: widget.workView,
+                      today: widget.today,
                       underWay: widget.underWay,
                       underWayFailure: widget.underWayFailure,
                       onWorking: () => setState(() {

@@ -14,6 +14,7 @@ void main() {
       app(
         underWay: underWayDesign,
         workView: WorkView.underWay,
+        today: DateTime(2026, 12, 28),
         colors: colors,
       ),
     );
