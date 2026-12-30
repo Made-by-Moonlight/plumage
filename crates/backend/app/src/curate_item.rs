@@ -1,7 +1,7 @@
 use std::collections::BTreeSet;
 
 use plumage_backend_domain::{
-    CurateError, DeleteError, Item, ItemChanges, Listing, TakenError, deletable,
+    CurateError, DeleteError, Item, ItemChanges, Listing, TakenError, removal,
 };
 use plumage_kernel::ItemEdit;
 use plumage_kernel::{Fault, ItemName, PlumeName, QuestionId, Remark};
@@ -209,14 +209,19 @@ impl<S: ItemStore> DeleteItems<'_, S> {
                 }
             }
             let items: Vec<&Item> = doomed.iter().map(|stored| &stored.item).collect();
-            deletable(&items, board.iter().map(|stored| &stored.item)).map_err(|refusal| {
-                match refusal {
-                    DeleteError::HasHistory { item } => DeleteItemsError::HasHistory { item },
-                    DeleteError::NeededBy { item, by } => DeleteItemsError::NeededBy { item, by },
-                }
-            })?;
-            let (kept, deleted): (Vec<&&Stored>, Vec<&&Stored>) =
-                doomed.iter().partition(|stored| stored.item.has_history());
+            let going =
+                removal(&items, board.iter().map(|stored| &stored.item)).map_err(|refusal| {
+                    match refusal {
+                        DeleteError::HasHistory { item } => DeleteItemsError::HasHistory { item },
+                        DeleteError::NeededBy { item, by } => {
+                            DeleteItemsError::NeededBy { item, by }
+                        }
+                    }
+                })?;
+            let (kept, deleted): (Vec<&Stored>, Vec<&Stored>) = board
+                .iter()
+                .filter(|stored| going.contains(&stored.item.name))
+                .partition(|stored| stored.item.has_history());
             let removals: Vec<Change> = kept
                 .iter()
                 .map(|stored| Change::to(stored.item.removed_from_board(), Some(stored.revision)))
@@ -225,10 +230,7 @@ impl<S: ItemStore> DeleteItems<'_, S> {
                 .iter()
                 .map(|stored| (stored.item.name.clone(), stored.revision))
                 .collect();
-            let written = match self.store.apply(&removals).await {
-                Ok(()) => self.store.delete(&at).await,
-                Err(error) => Err(error),
-            };
+            let written = self.store.delete(&removals, &at).await;
             match written {
                 Ok(()) => return Ok(()),
                 Err(UpdateError::Stale) => {}

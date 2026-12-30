@@ -40,7 +40,7 @@ pub use cost::{
     DesignShare, DesignUsage, ModelPrice, SessionUsage, day_start, design_cost, design_share,
     item_cost, plume_costs,
 };
-pub use curation::{CurateError, DeleteError, ItemChanges, TakenError, deletable};
+pub use curation::{CurateError, DeleteError, ItemChanges, TakenError, removal};
 pub use designer_wait::{
     AnswerError, answered_wait, ask_designer, kept_wait, own_hold, take_work, writing_designer,
 };

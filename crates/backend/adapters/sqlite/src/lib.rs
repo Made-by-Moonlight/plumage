@@ -577,12 +577,17 @@ impl ItemStore for SqliteItemStore {
         transaction.commit().await.map_err(unwritable)
     }
 
-    async fn delete(&self, items: &[(ItemName, Revision)]) -> Result<(), UpdateError> {
+    async fn delete(
+        &self,
+        changes: &[Change],
+        items: &[(ItemName, Revision)],
+    ) -> Result<(), UpdateError> {
         let mut transaction = self
             .pool
             .begin_with("BEGIN IMMEDIATE")
             .await
             .map_err(unwritable)?;
+        apply_in(&mut transaction, changes).await?;
         delete_in(&mut transaction, items).await?;
         transaction.commit().await.map_err(unwritable)
     }

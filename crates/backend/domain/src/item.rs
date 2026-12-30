@@ -282,6 +282,7 @@ impl Item {
             (Task::Work, ItemState::Done(_)) => Ok(Item {
                 merge_wait: Some(Box::new(wait)),
                 withdrawn: None,
+                listing: Listing::Listed,
                 ..self.clone()
             }),
             (Task::Work, ItemState::Open | ItemState::Waiting(_) | ItemState::Claimed(_))

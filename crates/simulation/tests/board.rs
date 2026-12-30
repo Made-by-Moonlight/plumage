@@ -118,8 +118,12 @@ mod board {
         async fn apply(&self, changes: &[Change]) -> Result<(), UpdateError> {
             self.store.apply(changes).await
         }
-        async fn delete(&self, items: &[(ItemName, Revision)]) -> Result<(), UpdateError> {
-            self.store.delete(items).await
+        async fn delete(
+            &self,
+            changes: &[Change],
+            items: &[(ItemName, Revision)],
+        ) -> Result<(), UpdateError> {
+            self.store.delete(changes, items).await
         }
         async fn asked_for_work(&self, asked: &[WorkAsked]) -> Result<(), ItemStoreError> {
             self.store.asked_for_work(asked).await

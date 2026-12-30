@@ -352,6 +352,37 @@ mod curation {
     }
 
     #[test]
+    fn a_withdrawn_item_goes_after_the_item_that_needed_it_was_removed_first() {
+        let world = World::new();
+        world.add("first", &[]);
+        world.add("second", &["first"]);
+        for raw in ["first", "second"] {
+            world.claim(raw, "tawny").unwrap();
+            world.clock.advance(Duration::from_mins(5));
+            world.withdraw(raw, "kit").unwrap();
+        }
+        world.delete(&["second"]).unwrap();
+        world.delete(&["first"]).unwrap();
+        let kept = block_on(world.store.list()).unwrap();
+        assert!(kept.iter().all(|one| one.item.listing == Listing::Removed));
+    }
+
+    #[test]
+    fn removing_a_claimed_and_an_unclaimed_item_together_hides_one_and_deletes_the_other() {
+        let world = World::new();
+        world.add("first", &[]);
+        world.add("second", &["first"]);
+        world.claim("first", "tawny").unwrap();
+        world.clock.advance(Duration::from_mins(5));
+        world.withdraw("first", "kit").unwrap();
+        world.delete(&["first", "second"]).unwrap();
+        let kept = block_on(world.store.list()).unwrap();
+        assert_eq!(kept.len(), 1);
+        assert_eq!(kept[0].item.name, name("first"));
+        assert_eq!(kept[0].item.listing, Listing::Removed);
+    }
+
+    #[test]
     fn an_item_waiting_for_an_answer_or_done_is_not_withdrawn_or_edited() {
         let world = World::new();
         world.add("asked", &[]);

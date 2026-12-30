@@ -114,10 +114,14 @@ impl ItemStore for AnyStore {
         }
     }
 
-    async fn delete(&self, items: &[(ItemName, Revision)]) -> Result<(), UpdateError> {
+    async fn delete(
+        &self,
+        changes: &[Change],
+        items: &[(ItemName, Revision)],
+    ) -> Result<(), UpdateError> {
         match self {
-            AnyStore::Sqlite(store) => store.delete(items).await,
-            AnyStore::Postgres(store) => store.delete(items).await,
+            AnyStore::Sqlite(store) => store.delete(changes, items).await,
+            AnyStore::Postgres(store) => store.delete(changes, items).await,
         }
     }
 

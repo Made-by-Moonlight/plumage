@@ -572,12 +572,17 @@ impl ItemStore for PgItemStore {
         transaction.commit().await.map_err(unwritable)
     }
 
-    async fn delete(&self, items: &[(ItemName, Revision)]) -> Result<(), UpdateError> {
+    async fn delete(
+        &self,
+        changes: &[Change],
+        items: &[(ItemName, Revision)],
+    ) -> Result<(), UpdateError> {
         let mut transaction = self
             .pool
             .begin_with("BEGIN ISOLATION LEVEL READ COMMITTED")
             .await
             .map_err(unwritable)?;
+        apply_in(&mut transaction, changes).await?;
         delete_in(&mut transaction, items).await?;
         transaction.commit().await.map_err(unwritable)
     }

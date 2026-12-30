@@ -10,8 +10,8 @@ use plumage_backend_app::{
 };
 use plumage_backend_domain::{
     Asking, Brief, CheckRun, CheckRuns, Checked, Claim, Completion, Item, ItemState, Lease, Links,
-    Noted, PauseLimit, ProgressEntry, ProgressNote, Question, Statement, StatusReport, Taking,
-    Task, Term, WorkResult, taking,
+    Listing, Noted, PauseLimit, ProgressEntry, ProgressNote, Question, Statement, StatusReport,
+    Taking, Task, Term, WorkResult, taking,
 };
 use plumage_kernel::{
     AnswerText, BranchName, CheckCommand, CheckOutput, Choice, Choices, CommitId, DecisionId,
@@ -1074,6 +1074,43 @@ fn edit(by: &str, at: i64, was: &[&str]) -> Result<ItemEdit, Breach> {
     })
 }
 
+async fn changes_nothing_if_a_deleted_item_moved_on<S: ItemStore>(
+    store: &S,
+    hidden: &Item,
+    at: Revision,
+) -> Result<(), Breach> {
+    let check = "deletes nothing if one item moved on";
+    let stale = store
+        .delete(
+            &[],
+            &[
+                (name("epsilon")?, Revision::FIRST.next().next()),
+                (name("zeta")?, Revision::FIRST),
+            ],
+        )
+        .await;
+    ensure(matches!(stale, Err(UpdateError::Stale)), check, &stale)?;
+    let check = "changes nothing if a deleted item moved on";
+    let change = Change::to(hidden.removed_from_board(), Some(at));
+    let moved_on = store
+        .delete(
+            &[change],
+            &[(name("epsilon")?, Revision::FIRST.next().next().next())],
+        )
+        .await;
+    ensure(
+        matches!(moved_on, Err(UpdateError::Stale)),
+        check,
+        &moved_on,
+    )?;
+    let still = must(store.get(&hidden.name).await, check)?;
+    ensure(
+        still.is_some_and(|found| found.item.listing == Listing::Listed),
+        check,
+        hidden,
+    )
+}
+
 async fn withdraws_edits_and_deletes<S: ItemStore>(store: &S) -> Result<(), Breach> {
     let (epsilon, zeta) = (
         item("epsilon", Task::Work, UnixMillis::new(1))?
@@ -1132,25 +1169,18 @@ async fn withdraws_edits_and_deletes<S: ItemStore>(store: &S) -> Result<(), Brea
     let detail = detail_of(store, &zeta, "keeps edits in order").await?;
     ensure(detail.edits == edits, "keeps edits in order", &detail)?;
 
-    let stale = store
-        .delete(&[
-            (name("epsilon")?, Revision::FIRST.next().next()),
-            (name("zeta")?, Revision::FIRST),
-        ])
-        .await;
-    ensure(
-        matches!(stale, Err(UpdateError::Stale)),
-        "deletes nothing if one item moved on",
-        &stale,
-    )?;
+    changes_nothing_if_a_deleted_item_moved_on(store, &zeta, at).await?;
     read_back(store, &removed, "deletes nothing if one item moved on").await?;
     let check = "deletes items with their edits";
     must(
         store
-            .delete(&[
-                (name("epsilon")?, Revision::FIRST.next().next()),
-                (name("zeta")?, at),
-            ])
+            .delete(
+                &[],
+                &[
+                    (name("epsilon")?, Revision::FIRST.next().next()),
+                    (name("zeta")?, at),
+                ],
+            )
             .await,
         check,
     )?;
@@ -1166,7 +1196,7 @@ async fn withdraws_edits_and_deletes<S: ItemStore>(store: &S) -> Result<(), Brea
         &detail,
     )?;
     must(
-        store.delete(&[(name("zeta")?, Revision::FIRST)]).await,
+        store.delete(&[], &[(name("zeta")?, Revision::FIRST)]).await,
         check,
     )
 }
