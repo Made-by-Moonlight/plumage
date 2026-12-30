@@ -1907,7 +1907,7 @@ mod board {
         );
         assert_eq!(
             reading.subtitle(),
-            "No roost has asked for work in docs lately, so no plume can take it"
+            "No machine has the repo docs, so no plume can take it; add it with `plumage repo add NAME REMOTE`"
         );
         assert_eq!(world.card("served").await.repo_gap, None);
 

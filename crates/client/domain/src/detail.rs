@@ -216,7 +216,17 @@ impl ItemDetail {
                     .to_owned(),
             );
         }
-        let unserved = self.repos_unserved();
+        if let Some(gap @ RepoGap::Busy { .. }) = &self.card.repo_gap {
+            return Some(gap.reason());
+        }
+        let unserved: Vec<&RepoWanted> = self
+            .repos_unserved()
+            .into_iter()
+            .filter(|wanted| match &self.card.repo_gap {
+                Some(RepoGap::Unserved(names)) => names.contains(&wanted.repo),
+                None | Some(RepoGap::NamesNone | RepoGap::Busy { .. }) => true,
+            })
+            .collect();
         if unserved.is_empty() {
             return None;
         }
@@ -228,8 +238,8 @@ impl ItemDetail {
             })
             .collect();
         Some(format!(
-            "it waits for a roost with every repo it needs; none asked for work lately in {}; \
-             add a repo to a roost with `plumage repo add NAME REMOTE`",
+            "it waits for a machine with every repo it needs; none asked for work lately in {}; \
+             add the repo with `plumage repo add NAME REMOTE`",
             each.join(" or ")
         ))
     }
@@ -478,9 +488,42 @@ mod tests {
         assert_eq!(claimed.waits_for_repos(), None);
         assert_eq!(
             open.waits_for_repos().unwrap(),
-            "it waits for a roost with every repo it needs; none asked for work lately in design \
-             (last 10 min ago) or docs (never); add a repo to a roost with `plumage repo add NAME \
-             REMOTE`"
+            "it waits for a machine with every repo it needs; none asked for work lately in design \
+             (last 10 min ago) or docs (never); add the repo with `plumage repo add NAME REMOTE`"
+        );
+    }
+
+    #[test]
+    fn an_open_item_names_only_the_repo_no_machine_has_when_others_are_busy() {
+        let silent = i64::try_from(ROOST_SILENT.as_millis()).unwrap();
+        let mut mixed = detail(
+            CardState::Open,
+            &[("plumage", Some(60 * MINUTE - silent - 1)), ("docs", None)],
+        );
+        mixed.card.repo_gap = Some(RepoGap::Unserved(vec![RepoName::parse("docs").unwrap()]));
+        assert_eq!(
+            mixed.waits_for_repos().unwrap(),
+            "it waits for a machine with every repo it needs; none asked for work lately in docs \
+             (never); add the repo with `plumage repo add NAME REMOTE`"
+        );
+    }
+
+    #[test]
+    fn an_open_item_whose_repos_are_busy_says_all_plumes_are_busy_or_plumage_is_paused() {
+        let silent = i64::try_from(ROOST_SILENT.as_millis()).unwrap();
+        let mut busy = detail(
+            CardState::Open,
+            &[("plumage", Some(60 * MINUTE - silent - 1))],
+        );
+        busy.card.repo_gap = Some(RepoGap::Busy { paused: false });
+        assert_eq!(
+            busy.waits_for_repos().unwrap(),
+            "All plumes that have the repo are busy, so none can take it yet"
+        );
+        busy.card.repo_gap = Some(RepoGap::Busy { paused: true });
+        assert_eq!(
+            busy.waits_for_repos().unwrap(),
+            "Plumage is paused, so none of the plumes that have the repo can take it"
         );
     }
 
