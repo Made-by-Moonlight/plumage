@@ -1,13 +1,13 @@
 use std::fmt;
 use std::future::Future;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use plumage_kernel::{
     BranchName, ChatImage, ChatMessage, CheckCommand, CommitId, Craft, Fault, ItemName, KeptDesign,
     Line, PlumeName, RepoName,
 };
 
-use crate::{GitIdentity, Toolchain};
+use crate::{GitIdentity, InspectError, RepoProblem, Toolchain};
 
 /// Where a repo really lives. Left out of debug output because it may hold a password.
 #[derive(Clone, PartialEq, Eq)]
@@ -244,8 +244,11 @@ pub struct Saved {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Submitted {
     /// Everything that was checked out, uncommitted files included, as one commit. `None` if the
-    /// workspace holds no item, holds a review, or has an open merge.
+    /// workspace holds no item, holds a review, has an open merge, or has `uncommitted` files.
     pub commit: Option<CommitId>,
+    /// The files that differ from the last commit, new ones included and ignored ones not, sorted,
+    /// if no subject was given to commit them under. Then nothing was captured.
+    pub uncommitted: Vec<String>,
     /// A merge, rebase, cherry-pick or revert is not finished, so the files may hold conflicts.
     pub merge_open: bool,
 }
@@ -703,9 +706,9 @@ pub trait Workspaces: Send + Sync {
     fn save(&self, place: &Place) -> impl Future<Output = Result<Saved, SaveError>> + Send;
 
     /// Captures the work in the workspace as a commit to submit and leaves the workspace as it is.
-    /// Uncommitted files are committed as submitted work and kept for the item's result rather
-    /// than on a `plumage-saved` branch, under `subject` if the plume gave one. Works without the
-    /// remote.
+    /// Uncommitted files are committed under `subject` as submitted work and kept for the item's
+    /// result rather than on a `plumage-saved` branch. Without a `subject` they are named instead,
+    /// and nothing is captured. Works without the remote.
     fn save_submitted(
         &self,
         place: &Place,
@@ -721,6 +724,16 @@ pub trait Workspaces: Send + Sync {
         place: &Place,
         fresh: Option<&RemoteAddress>,
     ) -> impl Future<Output = Result<Reach, ReachError>> + Send;
+
+    /// What stands in the way of work in the repo, found out against the remote: whether it can be
+    /// read and written, whether its large files can be fetched, and, when `near` is inside a
+    /// checkout of the same remote, how far that checkout is ahead of the remote's default branch.
+    /// Nothing is pushed. An empty list means nothing is missing.
+    fn inspect(
+        &self,
+        repo: &RepoSource,
+        near: Option<&Path>,
+    ) -> impl Future<Output = Result<Vec<RepoProblem>, InspectError>> + Send;
 
     /// Puts the commits on the item's branch on the remote. Uncommitted changes are not included.
     fn publish(

@@ -11,15 +11,15 @@ use plumage_client_app::{
 };
 use plumage_client_domain::{
     AfterMerge, AskedQuestion, BrainEntry as BrainViewEntry, BrainView, BrokenPage, Card,
-    CardState, CheckRun, Checked, Freshness, ItemDetail, LinkedIssue, Pausing, ProgressEntry,
-    RepoWanted, WorkResult,
+    CardState, CheckRun, Checked, Freshness, ItemDetail, ItemStep, LinkedIssue, Pausing,
+    ProgressEntry, RepoWanted, WorkResult,
 };
 use plumage_kernel::{
     AnswerText, BrainEntry, BrainField, BrainFreshness, BrainOverlap, CheckCommand, CommitId,
-    Decision, DesignWait, EntryDraft, EntryName, Fault, FieldChange, ItemEdit, ItemField, ItemKind,
-    ItemName, KeptDesign, MergeWait, Opening, PlumeName, PlumePresence, PlumeRole, Prose, Question,
-    QuestionId, Remark, RepoName, ReworkReason, Settled, Stage, Step, Suspension, UnixMillis,
-    Verdict, VerifyAgainReason, Withdrawal, WorkId,
+    Decision, DesignVersion, DesignWait, EntryDraft, EntryName, Fault, FieldChange, ItemEdit,
+    ItemField, ItemKind, ItemName, KeptDesign, MergeWait, Opening, PlumeName, PlumePresence,
+    PlumeRole, Prose, Question, QuestionId, Remark, RepoName, ReworkReason, Settled, Stage, Step,
+    Suspension, UnixMillis, Verdict, VerifyAgainReason, Withdrawal, WorkId,
 };
 
 use crate::{FakeClock, InjectedFault};
@@ -125,7 +125,32 @@ struct State {
     brain_failures: VecDeque<BrainApiError>,
     brain_broken: Vec<BrokenPage>,
     signed_designs: BTreeMap<DesignWait, KeptDesign>,
+    unsigned_designs: BTreeMap<DesignWait, DesignVersion>,
     design_failure: Option<BoardApiError>,
+    unsigned_design_failure: Option<BoardApiError>,
+}
+
+fn change_rank(card: &mut Card, changes: &ItemChanges) -> Vec<FieldChange> {
+    let mut edited = Vec::new();
+    if let Some(level) = changes.level {
+        let was = std::mem::replace(&mut card.level, level);
+        if was != level {
+            edited.push(FieldChange {
+                field: ItemField::Level,
+                was: vec![was.as_str().to_owned()],
+            });
+        }
+    }
+    if let Some(priority) = changes.priority {
+        let was = std::mem::replace(&mut card.priority, priority);
+        if was != priority {
+            edited.push(FieldChange {
+                field: ItemField::Priority,
+                was: vec![was.to_string()],
+            });
+        }
+    }
+    edited
 }
 
 impl State {
@@ -156,7 +181,7 @@ impl State {
             suspended: None,
             waits_on_suspended: Vec::new(),
             repo_gap: None,
-            needs: Vec::new(),
+            needs: draft.links.needs.clone(),
             reworks: draft.links.reworks.clone(),
             decided_in: None,
             project: draft.links.project.clone(),
@@ -301,6 +326,15 @@ impl FakeBoardApi {
         for item in &mut self.state().items {
             if &item.card.name == name {
                 change(&mut item.card);
+                return;
+            }
+        }
+    }
+
+    pub fn set_steps(&self, name: &ItemName, steps: Vec<ItemStep>) {
+        for item in &mut self.state().items {
+            if &item.card.name == name {
+                item.steps = steps;
                 return;
             }
         }
@@ -756,6 +790,7 @@ impl FakeBoardApi {
         }
         if let Some(needs) = &changes.needs {
             let was = std::mem::replace(&mut item.links.needs, needs.clone());
+            item.card.needs.clone_from(needs);
             note(ItemField::Needs, texts(&was), texts(needs));
         }
         if let Some(paths) = &changes.paths {
@@ -794,14 +829,7 @@ impl FakeBoardApi {
                 vec![project.to_string()],
             );
         }
-        if let Some(level) = changes.level {
-            let was = std::mem::replace(&mut item.card.level, level);
-            note(
-                ItemField::Level,
-                vec![was.as_str().to_owned()],
-                vec![level.as_str().to_owned()],
-            );
-        }
+        edited.extend(change_rank(&mut item.card, changes));
         if gives_back && !edited.is_empty() {
             item.card.state = CardState::Open;
         }
@@ -1483,6 +1511,19 @@ impl BoardApi for FakeBoardApi {
         Ok(state.signed_designs.get(wait).cloned())
     }
 
+    async fn unsigned_design(
+        &self,
+        wait: &DesignWait,
+    ) -> Result<Option<DesignVersion>, BoardApiError> {
+        self.answering().await;
+        let mut state = self.state();
+        state.calls.push("unsigned_design");
+        if let Some(error) = state.unsigned_design_failure.take() {
+            return Err(error);
+        }
+        Ok(state.unsigned_designs.get(wait).cloned())
+    }
+
     async fn add(&self, draft: &Draft) -> Result<Card, BoardApiError> {
         self.answering().await;
         self.add_now(draft)
@@ -1846,8 +1887,18 @@ impl FakeBoardApi {
         self.state().design_failure = Some(error);
     }
 
+    pub fn fail_next_unsigned_design(&self, error: BoardApiError) {
+        self.state().unsigned_design_failure = Some(error);
+    }
+
     pub fn sign_off_design(&self, wait: DesignWait, kept: KeptDesign) {
-        self.state().signed_designs.insert(wait, kept);
+        let mut state = self.state();
+        state.unsigned_designs.remove(&wait);
+        state.signed_designs.insert(wait, kept);
+    }
+
+    pub fn draw_again_unsigned(&self, wait: DesignWait, version: DesignVersion) {
+        self.state().unsigned_designs.insert(wait, version);
     }
 
     pub fn put_brain_entry(&self, entry: BrainEntry) {

@@ -11,6 +11,7 @@ import 'brain_screen.dart';
 import 'failures.dart';
 import 'feature_page.dart';
 import 'item_sheet.dart';
+import 'piece_pages.dart';
 import 'project_screen.dart';
 import 'plume_watch_screen.dart';
 import 'plumes_screen.dart';
@@ -497,6 +498,16 @@ class ClientProjectDesk implements ProjectDesk {
   );
 
   @override
+  Future<ProjectFailure?> suspendProject(
+    String project, {
+    required bool suspend,
+  }) => call(
+    (client) => suspend
+        ? client.suspendProject(project: project)
+        : client.unsuspendProject(project: project),
+  );
+
+  @override
   Future<ProjectFailure?> acceptProposal(String project, String proposal) =>
       call(
         (client) =>
@@ -571,6 +582,119 @@ class ClientBoardDesk implements BoardDesk {
     } on FeaturePageFailure catch (failure) {
       return (page: null, failure: failure);
     }
+  }
+
+  @override
+  Future<PiecesOpened> openPieces(String feature) async {
+    final current = client();
+    if (current == null) {
+      return (
+        pieces: null,
+        failure: const FeaturePageFailure(
+          problem: FeaturePageProblem.serverUnreachable,
+        ),
+      );
+    }
+    try {
+      return (
+        pieces: await current.featurePieces(feature: feature),
+        failure: null,
+      );
+    } on FeaturePageFailure catch (failure) {
+      return (pieces: null, failure: failure);
+    }
+  }
+
+  @override
+  Future<PieceOpened> openPiece(String piece, String feature) async {
+    final current = client();
+    if (current == null) {
+      return (
+        piece: null,
+        failure: const FeaturePageFailure(
+          problem: FeaturePageProblem.serverUnreachable,
+        ),
+      );
+    }
+    try {
+      return (
+        piece: await current.piece(piece: piece, feature: feature),
+        failure: null,
+      );
+    } on FeaturePageFailure catch (failure) {
+      return (piece: null, failure: failure);
+    }
+  }
+
+  @override
+  Future<SessionOpened> readSession(
+    String plume,
+    int began,
+    String title,
+  ) async {
+    final current = client();
+    if (current == null) {
+      return (watched: null, failed: true);
+    }
+    try {
+      return (
+        watched: await current.readSession(
+          plume: plume,
+          began: began,
+          title: title,
+        ),
+        failed: false,
+      );
+    } on BoardFailure {
+      return (watched: null, failed: true);
+    }
+  }
+
+  @override
+  Future<PlannedOpened> openPlanned(String? only, String? aim) async {
+    final current = client();
+    if (current == null) {
+      return (
+        planned: null,
+        failure: const PlannedFailure(
+          problem: PlannedProblem.serverUnreachable,
+        ),
+      );
+    }
+    try {
+      return (
+        planned: await current.planned(only: only, aim: aim),
+        failure: null,
+      );
+    } on PlannedFailure catch (failure) {
+      return (planned: null, failure: failure);
+    }
+  }
+
+  @override
+  Future<CurateFailure?> aimFor(String name, bool on) =>
+      call((client) => client.aimFor(name: name, on_: on));
+
+  @override
+  Future<ProjectFailure?> setIdeaLevel(
+    String project,
+    int number,
+    IdeaLevelDto level,
+  ) async {
+    final current = client();
+    if (current == null) {
+      return const ProjectFailure(problem: ProjectProblem.serverUnreachable);
+    }
+    try {
+      await current.setIdeaLevel(
+        project: project,
+        number: number,
+        level: level,
+      );
+    } on ProjectFailure catch (failure) {
+      return failure;
+    }
+    return null;
   }
 
   @override

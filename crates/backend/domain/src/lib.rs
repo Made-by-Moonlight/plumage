@@ -1,4 +1,3 @@
-mod awaiting_sign_off;
 mod backlog;
 mod belonging;
 mod brain;
@@ -25,7 +24,6 @@ mod step;
 mod suspension;
 mod taking;
 
-pub use awaiting_sign_off::awaiting_sign_off;
 pub use backlog::{
     Assignee, Backlog, GIVING_UP_LASTS, HELD_BACK_LASTS, MOST_VERIFICATIONS, Offer,
     REWORKS_WITHOUT_ASKING, Rank, RepoGap,

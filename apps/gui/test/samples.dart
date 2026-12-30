@@ -15,6 +15,7 @@ import 'package:plumage_gui/failures.dart';
 import 'package:plumage_gui/item_sheet.dart';
 import 'package:plumage_gui/main.dart';
 import 'package:plumage_gui/markdown_text.dart';
+import 'package:plumage_gui/piece_pages.dart';
 import 'package:plumage_gui/plumes_screen.dart';
 import 'package:plumage_gui/settings_screen.dart';
 import 'package:plumage_gui/updates.dart';
@@ -32,6 +33,7 @@ const waitingCard = CardDto(
   tags: [],
   questionId: 'greeting-q1',
   withdrawn: false,
+  projectSuspended: false,
   linkLines: [],
   chain: [],
 );
@@ -50,6 +52,7 @@ const mergeCard = CardDto(
   mergeGate: 'Your approval',
   mergePullRequest: 'https://forge.test/pull/1',
   withdrawn: false,
+  projectSuspended: false,
   linkLines: [],
   chain: [],
 );
@@ -71,6 +74,7 @@ const columns = [
         when: 'renewed 20 s ago',
         tags: ['auth', 'sessions'],
         withdrawn: false,
+        projectSuspended: false,
         linkLines: [],
         chain: [],
       ),
@@ -91,6 +95,7 @@ const columns = [
         when: 'added 2 min ago',
         tags: ['auth'],
         withdrawn: false,
+        projectSuspended: false,
         linkLines: [],
         chain: [],
       ),
@@ -679,6 +684,12 @@ class FakeProjectDesk implements ProjectDesk {
   ) => did('gates $project ${operation.name} $gate $place');
 
   @override
+  Future<ProjectFailure?> suspendProject(
+    String project, {
+    required bool suspend,
+  }) => did('${suspend ? 'suspend' : 'resume'} $project');
+
+  @override
   Future<ProjectFailure?> acceptProposal(String project, String proposal) =>
       did('accept $project $proposal');
 
@@ -850,8 +861,386 @@ final sampleFeaturePage = FeaturePageDto(
   hasSpec: true,
 );
 
+const samplePiece = PieceDto(
+  name: 'pictures',
+  title: 'Plumage draws a picture of each design',
+  feature: 'tickets',
+  project: 'Plumage',
+  summary: 'Merged Sunday 22:30. It went through three plumes and was sent back once.',
+  steps: [
+    PieceStepDto(
+      kind: StepKindDto.workedOut,
+      when: 'Fri 11:00',
+      title: 'Agreed in the chat',
+      who: 'you and Aerie',
+      took: '1 h',
+      say: 'Every design shows as a picture.',
+      log: [],
+      sessions: [],
+    ),
+    PieceStepDto(
+      kind: StepKindDto.waiting,
+      when: 'Fri 12:00',
+      title: 'Waited for a plume',
+      who: '',
+      took: '49 h',
+      say: 'It waited for a plume to take it.',
+      log: [],
+      sessions: [],
+    ),
+    PieceStepDto(
+      kind: StepKindDto.built,
+      when: 'Sun 12:00',
+      title: 'Built',
+      who: 'kite, on codex',
+      took: '4 h, \$0.84',
+      say: 'Added the picture step.',
+      log: [
+        PieceLogDto(at: '12:40', text: 'First picture drawn', failed: false),
+      ],
+      sessions: [SessionRefDto(plume: 'kite', began: 1000)],
+    ),
+    PieceStepDto(
+      kind: StepKindDto.checked,
+      when: 'Sun 16:00',
+      title: 'Checked, and sent back',
+      who: 'wren, on claude sonnet',
+      took: '1 h 30, \$0.21',
+      say: 'One of three checks failed.',
+      log: [
+        PieceLogDto(
+          at: '16:12',
+          text: 'A picture for each design: passed',
+          failed: false,
+        ),
+        PieceLogDto(
+          at: '16:48',
+          text: 'None blank: failed on 2 of 9 designs',
+          failed: true,
+        ),
+      ],
+      sessions: [SessionRefDto(plume: 'wren', began: 2000)],
+    ),
+    PieceStepDto(
+      kind: StepKindDto.merged,
+      when: 'Sun 21:30',
+      title: 'Merged',
+      who: 'Plumage',
+      took: '1 h',
+      say: 'Plumage merged it.',
+      log: [],
+      sessions: [],
+    ),
+  ],
+);
+
+const sampleFeaturePieces = FeaturePiecesDto(
+  name: 'tickets',
+  title: 'Idle tickets on the board',
+  project: 'Plumage',
+  summary: 'One of three pieces is in.',
+  rows: [
+    PieceRowDto(
+      name: 'pictures',
+      title: 'Plumage draws a picture of each design',
+      spans: [
+        PieceSpanDto(
+          stretch: StretchDto(kind: StepKindDto.waiting, from: 0, to: 4000),
+          words: 'waiting, 49 h',
+        ),
+        PieceSpanDto(
+          stretch: StretchDto(kind: StepKindDto.built, from: 4000, to: 6500),
+          who: 'kite',
+          words: 'kite, built, 4 h',
+        ),
+        PieceSpanDto(
+          stretch: StretchDto(kind: StepKindDto.merged, from: 6500, to: 7000),
+          words: 'merged, 1 h',
+        ),
+      ],
+      state: 'merged Sun 22:30',
+      merged: true,
+      atWork: false,
+    ),
+    PieceRowDto(
+      name: 'signoff',
+      title: 'A person signs off a design',
+      spans: [
+        PieceSpanDto(
+          stretch: StretchDto(kind: StepKindDto.waiting, from: 0, to: 7000),
+          words: 'waiting, 70 h',
+        ),
+        PieceSpanDto(
+          stretch: StretchDto(kind: StepKindDto.built, from: 7000, to: 10000),
+          who: 'finch',
+          words: 'finch, built, 5 h',
+        ),
+      ],
+      state: 'being built, 5 h',
+      merged: false,
+      atWork: true,
+    ),
+    PieceRowDto(
+      name: 'later',
+      title: 'A changed design needs a new sign-off',
+      spans: [
+        PieceSpanDto(
+          stretch: StretchDto(kind: StepKindDto.waiting, from: 0, to: 10000),
+          words: 'waiting, 77 h',
+        ),
+      ],
+      state: 'waiting, 77 h',
+      merged: false,
+      atWork: false,
+    ),
+  ],
+  whereTime: [
+    TimeShareDto(
+      kind: StepKindDto.built,
+      words: '9 h built',
+      millis: 9 * 3600000,
+    ),
+    TimeShareDto(
+      kind: StepKindDto.waiting,
+      words: '196 h waiting',
+      millis: 196 * 3600000,
+    ),
+  ],
+  ticks: [
+    PieceTickDto(label: 'Fri 11:00', place: 0),
+    PieceTickDto(label: 'Sat', place: 3500),
+  ],
+  said: [
+    PieceSaidDto(
+      place: 0,
+      text: 'You asked for designs you can see and change in the chat',
+    ),
+  ],
+  nowAt: 'Today 12:00',
+);
+
+WatchDto sampleSession({
+  WatchPulseDto pulse = WatchPulseDto.over,
+  String live = 'This session has ended. What is shown is where it ended.',
+  List<WatchLineDto> lines = const [
+    WatchLineDto(
+      at: 0,
+      kind: WatchKindDto.said,
+      text: 'Reading how designs are stored.',
+      output: '',
+      result: '',
+    ),
+  ],
+}) => WatchDto(
+  plume: 'kite',
+  title: 'Built',
+  sub: "kite's session that began 2026-12-27",
+  lines: lines,
+  pulse: pulse,
+  live: live,
+);
+
+RelatedDto related(
+  String name,
+  String title, {
+  String? project = 'Plumage',
+  PlannedStandingDto standing = PlannedStandingDto.waiting,
+  String note = 'waiting',
+  bool suspended = false,
+}) => RelatedDto(
+  name: name,
+  title: title,
+  project: project,
+  standing: standing,
+  note: note,
+  suspended: suspended,
+);
+
+PlannedFeatureDto plannedFeature(
+  String name,
+  String title, {
+  String? project = 'Plumage',
+  String what = '',
+  PlannedStandingDto standing = PlannedStandingDto.waiting,
+  String note = 'waiting',
+  bool held = false,
+  required int column,
+  required int row,
+  List<String> needs = const [],
+  List<RelatedDto> first = const [],
+  List<RelatedDto> frees = const [],
+  int? place,
+}) => PlannedFeatureDto(
+  name: name,
+  title: title,
+  project: project,
+  what: what,
+  standing: standing,
+  note: note,
+  held: held,
+  column: column,
+  row: row,
+  needs: needs,
+  first: first,
+  frees: frees,
+  freesCount: frees.length,
+  place: place,
+);
+
+PlannedDto plannedOf(
+  List<PlannedFeatureDto> features, {
+  String head = '4 features planned, 1 can start now',
+  String? aiming,
+  List<AloneDto> onTheirOwn = const [],
+  List<PlannedIdeaDto> ideas = const [],
+  List<String> projects = const ['Murmur', 'Plumage'],
+  String? only,
+  bool hasSuspended = false,
+}) => PlannedDto(
+  features: features,
+  onTheirOwn: onTheirOwn,
+  ideas: ideas,
+  projects: projects,
+  hasSuspended: hasSuspended,
+  only: only,
+  aiming: aiming,
+  head: head,
+  rows: features.fold(
+    0,
+    (rows, one) => one.row + 1 > rows ? one.row + 1 : rows,
+  ),
+);
+
+final samplePlanned = plannedOf(
+  [
+    plannedFeature(
+      'designs',
+      'Designs drawn in the chat',
+      standing: PlannedStandingDto.underWay,
+      note: 'being built',
+      column: 0,
+      row: 0,
+      frees: [
+        related('timeline', 'Work timeline'),
+        related('page', 'Spec page'),
+      ],
+    ),
+    plannedFeature(
+      'history',
+      'Record every step',
+      what: 'Keeps when each step began and ended.',
+      standing: PlannedStandingDto.canStart,
+      note: 'can start now',
+      column: 1,
+      row: 0,
+      frees: [
+        related('timeline', 'Work timeline'),
+        related('page', 'Spec page'),
+      ],
+    ),
+    plannedFeature(
+      'timeline',
+      'Work timeline',
+      what: 'One row per feature.',
+      column: 2,
+      row: 0,
+      needs: ['designs', 'history'],
+      first: [
+        related(
+          'designs',
+          'Designs drawn in the chat',
+          standing: PlannedStandingDto.underWay,
+          note: 'being built',
+        ),
+        related(
+          'history',
+          'Record every step',
+          standing: PlannedStandingDto.canStart,
+          note: 'can start now',
+        ),
+      ],
+      frees: [related('page', 'Spec page')],
+    ),
+    plannedFeature(
+      'page',
+      'Spec page',
+      what: 'What a feature is, how that changed, and what changed it.',
+      column: 3,
+      row: 0,
+      needs: ['timeline'],
+      first: [
+        related(
+          'designs',
+          'Designs drawn in the chat',
+          standing: PlannedStandingDto.underWay,
+          note: 'being built',
+        ),
+        related(
+          'history',
+          'Record every step',
+          standing: PlannedStandingDto.canStart,
+          note: 'can start now',
+        ),
+        related('timeline', 'Work timeline'),
+      ],
+      frees: [related('first', 'Murmur first version', project: 'Murmur')],
+    ),
+  ],
+  onTheirOwn: [
+    for (final title in [
+      'Checks token-rotation',
+      'Tests leave temp folders behind',
+      'Drafts with no checks are refused',
+      'Codex sessions end without handing in',
+      'Change a repo address in place',
+      'Show clearly that everything is paused',
+    ])
+      AloneDto(
+        name: title == 'Checks token-rotation'
+            ? 'verify-token-rotation'
+            : title.toLowerCase().replaceAll(' ', '-'),
+        title: title,
+      ),
+  ],
+  ideas: [
+    PlannedIdeaDto(
+      project: 'Plumage',
+      projectId: 'plumage',
+      number: 122,
+      title: 'Always have a designer around',
+      level: IdeaLevelDto.workItOut,
+      url: 'https://github.com/made/plumage/issues/122',
+      source: 'GitHub #122',
+    ),
+    PlannedIdeaDto(
+      project: 'Plumage',
+      projectId: 'plumage',
+      number: 162,
+      title: 'Build output is cleaned up',
+      level: IdeaLevelDto.buildIt,
+      url: 'https://github.com/made/plumage/issues/162',
+      source: 'GitHub #162',
+    ),
+  ],
+);
+
 class FakeBoardDesk implements BoardDesk {
-  FakeBoardDesk({this.item = sampleItem, this.failure, this.featurePage});
+  FakeBoardDesk({
+    this.item = sampleItem,
+    this.failure,
+    this.featurePage,
+    this.session,
+    this.pieceList,
+    this.onePiece,
+    this.planned,
+    this.plannedFailure,
+  });
+
+  WatchDto? session;
+  FeaturePiecesDto? pieceList;
+  PieceDto? onePiece;
+  PlannedDto? planned;
+  PlannedFailure? plannedFailure;
 
   FeaturePageDto? featurePage;
   ItemDto item;
@@ -876,6 +1265,49 @@ class FakeBoardDesk implements BoardDesk {
   Future<FeatureOpened> openFeature(String name) async {
     calls.add('openFeature $name');
     return (page: featurePage ?? sampleFeaturePage, failure: null);
+  }
+
+  @override
+  Future<PiecesOpened> openPieces(String feature) async {
+    calls.add('openPieces $feature');
+    return (pieces: pieceList ?? sampleFeaturePieces, failure: null);
+  }
+
+  @override
+  Future<PieceOpened> openPiece(String piece, String feature) async {
+    calls.add('openPiece $piece $feature');
+    return (piece: onePiece ?? samplePiece, failure: null);
+  }
+
+  @override
+  Future<SessionOpened> readSession(
+    String plume,
+    int began,
+    String title,
+  ) async {
+    calls.add('readSession $plume $began');
+    final shown = session ?? sampleSession();
+    return (watched: shown, failed: false);
+  }
+
+  @override
+  Future<PlannedOpened> openPlanned(String? only, String? aim) async {
+    calls.add('openPlanned ${only ?? '-'} ${aim ?? '-'}');
+    return (planned: planned ?? samplePlanned, failure: plannedFailure);
+  }
+
+  @override
+  Future<CurateFailure?> aimFor(String name, bool on) =>
+      did('aimFor $name $on');
+
+  @override
+  Future<ProjectFailure?> setIdeaLevel(
+    String project,
+    int number,
+    IdeaLevelDto level,
+  ) async {
+    calls.add('setIdeaLevel $project $number ${level.name}');
+    return null;
   }
 
   @override
@@ -1918,6 +2350,7 @@ CardDto _showcaseCard(
   tags: tags,
   questionId: questionId,
   withdrawn: false,
+  projectSuspended: false,
   linkLines: const [],
   chain: const [],
 );
@@ -2196,15 +2629,17 @@ ProjectFeaturesDto project(
   Uint32List? activity,
   List<GateDto> gates = const [],
   List<GateAddDto> addable = const [],
+  int? suspendedAt,
 }) => ProjectFeaturesDto(
   id: title?.toLowerCase(),
   title: title,
   features: features,
   gates: gates,
   addableGates: addable,
-  needingYou: features
-      .where((one) => one.attention == AttentionDto.needsYou)
-      .length,
+  suspendedAt: suspendedAt,
+  needingYou: suspendedAt != null
+      ? 0
+      : features.where((one) => one.attention == AttentionDto.needsYou).length,
   waiting: features
       .where((one) => one.attention == AttentionDto.waiting)
       .length,

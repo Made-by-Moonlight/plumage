@@ -5,11 +5,12 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use plumage_client_app::{
     Changes, CheckoutError, CheckoutOrder, CleanError, DeleteBranchError, DesignOrder,
-    DiscardError, Freshness, GitIdentity, Leftovers, Mergeability, MergeabilityError, Opening,
-    Picture, Place, PrepareError, Prepared, PublishError, Published, Reach, ReachError, ReadOrder,
-    Reading, ReadingOrder, RemoteAddress, ReplayError, ReplayOrder, Replayed, RepoSource,
-    ResumeError, Resumed, Review, ReviewError, ReviewOrder, SaveError, Saved, SavedKind, SavedWork,
-    SharedCopy, StartFrom, Submitted, Toolchain, Trimmed, UnsavedWork, WorkOrder, Workspaces,
+    DiscardError, Freshness, GitIdentity, InspectError, Leftovers, Mergeability, MergeabilityError,
+    Opening, Picture, Place, PrepareError, Prepared, PublishError, Published, Reach, ReachError,
+    ReadOrder, Reading, ReadingOrder, RemoteAddress, ReplayError, ReplayOrder, Replayed,
+    RepoProblem, RepoSource, ResumeError, Resumed, Review, ReviewError, ReviewOrder, SaveError,
+    Saved, SavedKind, SavedWork, SharedCopy, StartFrom, Submitted, Toolchain, Trimmed, UnsavedWork,
+    WorkOrder, Workspaces,
 };
 use plumage_kernel::{BranchName, CommitId, Craft, Fault, ItemName, Line, PlumeName, RepoName};
 
@@ -102,6 +103,9 @@ struct World {
     identities: HashMap<PlumeName, GitIdentity>,
     crafts: HashMap<PlumeName, Craft>,
     toolchain: Toolchain,
+    problems: Vec<RepoProblem>,
+    inspections: Vec<(RepoName, Option<PathBuf>)>,
+    inspect_failures: VecDeque<InspectError>,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -271,7 +275,7 @@ impl World {
         })
     }
 
-    fn submit_work(&mut self, place: &Place) -> Option<Submitted> {
+    fn submit_work(&mut self, place: &Place, subject: Option<&Line>) -> Option<Submitted> {
         let path = path_of(&place.plume, &place.repo);
         let desk = self.desks.get(&path)?;
         if !matches!(desk.used_for, Use::Work(_)) {
@@ -279,13 +283,24 @@ impl World {
         }
         if desk.merging.is_some() {
             return Some(Submitted {
-                commit: None,
                 merge_open: true,
+                ..Submitted::default()
             });
         }
         let (head, files) = (desk.head.clone(), desk.files.clone());
-        let tip = if files == self.files(&head) {
+        let committed = self.files(&head);
+        let tip = if files == committed {
             head
+        } else if subject.is_none() {
+            let names: BTreeSet<&String> = files.keys().chain(committed.keys()).collect();
+            return Some(Submitted {
+                uncommitted: names
+                    .into_iter()
+                    .filter(|name| files.get(*name) != committed.get(*name))
+                    .cloned()
+                    .collect(),
+                ..Submitted::default()
+            });
         } else {
             self.add(Commit {
                 parents: vec![head],
@@ -302,7 +317,7 @@ impl World {
         }
         Some(Submitted {
             commit: Some(tip),
-            merge_open: false,
+            ..Submitted::default()
         })
     }
 
@@ -419,6 +434,18 @@ impl FakeWorkspaces {
 
     pub fn identity_of(&self, plume: &PlumeName) -> Option<GitIdentity> {
         self.world().identities.get(plume).cloned()
+    }
+
+    pub fn finds_in_repos(&self, problems: Vec<RepoProblem>) {
+        self.world().problems = problems;
+    }
+
+    pub fn fail_inspecting(&self, error: InspectError) {
+        self.world().inspect_failures.push_back(error);
+    }
+
+    pub fn inspections(&self) -> Vec<(RepoName, Option<PathBuf>)> {
+        self.world().inspections.clone()
     }
 
     pub fn toolchain(&self) -> Toolchain {
@@ -855,12 +882,16 @@ impl FakeWorkspaces {
         }
     }
 
-    fn save_submitted_now(&self, place: &Place) -> Result<Submitted, SaveError> {
+    fn save_submitted_now(
+        &self,
+        place: &Place,
+        subject: Option<&Line>,
+    ) -> Result<Submitted, SaveError> {
         let mut world = self.world();
         world.calls.push("save_submitted");
         match world.submit_failures.pop_front() {
             Some(error) => Err(error),
-            None => Ok(world.submit_work(place).unwrap_or_default()),
+            None => Ok(world.submit_work(place, subject).unwrap_or_default()),
         }
     }
 
@@ -1416,6 +1447,23 @@ impl FakeWorkspaces {
 }
 
 impl Workspaces for FakeWorkspaces {
+    fn inspect(
+        &self,
+        repo: &RepoSource,
+        near: Option<&Path>,
+    ) -> impl Future<Output = Result<Vec<RepoProblem>, InspectError>> + Send {
+        let mut world = self.world();
+        world.calls.push("inspect");
+        world
+            .inspections
+            .push((repo.name.clone(), near.map(Path::to_path_buf)));
+        let answer = match world.inspect_failures.pop_front() {
+            Some(error) => Err(error),
+            None => Ok(world.problems.clone()),
+        };
+        ready(answer)
+    }
+
     fn clear_build_output(
         &self,
         place: &Place,
@@ -1496,9 +1544,9 @@ impl Workspaces for FakeWorkspaces {
     fn save_submitted(
         &self,
         place: &Place,
-        _subject: Option<&Line>,
+        subject: Option<&Line>,
     ) -> impl Future<Output = Result<Submitted, SaveError>> + Send {
-        ready(self.save_submitted_now(place))
+        ready(self.save_submitted_now(place, subject))
     }
 
     fn reach(

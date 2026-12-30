@@ -34,9 +34,18 @@ pub enum WireError {
 #[serde(tag = "ask", rename_all = "snake_case")]
 pub enum Request {
     Spawn(Spawning),
+    RepoCheck {
+        repo: WireRepo,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        near: Option<String>,
+    },
     Plumes,
     Watch {
         plume: String,
+    },
+    ReadSession {
+        plume: String,
+        began: i64,
     },
     Pause,
     Resume,
@@ -204,6 +213,9 @@ pub enum Reply {
         enforcement: Option<WireEnforcement>,
     },
     Enforcement(WireEnforcement),
+    Findings {
+        lines: Vec<String>,
+    },
     Watching {
         moments: Vec<WireMoment>,
     },

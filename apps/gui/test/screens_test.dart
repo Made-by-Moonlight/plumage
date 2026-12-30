@@ -21,6 +21,18 @@ void main() {
     await tester.pumpAndSettle();
   });
 
+  screen('Planned', const Size(1440, 1421), (tester, colors) async {
+    await tester.pumpWidget(
+      app(
+        boardDesk: FakeBoardDesk(planned: designPlanned()),
+        colors: colors,
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Spec page').first);
+    await tester.pumpAndSettle();
+  });
+
   screen('Feature', const Size(1440, 1120), (tester, colors) async {
     await tester.pumpWidget(
       app(
@@ -31,6 +43,40 @@ void main() {
     );
     await tester.pumpAndSettle();
     await tester.tap(find.text('Withdrawn section on the board'));
+    await tester.pumpAndSettle();
+  });
+
+  screen('FeaturePieces', const Size(1440, 900), (tester, colors) async {
+    await tester.pumpWidget(
+      app(
+        underWay: underWayDesign,
+        workView: WorkView.underWay,
+        boardDesk: designPiecesDesk(),
+        colors: colors,
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.textContaining('Designs drawn in the chat'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('see-pieces')));
+    await tester.pumpAndSettle();
+  });
+
+  screen('Piece', const Size(1440, 900), (tester, colors) async {
+    await tester.pumpWidget(
+      app(
+        underWay: underWayDesign,
+        workView: WorkView.underWay,
+        boardDesk: designPiecesDesk(),
+        colors: colors,
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.textContaining('Designs drawn in the chat'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('see-pieces')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('piece-pictures')));
     await tester.pumpAndSettle();
   });
 

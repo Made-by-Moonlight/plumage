@@ -2,6 +2,7 @@
 mod socket {
     use std::future::{Future, ready};
     use std::num::{NonZeroU32, NonZeroU64};
+    use std::path::Path;
     use std::sync::{Arc, Mutex};
 
     use plumage_client_app::{
@@ -161,6 +162,15 @@ mod socket {
             ready(self.answer(said, ()))
         }
 
+        fn check_repo(
+            &self,
+            repo: &RepoSource,
+            near: Option<&Path>,
+        ) -> impl Future<Output = Result<Vec<String>, RoostControlError>> {
+            let said = format!("check {} {near:?}", repo.name);
+            ready(self.answer(said, vec!["the remote cannot be read".to_owned()]))
+        }
+
         fn remove_repo(
             &self,
             name: &RepoName,
@@ -208,6 +218,14 @@ mod socket {
             plume: &PlumeName,
         ) -> impl Future<Output = Result<Transcript, RoostControlError>> {
             ready(self.answer(format!("watch {plume}"), heard()))
+        }
+
+        fn read_session(
+            &self,
+            plume: &PlumeName,
+            began: UnixMillis,
+        ) -> impl Future<Output = Result<Transcript, RoostControlError>> {
+            ready(self.answer(format!("read session {plume} {}", began.get()), heard()))
         }
 
         fn pause_plume(
@@ -323,6 +341,23 @@ mod socket {
     }
 
     #[tokio::test]
+    async fn what_is_missing_in_a_repo_comes_back_a_line_each() {
+        let (_home, roost, socket) = start();
+        let lines = socket
+            .check_repo(
+                &repo("design", "/srv/design.git"),
+                Some(Path::new("/work/design")),
+            )
+            .await
+            .unwrap();
+        assert_eq!(lines, ["the remote cannot be read"]);
+        assert_eq!(
+            *roost.asked.lock().unwrap(),
+            ["check design Some(\"/work/design\")"]
+        );
+    }
+
+    #[tokio::test]
     async fn every_question_and_answer_survives_the_trip() {
         let (_home, roost, socket) = start();
         let tawny: PlumeName = "tawny".parse().unwrap();
@@ -419,6 +454,23 @@ mod socket {
                 "remove tawny Keep".to_owned(),
                 "remove tawny Delete".to_owned()
             ]
+        );
+    }
+
+    #[tokio::test]
+    async fn a_session_that_ended_is_read_by_when_it_began() {
+        let (_home, roost, socket) = start();
+        let tawny: PlumeName = "tawny".parse().unwrap();
+
+        let read = socket
+            .read_session(&tawny, UnixMillis::new(7))
+            .await
+            .unwrap();
+
+        assert_eq!(read, heard());
+        assert_eq!(
+            *roost.asked.lock().unwrap(),
+            vec!["read session tawny 7".to_owned()]
         );
     }
 

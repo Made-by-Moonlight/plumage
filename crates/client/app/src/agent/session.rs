@@ -8,8 +8,9 @@ use std::time::Duration;
 use plumage_client_domain::{CardState, ItemDetail};
 use plumage_kernel::{
     BrainEntry, BranchName, ChatFiling, CommitId, Craft, Decision, DesignWait, EntryName, ItemName,
-    Line, PlumeName, Prose, Question, QuestionId, ReleaseReason, Remark, RepoName, Results,
-    ResultsError, Settled, Stage as QuestionStage, Statement, Tag, UnixMillis, Verdict, WorkId,
+    KeptDesign, Line, PlumeName, Prose, Question, QuestionId, ReleaseReason, Remark, RepoName,
+    Results, ResultsError, Settled, Stage as QuestionStage, Statement, Tag, UnixMillis, Verdict,
+    WorkId,
 };
 
 use super::assignment::{Assignment, Beginning, Finished, Job, Parent, ReadCheckout, SignedDesign};
@@ -329,6 +330,9 @@ pub enum SubmitWorkError {
     /// What is on the disk may be half of a merge, which nobody can check.
     #[error("a merge is still open in the workspace")]
     MergeOpen,
+    /// The files may not belong to the work, and the plume did not say that they do.
+    #[error("{} files are not committed", files.len())]
+    Uncommitted { files: Vec<String> },
     /// The default branch changed files that the work changes too, and the work does not have
     /// them yet, so merging the work there would conflict.
     #[error("the default branch changed {} of the files you changed", files.len())]
@@ -1086,6 +1090,15 @@ impl<B: BoardApi, W: Workspaces> AgentSession<B, W> {
             .await
             .map_err(WorkspaceProblem::DesignNotReadable)?
             .ok_or_else(|| WorkspaceProblem::DesignNotSigned(wait.clone()))?;
+        let design = self.put_signed(wait, kept).await?;
+        Ok((reads, Some(design)))
+    }
+
+    pub(super) async fn put_signed(
+        &self,
+        wait: &DesignWait,
+        kept: KeptDesign,
+    ) -> Result<SignedDesign, WorkspaceProblem> {
         let order = DesignOrder {
             plume: self.seat.plume.clone(),
             beside: self.seat.repo.name.clone(),
@@ -1096,13 +1109,12 @@ impl<B: BoardApi, W: Workspaces> AgentSession<B, W> {
             .put_design(&order)
             .await
             .map_err(WorkspaceProblem::DesignNotPut)?;
-        let design = SignedDesign {
+        Ok(SignedDesign {
             project: wait.project.clone(),
             name: kept.version.name,
             version: kept.version.version,
             path,
-        };
-        Ok((reads, Some(design)))
+        })
     }
 
     async fn open_reads(&self, repos: &[RepoName]) -> Result<Vec<ReadCheckout>, WorkspaceProblem> {
@@ -1454,6 +1466,11 @@ impl<B: BoardApi, W: Workspaces> AgentSession<B, W> {
         let captured = captured.map_err(SubmitWorkError::FilesNotSaved)?;
         if captured.merge_open {
             return Err(SubmitWorkError::MergeOpen);
+        }
+        if !captured.uncommitted.is_empty() {
+            return Err(SubmitWorkError::Uncommitted {
+                files: captured.uncommitted,
+            });
         }
         let reach = self
             .workspaces

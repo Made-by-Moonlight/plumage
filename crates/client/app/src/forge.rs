@@ -2,7 +2,7 @@ use std::future::Future;
 
 use plumage_kernel::{BranchName, CommitId, Fault};
 
-use crate::{RepoSource, Toolchain};
+use crate::{HostUnfit, RepoSource, Toolchain};
 
 /// A pull request on the forge, as it is right now.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -138,6 +138,10 @@ pub trait Forge: Send + Sync {
     /// Looks for the forge's program in this toolchain's folders before the roost's own `PATH`,
     /// from the next call on.
     fn use_toolchain(&self, toolchain: &Toolchain);
+
+    /// Whether work in the repo can be finished on its host: this machine's login to it is one
+    /// this forge can open and merge with.
+    fn finishes_on(&self, repo: &RepoSource) -> impl Future<Output = Result<(), HostUnfit>> + Send;
 
     /// The pull request for a pushed branch, which is opened if there is none. Calling it again
     /// returns the same pull request. An open one gets this title if the title is a semantic commit

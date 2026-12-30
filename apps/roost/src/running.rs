@@ -1,5 +1,6 @@
 use std::future::ready;
 use std::num::NonZeroU32;
+use std::path::Path;
 use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
@@ -8,7 +9,7 @@ use plumage_client_app::{
     ResourceGovernor, ResourceLimit, Roost, RoostControl, RoostControlError, RoostStatus,
     Toolchain, Transcript, UnsavedWork, full_reason,
 };
-use plumage_kernel::{CheckCommand, PlumeName, RepoName};
+use plumage_kernel::{CheckCommand, PlumeName, RepoName, UnixMillis};
 use tokio::task::JoinSet;
 
 use crate::ports::{Outside, SystemClock};
@@ -170,6 +171,14 @@ impl<F: Forge + 'static, G: ResourceGovernor + 'static> RoostControl for Running
         ready(self.roost.add_repo(repo))
     }
 
+    fn check_repo(
+        &self,
+        repo: &RepoSource,
+        near: Option<&Path>,
+    ) -> impl Future<Output = Result<Vec<String>, RoostControlError>> {
+        self.roost.check_repo(repo, near)
+    }
+
     fn remove_repo(&self, name: &RepoName) -> impl Future<Output = Result<(), RoostControlError>> {
         ready(self.roost.remove_repo(name))
     }
@@ -229,6 +238,14 @@ impl<F: Forge + 'static, G: ResourceGovernor + 'static> RoostControl for Running
         plume: &PlumeName,
     ) -> impl Future<Output = Result<Transcript, RoostControlError>> {
         ready(self.roost.watch(plume))
+    }
+
+    fn read_session(
+        &self,
+        plume: &PlumeName,
+        began: UnixMillis,
+    ) -> impl Future<Output = Result<Transcript, RoostControlError>> {
+        ready(self.roost.read_session(plume, began))
     }
 
     async fn pause_plume(&self, plume: &PlumeName) -> Result<(), RoostControlError> {

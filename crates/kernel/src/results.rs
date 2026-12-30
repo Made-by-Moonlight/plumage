@@ -1,4 +1,4 @@
-use crate::{Prose, Verdict};
+use crate::{ItemName, Line, Prose, Verdict};
 
 /// What a checker found about one point.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -19,6 +19,23 @@ pub enum Finding {
 pub struct PointResult {
     pub point: usize,
     pub finding: Finding,
+}
+
+/// What one verification said about a point that failed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Said<'a> {
+    pub by: &'a ItemName,
+    pub wrong: &'a Prose,
+    pub to_do: &'a Prose,
+}
+
+/// A point that fails in the verdict just given, with what each verification that failed it
+/// said, oldest first and the verdict just given last.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StillFailing<'a> {
+    pub point: usize,
+    pub named: Option<&'a Line>,
+    pub said: Vec<Said<'a>>,
 }
 
 /// Why results cannot be kept, or do not fit the points and the verdict.
@@ -121,14 +138,6 @@ impl Results {
             .map(|result| result.point)
             .collect()
     }
-
-    /// The first point that failed here and failed in `earlier` too.
-    pub fn failing_again(&self, earlier: &Results) -> Option<usize> {
-        let before = earlier.failed();
-        self.failed()
-            .into_iter()
-            .find(|point| before.contains(point))
-    }
 }
 
 #[cfg(test)]
@@ -217,18 +226,5 @@ mod tests {
             })
         );
         assert_eq!(results(vec![failed(1)]).agree(1, Verdict::Fail), Ok(()));
-    }
-
-    #[test]
-    fn only_a_point_that_failed_in_both_is_failing_again() {
-        let before = results(vec![failed(1), passed(2), failed(3)]);
-        assert_eq!(
-            results(vec![passed(1), failed(2), failed(3)]).failing_again(&before),
-            Some(3)
-        );
-        assert_eq!(
-            results(vec![passed(1), failed(2), passed(3)]).failing_again(&before),
-            None
-        );
     }
 }

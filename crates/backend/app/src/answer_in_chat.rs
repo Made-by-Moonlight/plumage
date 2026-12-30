@@ -10,6 +10,8 @@ use plumage_kernel::{
 use crate::chat_ideas::on_board;
 use crate::{
     ChatStore, ChatWriteError, Clock, IdeasWrite, ItemStore, ItemStoreError, MAX_ATTEMPTS,
+    UsageStore,
+    following::{design_drawn, designs_awaiting},
     work_ideas,
 };
 
@@ -62,7 +64,7 @@ pub struct Answered {
     pub designs: Vec<DesignVersion>,
 }
 
-impl<S: ChatStore + ItemStore, C: Clock> AnswerInChat<'_, S, C> {
+impl<S: ChatStore + ItemStore + UsageStore, C: Clock> AnswerInChat<'_, S, C> {
     pub async fn run(
         &self,
         plume: &PlumeName,
@@ -115,11 +117,17 @@ impl<S: ChatStore + ItemStore, C: Clock> AnswerInChat<'_, S, C> {
             text: text.clone(),
             images: Vec::new(),
         };
+        let awaiting = designs_awaiting(self.store, project)
+            .await
+            .map_err(unreadable)?;
         let made = self
             .store
             .file_designed_message(project, &message, designs)
             .await
             .map_err(written)?;
+        design_drawn(self.store, message.at, project, &awaiting)
+            .await
+            .map_err(unreadable)?;
         for _ in 0..MAX_ATTEMPTS {
             let current = self.find(project, work).await?;
             let hold = own_hold(&current, plume).map_err(answer_refused)?;

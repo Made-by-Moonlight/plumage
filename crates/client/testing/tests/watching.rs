@@ -5,8 +5,8 @@ mod watching {
 
     use futures_executor::block_on;
     use plumage_client_app::{
-        BoardActions, Doing, Draft, HarnessEvent, Pace, PlumeStatus, Pulse, ToolCall, ToolKind,
-        ToolStatus, Transcript, WatchActions, WatchedWhat,
+        BoardActions, Doing, Draft, HarnessEvent, Pace, PlumeStatus, Pulse, SessionRead, ToolCall,
+        ToolKind, ToolStatus, Transcript, WatchActions, WatchedWhat,
     };
     use plumage_client_domain::{Brief, Links};
     use plumage_client_testing::{FakeBoardApi, FakeClock, FakeRoostControl};
@@ -240,5 +240,54 @@ mod watching {
         fixture.roost.show(&plume("wren"), transcript);
         let opened = block_on(fixture.actions().open(&plume("wren"), at(0), at(7200))).unwrap();
         assert_eq!(opened.session.unwrap().pulse, Pulse::Over);
+    }
+
+    #[test]
+    fn a_finished_session_is_read_on_the_machine_that_ran_it() {
+        let fixture = Fixture::new(vec![status("wren", Doing::Idle)]);
+        let mut transcript = Transcript::default();
+        transcript.hear(&HarnessEvent::Text("handed in".to_owned()), at(5));
+        fixture.roost.keep(&plume("wren"), at(3), transcript);
+
+        let read = block_on(
+            fixture
+                .actions()
+                .read_session(&plume("wren"), at(3), at(0), at(60)),
+        )
+        .unwrap();
+
+        let SessionRead::Kept(kept) = read else {
+            panic!("the session was kept here");
+        };
+        assert_eq!(kept.pulse, Pulse::Over);
+        assert_eq!(
+            kept.lines[0].what,
+            WatchedWhat::Said("handed in".to_owned())
+        );
+        assert_eq!(fixture.roost.orders(), Vec::<&str>::new());
+    }
+
+    #[test]
+    fn a_session_this_machine_no_longer_has_says_so() {
+        let fixture = Fixture::new(vec![status("wren", Doing::Idle)]);
+        let read = block_on(
+            fixture
+                .actions()
+                .read_session(&plume("wren"), at(3), at(0), at(60)),
+        )
+        .unwrap();
+        assert_eq!(read, SessionRead::NotKept);
+    }
+
+    #[test]
+    fn a_session_that_ran_on_another_machine_cannot_be_read_here() {
+        let fixture = Fixture::new(vec![status("wren", Doing::Idle)]);
+        let read = block_on(
+            fixture
+                .actions()
+                .read_session(&plume("heron"), at(3), at(0), at(60)),
+        )
+        .unwrap();
+        assert_eq!(read, SessionRead::Elsewhere);
     }
 }

@@ -6,15 +6,15 @@ use std::time::Duration;
 
 use plumage_client_app::{
     CheckoutError, CheckoutOrder, Needed, Opening, PrepareError, Prepared, PublishError, ReadOrder,
-    ReadingOrder, ReplayOrder, RepoSource, SharedCopy, StartFrom, Toolchain, UnsavedWork,
-    WorkOrder, Workspaces,
+    ReadingOrder, ReplayOrder, RepoProblem, RepoSource, SharedCopy, StartFrom, Toolchain,
+    UnsavedWork, WorkOrder, Workspaces,
 };
 use plumage_client_testing::workspace_contract::Hands;
 use plumage_kernel::CommitId;
 use tempfile::TempDir;
 
 use super::bench::{
-    Bench, LIMITS, git, identity, item, only, order_at, plume, raw_git, repo_at, status,
+    Bench, LIMITS, git, identity, item, only, order_at, plume, raw_git, repo_at, status, subject,
 };
 use super::logins::{Helpers, KIT_WITH_SESAME, PASSWORD, workspaces_with};
 use super::recovery::{stopped_at, stopping_after};
@@ -199,7 +199,7 @@ async fn work_that_was_never_committed_is_saved_and_submitted_with_its_large_fil
     let bench = with_large_file();
     let path = bench.prepare("first").await.path;
     bench.write(&path, BIG, SECOND);
-    let submitted = Workspaces::save_submitted(&bench.workspaces, &bench.place(), None)
+    let submitted = Workspaces::save_submitted(&bench.workspaces, &bench.place(), Some(&subject()))
         .await
         .unwrap();
     let commit = submitted.commit.unwrap();
@@ -365,7 +365,8 @@ async fn programs_planted_as_git_lfs_settings_never_run() {
     ] {
         git(&path, &["config", key, value]);
     }
-    let submitted = Workspaces::save_submitted(&bench.workspaces, &bench.place(), None).await;
+    let submitted =
+        Workspaces::save_submitted(&bench.workspaces, &bench.place(), Some(&subject())).await;
     bench
         .review("snowy", &submitted.unwrap().commit.unwrap())
         .await;
@@ -632,6 +633,46 @@ async fn without_git_lfs_work_does_not_start_and_the_reason_says_what_to_install
     );
 }
 
+const INSPECT_FOLDER: &str = "PLUMAGE_TEST_INSPECT_NO_LFS_FOLDER";
+
+#[tokio::test]
+async fn child_inspecting_without_git_lfs() {
+    let Ok(folder) = std::env::var(INSPECT_FOLDER) else {
+        return;
+    };
+    let folder = PathBuf::from(folder);
+    let repo = repo_at(folder.join("remote.git").to_str().unwrap());
+    let workspaces = GitWorkspaces::new(&folder.join("roost"), identity(), LIMITS).unwrap();
+    let found = Workspaces::inspect(&workspaces, &repo, None).await.unwrap();
+    assert!(
+        matches!(found.as_slice(), [RepoProblem::LargeFilesNeedGitLfs(why)] if why.contains("brew install git-lfs")),
+        "{found:?}"
+    );
+    assert!(found[0].line().ends_with("install git-lfs"));
+}
+
+#[tokio::test]
+async fn adding_a_repo_with_large_files_says_git_lfs_is_missing() {
+    let bench = with_large_file();
+    let tools = bench.folder.path().join("few-tools");
+    fs::create_dir(&tools).unwrap();
+    for name in ["git", "sh"] {
+        symlink(program(name), tools.join(name)).unwrap();
+    }
+    let output = Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", "tests::large::child_inspecting_without_git_lfs"])
+        .env(INSPECT_FOLDER, bench.folder.path())
+        .env("PATH", &tools)
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
 const SHIM_FOLDER: &str = "PLUMAGE_TEST_SHIM_FOLDER";
 
 #[tokio::test]
@@ -718,7 +759,8 @@ async fn a_file_taken_out_of_git_beside_a_large_one_stays_out() {
     let path = bench.prepare("first").await.path;
     git(&path, &["rm", "-q", "--cached", "readme"]);
     bench.write(&path, ".gitignore", "build/\nreadme\n");
-    let submitted = Workspaces::save_submitted(&bench.workspaces, &bench.place(), None).await;
+    let submitted =
+        Workspaces::save_submitted(&bench.workspaces, &bench.place(), Some(&subject())).await;
     let commit = submitted.unwrap().commit.unwrap();
     let files = git(
         &bench.mirror(),
@@ -780,4 +822,29 @@ async fn an_old_pointer_still_becomes_its_file_and_an_extended_one_stops_the_wor
         matches!(&refused, Err(PrepareError::LargeFiles(why)) if why.contains("extension")),
         "{refused:?}"
     );
+}
+
+#[tokio::test]
+async fn adding_a_repo_whose_large_files_cannot_be_fetched_says_so_and_leaves_the_remote_alone() {
+    let bench = with_large_file();
+    let remote = bench.remote();
+    let objects = objects_in(&remote);
+    assert_eq!(objects.len(), 1);
+    for object in objects {
+        fs::remove_file(object).unwrap();
+    }
+    let before = git(&remote, &["for-each-ref"]);
+    let found = Workspaces::inspect(&bench.workspaces, &bench.repo(), None)
+        .await
+        .unwrap();
+    assert!(
+        matches!(found.as_slice(), [RepoProblem::LargeFilesMissing(_)]),
+        "{found:?}"
+    );
+    assert!(
+        found[0]
+            .line()
+            .starts_with("large files could not be fetched")
+    );
+    assert_eq!(git(&remote, &["for-each-ref"]), before);
 }
