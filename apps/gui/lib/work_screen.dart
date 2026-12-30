@@ -119,74 +119,36 @@ typedef SignOffDesign = Future<ProjectFailure?> Function(
 enum WorkStageKind { feature, pieces, piece, session }
 
 class WorkStage {
-  const WorkStage(
-    this.kind,
-    this.feature, {
-    this.title = '',
-    this.piece,
-    this.session,
-  });
+  const WorkStage(this.kind, {this.piece, this.session, this.title = ''});
 
   final WorkStageKind kind;
-  final String feature;
-  final String title;
   final String? piece;
   final SessionRefDto? session;
+  final String title;
 }
 
-class WorkScreen extends StatefulWidget {
-  const WorkScreen({
+class FeatureStages extends StatefulWidget {
+  const FeatureStages({
     super.key,
-    required this.underWay,
-    required this.underWayFailure,
-    required this.board,
-    required this.boardFailure,
-    required this.offer,
-    required this.onOpenQuestion,
+    required this.feature,
+    required this.title,
     required this.desk,
-    required this.onSignOff,
-    required this.onChangeGates,
-    required this.onWorking,
+    required this.onClose,
     required this.onOpenChat,
-    this.isPaused = false,
-    this.initialView = WorkView.underWay,
-    this.today,
   });
 
-  final UnderWayDto? underWay;
-  final BoardFailure? underWayFailure;
-  final BoardDto? board;
-  final BoardFailure? boardFailure;
-  final StartOffer offer;
-  final ValueChanged<String> onOpenQuestion;
+  final String feature;
+  final String title;
   final BoardDesk desk;
-  final SignOffDesign onSignOff;
-  final ChangeGates onChangeGates;
-  final VoidCallback onWorking;
+  final VoidCallback onClose;
   final VoidCallback onOpenChat;
-  final bool isPaused;
-  final WorkView initialView;
-  final DateTime? today;
 
   @override
-  State<WorkScreen> createState() => _WorkScreenState();
+  State<FeatureStages> createState() => _FeatureStagesState();
 }
 
-class _WorkScreenState extends State<WorkScreen> {
-  late WorkView view = widget.initialView;
-  final List<WorkStage> stages = [];
-
-  String titleOf(String name) {
-    for (final project
-        in widget.underWay?.projects ?? const <ProjectFeaturesDto>[]) {
-      for (final feature in project.features) {
-        if (feature.name == name) {
-          return feature.title;
-        }
-      }
-    }
-    return name;
-  }
+class _FeatureStagesState extends State<FeatureStages> {
+  final List<WorkStage> stages = [const WorkStage(WorkStageKind.feature)];
 
   void push(WorkStage stage) => setState(() => stages.add(stage));
 
@@ -195,59 +157,36 @@ class _WorkScreenState extends State<WorkScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final opened = stages.lastOrNull;
-    return Stack(
-      fit: StackFit.expand,
-      children: [
-        Visibility(
-          visible: opened == null,
-          maintainState: true,
-          child: _views(context),
-        ),
-        if (opened != null) _stage(opened),
-      ],
-    );
-  }
-
-  Widget _stage(WorkStage stage) {
+    final stage = stages.last;
     final depth = stages.length;
-    final feature = stage.feature;
+    final feature = widget.feature;
     return switch (stage.kind) {
       WorkStageKind.feature => FeaturePageScreen(
         key: ValueKey<String>('feature $feature'),
         open: () => widget.desk.openFeature(feature),
-        onClose: () => backTo(0),
-        onPieces: () =>
-            push(WorkStage(WorkStageKind.pieces, feature, title: stage.title)),
+        onClose: widget.onClose,
+        onPieces: () => push(const WorkStage(WorkStageKind.pieces)),
       ),
       WorkStageKind.pieces => FeaturePiecesScreen(
         key: ValueKey<String>('pieces $feature'),
         open: () => widget.desk.openPieces(feature),
-        onAllWork: () => backTo(0),
+        onAllWork: widget.onClose,
         onFeature: () => backTo(depth - 1),
         onChat: widget.onOpenChat,
-        onPiece: (row) => push(
-          WorkStage(
-            WorkStageKind.piece,
-            feature,
-            title: stage.title,
-            piece: row.name,
-          ),
-        ),
+        onPiece: (row) => push(WorkStage(WorkStageKind.piece, piece: row.name)),
       ),
       WorkStageKind.piece => PieceScreen(
         key: ValueKey<String>('piece ${stage.piece}'),
         open: () => widget.desk.openPiece(stage.piece ?? feature, feature),
-        featureTitle: stage.title,
-        onAllWork: () => backTo(0),
+        featureTitle: widget.title,
+        onAllWork: widget.onClose,
         onPieces: () => backTo(depth - 1),
         onReadSession: (step, session, piece) => push(
           WorkStage(
             WorkStageKind.session,
-            feature,
-            title: piece,
             piece: stage.piece,
             session: session,
+            title: piece,
           ),
         ),
       ),
@@ -264,62 +203,135 @@ class _WorkScreenState extends State<WorkScreen> {
       ),
     };
   }
+}
 
-  Widget _views(BuildContext context) {
-    final colors = PlumageTheme.of(context);
-    final working = widget.underWay?.workingNow ?? 0;
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
+class WorkScreen extends StatelessWidget {
+  const WorkScreen({
+    super.key,
+    required this.view,
+    required this.feature,
+    required this.onOpenFeature,
+    required this.onCloseFeature,
+    required this.underWay,
+    required this.underWayFailure,
+    required this.board,
+    required this.boardFailure,
+    required this.offer,
+    required this.onOpenQuestion,
+    required this.desk,
+    required this.onSignOff,
+    required this.onChangeGates,
+    required this.onOpenChat,
+    this.isPaused = false,
+    this.today,
+  });
+
+  final WorkView view;
+  final String? feature;
+  final ValueChanged<String> onOpenFeature;
+  final VoidCallback onCloseFeature;
+  final UnderWayDto? underWay;
+  final BoardFailure? underWayFailure;
+  final BoardDto? board;
+  final BoardFailure? boardFailure;
+  final StartOffer offer;
+  final ValueChanged<String> onOpenQuestion;
+  final BoardDesk desk;
+  final SignOffDesign onSignOff;
+  final ChangeGates onChangeGates;
+  final VoidCallback onOpenChat;
+  final bool isPaused;
+  final DateTime? today;
+
+  @override
+  Widget build(BuildContext context) {
+    final opened = feature;
+    return Stack(
+      fit: StackFit.expand,
       children: [
-        Container(
-          padding: const EdgeInsets.symmetric(horizontal: 28, vertical: 6),
-          decoration: BoxDecoration(
-            border: Border(bottom: BorderSide(color: colors.line)),
-          ),
-          child: Wrap(
-            alignment: WrapAlignment.end,
-            crossAxisAlignment: WrapCrossAlignment.center,
-            spacing: 4,
-            children: [
-              if (working > 0)
-                TextButton(
-                  onPressed: widget.onWorking,
-                  child: Text('$working working now'),
-                ),
-              for (final choice in WorkView.values)
-                ViewTab(
-                  label: choice == WorkView.planned ? 'Planned' : 'Under way',
-                  isSelected: choice == view,
-                  onTap: () => setState(() => view = choice),
-                ),
-            ],
-          ),
+        Visibility(
+          visible: opened == null,
+          maintainState: true,
+          child: _views(),
         ),
-        Expanded(
-          child: switch (view) {
-            WorkView.planned => BoardScreen(
-              board: widget.board,
-              failure: widget.boardFailure,
-              offer: widget.offer,
-              onOpenQuestion: widget.onOpenQuestion,
-              desk: widget.desk,
-              isPaused: widget.isPaused,
-            ),
-            WorkView.underWay => UnderWayView(
-              shown: widget.underWay,
-              failure: widget.underWayFailure,
-              offer: widget.offer,
-              desk: widget.desk,
-              onSignOff: widget.onSignOff,
-              onChangeGates: widget.onChangeGates,
-              onOpenFeature: (name) => push(
-                WorkStage(WorkStageKind.feature, name, title: titleOf(name)),
-              ),
-              isPaused: widget.isPaused,
-              today: widget.today,
-            ),
-          },
-        ),
+        if (opened != null)
+          FeatureStages(
+            key: ValueKey<String>(opened),
+            feature: opened,
+            title: _titleOf(opened),
+            desk: desk,
+            onClose: onCloseFeature,
+            onOpenChat: onOpenChat,
+          ),
+      ],
+    );
+  }
+
+  String _titleOf(String name) {
+    for (final project in underWay?.projects ?? const <ProjectFeaturesDto>[]) {
+      for (final one in project.features) {
+        if (one.name == name) {
+          return one.title;
+        }
+      }
+    }
+    return name;
+  }
+
+  Widget _views() => switch (view) {
+    WorkView.planned => BoardScreen(
+      board: board,
+      failure: boardFailure,
+      offer: offer,
+      onOpenQuestion: onOpenQuestion,
+      desk: desk,
+      isPaused: isPaused,
+    ),
+    WorkView.underWay => UnderWayView(
+      shown: underWay,
+      failure: underWayFailure,
+      offer: offer,
+      desk: desk,
+      onSignOff: onSignOff,
+      onChangeGates: onChangeGates,
+      onOpenFeature: onOpenFeature,
+      isPaused: isPaused,
+      today: today,
+    ),
+  };
+}
+
+class WorkTabs extends StatelessWidget {
+  const WorkTabs({
+    super.key,
+    required this.view,
+    required this.onView,
+    required this.working,
+    required this.onWorking,
+  });
+
+  final WorkView view;
+  final ValueChanged<WorkView> onView;
+  final int working;
+  final VoidCallback onWorking;
+
+  @override
+  Widget build(BuildContext context) {
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        if (working > 0) ...[
+          TextButton(onPressed: onWorking, child: Text('$working working now')),
+          const SizedBox(width: 4),
+        ],
+        for (final choice in WorkView.values) ...[
+          ViewTab(
+            label: choice == WorkView.planned ? 'Planned' : 'Under way',
+            isSelected: choice == view,
+            onTap: () => onView(choice),
+          ),
+          if (choice != WorkView.values.last) const SizedBox(width: 4),
+        ],
       ],
     );
   }
@@ -352,16 +364,20 @@ class ViewTab extends StatelessWidget {
         child: InkWell(
           borderRadius: BorderRadius.circular(10),
           onTap: onTap,
-          child: Container(
-            constraints: const BoxConstraints(minHeight: 44),
-            padding: const EdgeInsets.symmetric(horizontal: 16),
-            alignment: Alignment.center,
-            child: Text(
-              label,
-              style: TextStyle(
-                color: colors.text,
-                fontSize: 14,
-                fontWeight: FontWeight.w500,
+          child: SizedBox(
+            height: 44,
+            child: Center(
+              widthFactor: 1,
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 16),
+                child: Text(
+                  label,
+                  style: TextStyle(
+                    color: colors.text,
+                    fontSize: 14,
+                    fontWeight: FontWeight.w500,
+                  ),
+                ),
               ),
             ),
           ),
