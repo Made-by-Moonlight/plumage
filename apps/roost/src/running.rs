@@ -1,5 +1,6 @@
 use std::future::ready;
 use std::num::NonZeroU32;
+use std::path::Path;
 use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
@@ -168,6 +169,14 @@ impl<F: Forge + 'static, G: ResourceGovernor + 'static> RoostControl for Running
 
     fn add_repo(&self, repo: &RepoSource) -> impl Future<Output = Result<(), RoostControlError>> {
         ready(self.roost.add_repo(repo))
+    }
+
+    fn check_repo(
+        &self,
+        repo: &RepoSource,
+        near: Option<&Path>,
+    ) -> impl Future<Output = Result<Vec<String>, RoostControlError>> {
+        self.roost.check_repo(repo, near)
     }
 
     fn remove_repo(&self, name: &RepoName) -> impl Future<Output = Result<(), RoostControlError>> {

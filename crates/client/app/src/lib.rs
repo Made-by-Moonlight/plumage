@@ -21,6 +21,7 @@ mod plumes;
 mod port;
 mod project;
 mod reason;
+mod repo_check;
 mod roost;
 mod sandbox;
 mod top_bar;
@@ -104,6 +105,7 @@ pub use project::{
 };
 pub use project::{IdeaSourceView, IdeaView, ProjectIdeas};
 pub use reason::full_reason;
+pub use repo_check::{HostUnfit, InspectError, RepoProblem};
 pub use roost::{
     AdmitError, Admittance, AgentDoor, Awaited, ChosenIdentity, Clock, Conversation, DiskPlan,
     Doing, Duty, Enforcement, GitIdentity, Heard, IdentityError, IdentitySource, Keeper,

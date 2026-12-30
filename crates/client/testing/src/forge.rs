@@ -3,8 +3,8 @@ use std::future::{Future, ready};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use plumage_client_app::{
-    CiState, FailedCheck, Forge, MergeError, MergeMethod, OpenPullRequestError, PullRequest,
-    PullState, ReadCiError, RepoSource, Toolchain,
+    CiState, FailedCheck, Forge, HostUnfit, MergeError, MergeMethod, OpenPullRequestError,
+    PullRequest, PullState, ReadCiError, RepoSource, Toolchain,
 };
 use plumage_kernel::{BranchName, CommitId, Fault};
 
@@ -44,6 +44,7 @@ struct World {
     opens_anything: bool,
     closed: HashSet<BranchName>,
     comments: Vec<(BranchName, String)>,
+    unfit: Option<String>,
     asked: Vec<(&'static str, String)>,
 }
 
@@ -53,6 +54,10 @@ pub struct FakeForge(Arc<Mutex<World>>);
 impl FakeForge {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    pub fn cannot_finish_work(&self, why: &str) {
+        self.world().unfit = Some(why.to_owned());
     }
 
     pub fn toolchain(&self) -> Toolchain {
@@ -371,6 +376,18 @@ impl FakeForge {
 impl Forge for FakeForge {
     fn use_toolchain(&self, toolchain: &Toolchain) {
         self.world().toolchain = toolchain.clone();
+    }
+
+    fn finishes_on(
+        &self,
+        _repo: &RepoSource,
+    ) -> impl Future<Output = Result<(), HostUnfit>> + Send {
+        ready(
+            self.world()
+                .unfit
+                .clone()
+                .map_or(Ok(()), |why| Err(HostUnfit::Cannot(why))),
+        )
     }
 
     fn find_or_open(

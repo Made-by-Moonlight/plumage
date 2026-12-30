@@ -1,15 +1,17 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::num::NonZeroU32;
+use std::path::Path;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
-use plumage_kernel::{CheckCommand, ItemName, PlumeName, RepoName, UnixMillis};
+use plumage_kernel::{CheckCommand, Fault, ItemName, PlumeName, RepoName, UnixMillis};
 
 use super::ledger::Ledger;
 use super::signal::{Asks, Farewell, First, Rest, race};
 use super::trouble::Trouble;
+use crate::repo_check::missing_in;
 use crate::{
-    ChosenIdentity, Enforcement, Forge as _, GitIdentity, ResourceChoice, ResourceGovernor as _,
-    ResourceLimit,
+    ChosenIdentity, Enforcement, Forge as _, GitIdentity, RepoProblem, ResourceChoice,
+    ResourceGovernor as _, ResourceLimit,
 };
 use crate::{
     Clock as _, Doing, Harnesses as _, Keeper, LoadRecordError, PlumeRecord, PlumeRecords as _,
@@ -52,6 +54,9 @@ pub struct Known<P> {
     /// The remotes that could not be reached or refused the login when last tried, whichever
     /// plume tried. Only the roost's watcher takes one off, once it answers again.
     pub cut_off: Vec<RemoteAddress>,
+    /// What the watcher found missing in a repo when it last looked, for each repo that cannot be
+    /// used as it is.
+    pub unusable: BTreeMap<RepoName, Vec<String>>,
     /// The work at the head of each repo's line, while the forge is asked to merge it.
     pub landing: BTreeMap<RepoName, ItemName>,
     /// Handed in items that are merged before they are verified, and whose checks are green.
@@ -133,6 +138,16 @@ impl<P: RoostPorts> Known<P> {
         }
     }
 
+    /// What a person should know about the machine itself, one line each.
+    fn advice(&self) -> Vec<String> {
+        let cut_off = (!self.cut_off.is_empty()).then(|| REMOTE_CUT_OFF.to_owned());
+        let unusable = self
+            .unusable
+            .iter()
+            .map(|(repo, lines)| format!("work in {repo} will get stuck: {}", lines.join("; ")));
+        cut_off.into_iter().chain(unusable).collect()
+    }
+
     pub fn reached(&mut self, remote: &RemoteAddress) {
         self.cut_off.retain(|one| one != remote);
     }
@@ -207,6 +222,7 @@ impl<P: RoostPorts> Roost<P> {
             enforcement: None,
             asking: BTreeSet::new(),
             cut_off: Vec::new(),
+            unusable: BTreeMap::new(),
             landing: BTreeMap::new(),
             ready: BTreeSet::new(),
             stumbled: BTreeSet::new(),
@@ -387,11 +403,7 @@ impl<P: RoostPorts> Roost<P> {
                 .values()
                 .find(|one| one.record().setup.role == Role::Designer)
                 .map(|one| known.status_of(one)),
-            advice: if known.cut_off.is_empty() {
-                Vec::new()
-            } else {
-                vec![REMOTE_CUT_OFF.to_owned()]
-            },
+            advice: known.advice(),
             toolchain: known.toolchain.clone(),
             identity: known.identity.clone(),
             repos: known.repos.clone(),
@@ -420,6 +432,19 @@ impl<P: RoostPorts> Roost<P> {
             .map_err(|error| RoostControlError::NotRecorded(full_reason(&error)))?;
         *repos = more;
         Ok(())
+    }
+
+    /// What is missing before work in the repo can start, one line each. See
+    /// [`RoostControl::check_repo`](crate::RoostControl::check_repo).
+    pub async fn check_repo(
+        &self,
+        repo: &RepoSource,
+        near: Option<&Path>,
+    ) -> Result<Vec<String>, RoostControlError> {
+        let problems = missing_in(&*self.ports, repo, near)
+            .await
+            .map_err(|error| RoostControlError::Unavailable(Fault::new(error)))?;
+        Ok(problems.iter().map(RepoProblem::line).collect())
     }
 
     /// Lets plumes here take work from the repo from now on. Adding it again is fine. A registered
@@ -452,6 +477,7 @@ impl<P: RoostPorts> Roost<P> {
                     .set_repos(&changed)
                     .map_err(|error| RoostControlError::NotRecorded(full_reason(&error)))?;
                 known.repos = changed;
+                known.unusable.remove(&repo.name);
             }
             None => self.note_repo(&mut known.repos, repo)?,
         }
@@ -529,6 +555,7 @@ impl<P: RoostPorts> Roost<P> {
             .set_repos(&fewer)
             .map_err(|error| RoostControlError::NotRecorded(full_reason(&error)))?;
         known.repos = fewer;
+        known.unusable.remove(name);
         Ok(())
     }
 

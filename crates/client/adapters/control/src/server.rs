@@ -53,6 +53,17 @@ async fn read_session(
     Ok(Reply::watching(&kept))
 }
 
+async fn check(
+    roost: &impl RoostControl,
+    repo: wire::WireRepo,
+    near: Option<String>,
+) -> Result<Reply, RoostControlError> {
+    let repo = repo.parse().map_err(misread)?;
+    let near = near.map(std::path::PathBuf::from);
+    let lines = roost.check_repo(&repo, near.as_deref()).await?;
+    Ok(Reply::Findings { lines })
+}
+
 async fn act(request: Request, roost: &impl RoostControl) -> Result<Reply, RoostControlError> {
     match request {
         Request::Spawn(spawning) => {
@@ -63,6 +74,7 @@ async fn act(request: Request, roost: &impl RoostControl) -> Result<Reply, Roost
             let repo = repo.parse().map_err(misread)?;
             roost.add_repo(&repo).await?;
         }
+        Request::RepoCheck { repo, near } => return check(roost, repo, near).await,
         Request::RepoRemove { name } => {
             let name = wire::repo_name(&name).map_err(misread)?;
             roost.remove_repo(&name).await?;

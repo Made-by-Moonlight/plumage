@@ -3,8 +3,8 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use plumage_client_app::{
-    CheckoutError, CleanError, DeleteBranchError, DiscardError, MergeabilityError, PrepareError,
-    PublishError, ReachError, ReplayError, ResumeError, ReviewError, SaveError,
+    CheckoutError, CleanError, DeleteBranchError, DiscardError, InspectError, MergeabilityError,
+    PrepareError, PublishError, ReachError, ReplayError, ResumeError, ReviewError, SaveError,
 };
 use plumage_kernel::{BranchName, CommitId, Fault, ItemName};
 
@@ -336,5 +336,26 @@ pub fn replaying(trouble: Trouble) -> ReplayError {
         | Trouble::NotSaved(_)
         | Trouble::NotPackedUp
         | Trouble::NotHeld(_)) => ReplayError::Unavailable(unexpected(&other)),
+    }
+}
+
+pub fn inspecting(trouble: Trouble) -> InspectError {
+    match trouble {
+        Trouble::Busy => InspectError::Busy,
+        Trouble::Broken(broken) => InspectError::Unavailable(fault(broken)),
+        other @ (Trouble::InUse(_)
+        | Trouble::Damaged(_)
+        | Trouble::Remote(_)
+        | Trouble::LargeFiles(_)
+        | Trouble::Refused(_)
+        | Trouble::RemoteMoved(_)
+        | Trouble::NoDefaultBranch
+        | Trouble::UnknownCommit(_)
+        | Trouble::UnknownBranch(_)
+        | Trouble::NotHeld(_)
+        | Trouble::NotSaved(_)
+        | Trouble::NotPackedUp
+        | Trouble::Unrelated(..)
+        | Trouble::Conflicted(_)) => InspectError::Unavailable(unexpected(&other)),
     }
 }

@@ -16,6 +16,7 @@ use crate::wire::{self, Reply, Request, WireError};
 use crate::{SOCKET, run_folder};
 
 const TO_ANSWER: Duration = Duration::from_mins(1);
+const TO_LOOK_AT_A_REPO: Duration = Duration::from_mins(10);
 
 #[derive(Debug, Clone)]
 pub struct RoostSocket {
@@ -38,6 +39,14 @@ impl RoostSocket {
     }
 
     async fn ask(&self, request: &Request) -> Result<Reply, RoostControlError> {
+        self.ask_within(request, TO_ANSWER).await
+    }
+
+    async fn ask_within(
+        &self,
+        request: &Request,
+        limit: Duration,
+    ) -> Result<Reply, RoostControlError> {
         let stream = UnixStream::connect(&self.path).await.map_err(|error| {
             if matches!(
                 error.kind(),
@@ -49,7 +58,7 @@ impl RoostSocket {
             }
         })?;
         let (from, mut to) = stream.into_split();
-        let answered = timeout(TO_ANSWER, async {
+        let answered = timeout(limit, async {
             wire::send(&mut to, request).await?;
             wire::receive::<Reply>(&mut BufReader::new(from)).await
         });
@@ -59,6 +68,7 @@ impl RoostSocket {
             reply @ (Reply::Done
             | Reply::Plumes { .. }
             | Reply::Watching { .. }
+            | Reply::Findings { .. }
             | Reply::Removed { .. }
             | Reply::StillRemoving { .. }
             | Reply::Enforcement(_)) => Ok(reply),
@@ -71,6 +81,7 @@ impl RoostSocket {
             Reply::Plumes { .. }
             | Reply::Watching { .. }
             | Reply::Enforcement(_)
+            | Reply::Findings { .. }
             | Reply::Removed { .. }
             | Reply::StillRemoving { .. }
             | Reply::Refused { .. } => Err(failed(WrongAnswer)),
@@ -90,6 +101,27 @@ impl RoostControl for RoostSocket {
     async fn add_repo(&self, repo: &RepoSource) -> Result<(), RoostControlError> {
         self.order(&Request::RepoAdd(wire::WireRepo::of(repo)))
             .await
+    }
+
+    async fn check_repo(
+        &self,
+        repo: &RepoSource,
+        near: Option<&Path>,
+    ) -> Result<Vec<String>, RoostControlError> {
+        let request = Request::RepoCheck {
+            repo: wire::WireRepo::of(repo),
+            near: near.map(|folder| folder.to_string_lossy().into_owned()),
+        };
+        match self.ask_within(&request, TO_LOOK_AT_A_REPO).await? {
+            Reply::Findings { lines } => Ok(lines),
+            Reply::Done
+            | Reply::Plumes { .. }
+            | Reply::Watching { .. }
+            | Reply::Enforcement(_)
+            | Reply::Removed { .. }
+            | Reply::StillRemoving { .. }
+            | Reply::Refused { .. } => Err(failed(WrongAnswer)),
+        }
     }
 
     async fn remove_repo(&self, name: &RepoName) -> Result<(), RoostControlError> {
@@ -151,6 +183,7 @@ impl RoostControl for RoostSocket {
             Reply::Done
             | Reply::Watching { .. }
             | Reply::Enforcement(_)
+            | Reply::Findings { .. }
             | Reply::Removed { .. }
             | Reply::StillRemoving { .. }
             | Reply::Refused { .. } => Err(failed(WrongAnswer)),
@@ -205,6 +238,7 @@ impl RoostControl for RoostSocket {
             Reply::Done
             | Reply::Plumes { .. }
             | Reply::Watching { .. }
+            | Reply::Findings { .. }
             | Reply::Removed { .. }
             | Reply::StillRemoving { .. }
             | Reply::Refused { .. } => Err(failed(WrongAnswer)),
@@ -231,6 +265,7 @@ impl RoostControl for RoostSocket {
             Reply::Done
             | Reply::Plumes { .. }
             | Reply::Enforcement(_)
+            | Reply::Findings { .. }
             | Reply::Removed { .. }
             | Reply::StillRemoving { .. }
             | Reply::Refused { .. } => Err(failed(WrongAnswer)),
@@ -244,6 +279,7 @@ impl RoostControl for RoostSocket {
             Reply::Done
             | Reply::Plumes { .. }
             | Reply::Enforcement(_)
+            | Reply::Findings { .. }
             | Reply::Removed { .. }
             | Reply::StillRemoving { .. }
             | Reply::Refused { .. } => Err(failed(WrongAnswer)),
@@ -277,6 +313,7 @@ impl RoostControl for RoostSocket {
             | Reply::Plumes { .. }
             | Reply::Watching { .. }
             | Reply::Enforcement(_)
+            | Reply::Findings { .. }
             | Reply::Refused { .. } => Err(failed(WrongAnswer)),
         }
     }
