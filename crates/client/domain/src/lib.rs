@@ -14,6 +14,7 @@ mod guarded;
 mod issue;
 mod lineage;
 mod overlap;
+mod piece;
 mod planned;
 mod question;
 mod semantic;
@@ -50,6 +51,10 @@ pub use lineage::{
     DecisionNode, LineageGraph, QuestionNode, ReworkLink, VerificationNode, WorkNode,
 };
 pub use overlap::{Footprint, Overlap, Weight, overlap};
+pub use piece::{
+    FeaturePieces, Piece, PieceLog, PieceRow, PieceSaid, PieceSpan, PieceStep, PieceTick,
+    SessionRef, TimeShare, pieces_of,
+};
 pub use planned::{
     Alone, Planned, PlannedFeature, PlannedIdea, PlannedInput, PlannedStanding, Related,
     features_under_way,

@@ -11,8 +11,8 @@ use plumage_client_app::{
 };
 use plumage_client_domain::{
     AfterMerge, AskedQuestion, BrainEntry as BrainViewEntry, BrainView, BrokenPage, Card,
-    CardState, CheckRun, Checked, Freshness, ItemDetail, LinkedIssue, Pausing, ProgressEntry,
-    RepoWanted, WorkResult,
+    CardState, CheckRun, Checked, Freshness, ItemDetail, ItemStep, LinkedIssue, Pausing,
+    ProgressEntry, RepoWanted, WorkResult,
 };
 use plumage_kernel::{
     AnswerText, BrainEntry, BrainField, BrainFreshness, BrainOverlap, CheckCommand, CommitId,
@@ -326,6 +326,15 @@ impl FakeBoardApi {
         for item in &mut self.state().items {
             if &item.card.name == name {
                 change(&mut item.card);
+                return;
+            }
+        }
+    }
+
+    pub fn set_steps(&self, name: &ItemName, steps: Vec<ItemStep>) {
+        for item in &mut self.state().items {
+            if &item.card.name == name {
+                item.steps = steps;
                 return;
             }
         }

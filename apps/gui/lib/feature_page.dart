@@ -4,6 +4,7 @@ import 'package:core_bridge/core_bridge.dart';
 import 'package:design_system/design_system.dart';
 import 'package:material_ui/material_ui.dart';
 
+import 'piece_pages.dart' show linkStyle;
 import 'work_screen.dart';
 
 typedef FeatureOpened = ({FeaturePageDto? page, FeaturePageFailure? failure});
@@ -75,10 +76,12 @@ class FeaturePageScreen extends StatefulWidget {
     super.key,
     required this.open,
     required this.onClose,
+    this.onPieces,
   });
 
   final Future<FeatureOpened> Function() open;
   final VoidCallback onClose;
+  final VoidCallback? onPieces;
 
   @override
   State<FeaturePageScreen> createState() => _FeaturePageScreenState();
@@ -142,6 +145,7 @@ class _FeaturePageScreenState extends State<FeaturePageScreen> {
       view: view,
       selected: selected,
       onClose: widget.onClose,
+      onPieces: widget.onPieces,
       onView: (next) => setState(() => view = next),
       onSelect: (number) => setState(() => selected = number),
     );
@@ -157,12 +161,14 @@ class FeatureBody extends StatelessWidget {
     required this.onClose,
     required this.onView,
     required this.onSelect,
+    this.onPieces,
   });
 
   final FeaturePageDto page;
   final SpecView view;
   final int selected;
   final VoidCallback onClose;
+  final VoidCallback? onPieces;
   final ValueChanged<SpecView> onView;
   final ValueChanged<int> onSelect;
 
@@ -218,7 +224,19 @@ class FeatureBody extends StatelessWidget {
         return ListView(
           padding: const EdgeInsets.fromLTRB(28, 22, 28, 32),
           children: [
-            Breadcrumb(project: page.project ?? otherWork, onClose: onClose),
+            Breadcrumb(
+              project: page.project ?? otherWork,
+              onClose: onClose,
+              trailing: switch (onPieces) {
+                final VoidCallback open => TextButton(
+                  key: const Key('see-pieces'),
+                  onPressed: open,
+                  style: linkStyle(context, PlumageTheme.of(context)),
+                  child: const Text('See its pieces'),
+                ),
+                null => null,
+              },
+            ),
             const SizedBox(height: 16),
             if (wide && reason != null)
               Row(
@@ -257,11 +275,21 @@ class FeatureBody extends StatelessWidget {
   }
 }
 
+typedef Crumb = ({String label, VoidCallback? onTap});
+
 class Breadcrumb extends StatelessWidget {
-  const Breadcrumb({super.key, required this.project, required this.onClose});
+  const Breadcrumb({
+    super.key,
+    required this.project,
+    required this.onClose,
+    this.trail = const [],
+    this.trailing,
+  });
 
   final String? project;
   final VoidCallback onClose;
+  final List<Crumb> trail;
+  final Widget? trailing;
 
   @override
   Widget build(BuildContext context) {
@@ -296,6 +324,36 @@ class Breadcrumb extends StatelessWidget {
             style: TextStyle(color: colors.textMuted, fontSize: 13.5),
           ),
         ],
+        for (final crumb in trail) ...[
+          const SizedBox(width: 8),
+          Text('/', style: TextStyle(color: colors.textMuted, fontSize: 13.5)),
+          const SizedBox(width: 8),
+          if (crumb.onTap case final VoidCallback onTap)
+            Semantics(
+              button: true,
+              label: crumb.label,
+              excludeSemantics: true,
+              onTap: onTap,
+              child: InkWell(
+                onTap: onTap,
+                focusColor: colors.accent.withValues(alpha: 0.25),
+                child: Container(
+                  constraints: const BoxConstraints(minHeight: 44),
+                  alignment: Alignment.center,
+                  child: Text(
+                    crumb.label,
+                    style: TextStyle(color: colors.accent, fontSize: 13.5),
+                  ),
+                ),
+              ),
+            )
+          else
+            Text(
+              crumb.label,
+              style: TextStyle(color: colors.textMuted, fontSize: 13.5),
+            ),
+        ],
+        if (trailing case final Widget end) ...[const Spacer(), end],
       ],
     );
   }

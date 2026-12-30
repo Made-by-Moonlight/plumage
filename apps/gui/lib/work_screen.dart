@@ -9,6 +9,7 @@ import 'failures.dart';
 import 'feature_page.dart';
 import 'gates_panel.dart';
 import 'item_sheet.dart';
+import 'piece_pages.dart';
 import 'planned_screen.dart';
 import 'project_screen.dart';
 
@@ -115,6 +116,95 @@ typedef SignOffDesign = Future<ProjectFailure?> Function(
   int version,
 );
 
+enum WorkStageKind { feature, pieces, piece, session }
+
+class WorkStage {
+  const WorkStage(this.kind, {this.piece, this.session, this.title = ''});
+
+  final WorkStageKind kind;
+  final String? piece;
+  final SessionRefDto? session;
+  final String title;
+}
+
+class FeatureStages extends StatefulWidget {
+  const FeatureStages({
+    super.key,
+    required this.feature,
+    required this.title,
+    required this.desk,
+    required this.onClose,
+    required this.onOpenChat,
+  });
+
+  final String feature;
+  final String title;
+  final BoardDesk desk;
+  final VoidCallback onClose;
+  final VoidCallback onOpenChat;
+
+  @override
+  State<FeatureStages> createState() => _FeatureStagesState();
+}
+
+class _FeatureStagesState extends State<FeatureStages> {
+  final List<WorkStage> stages = [const WorkStage(WorkStageKind.feature)];
+
+  void push(WorkStage stage) => setState(() => stages.add(stage));
+
+  void backTo(int depth) =>
+      setState(() => stages.removeRange(depth, stages.length));
+
+  @override
+  Widget build(BuildContext context) {
+    final stage = stages.last;
+    final depth = stages.length;
+    final feature = widget.feature;
+    return switch (stage.kind) {
+      WorkStageKind.feature => FeaturePageScreen(
+        key: ValueKey<String>('feature $feature'),
+        open: () => widget.desk.openFeature(feature),
+        onClose: widget.onClose,
+        onPieces: () => push(const WorkStage(WorkStageKind.pieces)),
+      ),
+      WorkStageKind.pieces => FeaturePiecesScreen(
+        key: ValueKey<String>('pieces $feature'),
+        open: () => widget.desk.openPieces(feature),
+        onAllWork: widget.onClose,
+        onFeature: () => backTo(depth - 1),
+        onChat: widget.onOpenChat,
+        onPiece: (row) => push(WorkStage(WorkStageKind.piece, piece: row.name)),
+      ),
+      WorkStageKind.piece => PieceScreen(
+        key: ValueKey<String>('piece ${stage.piece}'),
+        open: () => widget.desk.openPiece(stage.piece ?? feature, feature),
+        featureTitle: widget.title,
+        onAllWork: widget.onClose,
+        onPieces: () => backTo(depth - 1),
+        onReadSession: (step, session, piece) => push(
+          WorkStage(
+            WorkStageKind.session,
+            piece: stage.piece,
+            session: session,
+            title: piece,
+          ),
+        ),
+      ),
+      WorkStageKind.session => SessionReadScreen(
+        key: ValueKey<String>(
+          'session ${stage.session?.plume} ${stage.session?.began}',
+        ),
+        open: () => widget.desk.readSession(
+          stage.session?.plume ?? '',
+          stage.session?.began ?? 0,
+          stage.title,
+        ),
+        onClose: () => backTo(depth - 1),
+      ),
+    };
+  }
+}
+
 class WorkScreen extends StatelessWidget {
   const WorkScreen({
     super.key,
@@ -130,6 +220,7 @@ class WorkScreen extends StatelessWidget {
     required this.desk,
     required this.onSignOff,
     required this.onChangeGates,
+    required this.onOpenChat,
     this.isPaused = false,
     this.today,
   });
@@ -146,6 +237,7 @@ class WorkScreen extends StatelessWidget {
   final BoardDesk desk;
   final SignOffDesign onSignOff;
   final ChangeGates onChangeGates;
+  final VoidCallback onOpenChat;
   final bool isPaused;
   final DateTime? today;
 
@@ -161,13 +253,27 @@ class WorkScreen extends StatelessWidget {
           child: _views(),
         ),
         if (opened != null)
-          FeaturePageScreen(
+          FeatureStages(
             key: ValueKey<String>(opened),
-            open: () => desk.openFeature(opened),
+            feature: opened,
+            title: _titleOf(opened),
+            desk: desk,
             onClose: onCloseFeature,
+            onOpenChat: onOpenChat,
           ),
       ],
     );
+  }
+
+  String _titleOf(String name) {
+    for (final project in underWay?.projects ?? const <ProjectFeaturesDto>[]) {
+      for (final one in project.features) {
+        if (one.name == name) {
+          return one.title;
+        }
+      }
+    }
+    return name;
   }
 
   Widget _views() => switch (view) {

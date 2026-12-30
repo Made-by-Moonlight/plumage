@@ -706,7 +706,9 @@ fn submit_tool() -> Tool {
             (
                 "commit",
                 "Builder only, for files you could not commit yourself: the subject line of \
-                     the commit Plumage makes of them, worded as this repo words its commits.",
+                     the commit Plumage makes of every file that is changed or new and not \
+                     ignored, worded as this repo words its commits. Without it, a submit with \
+                     such files is refused.",
             ),
             (
                 "evidence",

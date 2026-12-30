@@ -8,7 +8,7 @@ use plumage_client_testing::workspace_contract::Hands;
 use plumage_kernel::CommitId;
 use tokio::time::timeout;
 
-use super::bench::{Bench, git, plume, status};
+use super::bench::{Bench, git, plume, status, subject};
 use crate::GitWorkspaces;
 use crate::steps::Steps;
 
@@ -32,7 +32,7 @@ async fn submitted(bench: &Bench) -> CommitId {
     bench.write(&work, "draft", "not committed");
     bench.write(&work, "build/stale", "from the agent");
     let place: Place = bench.place();
-    let submitted = Workspaces::save_submitted(&bench.workspaces, &place, None)
+    let submitted = Workspaces::save_submitted(&bench.workspaces, &place, Some(&subject()))
         .await
         .unwrap();
     submitted.commit.unwrap()
