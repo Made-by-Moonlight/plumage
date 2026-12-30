@@ -3,8 +3,8 @@ use std::collections::BTreeMap;
 use plumage_client_domain::{BoardView, Card, CheckRun, ItemDetail, QuestionsView};
 use plumage_kernel::{
     AnswerText, CheckCommand, CheckOutput, CommitId, Fault, ItemCost, ItemName, MergeWait,
-    PlumeName, PlumePresence, Prose, Question, QuestionId, Remark, ReworkReason, UnixMillis,
-    VerifyAgainReason,
+    PlumeName, PlumePresence, ProjectId, Prose, Question, QuestionId, Remark, ReworkReason,
+    UnixMillis, VerifyAgainReason,
 };
 
 use crate::{
@@ -47,6 +47,10 @@ pub enum AddItemError {
     MissingOutcome,
     #[error("there is no item named {0} to link to")]
     UnknownLinkedItem(ItemName),
+    #[error("there is no project with this id")]
+    UnknownProject,
+    #[error("this is bound to {item}, which belongs to {project}, so it belongs there too")]
+    BoundElsewhere { item: ItemName, project: ProjectId },
     #[error("an item with this name exists")]
     AlreadyExists,
     #[error("the item to verify does not exist")]
@@ -429,6 +433,8 @@ pub enum EditItemError {
     NeedsItself,
     #[error("there is no item named {0} to need")]
     UnknownNeed(ItemName),
+    #[error("there is no project with this id")]
+    UnknownProject,
     #[error("a verification is finished by its verdict and has no checks")]
     ChecksOnVerification,
     #[error("a verification's outcome comes from the work it verifies")]
@@ -704,6 +710,8 @@ impl<A: BoardApi> BoardActions<'_, A> {
             | BoardApiError::ContextAlreadyWanted { .. }
             | BoardApiError::Withdrawn { .. }
             | BoardApiError::NeedsItself
+            | BoardApiError::UnknownProject
+            | BoardApiError::BoundElsewhere { .. }
             | BoardApiError::OutcomeOnVerification
             | BoardApiError::HasHistory { .. }
             | BoardApiError::NeededBy { .. }
@@ -749,6 +757,8 @@ impl<A: BoardApi> BoardActions<'_, A> {
             | BoardApiError::ContextAlreadyWanted { .. }
             | BoardApiError::Withdrawn { .. }
             | BoardApiError::NeedsItself
+            | BoardApiError::UnknownProject
+            | BoardApiError::BoundElsewhere { .. }
             | BoardApiError::OutcomeOnVerification
             | BoardApiError::HasHistory { .. }
             | BoardApiError::NeededBy { .. }
@@ -819,6 +829,8 @@ impl<A: BoardApi> BoardActions<'_, A> {
                 | BoardApiError::QuestionWithdrawn { .. }
                 | BoardApiError::ContextAlreadyWanted { .. }
                 | BoardApiError::NeedsItself
+                | BoardApiError::UnknownProject
+                | BoardApiError::BoundElsewhere { .. }
                 | BoardApiError::OutcomeOnVerification
                 | BoardApiError::HasHistory { .. }
                 | BoardApiError::NeededBy { .. }
@@ -869,6 +881,8 @@ impl<A: BoardApi> BoardActions<'_, A> {
                 | BoardApiError::ContextAlreadyWanted { .. }
                 | BoardApiError::Withdrawn { .. }
                 | BoardApiError::NeedsItself
+                | BoardApiError::UnknownProject
+                | BoardApiError::BoundElsewhere { .. }
                 | BoardApiError::OutcomeOnVerification
                 | BoardApiError::HasHistory { .. }
                 | BoardApiError::NeededBy { .. }
@@ -921,6 +935,8 @@ impl<A: BoardApi> BoardActions<'_, A> {
                 | BoardApiError::ContextAlreadyWanted { .. }
                 | BoardApiError::Withdrawn { .. }
                 | BoardApiError::NeedsItself
+                | BoardApiError::UnknownProject
+                | BoardApiError::BoundElsewhere { .. }
                 | BoardApiError::OutcomeOnVerification
                 | BoardApiError::HasHistory { .. }
                 | BoardApiError::NeededBy { .. }
@@ -975,6 +991,8 @@ impl<A: BoardApi> BoardActions<'_, A> {
                 | BoardApiError::ContextAlreadyWanted { .. }
                 | BoardApiError::Withdrawn { .. }
                 | BoardApiError::NeedsItself
+                | BoardApiError::UnknownProject
+                | BoardApiError::BoundElsewhere { .. }
                 | BoardApiError::OutcomeOnVerification
                 | BoardApiError::HasHistory { .. }
                 | BoardApiError::NeededBy { .. }
@@ -1028,6 +1046,8 @@ impl<A: BoardApi> BoardActions<'_, A> {
                 | BoardApiError::ContextAlreadyWanted { .. }
                 | BoardApiError::Withdrawn { .. }
                 | BoardApiError::NeedsItself
+                | BoardApiError::UnknownProject
+                | BoardApiError::BoundElsewhere { .. }
                 | BoardApiError::OutcomeOnVerification
                 | BoardApiError::HasHistory { .. }
                 | BoardApiError::NeededBy { .. }
@@ -1083,6 +1103,8 @@ impl<A: BoardApi> BoardActions<'_, A> {
                 | BoardApiError::QuestionWithdrawn { .. }
                 | BoardApiError::Withdrawn { .. }
                 | BoardApiError::NeedsItself
+                | BoardApiError::UnknownProject
+                | BoardApiError::BoundElsewhere { .. }
                 | BoardApiError::OutcomeOnVerification
                 | BoardApiError::HasHistory { .. }
                 | BoardApiError::NeededBy { .. }
@@ -1139,6 +1161,8 @@ impl<A: BoardApi> BoardActions<'_, A> {
                 | BoardApiError::QuestionWithdrawn { .. }
                 | BoardApiError::Withdrawn { .. }
                 | BoardApiError::NeedsItself
+                | BoardApiError::UnknownProject
+                | BoardApiError::BoundElsewhere { .. }
                 | BoardApiError::OutcomeOnVerification
                 | BoardApiError::HasHistory { .. }
                 | BoardApiError::NeededBy { .. }
@@ -1276,6 +1300,8 @@ impl<A: BoardApi> BoardActions<'_, A> {
                 | BoardApiError::NotSubmitted
                 | BoardApiError::Withdrawn { .. }
                 | BoardApiError::NeedsItself
+                | BoardApiError::UnknownProject
+                | BoardApiError::BoundElsewhere { .. }
                 | BoardApiError::OutcomeOnVerification
                 | BoardApiError::HasHistory { .. }
                 | BoardApiError::NeededBy { .. }
@@ -1335,6 +1361,8 @@ impl<A: BoardApi> BoardActions<'_, A> {
                 | BoardApiError::NotClaimed
                 | BoardApiError::Withdrawn { .. }
                 | BoardApiError::NeedsItself
+                | BoardApiError::UnknownProject
+                | BoardApiError::BoundElsewhere { .. }
                 | BoardApiError::OutcomeOnVerification
                 | BoardApiError::HasHistory { .. }
                 | BoardApiError::NeededBy { .. }
@@ -1394,6 +1422,8 @@ impl<A: BoardApi> BoardActions<'_, A> {
                 | BoardApiError::NotClaimed
                 | BoardApiError::Withdrawn { .. }
                 | BoardApiError::NeedsItself
+                | BoardApiError::UnknownProject
+                | BoardApiError::BoundElsewhere { .. }
                 | BoardApiError::OutcomeOnVerification
                 | BoardApiError::HasHistory { .. }
                 | BoardApiError::NeededBy { .. }
@@ -1454,6 +1484,8 @@ impl<A: BoardApi> BoardActions<'_, A> {
                 | BoardApiError::NotSubmitted
                 | BoardApiError::Withdrawn { .. }
                 | BoardApiError::NeedsItself
+                | BoardApiError::UnknownProject
+                | BoardApiError::BoundElsewhere { .. }
                 | BoardApiError::OutcomeOnVerification
                 | BoardApiError::HasHistory { .. }
                 | BoardApiError::NeededBy { .. }
@@ -1501,6 +1533,8 @@ impl<A: BoardApi> BoardActions<'_, A> {
             | BoardApiError::Contended
             | BoardApiError::Withdrawn { .. }
             | BoardApiError::NeedsItself
+            | BoardApiError::UnknownProject
+            | BoardApiError::BoundElsewhere { .. }
             | BoardApiError::OutcomeOnVerification
             | BoardApiError::HasHistory { .. }
             | BoardApiError::NeededBy { .. }
@@ -1605,6 +1639,8 @@ impl<A: BoardApi> BoardActions<'_, A> {
             | BoardApiError::ContextAlreadyWanted { .. }
             | BoardApiError::Withdrawn { .. }
             | BoardApiError::NeedsItself
+            | BoardApiError::UnknownProject
+            | BoardApiError::BoundElsewhere { .. }
             | BoardApiError::OutcomeOnVerification
             | BoardApiError::HasHistory { .. }
             | BoardApiError::NeededBy { .. }
@@ -1651,6 +1687,8 @@ fn not_withdrawn(error: BoardApiError) -> WithdrawItemError {
         | BoardApiError::QuestionOpen { .. }
         | BoardApiError::Withdrawn { .. }
         | BoardApiError::NeedsItself
+        | BoardApiError::UnknownProject
+        | BoardApiError::BoundElsewhere { .. }
         | BoardApiError::OutcomeOnVerification
         | BoardApiError::HasHistory { .. }
         | BoardApiError::NeededBy { .. }
@@ -1667,6 +1705,7 @@ fn not_edited(error: BoardApiError) -> EditItemError {
         BoardApiError::Withdrawn { by } => EditItemError::Withdrawn { by },
         BoardApiError::NeedsItself => EditItemError::NeedsItself,
         BoardApiError::UnknownLinkedItem(item) => EditItemError::UnknownNeed(item),
+        BoardApiError::UnknownProject => EditItemError::UnknownProject,
         BoardApiError::ChecksOnVerification => EditItemError::ChecksOnVerification,
         BoardApiError::OutcomeOnVerification => EditItemError::OutcomeOnVerification,
         BoardApiError::Contended => EditItemError::Contended,
@@ -1695,6 +1734,7 @@ fn not_edited(error: BoardApiError) -> EditItemError {
         | BoardApiError::AlreadyAnswered { .. }
         | BoardApiError::QuestionWithdrawn { .. }
         | BoardApiError::ContextAlreadyWanted { .. }
+        | BoardApiError::BoundElsewhere { .. }
         | BoardApiError::QuestionOpen { .. }
         | BoardApiError::HasHistory { .. }
         | BoardApiError::NeededBy { .. }
@@ -1739,6 +1779,8 @@ fn not_deleted(error: BoardApiError) -> DeleteItemsError {
         | BoardApiError::QuestionOpen { .. }
         | BoardApiError::Withdrawn { .. }
         | BoardApiError::NeedsItself
+        | BoardApiError::UnknownProject
+        | BoardApiError::BoundElsewhere { .. }
         | BoardApiError::OutcomeOnVerification
         | BoardApiError::ClaimedByOther { .. }
         | BoardApiError::ItemDone
@@ -1782,6 +1824,8 @@ fn plumes_not_listed(error: BoardApiError) -> ListPlumesError {
         | BoardApiError::Contended
         | BoardApiError::Withdrawn { .. }
         | BoardApiError::NeedsItself
+        | BoardApiError::UnknownProject
+        | BoardApiError::BoundElsewhere { .. }
         | BoardApiError::OutcomeOnVerification
         | BoardApiError::HasHistory { .. }
         | BoardApiError::NeededBy { .. }
@@ -1827,6 +1871,8 @@ fn not_offered_again(error: BoardApiError) -> OfferAgainError {
         | BoardApiError::LeaseExpired
         | BoardApiError::Withdrawn { .. }
         | BoardApiError::NeedsItself
+        | BoardApiError::UnknownProject
+        | BoardApiError::BoundElsewhere { .. }
         | BoardApiError::OutcomeOnVerification
         | BoardApiError::HasHistory { .. }
         | BoardApiError::NeededBy { .. }
@@ -1871,6 +1917,8 @@ fn prices_not_listed(error: BoardApiError) -> ListPricesError {
         | BoardApiError::LeaseExpired
         | BoardApiError::Withdrawn { .. }
         | BoardApiError::NeedsItself
+        | BoardApiError::UnknownProject
+        | BoardApiError::BoundElsewhere { .. }
         | BoardApiError::OutcomeOnVerification
         | BoardApiError::HasHistory { .. }
         | BoardApiError::NeededBy { .. }
@@ -1915,6 +1963,8 @@ fn price_not_set(error: BoardApiError) -> SetPriceError {
         | BoardApiError::LeaseExpired
         | BoardApiError::Withdrawn { .. }
         | BoardApiError::NeedsItself
+        | BoardApiError::UnknownProject
+        | BoardApiError::BoundElsewhere { .. }
         | BoardApiError::OutcomeOnVerification
         | BoardApiError::HasHistory { .. }
         | BoardApiError::NeededBy { .. }
@@ -1928,6 +1978,10 @@ fn item_not_added(error: BoardApiError) -> AddItemError {
         BoardApiError::UnknownVerifiedItem => AddItemError::UnknownVerifiedItem,
         BoardApiError::MissingOutcome => AddItemError::MissingOutcome,
         BoardApiError::UnknownLinkedItem(item) => AddItemError::UnknownLinkedItem(item),
+        BoardApiError::UnknownProject => AddItemError::UnknownProject,
+        BoardApiError::BoundElsewhere { item, project } => {
+            AddItemError::BoundElsewhere { item, project }
+        }
         BoardApiError::VerifiesAVerification => AddItemError::VerifiesAVerification,
         BoardApiError::InvalidFields(fields) => AddItemError::InvalidFields(fields),
         BoardApiError::Unreachable(fault) => AddItemError::ServerUnreachable(fault),
@@ -2002,6 +2056,8 @@ fn item_not_split(error: BoardApiError) -> SplitItemError {
         | BoardApiError::ContextAlreadyWanted { .. }
         | BoardApiError::Withdrawn { .. }
         | BoardApiError::NeedsItself
+        | BoardApiError::UnknownProject
+        | BoardApiError::BoundElsewhere { .. }
         | BoardApiError::OutcomeOnVerification
         | BoardApiError::HasHistory { .. }
         | BoardApiError::NeededBy { .. }
@@ -2046,6 +2102,8 @@ fn merge_not_reported(error: BoardApiError) -> ReportMergeError {
         | BoardApiError::ContextAlreadyWanted { .. }
         | BoardApiError::Withdrawn { .. }
         | BoardApiError::NeedsItself
+        | BoardApiError::UnknownProject
+        | BoardApiError::BoundElsewhere { .. }
         | BoardApiError::OutcomeOnVerification
         | BoardApiError::HasHistory { .. }
         | BoardApiError::NeededBy { .. }
@@ -2090,6 +2148,8 @@ fn not_verified_again(error: BoardApiError) -> VerifyAgainError {
         | BoardApiError::ContextAlreadyWanted { .. }
         | BoardApiError::Withdrawn { .. }
         | BoardApiError::NeedsItself
+        | BoardApiError::UnknownProject
+        | BoardApiError::BoundElsewhere { .. }
         | BoardApiError::OutcomeOnVerification
         | BoardApiError::HasHistory { .. }
         | BoardApiError::NeededBy { .. }
@@ -2134,6 +2194,8 @@ fn not_reworked(error: BoardApiError) -> OpenReworkError {
         | BoardApiError::ContextAlreadyWanted { .. }
         | BoardApiError::Withdrawn { .. }
         | BoardApiError::NeedsItself
+        | BoardApiError::UnknownProject
+        | BoardApiError::BoundElsewhere { .. }
         | BoardApiError::OutcomeOnVerification
         | BoardApiError::HasHistory { .. }
         | BoardApiError::NeededBy { .. }
@@ -2177,6 +2239,8 @@ fn checks_not_reported(error: BoardApiError) -> ReportChecksError {
         | BoardApiError::ContextAlreadyWanted { .. }
         | BoardApiError::Withdrawn { .. }
         | BoardApiError::NeedsItself
+        | BoardApiError::UnknownProject
+        | BoardApiError::BoundElsewhere { .. }
         | BoardApiError::OutcomeOnVerification
         | BoardApiError::HasHistory { .. }
         | BoardApiError::NeededBy { .. }

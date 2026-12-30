@@ -463,6 +463,7 @@ mod tests {
             needs: Vec::new(),
             reworks: None,
             decided_in: decided_in.map(|id| DecisionId::parse(id).unwrap()),
+            project: None,
             decision: None,
             claimed_before: false,
             picked_up_at: None,

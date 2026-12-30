@@ -857,19 +857,6 @@ impl ChatStore for InMemoryItemStore {
         }))
     }
 
-    fn project_of_item(
-        &self,
-        item: &ItemName,
-    ) -> impl Future<Output = Result<Option<ProjectId>, ItemStoreError>> {
-        ready(self.chat_read(|chats| {
-            chats
-                .ideas
-                .iter()
-                .find(|(_, ideas)| ideas.sent.iter().any(|sent| &sent.draft.name == item))
-                .map(|((project, _), _)| project.clone())
-        }))
-    }
-
     fn refile_work(
         &self,
         project: &ProjectId,
@@ -1022,6 +1009,12 @@ impl ChatStore for InMemoryItemStore {
                 .projects
                 .remove(project)
                 .ok_or(ChatWriteError::UnknownProject)?;
+            for entry in self.items().values_mut() {
+                if entry.item.links.project.as_ref() == Some(project) {
+                    entry.item.links.project = None;
+                    entry.revision = entry.revision.next();
+                }
+            }
             chats.work.retain(|stored| &stored.project != project);
             chats.messages.retain(|(of, _)| of != project);
             chats.designs.retain(|(of, _)| of != project);

@@ -1,8 +1,8 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use plumage_kernel::{
-    CheckCommand, CommitId, DecisionId, DesignWait, IssueRef, ItemName, Line, Outcome, Prose,
-    RepoName, VerifyWhen,
+    CheckCommand, CommitId, DecisionId, DesignWait, IssueRef, ItemName, Line, Outcome, ProjectId,
+    Prose, RepoName, VerifyWhen,
 };
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -21,6 +21,7 @@ pub struct Brief {
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Links {
+    pub project: Option<ProjectId>,
     pub parent: Option<ItemName>,
     pub needs: BTreeSet<ItemName>,
     pub reworks: Option<ItemName>,

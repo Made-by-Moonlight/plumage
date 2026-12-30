@@ -64,6 +64,7 @@ pub struct ItemRow {
     design_project: Option<String>,
     design_name: Option<String>,
     merge_gate: Option<String>,
+    project: Option<String>,
     harness: Option<String>,
     model: Option<String>,
     effort: Option<String>,
@@ -244,6 +245,7 @@ pub struct Columns<'a> {
     pub design_project: Option<&'a str>,
     pub design_name: Option<&'a str>,
     pub merge_gate: Option<&'a str>,
+    pub project: Option<&'a str>,
     pub harness: Option<&'a str>,
     pub model: Option<&'a str>,
     pub effort: Option<&'a str>,
@@ -268,12 +270,11 @@ pub fn joined<'t>(parts: impl Iterator<Item = &'t str>, separator: &str) -> Stri
 
 impl<'a> Columns<'a> {
     pub fn of(item: &'a Item) -> Self {
-        let verifies = verified(&item.task);
         let Item { brief, links, .. } = item;
         let base = Columns {
             name: item.name.as_str(),
             title: item.title.as_str(),
-            verifies,
+            verifies: verified(&item.task),
             tags: joined(item.tags.iter().map(Tag::as_str), " "),
             outcome: brief.outcome.as_ref().map(Outcome::as_str),
             why: brief.why.as_ref().map(Prose::as_str),
@@ -317,6 +318,7 @@ impl<'a> Columns<'a> {
                 .map(|spent| i64::try_from(spent.as_millis()).unwrap_or(i64::MAX)),
             merge_why: item.merge_wait.as_ref().map(|wait| wait.why.as_str()),
             merge_gate: held_at(item),
+            project: links.project.as_ref().map(ProjectId::as_str),
             merge_pull: item
                 .merge_wait
                 .as_ref()
@@ -614,6 +616,8 @@ impl ItemRow {
     fn links(&self) -> Result<Links, CorruptRow> {
         let row = self.name.as_str();
         Ok(Links {
+            project: optional(self.project.as_deref(), ProjectId::parse)
+                .map_err(bad_name(row, "project"))?,
             parent: optional(self.parent.as_deref(), ItemName::parse)
                 .map_err(bad_name(row, "parent"))?,
             needs: self
