@@ -12,6 +12,7 @@ use plumage_backend_brain_vectors::FolderVectors;
 use plumage_backend_domain::{ClaimLimits, DefaultChecks, Lease, PauseLimit};
 use plumage_backend_github::{GITHUB_API, GitHubTracker};
 use plumage_backend_gitlab::GitLabTracker;
+use plumage_backend_linear::{LINEAR_API, LinearTracker};
 use plumage_server::{
     AnyStore, BrainServices, IssueTrackers, OpenStoreError, OptionalEmbedder, SystemClock,
 };
@@ -77,6 +78,14 @@ struct Args {
         help = "The token the server reads linked GitLab issues with"
     )]
     gitlab_token: Option<String>,
+    #[arg(
+        long,
+        env = "PLUMAGE_LINEAR_KEY",
+        hide_env_values = true,
+        value_name = "KEY",
+        help = "The API key the server takes ideas in from Linear with"
+    )]
+    linear_key: Option<String>,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -85,6 +94,8 @@ enum ServeError {
     Open(#[source] OpenStoreError),
     #[error("invalid GitLab tracker configuration")]
     GitLab(#[source] plumage_backend_gitlab::ConfigError),
+    #[error("invalid Linear tracker configuration")]
+    Linear(#[source] plumage_backend_linear::LinearSetupError),
     #[error("could not start the async runtime")]
     Runtime(#[source] std::io::Error),
     #[error("could not listen on {addr}")]
@@ -126,10 +137,20 @@ fn build_gitlab_tracker(token: Option<&str>) -> Result<Option<GitLabTracker>, Se
         .map_err(ServeError::GitLab)
 }
 
+fn build_linear_tracker(key: Option<&str>) -> Result<Option<LinearTracker>, ServeError> {
+    key.map(|key| LinearTracker::new(LINEAR_API, key))
+        .transpose()
+        .map_err(ServeError::Linear)
+}
+
 fn serve(args: &Args) -> Result<(), ServeError> {
     let gitlab_tracker = build_gitlab_tracker(args.gitlab_token.as_deref())?;
     if gitlab_tracker.is_some() {
         eprintln!("plumage-server: reading linked GitLab issues with the configured token");
+    }
+    let linear_tracker = build_linear_tracker(args.linear_key.as_deref())?;
+    if linear_tracker.is_some() {
+        eprintln!("plumage-server: taking ideas in from Linear with the configured key");
     }
     let runtime = tokio::runtime::Runtime::new().map_err(ServeError::Runtime)?;
     runtime.block_on(async {
@@ -182,6 +203,7 @@ fn serve(args: &Args) -> Result<(), ServeError> {
                 "gh",
             )),
             gitlab: gitlab_tracker,
+            linear: linear_tracker,
         };
         plumage_server::serve_with_brain(
             incoming,

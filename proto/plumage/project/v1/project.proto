@@ -801,6 +801,7 @@ enum IdeaHost {
   IDEA_HOST_UNSPECIFIED = 0;
   IDEA_HOST_GITHUB = 1;
   IDEA_HOST_GITLAB = 2;
+  IDEA_HOST_LINEAR = 3;
 }
 
 message ConnectIdeasRequest {
