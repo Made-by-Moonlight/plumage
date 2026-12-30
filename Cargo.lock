@@ -2702,6 +2702,7 @@ dependencies = [
  "hyper-util",
  "percent-encoding",
  "plumage-backend-app",
+ "plumage-backend-domain",
  "plumage-kernel",
  "reqwest",
  "serde",

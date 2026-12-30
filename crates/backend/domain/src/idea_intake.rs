@@ -129,7 +129,9 @@ pub fn take_in(
 
 #[cfg(test)]
 mod tests {
-    use plumage_kernel::{Idea, IdeaLevel, IdeaSource, ProjectId, TrackerName, UnixMillis};
+    use plumage_kernel::{
+        Idea, IdeaHost, IdeaLevel, IdeaSource, ProjectId, TrackerName, UnixMillis,
+    };
 
     use super::{SeenEdit, SeenIdea, SeenLabel, take_in};
 
@@ -140,6 +142,7 @@ mod tests {
     fn source() -> IdeaSource {
         IdeaSource {
             project: "shop".parse().unwrap(),
+            host: IdeaHost::GitHub,
             owner: name("moon"),
             repo: name("shop"),
             people: vec![name("ada")],
