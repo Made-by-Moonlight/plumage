@@ -1088,6 +1088,7 @@ mod board_actions {
             verdict,
             reasons: Prose::parse("Old tokens still work.").unwrap(),
             commit: Some(commit()),
+            results: None,
         }
     }
 
@@ -1096,7 +1097,8 @@ mod board_actions {
         let api = FakeBoardApi::new(UnixMillis::new(0));
         let actions = BoardActions { api: &api };
         let mut placed = Vec::new();
-        for error in every_api_error() {
+        let refused = BoardApiError::ResultsRefused("no result for point 1".to_owned());
+        for error in every_api_error().into_iter().chain([refused]) {
             api.fail_next(error);
             match block_on(actions.judge(&name("x"), &tawny(), &judgement(Verdict::Pass))) {
                 Err(JudgeItemError::NotFound) => placed.push("not found"),
@@ -1105,6 +1107,7 @@ mod board_actions {
                 Err(JudgeItemError::VerdictOnWork) => placed.push("work"),
                 Err(JudgeItemError::WorkNotBuilt) => placed.push("not built"),
                 Err(JudgeItemError::OtherCommit) => placed.push("other commit"),
+                Err(JudgeItemError::ResultsRefused(_)) => placed.push("results refused"),
                 Err(JudgeItemError::NotClaimed) => placed.push("not claimed"),
                 Err(JudgeItemError::LeaseExpired) => placed.push("expired"),
                 Err(JudgeItemError::QuestionOpen { .. }) => placed.push("question open"),
@@ -1133,7 +1136,8 @@ mod board_actions {
                 "unavailable",
                 "unreachable",
                 "bad response",
-                "question open"
+                "question open",
+                "results refused"
             ]
         );
     }

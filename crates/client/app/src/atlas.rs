@@ -84,6 +84,7 @@ pub(crate) fn board_trouble(error: BoardApiError) -> Trouble {
         | BoardApiError::MissingCommit
         | BoardApiError::WorkNotBuilt
         | BoardApiError::OtherCommit
+        | BoardApiError::ResultsRefused(_)
         | BoardApiError::ChecksOnVerification
         | BoardApiError::NotSubmitted
         | BoardApiError::SplitRefused(_)

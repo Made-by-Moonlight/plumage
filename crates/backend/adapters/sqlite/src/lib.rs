@@ -24,13 +24,13 @@ use plumage_kernel::{
     BranchName, CheckOutput, CommitId, Fault, ItemName, PlumeName, PlumePresence, Prose,
     QuestionId, Tag, UnixMillis,
 };
-use plumage_kernel::{EffortLevel, ItemEdit, Line, ModelName, RepoName};
+use plumage_kernel::{EffortLevel, Finding, ItemEdit, Line, ModelName, RepoName, Results};
 use sqlx::query::Query;
 use sqlx::sqlite::{SqliteArguments, SqliteConnectOptions, SqliteJournalMode, SqlitePoolOptions};
 use sqlx::{Sqlite, SqliteConnection, SqlitePool, migrate::MigrateError};
 
 use edit::{EditColumns, EditRow, into_edits};
-use history::{CheckRunRow, ProgressRow, ResultRow, StatusRow};
+use history::{CheckRunRow, PointResultRow, ProgressRow, ResultRow, StatusRow};
 use question::{TurnColumns, TurnRow, by_item, into_questions};
 use row::{Columns, CorruptRow, ItemRow, PresenceRow};
 
@@ -309,16 +309,45 @@ async fn write_result(
     result: &WorkResult,
 ) -> Result<(), sqlx::Error> {
     sqlx::query(
-        "UPDATE items SET result_by = ?2, result_summary = ?3, result_commit = ?4, result_checked_at = ?5 \
-         WHERE name = ?1",
+        "UPDATE items SET result_by = ?2, result_summary = ?3, result_commit = ?4, result_checked_at = ?5, \
+         result_judged = ?6, result_other = ?7 WHERE name = ?1",
     )
     .bind(name.as_str())
     .bind(result.by.as_ref().map(PlumeName::as_str))
     .bind(result.summary.as_str())
     .bind(result.final_commit.as_ref().map(CommitId::as_str))
     .bind(result.checked.as_ref().map(|checked| checked.at.get()))
+    .bind(result.results.is_some())
+    .bind(
+        result
+            .results
+            .as_ref()
+            .and_then(Results::other)
+            .map(Prose::as_str),
+    )
     .execute(&mut *connection)
     .await?;
+    sqlx::query("DELETE FROM item_point_results WHERE item = ?1")
+        .bind(name.as_str())
+        .execute(&mut *connection)
+        .await?;
+    for given in result.results.iter().flat_map(Results::points) {
+        let (wrong, to_do) = match &given.finding {
+            Finding::Passed => (None, None),
+            Finding::Failed { wrong, to_do } => (Some(wrong.as_str()), Some(to_do.as_str())),
+        };
+        sqlx::query(
+            "INSERT INTO item_point_results (item, point, passed, wrong, to_do) \
+             VALUES (?1,?2,?3,?4,?5)",
+        )
+        .bind(name.as_str())
+        .bind(i64::try_from(given.point).unwrap_or(i64::MAX))
+        .bind(wrong.is_none())
+        .bind(wrong)
+        .bind(to_do)
+        .execute(&mut *connection)
+        .await?;
+    }
     sqlx::query("DELETE FROM item_check_runs WHERE item = ?1")
         .bind(name.as_str())
         .execute(&mut *connection)
@@ -427,7 +456,8 @@ impl ItemStore for SqliteItemStore {
         let status = read_status(&mut snapshot, "item_status", name).await?;
         let observed = read_status(&mut snapshot, "item_observed", name).await?;
         let result: Option<ResultRow> = sqlx::query_as(
-            "SELECT name, result_by, result_summary, result_commit, result_checked_at \
+            "SELECT name, result_by, result_summary, result_commit, result_checked_at, \
+                    result_judged, result_other \
              FROM items WHERE name = ?1 AND result_summary IS NOT NULL",
         )
         .bind(name.as_str())
@@ -436,6 +466,13 @@ impl ItemStore for SqliteItemStore {
         .map_err(unreadable)?;
         let runs: Vec<CheckRunRow> = sqlx::query_as(
             "SELECT item, command, passed, output FROM item_check_runs WHERE item = ?1 ORDER BY position",
+        )
+        .bind(name.as_str())
+        .fetch_all(&mut *snapshot)
+        .await
+        .map_err(unreadable)?;
+        let points: Vec<PointResultRow> = sqlx::query_as(
+            "SELECT item, point, passed, wrong, to_do FROM item_point_results WHERE item = ?1 ORDER BY point",
         )
         .bind(name.as_str())
         .fetch_all(&mut *snapshot)
@@ -472,7 +509,7 @@ impl ItemStore for SqliteItemStore {
                 .transpose()
                 .map_err(corrupt)?,
             result: result
-                .map(|row| row.into_result(runs))
+                .map(|row| row.into_result(runs, points))
                 .transpose()
                 .map_err(corrupt)?,
             questions: read_questions(questions)?,
@@ -716,6 +753,7 @@ async fn delete_in(
             "DELETE FROM item_usage WHERE item = ?1",
             "DELETE FROM item_steps WHERE item = ?1",
             "DELETE FROM item_check_runs WHERE item = ?1",
+            "DELETE FROM item_point_results WHERE item = ?1",
             "DELETE FROM question_turns WHERE question IN (SELECT id FROM questions WHERE item = ?1)",
             "DELETE FROM questions WHERE item = ?1",
         ] {
