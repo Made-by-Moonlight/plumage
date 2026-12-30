@@ -2,7 +2,8 @@ use plumage_backend_domain::{
     CheckRun, CheckRuns, Checked, ProgressEntry, ProgressNote, StatusReport, WorkResult,
 };
 use plumage_kernel::{
-    BranchName, CheckCommand, CheckOutput, CommitId, Line, Phase, PlumeName, Prose, UnixMillis,
+    BranchName, CheckCommand, CheckOutput, CommitId, Finding, Line, Phase, PlumeName, PointResult,
+    Prose, Results, UnixMillis,
 };
 
 use crate::row::{CorruptRow, bad_commit, bad_name, bad_text, optional};
@@ -94,10 +95,16 @@ pub struct ResultRow {
     result_summary: String,
     result_commit: Option<String>,
     result_checked_at: Option<i64>,
+    result_judged: bool,
+    result_other: Option<String>,
 }
 
 impl ResultRow {
-    pub fn into_result(self, runs: Vec<CheckRunRow>) -> Result<WorkResult, CorruptRow> {
+    pub fn into_result(
+        self,
+        runs: Vec<CheckRunRow>,
+        points: Vec<PointResultRow>,
+    ) -> Result<WorkResult, CorruptRow> {
         let row = self.name.as_str();
         let checked = match self.result_checked_at {
             None => None,
@@ -115,6 +122,22 @@ impl ResultRow {
                 })
             }
         };
+        let results = if self.result_judged {
+            let points = points
+                .into_iter()
+                .map(PointResultRow::into_point)
+                .collect::<Result<_, _>>()?;
+            let other = optional(self.result_other.as_deref(), Prose::parse)
+                .map_err(bad_text(row, "result_other"))?;
+            Some(
+                Results::new(points, other).map_err(|source| CorruptRow::PointResults {
+                    row: row.to_owned(),
+                    source,
+                })?,
+            )
+        } else {
+            None
+        };
         Ok(WorkResult {
             by: optional(self.result_by.as_deref(), PlumeName::parse)
                 .map_err(bad_name(row, "result_by"))?,
@@ -122,6 +145,42 @@ impl ResultRow {
             final_commit: optional(self.result_commit.as_deref(), CommitId::parse)
                 .map_err(bad_commit(row, "result_commit"))?,
             checked,
+            results,
         })
+    }
+}
+
+#[derive(Debug, sqlx::FromRow)]
+pub struct PointResultRow {
+    item: String,
+    point: i64,
+    passed: bool,
+    wrong: Option<String>,
+    to_do: Option<String>,
+}
+
+impl PointResultRow {
+    fn into_point(self) -> Result<PointResult, CorruptRow> {
+        let row = self.item.as_str();
+        let point = usize::try_from(self.point).map_err(|source| CorruptRow::PointNumber {
+            row: row.to_owned(),
+            source,
+        })?;
+        let finding = if self.passed {
+            Finding::Passed
+        } else {
+            let said = |raw: Option<&str>, column: &'static str| {
+                optional(raw, Prose::parse)
+                    .map_err(bad_text(row, column))?
+                    .ok_or_else(|| CorruptRow::PointFailedBlank {
+                        row: row.to_owned(),
+                    })
+            };
+            Finding::Failed {
+                wrong: said(self.wrong.as_deref(), "wrong")?,
+                to_do: said(self.to_do.as_deref(), "to_do")?,
+            }
+        };
+        Ok(PointResult { point, finding })
     }
 }

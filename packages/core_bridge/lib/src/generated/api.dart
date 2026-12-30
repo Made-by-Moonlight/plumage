@@ -5,6 +5,7 @@
 
 import 'api/brain.dart';
 import 'api/feature_page.dart';
+import 'api/planned.dart';
 import 'api/project.dart';
 import 'api/under_way.dart';
 import 'frb_generated.dart';
@@ -24,6 +25,8 @@ abstract class BoardClient implements RustOpaqueInterface {
     required String project,
     required String proposal,
   });
+
+  Future<void> aimFor({required String name, required bool on_});
 
   Future<void> answer({required String questionId, required String text});
 
@@ -96,6 +99,8 @@ abstract class BoardClient implements RustOpaqueInterface {
 
   Future<void> pausePlume({required String plume});
 
+  Future<PlannedDto> planned({String? only, String? aim});
+
   Future<PlumesDto> plumes();
 
   Future<List<PriceDto>> prices();
@@ -135,6 +140,12 @@ abstract class BoardClient implements RustOpaqueInterface {
   });
 
   Future<ServerHere> serverHere();
+
+  Future<void> setIdeaLevel({
+    required String project,
+    required int number,
+    required IdeaLevelDto level,
+  });
 
   Future<void> setPlumeLimit({int? limit});
 

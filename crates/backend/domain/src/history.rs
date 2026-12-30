@@ -1,5 +1,6 @@
 use plumage_kernel::{
-    BranchName, CheckCommand, CheckOutput, CommitId, Line, Phase, PlumeName, Prose, UnixMillis,
+    BranchName, CheckCommand, CheckOutput, CommitId, Line, Phase, PlumeName, Prose, Results,
+    UnixMillis,
 };
 
 const MOST_OUTPUT: usize = 100_000;
@@ -94,6 +95,7 @@ pub struct WorkResult {
     pub summary: Prose,
     pub final_commit: Option<CommitId>,
     pub checked: Option<Checked>,
+    pub results: Option<Results>,
 }
 
 #[cfg(test)]

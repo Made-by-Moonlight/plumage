@@ -5,11 +5,11 @@ import 'package:core_bridge/core_bridge.dart';
 import 'package:design_system/design_system.dart';
 import 'package:material_ui/material_ui.dart';
 
-import 'board_screen.dart';
 import 'failures.dart';
 import 'feature_page.dart';
 import 'gates_panel.dart';
 import 'item_sheet.dart';
+import 'planned_screen.dart';
 import 'project_screen.dart';
 
 enum WorkView { planned, underWay }
@@ -115,45 +115,39 @@ typedef SignOffDesign = Future<ProjectFailure?> Function(
   int version,
 );
 
-class WorkScreen extends StatefulWidget {
+class WorkScreen extends StatelessWidget {
   const WorkScreen({
     super.key,
+    required this.view,
+    required this.feature,
+    required this.onOpenFeature,
+    required this.onCloseFeature,
     required this.underWay,
     required this.underWayFailure,
     required this.board,
     required this.boardFailure,
     required this.offer,
-    required this.onOpenQuestion,
     required this.desk,
     required this.onSignOff,
     required this.onChangeGates,
-    required this.onWorking,
     this.isPaused = false,
-    this.initialView = WorkView.underWay,
     this.today,
   });
 
+  final WorkView view;
+  final String? feature;
+  final ValueChanged<String> onOpenFeature;
+  final VoidCallback onCloseFeature;
   final UnderWayDto? underWay;
   final BoardFailure? underWayFailure;
   final BoardDto? board;
   final BoardFailure? boardFailure;
   final StartOffer offer;
-  final ValueChanged<String> onOpenQuestion;
   final BoardDesk desk;
   final SignOffDesign onSignOff;
   final ChangeGates onChangeGates;
-  final VoidCallback onWorking;
   final bool isPaused;
-  final WorkView initialView;
   final DateTime? today;
-
-  @override
-  State<WorkScreen> createState() => _WorkScreenState();
-}
-
-class _WorkScreenState extends State<WorkScreen> {
-  late WorkView view = widget.initialView;
-  String? feature;
 
   @override
   Widget build(BuildContext context) {
@@ -164,71 +158,69 @@ class _WorkScreenState extends State<WorkScreen> {
         Visibility(
           visible: opened == null,
           maintainState: true,
-          child: _views(context),
+          child: _views(),
         ),
         if (opened != null)
           FeaturePageScreen(
             key: ValueKey<String>(opened),
-            open: () => widget.desk.openFeature(opened),
-            onClose: () => setState(() => feature = null),
+            open: () => desk.openFeature(opened),
+            onClose: onCloseFeature,
           ),
       ],
     );
   }
 
-  Widget _views(BuildContext context) {
-    final colors = PlumageTheme.of(context);
-    final working = widget.underWay?.workingNow ?? 0;
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
+  Widget _views() => switch (view) {
+    WorkView.planned => PlannedView(
+      desk: desk,
+      refresh: board,
+      isPaused: isPaused,
+    ),
+    WorkView.underWay => UnderWayView(
+      shown: underWay,
+      failure: underWayFailure,
+      offer: offer,
+      desk: desk,
+      onSignOff: onSignOff,
+      onChangeGates: onChangeGates,
+      onOpenFeature: onOpenFeature,
+      isPaused: isPaused,
+      today: today,
+    ),
+  };
+}
+
+class WorkTabs extends StatelessWidget {
+  const WorkTabs({
+    super.key,
+    required this.view,
+    required this.onView,
+    required this.working,
+    required this.onWorking,
+  });
+
+  final WorkView view;
+  final ValueChanged<WorkView> onView;
+  final int working;
+  final VoidCallback onWorking;
+
+  @override
+  Widget build(BuildContext context) {
+    return Row(
+      mainAxisSize: MainAxisSize.min,
       children: [
-        Container(
-          padding: const EdgeInsets.symmetric(horizontal: 28, vertical: 6),
-          decoration: BoxDecoration(
-            border: Border(bottom: BorderSide(color: colors.line)),
+        if (working > 0) ...[
+          TextButton(onPressed: onWorking, child: Text('$working working now')),
+          const SizedBox(width: 4),
+        ],
+        for (final choice in WorkView.values) ...[
+          ViewTab(
+            label: choice == WorkView.planned ? 'Planned' : 'Under way',
+            isSelected: choice == view,
+            onTap: () => onView(choice),
           ),
-          child: Wrap(
-            alignment: WrapAlignment.end,
-            crossAxisAlignment: WrapCrossAlignment.center,
-            spacing: 4,
-            children: [
-              if (working > 0)
-                TextButton(
-                  onPressed: widget.onWorking,
-                  child: Text('$working working now'),
-                ),
-              for (final choice in WorkView.values)
-                ViewTab(
-                  label: choice == WorkView.planned ? 'Planned' : 'Under way',
-                  isSelected: choice == view,
-                  onTap: () => setState(() => view = choice),
-                ),
-            ],
-          ),
-        ),
-        Expanded(
-          child: switch (view) {
-            WorkView.planned => BoardScreen(
-              board: widget.board,
-              failure: widget.boardFailure,
-              offer: widget.offer,
-              onOpenQuestion: widget.onOpenQuestion,
-              desk: widget.desk,
-              isPaused: widget.isPaused,
-            ),
-            WorkView.underWay => UnderWayView(
-              shown: widget.underWay,
-              failure: widget.underWayFailure,
-              offer: widget.offer,
-              desk: widget.desk,
-              onSignOff: widget.onSignOff,
-              onChangeGates: widget.onChangeGates,
-              onOpenFeature: (name) => setState(() => feature = name),
-              isPaused: widget.isPaused,
-              today: widget.today,
-            ),
-          },
-        ),
+          if (choice != WorkView.values.last) const SizedBox(width: 4),
+        ],
       ],
     );
   }
@@ -261,16 +253,20 @@ class ViewTab extends StatelessWidget {
         child: InkWell(
           borderRadius: BorderRadius.circular(10),
           onTap: onTap,
-          child: Container(
-            constraints: const BoxConstraints(minHeight: 44),
-            padding: const EdgeInsets.symmetric(horizontal: 16),
-            alignment: Alignment.center,
-            child: Text(
-              label,
-              style: TextStyle(
-                color: colors.text,
-                fontSize: 14,
-                fontWeight: FontWeight.w500,
+          child: SizedBox(
+            height: 44,
+            child: Center(
+              widthFactor: 1,
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 16),
+                child: Text(
+                  label,
+                  style: TextStyle(
+                    color: colors.text,
+                    fontSize: 14,
+                    fontWeight: FontWeight.w500,
+                  ),
+                ),
               ),
             ),
           ),

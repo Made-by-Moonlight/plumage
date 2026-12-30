@@ -21,6 +21,18 @@ void main() {
     await tester.pumpAndSettle();
   });
 
+  screen('Planned', const Size(1440, 1421), (tester, colors) async {
+    await tester.pumpWidget(
+      app(
+        boardDesk: FakeBoardDesk(planned: designPlanned()),
+        colors: colors,
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Spec page').first);
+    await tester.pumpAndSettle();
+  });
+
   screen('Feature', const Size(1440, 1120), (tester, colors) async {
     await tester.pumpWidget(
       app(

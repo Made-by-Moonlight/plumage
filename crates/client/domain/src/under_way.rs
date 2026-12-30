@@ -201,7 +201,10 @@ fn order(feature: &Feature) -> (u8, bool, UnixMillis, &ItemName) {
     (rank, !feature.priority, feature.since, &feature.name)
 }
 
-fn root_of<'a>(card: &'a Card, by_name: &BTreeMap<&'a ItemName, &'a Card>) -> &'a ItemName {
+pub(crate) fn root_of<'a>(
+    card: &'a Card,
+    by_name: &BTreeMap<&'a ItemName, &'a Card>,
+) -> &'a ItemName {
     let mut current = card;
     for _hop in 0..by_name.len() {
         let Some(parent) = current.reworks.as_ref().or(current.verifies.as_ref()) else {
@@ -215,7 +218,7 @@ fn root_of<'a>(card: &'a Card, by_name: &BTreeMap<&'a ItemName, &'a Card>) -> &'
     &current.name
 }
 
-fn is_under_way(root: &Card, family: &[&Card]) -> bool {
+pub(crate) fn is_under_way(root: &Card, family: &[&Card]) -> bool {
     root.kind == ItemKind::Work
         && root.withdrawn.is_none()
         && family
@@ -223,7 +226,7 @@ fn is_under_way(root: &Card, family: &[&Card]) -> bool {
             .any(|card| card.withdrawn.is_none() && !finished(card))
 }
 
-fn finished(card: &Card) -> bool {
+pub(crate) fn finished(card: &Card) -> bool {
     matches!(card.state, CardState::Done { .. })
         && card.merge_wait.is_none()
         && card.merged_and_verifying().is_none()

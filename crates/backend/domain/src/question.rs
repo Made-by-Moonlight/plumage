@@ -478,6 +478,7 @@ mod tests {
             summary: "Before it asked.".parse().unwrap(),
             final_commit: None,
             checked: None,
+            results: None,
         };
         let runs = CheckRuns::new(Vec::new()).unwrap();
         assert_eq!(
@@ -492,6 +493,7 @@ mod tests {
             verdict: Verdict::Pass,
             reasons: "Looks right.".parse().unwrap(),
             commit: None,
+            results: None,
         };
         let work = held(Task::Work);
         let reviewed = Reviewed {

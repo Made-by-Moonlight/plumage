@@ -8,8 +8,8 @@ use plumage_client_domain::{
 };
 use plumage_kernel::{
     BrainEntry, BrainField, BrainFreshness, CheckCommand, CommitId, Decision, EntryKind, EntryName,
-    FeatureItemState, ItemName, Line, PlumeName, Prose, Question, Remark, RepoName, Statement,
-    Step, Tag, Turn, Verdict,
+    FeatureItemState, ItemName, Line, PlumeName, Prose, Question, Remark, RepoName, Results,
+    Statement, Step, Tag, Turn, Verdict,
 };
 
 use super::assignment::{Assignment, Beginning, Job, ReadCheckout};
@@ -65,6 +65,8 @@ pub enum AgentCall {
         evidence: Option<Prose>,
         /// A builder's answer for each point its work will be judged on.
         points: Vec<PointAnswer>,
+        /// A verifier's result for each point, and a fault that belongs to no point.
+        results: Option<Results>,
     },
     Ask(Inquiry),
     /// The question this session was to explain needs no answer.
@@ -255,8 +257,16 @@ impl<B: BoardApi + BrainApi, W: Workspaces> AgentSession<B, W> {
                 commit,
                 evidence,
                 points,
+                results,
             } => match self
-                .submit_answering(summary, verdict, commit.as_ref(), evidence, &points)
+                .submit_with_results(
+                    summary,
+                    verdict,
+                    commit.as_ref(),
+                    evidence,
+                    &points,
+                    results,
+                )
                 .await
             {
                 Ok(()) if verdict.is_some() => {
@@ -511,6 +521,13 @@ fn submission_refused(error: &SubmitWorkError) -> String {
                 listed.join("; ")
             )
         }
+        SubmitWorkError::ResultsRefused(why) => format!(
+            "Not submitted, because your results do not hold up: {why}. Nothing is lost. Call \
+             `submit` again with `results` holding one entry for every point, by its number: \
+             `passed`, and for one that failed `wrong` and `to_do`. Give `other_fault` for a \
+             fault that belongs to no point. `verdict` is `pass` only if every point passed and \
+             there is no other fault."
+        ),
         SubmitWorkError::Unchecked => "Not submitted, because the work names no checks, so none \
              of the checks its repo expects ever ran on it, and nothing shows they pass. Do not \
              pass it: call `submit` again with `verdict` set to `fail`, and say in `summary` that \
@@ -1702,10 +1719,16 @@ fn review_steps(
          proof: find the test it names, and see that it fails without the change.\n\
          2. {checks}\n\
          3. Do not fix anything.\n\
-         4. Call `submit`. Set `verdict` to `pass` only if the outcome is true, no check failed \
-         and every point holds, and to `fail` otherwise. In `summary`, give your reason for each \
-         point: if it is a fail, the next builder has only that to go by. Go through every point \
-         even after one has failed, so that the next builder gets the whole list at once. Then \
+         4. Call `submit`. Give `results`: one entry for each point listed for the verifier, by \
+         its number, with `passed` true or false, and for one that failed `wrong` (what is \
+         wrong) and `to_do` (what the next builder is to do about it): if it is a fail, the \
+         next builder has only that to go by. Go through every point even after one has failed, \
+         so that the next builder gets the whole list at once. A fault that belongs to no point \
+         goes in `other_fault`. Set `verdict` to `pass` only if the outcome is true, no check \
+         failed, every point passed and you give no `other_fault`, and to `fail` otherwise: a \
+         submit that leaves a point out, or whose verdict is not the one the results make, is \
+         refused. If the item lists no points, leave `results` out. In `summary`, say in a few \
+         lines how you judged. Then \
          end your turn.\n\n\
          {work} was built from {sources}. Judge whether its own outcome is true, and read the rest \
          as context for that. Never fail the work for something listed under `Out of scope`, or \
