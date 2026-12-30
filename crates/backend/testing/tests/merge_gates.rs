@@ -29,6 +29,7 @@ mod merge_gates {
                 id: project(id),
                 title: Title::parse("A project").unwrap(),
                 created_at: UnixMillis::new(1),
+                suspended: None,
             }))
             .unwrap();
         }

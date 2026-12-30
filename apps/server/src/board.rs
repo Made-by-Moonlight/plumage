@@ -424,13 +424,16 @@ where
                 .items
                 .iter()
                 .map(|item| {
-                    wire::waiting(
-                        item,
-                        board.waits_on_withdrawn.get(&item.name),
-                        board.verified.contains(&item.name),
-                        board.repo_gaps.get(&item.name),
-                        &board.in_progress,
-                        board.awaiting_design.contains(&item.name),
+                    wire::behind_suspended(
+                        wire::waiting(
+                            item,
+                            board.waits_on_withdrawn.get(&item.name),
+                            board.verified.contains(&item.name),
+                            board.repo_gaps.get(&item.name),
+                            &board.in_progress,
+                            board.awaiting_design.contains(&item.name),
+                        ),
+                        board.waits_on_suspended.get(&item.name),
                     )
                 })
                 .collect(),

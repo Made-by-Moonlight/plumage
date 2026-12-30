@@ -9,7 +9,8 @@ use plumage_backend_domain::{
 use plumage_kernel::{
     CheckCommand, ChoicesError, CommitId, CommitIdError, DecisionId, DesignWait, ImageError,
     IssueRef, IssueRefError, ItemLevel, ItemName, Line, NameError, Outcome, PlumeName, ProjectId,
-    Prose, Remark, RepoName, Tag, TextError, Title, TitleError, UnixMillis, Verdict, VerifyWhen,
+    Prose, Remark, RepoName, Suspension, Tag, TextError, Title, TitleError, UnixMillis, Verdict,
+    VerifyWhen,
 };
 use plumage_kernel::{
     Craft, EffortLevel, GateKind, MergeWait, ModelName, PlumePresence, PlumeRole, Withdrawal,
@@ -65,6 +66,9 @@ pub struct ItemRow {
     design_name: Option<String>,
     merge_gate: Option<String>,
     project: Option<String>,
+    suspended_by: Option<String>,
+    suspended_at: Option<i64>,
+    ends_sessions: Option<bool>,
     harness: Option<String>,
     model: Option<String>,
     effort: Option<String>,
@@ -538,6 +542,7 @@ impl ItemRow {
                     .worked_ms
                     .map(|spent| Duration::from_millis(u64::try_from(spent).unwrap_or(0))),
                 merge_wait: self.merge_wait()?,
+                suspended: self.suspension()?,
             },
             revision: Revision(revision),
         })
@@ -590,6 +595,17 @@ impl ItemRow {
                 })
                 .transpose()?,
         })))
+    }
+
+    fn suspension(&self) -> Result<Option<Suspension>, CorruptRow> {
+        let (Some(by), Some(at)) = (self.suspended_by.as_deref(), self.suspended_at) else {
+            return Ok(None);
+        };
+        Ok(Some(Suspension {
+            by: PlumeName::parse(by).map_err(bad_name(&self.name, "suspended_by"))?,
+            at: UnixMillis::new(at),
+            ends_sessions: self.ends_sessions.unwrap_or_default(),
+        }))
     }
 
     fn withdrawal(&self) -> Result<Option<Withdrawal>, CorruptRow> {

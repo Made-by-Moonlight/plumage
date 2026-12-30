@@ -262,6 +262,7 @@ mod cost {
             id: project.clone(),
             title: Title::parse("Plumage").unwrap(),
             created_at: UnixMillis::new(1),
+            suspended: None,
         }))
         .unwrap();
         for id in ids {

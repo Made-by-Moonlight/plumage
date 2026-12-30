@@ -129,6 +129,7 @@ mod project_chat {
             id: id.clone(),
             title: Title::parse("Plumage").unwrap(),
             created_at: UnixMillis::new(1),
+            suspended: None,
         }))
         .unwrap();
         block_on(store.add_work(&work(&id, "store", WorkState::Open))).unwrap();
@@ -677,6 +678,7 @@ mod project_chat {
             id: id.clone(),
             title: Title::parse("Plumage").unwrap(),
             created_at: UnixMillis::new(1),
+            suspended: None,
         }))
         .unwrap();
         block_on(store.add_work(&work(&id, "store", WorkState::Open))).unwrap();
@@ -710,6 +712,7 @@ mod project_chat {
             id: id.clone(),
             title: Title::parse("Plumage").unwrap(),
             created_at: UnixMillis::new(1),
+            suspended: None,
         }))
         .unwrap();
         block_on(

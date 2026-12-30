@@ -78,6 +78,7 @@ mod linked_issues {
             id: shop.clone(),
             title: Title::parse("Shop").unwrap(),
             created_at: UnixMillis::new(1),
+            suspended: None,
         }))
         .unwrap();
         let login = |raw: &str| -> TrackerName { raw.parse().unwrap() };

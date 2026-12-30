@@ -185,6 +185,7 @@ mod designer {
             id: project(),
             title: Title::parse("Plumage").unwrap(),
             created_at: UnixMillis::new(1),
+            suspended: None,
         };
         ports.projects = ports
             .projects

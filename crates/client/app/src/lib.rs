@@ -92,7 +92,7 @@ pub use port::{
 };
 pub use project::{
     Accepted, Archival, OpenWork, OtherWork, ProjectApi, ProjectApiError, ProjectGates,
-    ProjectList, ProjectOpen, ProjectView, Proposing, WorkBrief,
+    ProjectList, ProjectOpen, ProjectView, Proposing, Suspended, WorkBrief,
 };
 pub use project::{IdeaSourceView, IdeaView, ProjectIdeas};
 pub use reason::full_reason;

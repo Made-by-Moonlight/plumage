@@ -86,6 +86,7 @@ mod feature_page_actions {
             id: finch.clone(),
             title: Title::parse("Finch").unwrap(),
             created_at: NOW,
+            suspended: None,
         });
         screen.add_in("tokens", Some(&finch));
         let page = block_on(screen.actions().load(&tokens())).unwrap();

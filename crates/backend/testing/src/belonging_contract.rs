@@ -101,6 +101,7 @@ pub async fn keeps_the_items_of_a_removed_project<S: ItemStore + ChatStore>(
             id: must(ProjectId::parse(raw), ids)?,
             title: must(Title::parse(raw), ids)?,
             created_at: UnixMillis::new(1),
+            suspended: None,
         };
         must(store.add_project(&project).await, check)?;
         let mut own: Item = item(

@@ -178,6 +178,7 @@ mod project {
                 id: project(),
                 title: Title::parse("Plumage").unwrap(),
                 created_at: UnixMillis::new(1),
+                suspended: None,
             })
             .await
             .unwrap();
@@ -441,6 +442,7 @@ mod project {
                 id: project(),
                 title: Title::parse("Plumage").unwrap(),
                 created_at: UnixMillis::new(1),
+                suspended: None,
             })
             .await
             .unwrap();
@@ -628,6 +630,7 @@ mod project {
                 id: project(),
                 title: Title::parse("Plumage").unwrap(),
                 created_at: UnixMillis::new(1),
+                suspended: None,
             })
             .await
             .unwrap();
@@ -705,6 +708,7 @@ mod project {
                 id: project(),
                 title: Title::parse("Plumage").unwrap(),
                 created_at: UnixMillis::new(1),
+                suspended: None,
             })
             .await
             .unwrap();
@@ -761,6 +765,7 @@ mod project {
                 id: project(),
                 title: Title::parse("Plumage").unwrap(),
                 created_at: UnixMillis::new(1),
+                suspended: None,
             })
             .await
             .unwrap();
@@ -1363,6 +1368,7 @@ mod project {
                     id: ProjectId::parse(id).unwrap(),
                     title: Title::parse(id).unwrap(),
                     created_at: UnixMillis::new(1),
+                    suspended: None,
                 })
                 .await
                 .unwrap();
@@ -1507,6 +1513,7 @@ mod project {
                         id: project.clone(),
                         title: Title::parse("A project").unwrap(),
                         created_at: UnixMillis::new(1),
+                        suspended: None,
                     })
                     .await
                     .unwrap();

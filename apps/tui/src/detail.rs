@@ -293,17 +293,30 @@ fn status_text(item: &ItemDetail) -> String {
 }
 
 fn waiting_text(item: &ItemDetail) -> String {
+    let suspended = suspended_text(&item.card, item.now);
     let waits = item.waits_for_repos();
     let person = item.needs_person_reason();
     section(
         "Waiting",
         [
             row("needs a person", person.as_ref()),
+            row("why", suspended.as_ref()),
             row("why", waits.as_ref()),
             rows("given back", &item.given_back()),
             rows("held back", &item.held_back()),
         ],
     )
+}
+
+fn suspended_text(card: &Card, now: UnixMillis) -> Option<String> {
+    let reason = card.suspended_reason()?;
+    Some(match &card.suspended {
+        Some(suspension) => format!(
+            "{reason} {} ago; no plume takes it until `plumage unsuspend`",
+            age_label(now, suspension.at)
+        ),
+        None => reason,
+    })
 }
 
 fn withdrawn_text(card: &Card) -> String {
@@ -370,8 +383,8 @@ mod tests {
     use plumage_kernel::ItemCost;
     use plumage_kernel::{
         CommitId, Craft, Decision, FieldChange, ItemEdit, ItemField, ItemKind, ItemLevel, ItemName,
-        Micros, PlumeName, Recorded, Ruling, SessionCost, Tag, Title, TokenUsage, UnixMillis,
-        VerifyWhen, Withdrawal, WorkId,
+        Micros, PlumeName, Recorded, Ruling, SessionCost, Suspension, Tag, Title, TokenUsage,
+        UnixMillis, VerifyWhen, Withdrawal, WorkId,
     };
 
     use plumage_client_app::ShownStatus;
@@ -406,6 +419,8 @@ mod tests {
                 to_explain: None,
                 withdrawn: None,
                 waits_on_withdrawn: Vec::new(),
+                suspended: None,
+                waits_on_suspended: Vec::new(),
                 repo_gap: None,
                 needs: Vec::new(),
                 reworks: None,
@@ -552,6 +567,29 @@ mod tests {
             signed_off: true,
         }));
         assert!(item_text(&item).contains("checkout in shop, it no longer holds the work"));
+    }
+
+    #[test]
+    fn says_that_the_project_is_suspended_or_which_suspended_work_it_needs() {
+        let mut item = bare();
+        item.now = UnixMillis::new(120_000);
+        item.card.state = CardState::Open;
+        item.card.waits_on_suspended =
+            vec![(ItemName::parse("song").unwrap(), "finch".parse().unwrap())];
+        assert!(item_text(&item).contains("Waits on song in finch, which is suspended"));
+        item.card.project = Some("wren".parse().unwrap());
+        item.card.suspended = Some(Box::new(Suspension {
+            by: PlumeName::parse("ana").unwrap(),
+            at: UnixMillis::new(0),
+            ends_sessions: false,
+        }));
+        assert!(
+            item_text(&item).contains(
+                "wren was suspended by ana 2 min ago; no plume takes it until `plumage unsuspend`"
+            ),
+            "{}",
+            item_text(&item)
+        );
     }
 
     #[test]

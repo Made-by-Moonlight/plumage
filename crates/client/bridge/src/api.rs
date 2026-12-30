@@ -1254,6 +1254,7 @@ fn waiting_section(detail: &ItemDetail) -> Option<SectionDto> {
                 detail
                     .needs_person_reason()
                     .map(|why| row("needs a person", why)),
+                detail.card.suspended_reason().map(|why| row("why", why)),
                 detail.waits_for_repos().map(|why| row("why", why)),
             ],
             many(each_row("given back", &detail.given_back())),
@@ -2052,6 +2053,8 @@ mod tests {
                 to_explain: None,
                 withdrawn: None,
                 waits_on_withdrawn: Vec::new(),
+                suspended: None,
+                waits_on_suspended: Vec::new(),
                 repo_gap: None,
                 needs: Vec::new(),
                 reworks: None,

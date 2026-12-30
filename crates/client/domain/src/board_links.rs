@@ -397,6 +397,8 @@ mod tests {
             to_explain: None,
             withdrawn: None,
             waits_on_withdrawn: Vec::new(),
+            suspended: None,
+            waits_on_suspended: Vec::new(),
             repo_gap: None,
             needs: needs.iter().map(|need| item(need)).collect(),
             reworks: None,
