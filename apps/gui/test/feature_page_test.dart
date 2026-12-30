@@ -8,6 +8,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:plumage_gui/feature_page.dart';
 import 'package:plumage_gui/work_screen.dart';
 
+import 'pictures.dart';
 import 'samples.dart';
 
 int closed = 0;
@@ -38,6 +39,8 @@ Future<void> shown(
 }
 
 void main() {
+  setUpAll(loadFonts);
+
   testWidgets('a feature says what it is, why, and what changed its spec', (
     tester,
   ) async {
@@ -84,6 +87,8 @@ void main() {
         of: find.text(label),
         matching: find.byType(ViewTab),
       );
+      expect(tester.getSize(tab).width, lessThan(200));
+      expect(tester.getSize(tab).height, 44);
       expect(
         tester.getSize(tab).width,
         tester
