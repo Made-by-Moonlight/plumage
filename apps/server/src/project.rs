@@ -20,7 +20,7 @@ use plumage_kernel::{
     ProposalId, Prose, QuestionId, RepoName, SentItem, SignOff, Tag, TextError, Title, Work,
     WorkId, WorkIdeas, WorkRef, WorkState, WorkWait,
 };
-use plumage_kernel::{Idea, IdeaLevel, IdeaSource, Told, TrackerName};
+use plumage_kernel::{Idea, IdeaHost, IdeaLevel, IdeaSource, Told, TrackerName};
 use plumage_protocol::project::v1 as pb;
 use plumage_protocol::project::v1::project_service_server::ProjectService;
 use tonic::{Request, Response, Status};
@@ -1298,7 +1298,14 @@ where
         let mut reader = Reader::default();
         let id = reader.one("project", ProjectId::parse(&request.project));
         let by = reader.one("by", PlumeName::parse(&request.by));
-        let owner = reader.one("owner", TrackerName::parse(&request.owner));
+        let host = idea_host(request.host());
+        let owner = reader.one(
+            "owner",
+            match host {
+                IdeaHost::GitHub => TrackerName::parse(&request.owner),
+                IdeaHost::GitLab => TrackerName::parse_namespace(&request.owner),
+            },
+        );
         let repo = reader.one("repo", TrackerName::parse(&request.repo));
         let people: Vec<TrackerName> = request
             .people
@@ -1315,7 +1322,7 @@ where
             store: &*self.store,
             clock: &*self.clock,
         }
-        .run(&by, &id, &owner, &repo, &people)
+        .run(&by, &id, host, &owner, &repo, &people)
         .await
         .map_err(|error| status::connect_ideas(&error))?;
         Ok(Response::new(pb::ConnectIdeasResponse {}))
@@ -1495,8 +1502,23 @@ fn wire_level(level: IdeaLevel) -> pb::IdeaLevel {
     }
 }
 
+fn idea_host(host: pb::IdeaHost) -> IdeaHost {
+    match host {
+        pb::IdeaHost::Unspecified | pb::IdeaHost::Github => IdeaHost::GitHub,
+        pb::IdeaHost::Gitlab => IdeaHost::GitLab,
+    }
+}
+
+fn wire_host(host: IdeaHost) -> pb::IdeaHost {
+    match host {
+        IdeaHost::GitHub => pb::IdeaHost::Github,
+        IdeaHost::GitLab => pb::IdeaHost::Gitlab,
+    }
+}
+
 fn wire_idea_source(source: &IdeaSource) -> pb::IdeaSource {
     pb::IdeaSource {
+        host: wire_host(source.host).into(),
         owner: source.owner.to_string(),
         repo: source.repo.to_string(),
         people: source.people.iter().map(ToString::to_string).collect(),
