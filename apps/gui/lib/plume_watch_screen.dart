@@ -248,7 +248,7 @@ class _PlumeWatchScreenState extends State<PlumeWatchScreen> {
             padding: const EdgeInsets.fromLTRB(24, 18, 24, 22),
             itemCount: lines.length,
             separatorBuilder: (_, _) => const SizedBox(height: 14),
-            itemBuilder: (_, at) => _Line(line: lines[at]),
+            itemBuilder: (_, at) => WatchLineView(line: lines[at]),
           ),
         ),
         if (!follows)
@@ -383,14 +383,14 @@ class _Header extends StatelessWidget {
               ],
             ),
           ),
-          _ViewChoice(
+          ViewChoice(
             keyName: 'watch-everything',
             label: 'Everything',
             isOn: !onlyTerminal,
             onTap: () => onChoose(false),
           ),
           const SizedBox(width: 4),
-          _ViewChoice(
+          ViewChoice(
             keyName: 'watch-terminal',
             label: 'Only the terminal',
             isOn: onlyTerminal,
@@ -402,8 +402,9 @@ class _Header extends StatelessWidget {
   }
 }
 
-class _ViewChoice extends StatelessWidget {
-  const _ViewChoice({
+class ViewChoice extends StatelessWidget {
+  const ViewChoice({
+    super.key,
     required this.keyName,
     required this.label,
     required this.isOn,
@@ -447,8 +448,8 @@ class _ViewChoice extends StatelessWidget {
   }
 }
 
-class _Line extends StatelessWidget {
-  const _Line({required this.line});
+class WatchLineView extends StatelessWidget {
+  const WatchLineView({super.key, required this.line});
 
   final WatchLineDto line;
 
