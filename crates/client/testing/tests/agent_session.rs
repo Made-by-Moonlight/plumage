@@ -682,6 +682,59 @@ mod agent_session {
     }
 
     #[test]
+    fn a_builder_with_no_matching_entries_is_still_told_when_to_recall_and_learn() {
+        let world = World::with_item("a");
+        let mut session = world.open("tawny");
+
+        let text = say(&mut session, AgentCall::Whoami).text;
+
+        let look = text.find("`recall` what the brain holds about it").unwrap();
+        let steps = text.find("Do this:").unwrap();
+        let write = text.find("4. Before you submit, use `learn`").unwrap();
+        let submit = text.find("5. Call `submit`").unwrap();
+        assert!(look < steps && steps < write && write < submit, "{text}");
+        for part in [
+            "where something lives, why it is built that way, or a trap and its way out",
+            "One fact per entry, in a sentence or two",
+            "several facts are several entries, never a summary",
+            "Update the entry that already holds a fact instead of adding another",
+            "Do not write what the code, the item's notes or git history already say, progress on the item, or a rule a check can enforce",
+            "If nothing is worth keeping, write nothing",
+        ] {
+            assert!(text.contains(part), "{part:?} missing from {text}");
+        }
+        assert!(!text.contains("Matching entries from the brain"), "{text}");
+    }
+
+    #[test]
+    fn a_builder_that_wrote_nothing_can_still_submit() {
+        let world = World::with_item("a");
+        let mut session = world.working("tawny");
+        world.files.write(session.folder(), "feature", "done");
+
+        block_on(session.submit(prose("Done."), None, None)).unwrap();
+
+        assert_eq!(world.board.submissions(), 1);
+    }
+
+    #[test]
+    fn a_verifier_is_told_to_recall_first_and_not_to_write() {
+        let world = World::with_item("a");
+        let reviewed = world.land("feature", "done");
+        world.finish("a", "Tokens rotate.", Some(reviewed));
+        world.add("verify-a", Some("a"), Links::default());
+        let mut session = world.open("tawny");
+
+        let text = say(&mut session, AgentCall::Whoami).text;
+
+        assert!(
+            text.contains("`recall` what the brain holds about it")
+                && !text.contains("Before you submit, use `learn`"),
+            "{text}"
+        );
+    }
+
+    #[test]
     fn a_verifier_gets_the_commit_and_what_to_judge_but_keeps_nothing() {
         let world = World::with_item("a");
         let reviewed = world.land("feature", "done");
