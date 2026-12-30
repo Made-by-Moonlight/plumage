@@ -2,7 +2,7 @@ use std::fmt;
 use std::str::FromStr;
 
 use crate::{
-    CommitId, DecisionId, Finding, ItemName, PointResult, QuestionId, ReworkReason, ReworkStuck,
+    CommitId, DecisionId, Finding, ItemName, PointResult, QuestionId, ReworkReason, StillFailing,
     VerifyAgainReason,
 };
 
@@ -510,6 +510,15 @@ const MOST_OF_A_SUMMARY: usize = 2_000;
 const MOST_OF_ANSWERS: usize = 6_000;
 const MOST_OF_FINDINGS: usize = 4_000;
 const MOST_OF_A_FAULT: usize = 200;
+const MOST_OF_WHAT_WAS_SAID: usize = 3_000;
+const MOST_OF_A_VERDICT_WITH_HISTORY: usize = 6_000;
+
+fn named(fault: &StillFailing<'_>) -> String {
+    match fault.named {
+        Some(line) => format!("{}. {line}", fault.point),
+        None => format!("point {}", fault.point),
+    }
+}
 
 fn shortened(text: &str, most: usize) -> String {
     if text.chars().count() <= most {
@@ -527,28 +536,72 @@ impl Prose {
         ))
     }
 
-    /// Why a rework that keeps failing waits for a person, in one or two plain sentences, naming
-    /// the fault that keeps failing when the verdict states one.
-    pub fn rework_stuck(stuck: ReworkStuck, keeps_failing: Option<&str>) -> Self {
+    /// Why a rework waits for a person once reworks have failed three times, naming each point
+    /// that still fails and in how many verifications it failed.
+    pub fn rework_stuck(failing: &[StillFailing<'_>]) -> Self {
         const UNTIL: &str = "Nobody takes this until it is answered, the item is edited, or its decision is reworded.";
-        let fault = keeps_failing.map(|fault| shortened(fault.trim(), MOST_OF_A_FAULT));
-        Self(match (stuck, fault) {
-            (ReworkStuck::SameFault, Some(fault)) => format!(
-                "Both verdicts fail this point: \"{fault}\". Another rework would likely fail the \
-                 same way. {UNTIL}"
-            ),
-            (ReworkStuck::SameFault, None) => format!(
-                "The verdict fails a point the one before it failed too, so another rework would \
-                 likely fail the same way. {UNTIL}"
-            ),
-            (ReworkStuck::ThirdFailed, Some(fault)) => format!(
-                "Three reworks have failed, the last one on: \"{fault}\". Plumage stops fixing it \
-                 by itself. {UNTIL}"
-            ),
-            (ReworkStuck::ThirdFailed, None) => {
-                format!("Three reworks have failed, so Plumage stops fixing it by itself. {UNTIL}")
+        let share = MOST_OF_A_FAULT.min(2_000 / failing.len().max(1));
+        let points: Vec<String> = failing
+            .iter()
+            .map(|fault| {
+                let count = fault.said.len();
+                let noun = if count == 1 {
+                    "verification"
+                } else {
+                    "verifications"
+                };
+                format!(
+                    "\"{}\" in {count} {noun}",
+                    shortened(named(fault).trim(), share),
+                )
+            })
+            .collect();
+        let still = if points.is_empty() {
+            String::new()
+        } else {
+            format!(
+                " Still failing: {}.",
+                shortened(&points.join("; "), MOST_OF_WHAT_WAS_SAID)
+            )
+        };
+        Self(format!(
+            "Three reworks have failed.{still} Plumage stops fixing it by itself. {UNTIL}"
+        ))
+    }
+
+    /// For a rework whose builder is told a point failed before too: the verdict, then each such
+    /// point with what every verification said about it, and that the same try again is not
+    /// wanted. Each part is shortened to fit.
+    pub fn judged_again(verdict: &Prose, failing: &[StillFailing<'_>]) -> Self {
+        let again: Vec<&StillFailing<'_>> = failing
+            .iter()
+            .filter(|fault| fault.said.len() > 1)
+            .collect();
+        let said: usize = again.iter().map(|fault| fault.said.len()).sum();
+        let share = MOST_OF_WHAT_WAS_SAID / said.max(1) / 2;
+        let mut history = Vec::new();
+        for fault in again {
+            history.push(format!(
+                "{} (failed in {} verifications)",
+                shortened(&named(fault), share),
+                fault.said.len()
+            ));
+            for said in &fault.said {
+                history.push(format!(
+                    "   {}: wrong: {} To do: {}",
+                    said.by,
+                    shortened(said.wrong.as_str(), share),
+                    shortened(said.to_do.as_str(), share)
+                ));
             }
-        })
+        }
+        let told = format!(
+            "{}\n\nThese points failed before too, so what was done about them did not hold. Do not \
+             try the same thing again; do it differently. What was said about each, oldest first:\n{}",
+            shortened(verdict.as_str(), MOST_OF_A_VERDICT_WITH_HISTORY),
+            shortened(&history.join("\n"), MOST_OF_WHAT_WAS_SAID)
+        );
+        Self(told.trim_end().to_owned())
     }
 
     /// Why a rework waits for a person instead of being offered to plumes.
@@ -592,18 +645,11 @@ impl Remark {
 }
 
 impl QuestionText {
-    /// Asked when the verification of a rework fails and fixing it again would not help.
-    pub fn failed_again(stuck: ReworkStuck) -> Self {
+    /// Asked when the verification of the third rework fails.
+    pub fn failed_again() -> Self {
         Self(
-            match stuck {
-                ReworkStuck::SameFault => {
-                    "The same fault came back after the rework; what should the next one do differently?"
-                }
-                ReworkStuck::ThirdFailed => {
-                    "The third rework failed verification too; what should the next one do differently?"
-                }
-            }
-            .to_owned(),
+            "The third rework failed verification too; what should the next one do differently?"
+                .to_owned(),
         )
     }
 
@@ -700,7 +746,7 @@ mod tests {
         AnswerText, BranchName, CheckCommand, CheckOutput, Choice, Choices, ChoicesError, Line,
         Outcome, Prose, QuestionText, Remark, RepoName, TextError,
     };
-    use crate::{DecisionId, Finding, ItemName, PointResult, QuestionId, ReworkStuck};
+    use crate::{DecisionId, Finding, ItemName, PointResult, QuestionId, Said, StillFailing};
 
     #[test]
     fn a_failed_verdict_note_is_known_and_others_are_not() {
@@ -821,16 +867,28 @@ mod tests {
         let work = crate::WorkId::parse(&"t".repeat(64)).unwrap();
         let reworded = Remark::decision_reworded(&DecisionId::of(&work, u32::MAX));
         assert_eq!(Remark::parse(reworded.as_str()), Ok(reworded));
-        for stuck in [ReworkStuck::SameFault, ReworkStuck::ThirdFailed] {
-            let asked = QuestionText::failed_again(stuck);
-            assert_eq!(QuestionText::parse(asked.as_str()), Ok(asked));
-            for fault in [None, Some("The tokens never rotate at all.")] {
-                let why = Prose::rework_stuck(stuck, fault);
-                assert_eq!(Prose::parse(why.as_str()), Ok(why));
-            }
-            let long = "word ".repeat(400);
-            let why = Prose::rework_stuck(stuck, Some(&long));
+        let asked = QuestionText::failed_again();
+        assert_eq!(QuestionText::parse(asked.as_str()), Ok(asked));
+        let wrong = Prose::parse(&"é".repeat(9_000)).unwrap();
+        let by = ItemName::parse(&"a".repeat(64)).unwrap();
+        let point = Line::parse(&"é".repeat(250)).unwrap();
+        let said = Said {
+            by: &by,
+            wrong: &wrong,
+            to_do: &wrong,
+        };
+        let failing: Vec<StillFailing<'_>> = (1..=60)
+            .map(|number| StillFailing {
+                point: number,
+                named: Some(&point),
+                said: vec![said; 5],
+            })
+            .collect();
+        for failing in [&failing[..], &failing[..1], &[]] {
+            let why = Prose::rework_stuck(failing);
             assert_eq!(Prose::parse(why.as_str()), Ok(why));
+            let told = Prose::judged_again(&wrong, failing);
+            assert_eq!(Prose::parse(told.as_str()), Ok(told));
         }
         let handed_in = QuestionText::handed_in_unchanged();
         assert_eq!(QuestionText::parse(handed_in.as_str()), Ok(handed_in));

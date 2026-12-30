@@ -1891,7 +1891,7 @@ mod board {
 
     async fn fail_until_a_person_is_needed(world: &World) -> String {
         let mut work = "work".to_owned();
-        for (number, verifier) in [(1, "snowy"), (2, "barn")] {
+        for (number, verifier) in [(1, "snowy"), (2, "barn"), (3, "snowy"), (4, "barn")] {
             let verification = world.build(&work, "tawny").await;
             world.claim(&verification, verifier).await.unwrap();
             let results = Results::new(vec![point_failed(1), point_passed(2)], None).unwrap();
@@ -3201,7 +3201,7 @@ mod board {
     }
 
     #[tokio::test]
-    async fn an_item_that_failed_the_same_point_again_waits_for_a_person() {
+    async fn an_item_whose_reworks_failed_three_times_waits_for_a_person() {
         let world = World::start();
         world.add_judging("work").await;
         let stuck = fail_until_a_person_is_needed(&world).await;
