@@ -7,7 +7,7 @@ use plumage_kernel::{
     Line, PlumeName, RepoName,
 };
 
-use crate::GitIdentity;
+use crate::{GitIdentity, Toolchain};
 
 /// Where a repo really lives. Left out of debug output because it may hold a password.
 #[derive(Clone, PartialEq, Eq)]
@@ -876,6 +876,10 @@ pub trait Workspaces: Send + Sync {
 
     /// The identity this machine's own git settings give, if they give one.
     fn machine_identity(&self) -> impl Future<Output = Option<GitIdentity>> + Send;
+
+    /// Looks for the programs it runs itself, such as the ones that keep a person's logins, in this
+    /// toolchain's folders before the roost's own `PATH`.
+    fn use_toolchain(&self, toolchain: &Toolchain);
 
     /// Has everything the plume commits from now on carry this identity, in its workspaces.
     fn use_identity(&self, plume: &PlumeName, identity: &GitIdentity);
