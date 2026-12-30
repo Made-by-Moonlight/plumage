@@ -143,6 +143,47 @@ mod planned_actions {
     }
 
     #[test]
+    fn ideas_name_the_host_they_come_from() {
+        for (host, owner, label) in [
+            (IdeaHost::GitHub, "made", "GitHub made/plumage #5"),
+            (IdeaHost::GitLab, "made/sub", "GitLab made/sub/plumage #5"),
+        ] {
+            let screen = Screen::new();
+            let id = ProjectId::parse("plumage").unwrap();
+            screen.projects.start(Project {
+                id: id.clone(),
+                title: Title::parse("Plumage").unwrap(),
+                created_at: NOW,
+                suspended: None,
+            });
+            block_on(screen.projects.connect_ideas(
+                &person(),
+                &id,
+                host,
+                &TrackerName::parse_namespace(owner).unwrap(),
+                &TrackerName::parse("plumage").unwrap(),
+                &[TrackerName::parse("slievr").unwrap()],
+            ))
+            .unwrap();
+            screen.projects.add_idea(
+                &id,
+                IdeaView {
+                    number: 5,
+                    level: IdeaLevel::Keep,
+                    title: "An idea".to_owned(),
+                    held: false,
+                    work: None,
+                    told: Told::Nothing,
+                    blocked_by: Vec::new(),
+                    url: "https://example.test/5".to_owned(),
+                },
+            );
+            let planned = block_on(screen.actions().load(None, None)).unwrap();
+            assert_eq!(planned.ideas[0].source, label);
+        }
+    }
+
+    #[test]
     fn an_idea_level_is_set_for_a_person_only() {
         let screen = Screen::new();
         let id = ProjectId::parse("plumage").unwrap();
