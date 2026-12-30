@@ -2553,6 +2553,7 @@ void main() {
       when: 'renewed 20 s ago',
       tags: [],
       withdrawn: false,
+      projectSuspended: false,
       linkLines: [],
       chain: [],
     );
