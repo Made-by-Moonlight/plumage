@@ -766,7 +766,8 @@ pub trait Workspaces: Send + Sync {
     ) -> impl Future<Output = Result<Changes, MergeabilityError>> + Send;
 
     /// Whether `head` is `verified` with nothing added but the default branch merged in, once or
-    /// several times, found out like [`mergeability`](Self::mergeability). A commit that is not in
+    /// several times, or the same work rebased onto the default branch with its own changes
+    /// unchanged line for line, found out like [`mergeability`](Self::mergeability). A commit that is not in
     /// this machine's copy of the repo yet is fetched first.
     fn only_brings_in_default(
         &self,
