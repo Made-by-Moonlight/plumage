@@ -477,6 +477,7 @@ impl<P: RoostPorts> Roost<P> {
                     .set_repos(&changed)
                     .map_err(|error| RoostControlError::NotRecorded(full_reason(&error)))?;
                 known.repos = changed;
+                known.unusable.remove(&repo.name);
             }
             None => self.note_repo(&mut known.repos, repo)?,
         }
@@ -554,6 +555,7 @@ impl<P: RoostPorts> Roost<P> {
             .set_repos(&fewer)
             .map_err(|error| RoostControlError::NotRecorded(full_reason(&error)))?;
         known.repos = fewer;
+        known.unusable.remove(name);
         Ok(())
     }
 

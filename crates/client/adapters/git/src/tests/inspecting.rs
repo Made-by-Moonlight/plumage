@@ -166,3 +166,26 @@ async fn looking_at_a_remote_that_is_refused_leaves_the_repo_already_kept_under_
         .unwrap();
     assert_eq!(git(&mirror, &["for-each-ref"]), before);
 }
+
+#[tokio::test]
+async fn a_remote_that_can_be_read_but_not_written_is_said_and_left_as_it_was() {
+    let bench = Bench::new();
+    git(&bench.remote(), &["config", "http.receivepack", "false"]);
+    let server = super::server::Server::start(super::server::Rules {
+        root: bench.folder.path().to_owned(),
+        ..super::server::Rules::default()
+    });
+    let before = git(&bench.remote(), &["for-each-ref"]);
+    let found = Workspaces::inspect(
+        &bench.workspaces,
+        &super::bench::repo_at(&server.address()),
+        None,
+    )
+    .await
+    .unwrap();
+    assert!(
+        matches!(found.as_slice(), [RepoProblem::CannotWrite(_)]),
+        "{found:?}"
+    );
+    assert_eq!(git(&bench.remote(), &["for-each-ref"]), before);
+}

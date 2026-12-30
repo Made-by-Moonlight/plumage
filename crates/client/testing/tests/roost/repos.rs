@@ -342,3 +342,46 @@ fn a_repo_that_cannot_be_looked_at_for_now_is_left_as_it_was() {
     assert_eq!(seen[1], seen[0]);
     assert_eq!(seen[2], seen[0]);
 }
+
+#[test]
+fn advice_about_a_repo_goes_when_the_repo_is_removed_or_given_another_remote() {
+    let world = World::with_design();
+    world
+        .0
+        .workspaces
+        .finds_in_repos(vec![RepoProblem::CannotWrite("denied".to_owned())]);
+    let about_design = |roost: &Roost<_>| {
+        roost
+            .status()
+            .advice
+            .iter()
+            .filter(|line| line.contains("work in design"))
+            .count()
+    };
+    let clock = world.0.clock.clone();
+    let seen = clock
+        .run(async {
+            let (roost, keepers) = Roost::open(world.0.clone()).await.unwrap();
+            let person = async {
+                clock.sleep(HOUR).await;
+                let said = about_design(&roost);
+                let elsewhere = RepoSource {
+                    remote: RemoteAddress::new("elsewhere"),
+                    ..design_source()
+                };
+                roost.add_repo(&elsewhere).unwrap();
+                let after_moving = about_design(&roost);
+                clock.sleep(HOUR).await;
+                let said_again = about_design(&roost);
+                roost.remove_repo(&design()).unwrap();
+                let after_removing = about_design(&roost);
+                roost.stop();
+                [said, after_moving, said_again, after_removing]
+            };
+            both(both(keep(keepers), roost.watcher().run()), person)
+                .await
+                .1
+        })
+        .unwrap();
+    assert_eq!(seen, [1, 0, 1, 0]);
+}

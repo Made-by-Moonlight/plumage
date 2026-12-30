@@ -260,7 +260,7 @@ async fn repo(roost: &impl RoostControl, command: RepoCommand) -> Result<String,
                 remote: reachable_from_anywhere(remote),
                 checks: Vec::new(),
             };
-            let near = near.or_else(here);
+            let near = looked_near(near);
             let missing = roost
                 .check_repo(&repo, near.as_deref())
                 .await
@@ -285,7 +285,7 @@ async fn repo(roost: &impl RoostControl, command: RepoCommand) -> Result<String,
                 .into_iter()
                 .find(|known| known.name == name)
                 .ok_or(Refused::Roost(RoostControlError::UnknownRepo))?;
-            let near = near.or_else(here);
+            let near = looked_near(near);
             let missing = roost
                 .check_repo(&repo, near.as_deref())
                 .await
@@ -354,6 +354,12 @@ enum Refused {
     Identity(IdentityError),
     #[error("{} is not added, because:\n{}add it anyway with `plumage repo add {repo} REMOTE --anyway`", .repo, missing_text(.lines))]
     Missing { repo: RepoName, lines: Vec<String> },
+}
+
+fn looked_near(named: Option<PathBuf>) -> Option<PathBuf> {
+    named
+        .map(|folder| std::path::absolute(&folder).unwrap_or(folder))
+        .or_else(here)
 }
 
 fn here() -> Option<std::path::PathBuf> {
@@ -1293,6 +1299,28 @@ mod tests {
         };
         repo(&roost, again).await.unwrap();
         assert_eq!(roost.looked_near(), [Some(folder.clone()), Some(folder)]);
+    }
+
+    #[tokio::test]
+    async fn a_checkout_named_by_a_relative_path_is_sent_in_full() {
+        let roost = FakeRoostControl::default();
+        let named = RepoCommand::Check {
+            name: RepoName::parse("app").unwrap(),
+            near: Some(std::path::PathBuf::from(".")),
+        };
+        let add = RepoCommand::Add {
+            name: RepoName::parse("app").unwrap(),
+            remote: "https://gitlab.example.org/team/app.git".to_owned(),
+            anyway: false,
+            near: Some(std::path::PathBuf::from("sub/app")),
+        };
+        repo(&roost, add).await.unwrap();
+        repo(&roost, named).await.unwrap();
+        let here = std::env::current_dir().unwrap();
+        assert_eq!(
+            roost.looked_near(),
+            [Some(here.join("sub/app")), Some(here.join("."))]
+        );
     }
 
     #[tokio::test]
