@@ -142,6 +142,25 @@ async fn a_commit_names_the_files_it_changes_and_the_rules_main_holds_not_its_ow
 }
 
 #[tokio::test]
+async fn a_commit_names_the_sql_it_changes_with_its_text() {
+    let bench = Bench::new();
+    let sql = "ALTER TABLE items DROP COLUMN note;";
+    let commit = submitted(&bench, "db/migrations/0001_drop.sql", sql).await;
+    Workspaces::publish_work(&bench.workspaces, &bench.repo(), &item("first"), &commit)
+        .await
+        .unwrap();
+
+    let changes = Workspaces::changes(&bench.workspaces, &bench.repo(), &commit)
+        .await
+        .unwrap();
+
+    assert_eq!(
+        changes.scripts,
+        [(PathBuf::from("db/migrations/0001_drop.sql"), sql.to_owned())]
+    );
+}
+
+#[tokio::test]
 async fn files_committed_for_a_plume_carry_the_subject_it_gave() {
     let bench = Bench::new();
     let path = bench.prepare("first").await.path;

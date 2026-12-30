@@ -1,23 +1,32 @@
-use plumage_client_domain::{Card, CardState, Guarded};
+use std::sync::Arc;
+
+use plumage_client_domain::{Card, CardState, Guarded, StoredData};
 use plumage_kernel::{
-    BranchName, CommitId, GateKind, ItemName, Line, MOST_REWORKS_TO_LAND, MergeGates, MergeWait,
-    PlumeName, Prose, Remark, RepoName, ReworkReason, Verdict, VerifyAgainReason,
+    BranchName, CheckCommand, CommitId, Gate, GateKind, ItemName, Line, MOST_REWORKS_TO_LAND,
+    MergeGates, MergeWait, Micros, PlumeName, Prose, Remark, RepoName, ReworkReason, Verdict,
+    VerifyAgainReason,
 };
 
 use super::keeper::Desk;
+use super::ledger::Scribe;
 use super::line::Queued;
 use super::pulling::{merging, opened, read};
 use super::trouble::Trouble;
 use crate::{
-    CiState, Clock as _, Duty, Forge as _, MergeError, MergeMethod, Mergeability,
-    MergeabilityError, OpenPullRequestError, OpenReworkError, ProjectApi as _, PullRequest,
-    PullState, RepoSource, ReportMergeError, RoostPorts, Stage, VerifyAgainError,
-    WithdrawItemError, Workspaces as _, full_reason,
+    CheckOrder, CheckRunner as _, CheckoutOrder, CiState, Clock as _, Duty, Forge as _, MergeError,
+    MergeMethod, Mergeability, MergeabilityError, OpenPullRequestError, OpenReworkError, Place,
+    ProjectApi as _, PullRequest, PullState, RepoSource, ReportMergeError, RoostPorts, Stage,
+    VerifyAgainError, WithdrawItemError, Workspaces as _, full_reason,
 };
 
 const MOST_LINE: usize = 500;
 
 const TURNS_OF_WAITING_WORK: u32 = 5;
+
+fn money(amount: Micros) -> String {
+    let cents = amount.0.div_ceil(10_000);
+    format!("{}.{:02}", cents / 100, cents % 100)
+}
 
 /// How trying to land a verified pull request ended.
 pub(super) enum Landing {
@@ -27,6 +36,12 @@ pub(super) enum Landing {
     Waiting(Stage),
     /// It changes files its repo guards, so only a person merges it. Look again for their merge.
     Guarded(Vec<String>),
+    /// It deletes or converts stored data in these files, so only a person merges it.
+    StoredData(Vec<String>),
+    /// What the work cost is more than the project's cost limit, so only a person merges it.
+    OverCost(String),
+    /// The command the project runs on every piece failed. These facts say how.
+    CommandFailed(Vec<String>),
     /// Its branch moved on to this commit, which changes more than the default branch brought in
     /// since the verified one, for the reason given.
     Changed(CommitId, String),
@@ -128,8 +143,11 @@ impl<P: RoostPorts> Desk<P> {
             Landing::Waiting(stage) => Ok(waits(stage)),
             landing @ (Landing::Merged(_)
             | Landing::Guarded(_)
+            | Landing::StoredData(_)
+            | Landing::OverCost(_)
             | Landing::Changed(..)
             | Landing::ChecksFailed(_)
+            | Landing::CommandFailed(_)
             | Landing::Conflicts(_)
             | Landing::Blocked(_)) => {
                 self.after_landing(&judged, &work, landing, &pull).await?;
@@ -164,6 +182,21 @@ impl<P: RoostPorts> Desk<P> {
                 self.waits_for_a_person(judged, work, &why, pull, Some(GateKind::YourApproval))
                     .await
             }
+            Landing::StoredData(files) => {
+                let why = format!("it deletes or converts stored data: {}", files.join(", "));
+                self.notice(format!(
+                    "{work} is verified but deletes or converts stored data, so it is not \
+                     merged: {}",
+                    files.join(", ")
+                ))?;
+                self.waits_for_a_person(judged, work, &why, pull, Some(GateKind::YourApproval))
+                    .await
+            }
+            Landing::OverCost(why) => {
+                self.notice(format!("{work} is verified but was not merged: {why}"))?;
+                self.waits_for_a_person(judged, work, &why, pull, Some(GateKind::CostLimit))
+                    .await
+            }
             Landing::Changed(head, why) => self.verify_again(judged, work, &head, &why, pull).await,
             Landing::ChecksFailed(facts) => {
                 let headline =
@@ -171,18 +204,26 @@ impl<P: RoostPorts> Desk<P> {
                 self.rework(
                     judged,
                     work,
-                    ReworkReason::CiFailed,
+                    GateKind::ChecksAreGreen,
                     &headline,
                     &facts,
                     pull,
                 )
                 .await
             }
+            Landing::CommandFailed(facts) => {
+                let headline = format!(
+                    "the command of the project's gates failed at commit {}",
+                    pull.head
+                );
+                self.rework(judged, work, GateKind::RunCommand, &headline, &facts, pull)
+                    .await
+            }
             Landing::Conflicts(why) => {
                 self.rework(
                     judged,
                     work,
-                    ReworkReason::Conflict,
+                    GateKind::FitsOnMain,
                     &why,
                     std::slice::from_ref(&why),
                     pull,
@@ -254,16 +295,22 @@ impl<P: RoostPorts> Desk<P> {
         &self,
         judged: &ItemName,
         work: &ItemName,
-        reason: ReworkReason,
+        failed: GateKind,
         headline: &str,
         facts: &[String],
         pull: &PullRequest,
     ) -> Result<(), Trouble> {
         let by: PlumeName = self.ledger.record().setup.plume;
-        let gate = Some(match reason {
-            ReworkReason::Conflict => GateKind::FitsOnMain,
-            ReworkReason::CiFailed => GateKind::ChecksAreGreen,
-        });
+        let gate = Some(failed);
+        let reason = match failed {
+            GateKind::FitsOnMain => ReworkReason::Conflict,
+            GateKind::ChecksAreGreen
+            | GateKind::RunCommand
+            | GateKind::MatchesItsSpec
+            | GateKind::DesignSignOff
+            | GateKind::YourApproval
+            | GateKind::CostLimit => ReworkReason::CiFailed,
+        };
         let Ok(why) = Prose::parse(&facts.join("\n")).or_else(|_| Prose::parse(headline)) else {
             return self.not_merged(judged, work, headline, pull, gate).await;
         };
@@ -482,7 +529,20 @@ impl<P: RoostPorts> Desk<P> {
     ) -> Result<Option<ItemName>, Trouble> {
         let gates = self.gates_of(work).await?;
         if gates.in_order().contains(&gate) {
-            return Ok(None);
+            let limit = gates.gates().iter().find_map(|held| match held {
+                Gate::CostLimit(limit) if gate == GateKind::CostLimit => Some(*limit),
+                Gate::CostLimit(_)
+                | Gate::FitsOnMain
+                | Gate::ChecksAreGreen
+                | Gate::MatchesItsSpec
+                | Gate::DesignSignOff
+                | Gate::YourApproval
+                | Gate::RunCommand(_) => None,
+            });
+            match limit {
+                Some(limit) if self.spent_on(work).await? <= limit => {}
+                Some(_) | None => return Ok(None),
+            }
         }
         Ok(cards
             .iter()
@@ -626,12 +686,14 @@ impl<P: RoostPorts> Desk<P> {
             }
             &pull.head
         };
-        for gate in gates.in_order() {
+        for gate in gates.gates() {
             let held = match gate {
-                GateKind::FitsOnMain => self.fits_on_main(repo, commit, pull).await?,
-                GateKind::ChecksAreGreen => self.checks_are_green(repo, commit, pull).await?,
-                GateKind::YourApproval => self.approved(repo, commit).await?,
-                GateKind::MatchesItsSpec | GateKind::DesignSignOff => None,
+                Gate::FitsOnMain => self.fits_on_main(repo, commit, pull).await?,
+                Gate::ChecksAreGreen => self.checks_are_green(repo, commit, pull).await?,
+                Gate::YourApproval => self.approved(repo, commit).await?,
+                Gate::RunCommand(command) => self.runs_command(repo, commit, command).await?,
+                Gate::CostLimit(limit) => self.within_cost(item, *limit).await?,
+                Gate::MatchesItsSpec | Gate::DesignSignOff => None,
             };
             if let Some(landing) = held {
                 return Ok(landing);
@@ -663,7 +725,98 @@ impl<P: RoostPorts> Desk<P> {
             .into_iter()
             .map(str::to_owned)
             .collect();
-        Ok((!guarded.is_empty()).then_some(Landing::Guarded(guarded)))
+        if !guarded.is_empty() {
+            return Ok(Some(Landing::Guarded(guarded)));
+        }
+        let scripts: Vec<(String, &str)> = changes
+            .scripts
+            .iter()
+            .map(|(file, text)| (file.display().to_string(), text.as_str()))
+            .collect();
+        let stored: Vec<String> =
+            StoredData::changed_by(scripts.iter().map(|(file, text)| (file.as_str(), *text)))
+                .into_iter()
+                .map(str::to_owned)
+                .collect();
+        Ok((!stored.is_empty()).then_some(Landing::StoredData(stored)))
+    }
+
+    async fn runs_command(
+        &self,
+        repo: &RepoSource,
+        commit: &CommitId,
+        command: &CheckCommand,
+    ) -> Result<Option<Landing>, Trouble> {
+        let passed = (commit.clone(), command.clone());
+        if self.signs().ran.contains(&passed) {
+            return Ok(None);
+        }
+        let Ok(_turn) = self.occupy_for_command() else {
+            return Ok(Some(Landing::Waiting(Stage::Looking)));
+        };
+        let plume = self.ledger.record().setup.plume;
+        let order = CheckoutOrder {
+            plume: plume.clone(),
+            repo: repo.clone(),
+            commit: commit.clone(),
+            keep_ignored: false,
+        };
+        let folder = self.ports.workspaces().open_checkout(&order).await?;
+        let order = CheckOrder {
+            command: command.clone(),
+            folder,
+            limit: self.pace_now().check,
+            toolchain: self.toolchain(),
+        };
+        let scribe = Arc::new(Scribe::new(Arc::clone(&self.ledger)));
+        let outcome = self.ports.checks().run(&order, scribe).await;
+        let place = Place {
+            plume,
+            repo: repo.name.clone(),
+        };
+        let closed = self.ports.workspaces().close_checkout(&place).await;
+        let outcome = outcome?;
+        self.ledger.clear_away().await?;
+        closed?;
+        let run = outcome.into_run(&order, 1);
+        if run.passed {
+            self.signs().ran.insert(passed);
+            return Ok(None);
+        }
+        let mut facts = vec![format!("`{command}` failed at commit {commit}")];
+        facts.extend(run.output.map(|output| output.to_string()));
+        Ok(Some(Landing::CommandFailed(facts)))
+    }
+
+    /// What the work cost, counted once from the work its rework chain started with, whose cost
+    /// already holds every verification and rework that followed it.
+    async fn spent_on(&self, work: &ItemName) -> Result<Micros, Trouble> {
+        let mut first = self.read(work).await?;
+        while let Some(reworked) = first.card.reworks.clone() {
+            first = self.read(&reworked).await?;
+        }
+        Ok(first.cost.priced)
+    }
+
+    async fn within_cost(
+        &self,
+        item: &ItemName,
+        limit: Micros,
+    ) -> Result<Option<Landing>, Trouble> {
+        let work = self
+            .read(item)
+            .await?
+            .card
+            .verifies
+            .unwrap_or_else(|| item.clone());
+        let spent = self.spent_on(&work).await?;
+        Ok((spent > limit).then(|| {
+            Landing::OverCost(format!(
+                "it cost more than the limit of ${}: ${} was spent",
+                money(limit),
+                money(spent)
+            ))
+        }))
     }
 
     async fn checks_are_green(

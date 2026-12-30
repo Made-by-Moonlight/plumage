@@ -619,13 +619,24 @@ enum GatesCommand {
     List { project: ProjectId },
     #[command(
         about = "Add a gate, at a place counted from 1 or last. The first three places are always \
-                 fits-on-main, checks-are-green and matches-its-spec."
+                 fits-on-main, checks-are-green and matches-its-spec. Run a command and Cost \
+                 limit take a setting after a colon: run-command:just test, cost-limit:5.00."
     )]
     Add {
         project: ProjectId,
         gate: String,
         #[arg(long, help = "The place to put it at; last if left out")]
         place: Option<usize>,
+        #[arg(long = "as", help = AS_PERSON)]
+        person: Option<PlumeName>,
+    },
+    #[command(
+        about = "Change the setting of a gate the project has, where it is: the command of \
+                 run-command:COMMAND or the dollars of cost-limit:DOLLARS."
+    )]
+    Set {
+        project: ProjectId,
+        gate: String,
         #[arg(long = "as", help = AS_PERSON)]
         person: Option<PlumeName>,
     },
@@ -739,7 +750,8 @@ enum ProjectCommand {
         subcommand,
         about = "Show or change a project's merge gates: what work must pass before it merges by \
                  itself. The gates are fits-on-main, checks-are-green, matches-its-spec, \
-                 design-sign-off and your-approval."
+                 design-sign-off and your-approval, and the ones a project adds: run-command and \
+                 cost-limit."
     )]
     Gates(GatesCommand),
     #[command(
