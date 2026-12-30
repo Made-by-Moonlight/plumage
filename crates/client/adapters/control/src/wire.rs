@@ -43,6 +43,10 @@ pub enum Request {
     Watch {
         plume: String,
     },
+    ReadSession {
+        plume: String,
+        began: i64,
+    },
     Pause,
     Resume,
     PausePlume {

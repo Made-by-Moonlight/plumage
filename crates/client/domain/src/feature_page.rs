@@ -4,11 +4,9 @@ use plumage_kernel::{
     ItemName, Question, Spec, SpecCause, SpecLine, StepKind, Title, UnixMillis, Verdict,
 };
 
+use crate::piece::when_label;
 use crate::under_way::{family_of, stretches_between};
-use crate::{Card, CardState, ItemDetail, Stretch, age_label, date_label, span_label};
-
-const HOUR_MS: i64 = 3_600_000;
-const DAY_MS: i64 = 24 * HOUR_MS;
+use crate::{Card, CardState, ItemDetail, Stretch, age_label, span_label};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct EventChoice {
@@ -137,16 +135,6 @@ impl FeaturePage {
                 .collect(),
         })
     }
-}
-
-fn when_label(at: UnixMillis) -> String {
-    let in_day = at.get().rem_euclid(DAY_MS);
-    format!(
-        "{} {:02}:{:02}",
-        date_label(at),
-        in_day / HOUR_MS,
-        (in_day % HOUR_MS) / 60_000
-    )
 }
 
 fn raw_events(

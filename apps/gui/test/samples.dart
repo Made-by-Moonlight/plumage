@@ -15,6 +15,7 @@ import 'package:plumage_gui/failures.dart';
 import 'package:plumage_gui/item_sheet.dart';
 import 'package:plumage_gui/main.dart';
 import 'package:plumage_gui/markdown_text.dart';
+import 'package:plumage_gui/piece_pages.dart';
 import 'package:plumage_gui/plumes_screen.dart';
 import 'package:plumage_gui/settings_screen.dart';
 import 'package:plumage_gui/updates.dart';
@@ -850,6 +851,185 @@ final sampleFeaturePage = FeaturePageDto(
   hasSpec: true,
 );
 
+const samplePiece = PieceDto(
+  name: 'pictures',
+  title: 'Plumage draws a picture of each design',
+  feature: 'tickets',
+  project: 'Plumage',
+  summary: 'Merged Sunday 22:30. It went through three plumes and was sent back once.',
+  steps: [
+    PieceStepDto(
+      kind: StepKindDto.workedOut,
+      when: 'Fri 11:00',
+      title: 'Agreed in the chat',
+      who: 'you and Aerie',
+      took: '1 h',
+      say: 'Every design shows as a picture.',
+      log: [],
+      sessions: [],
+    ),
+    PieceStepDto(
+      kind: StepKindDto.waiting,
+      when: 'Fri 12:00',
+      title: 'Waited for a plume',
+      who: '',
+      took: '49 h',
+      say: 'It waited for a plume to take it.',
+      log: [],
+      sessions: [],
+    ),
+    PieceStepDto(
+      kind: StepKindDto.built,
+      when: 'Sun 12:00',
+      title: 'Built',
+      who: 'kite, on codex',
+      took: '4 h, \$0.84',
+      say: 'Added the picture step.',
+      log: [
+        PieceLogDto(at: '12:40', text: 'First picture drawn', failed: false),
+      ],
+      sessions: [SessionRefDto(plume: 'kite', began: 1000)],
+    ),
+    PieceStepDto(
+      kind: StepKindDto.checked,
+      when: 'Sun 16:00',
+      title: 'Checked, and sent back',
+      who: 'wren, on claude sonnet',
+      took: '1 h 30, \$0.21',
+      say: 'One of three checks failed.',
+      log: [
+        PieceLogDto(
+          at: '16:12',
+          text: 'A picture for each design: passed',
+          failed: false,
+        ),
+        PieceLogDto(
+          at: '16:48',
+          text: 'None blank: failed on 2 of 9 designs',
+          failed: true,
+        ),
+      ],
+      sessions: [SessionRefDto(plume: 'wren', began: 2000)],
+    ),
+    PieceStepDto(
+      kind: StepKindDto.merged,
+      when: 'Sun 21:30',
+      title: 'Merged',
+      who: 'Plumage',
+      took: '1 h',
+      say: 'Plumage merged it.',
+      log: [],
+      sessions: [],
+    ),
+  ],
+);
+
+const sampleFeaturePieces = FeaturePiecesDto(
+  name: 'tickets',
+  title: 'Idle tickets on the board',
+  project: 'Plumage',
+  summary: 'One of three pieces is in.',
+  rows: [
+    PieceRowDto(
+      name: 'pictures',
+      title: 'Plumage draws a picture of each design',
+      spans: [
+        PieceSpanDto(
+          stretch: StretchDto(kind: StepKindDto.waiting, from: 0, to: 4000),
+          words: 'waiting, 49 h',
+        ),
+        PieceSpanDto(
+          stretch: StretchDto(kind: StepKindDto.built, from: 4000, to: 6500),
+          who: 'kite',
+          words: 'kite, built, 4 h',
+        ),
+        PieceSpanDto(
+          stretch: StretchDto(kind: StepKindDto.merged, from: 6500, to: 7000),
+          words: 'merged, 1 h',
+        ),
+      ],
+      state: 'merged Sun 22:30',
+      merged: true,
+      atWork: false,
+    ),
+    PieceRowDto(
+      name: 'signoff',
+      title: 'A person signs off a design',
+      spans: [
+        PieceSpanDto(
+          stretch: StretchDto(kind: StepKindDto.waiting, from: 0, to: 7000),
+          words: 'waiting, 70 h',
+        ),
+        PieceSpanDto(
+          stretch: StretchDto(kind: StepKindDto.built, from: 7000, to: 10000),
+          who: 'finch',
+          words: 'finch, built, 5 h',
+        ),
+      ],
+      state: 'being built, 5 h',
+      merged: false,
+      atWork: true,
+    ),
+    PieceRowDto(
+      name: 'later',
+      title: 'A changed design needs a new sign-off',
+      spans: [
+        PieceSpanDto(
+          stretch: StretchDto(kind: StepKindDto.waiting, from: 0, to: 10000),
+          words: 'waiting, 77 h',
+        ),
+      ],
+      state: 'waiting, 77 h',
+      merged: false,
+      atWork: false,
+    ),
+  ],
+  whereTime: [
+    TimeShareDto(
+      kind: StepKindDto.built,
+      words: '9 h built',
+      millis: 9 * 3600000,
+    ),
+    TimeShareDto(
+      kind: StepKindDto.waiting,
+      words: '196 h waiting',
+      millis: 196 * 3600000,
+    ),
+  ],
+  ticks: [
+    PieceTickDto(label: 'Fri 11:00', place: 0),
+    PieceTickDto(label: 'Sat', place: 3500),
+  ],
+  said: [
+    PieceSaidDto(
+      place: 0,
+      text: 'You asked for designs you can see and change in the chat',
+    ),
+  ],
+  nowAt: 'Today 12:00',
+);
+
+WatchDto sampleSession({
+  WatchPulseDto pulse = WatchPulseDto.over,
+  String live = 'This session has ended. What is shown is where it ended.',
+  List<WatchLineDto> lines = const [
+    WatchLineDto(
+      at: 0,
+      kind: WatchKindDto.said,
+      text: 'Reading how designs are stored.',
+      output: '',
+      result: '',
+    ),
+  ],
+}) => WatchDto(
+  plume: 'kite',
+  title: 'Built',
+  sub: "kite's session that began 2026-12-27",
+  lines: lines,
+  pulse: pulse,
+  live: live,
+);
+
 RelatedDto related(
   String name,
   String title, {
@@ -1033,13 +1213,20 @@ class FakeBoardDesk implements BoardDesk {
     this.item = sampleItem,
     this.failure,
     this.featurePage,
+    this.session,
+    this.pieceList,
+    this.onePiece,
     this.planned,
     this.plannedFailure,
   });
 
-  FeaturePageDto? featurePage;
+  WatchDto? session;
+  FeaturePiecesDto? pieceList;
+  PieceDto? onePiece;
   PlannedDto? planned;
   PlannedFailure? plannedFailure;
+
+  FeaturePageDto? featurePage;
   ItemDto item;
   CurateFailure? failure;
   final List<String> calls = [];
@@ -1062,6 +1249,29 @@ class FakeBoardDesk implements BoardDesk {
   Future<FeatureOpened> openFeature(String name) async {
     calls.add('openFeature $name');
     return (page: featurePage ?? sampleFeaturePage, failure: null);
+  }
+
+  @override
+  Future<PiecesOpened> openPieces(String feature) async {
+    calls.add('openPieces $feature');
+    return (pieces: pieceList ?? sampleFeaturePieces, failure: null);
+  }
+
+  @override
+  Future<PieceOpened> openPiece(String piece, String feature) async {
+    calls.add('openPiece $piece $feature');
+    return (piece: onePiece ?? samplePiece, failure: null);
+  }
+
+  @override
+  Future<SessionOpened> readSession(
+    String plume,
+    int began,
+    String title,
+  ) async {
+    calls.add('readSession $plume $began');
+    final shown = session ?? sampleSession();
+    return (watched: shown, failed: false);
   }
 
   @override

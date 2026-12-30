@@ -1,6 +1,7 @@
 use plumage_kernel::{
-    AnswerText, Choice, Choices, CommitId, ItemName, Line, Opening, PlumeName, Prose, Question,
-    QuestionId, QuestionText, Remark, Results, ReworkStuck, Statement, Step, UnixMillis,
+    AnswerText, Choice, Choices, CommitId, Finding, ItemName, Line, Opening, PlumeName, Prose,
+    Question, QuestionId, QuestionText, Remark, Results, Said, Statement, Step, StillFailing,
+    UnixMillis,
 };
 
 use crate::{
@@ -14,34 +15,53 @@ pub struct FailedVerdict<'a> {
     pub results: Option<&'a Results>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Stuck {
-    pub why: ReworkStuck,
-    pub keeps_failing: Option<String>,
-}
-
-fn named(judged: &[Line], point: usize) -> String {
-    match point.checked_sub(1).and_then(|index| judged.get(index)) {
-        Some(line) => format!("{point}. {line}"),
-        None => format!("point {point}"),
-    }
-}
-
-pub fn first_fault(judged: &[Line], now: Option<&Results>) -> Option<String> {
-    let point = now?.failed().into_iter().next()?;
-    Some(named(judged, point))
-}
-
-pub fn why_not_fixed_again(
-    judged: &[Line],
-    earlier: Option<&Results>,
-    now: Option<&Results>,
-) -> Option<Stuck> {
-    let point = now?.failing_again(earlier?)?;
-    Some(Stuck {
-        why: ReworkStuck::SameFault,
-        keeps_failing: Some(named(judged, point)),
-    })
+pub fn still_failing<'a>(
+    judged: &'a [Line],
+    earlier: &[FailedVerdict<'a>],
+    now: (&'a ItemName, &'a Results),
+) -> Vec<StillFailing<'a>> {
+    let (verification, results) = now;
+    results
+        .points()
+        .iter()
+        .filter_map(|result| {
+            let Finding::Failed { wrong, to_do } = &result.finding else {
+                return None;
+            };
+            let mut said: Vec<Said<'a>> = earlier
+                .iter()
+                .filter_map(|verdict| {
+                    let before = verdict.results?;
+                    before
+                        .points()
+                        .iter()
+                        .find_map(|found| match &found.finding {
+                            Finding::Failed { wrong, to_do } if found.point == result.point => {
+                                Some(Said {
+                                    by: verdict.verification,
+                                    wrong,
+                                    to_do,
+                                })
+                            }
+                            Finding::Failed { .. } | Finding::Passed => None,
+                        })
+                })
+                .collect();
+            said.push(Said {
+                by: verification,
+                wrong,
+                to_do,
+            });
+            Some(StillFailing {
+                point: result.point,
+                named: result
+                    .point
+                    .checked_sub(1)
+                    .and_then(|index| judged.get(index)),
+                said,
+            })
+        })
+        .collect()
 }
 
 impl Item {
@@ -54,7 +74,7 @@ impl Item {
         self,
         by: &PlumeName,
         at: UnixMillis,
-        stuck: &Stuck,
+        failing: &[StillFailing<'_>],
         verdicts: Prose,
     ) -> Item {
         let question = Question {
@@ -64,8 +84,8 @@ impl Item {
                 by: by.clone(),
                 at,
                 statement: Statement {
-                    question: QuestionText::failed_again(stuck.why),
-                    why_it_matters: Prose::rework_stuck(stuck.why, stuck.keeps_failing.as_deref()),
+                    question: QuestionText::failed_again(),
+                    why_it_matters: Prose::rework_stuck(failing),
                     facts: verdicts,
                     choices: Choices::default(),
                 },

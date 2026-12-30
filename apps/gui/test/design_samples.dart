@@ -540,6 +540,294 @@ final watchDesign = WatchDto(
   ],
 );
 
+const _hour = 3600000;
+const _designNow = 77;
+const _asked = StepKindDto.workedOut;
+const _merged = StepKindDto.merged;
+
+int _place(num hours) => (hours / _designNow * 10000).round();
+
+typedef _Bar = (StepKindDto, num, num, String?);
+
+String _hours(num hours) =>
+    hours == hours.roundToDouble() ? '${hours.round()}' : '$hours';
+
+PieceRowDto _designRow(
+  String name,
+  String title,
+  List<_Bar> bars,
+  String state,
+) {
+  return PieceRowDto(
+    name: name,
+    title: title,
+    spans: [
+      for (final (kind, from, to, who) in bars)
+        PieceSpanDto(
+          stretch: StretchDto(kind: kind, from: _place(from), to: _place(to)),
+          who: who,
+          words:
+              '${who == null ? '' : '$who, '}${stepWords(kind)}, '
+              '${_hours(to - from)} h',
+        ),
+    ],
+    state: state,
+    merged: state.startsWith('merged'),
+    atWork: state.startsWith('being'),
+  );
+}
+
+final _designBars = <(String, String, List<_Bar>, String)>[
+  (
+    'draw',
+    'Designers can draw a design',
+    [
+      (_quiet, 4, 6, null),
+      (_built, 6, 13, 'kite'),
+      (_checked, 13, 15, 'wren'),
+      (_merged, 15, 16, null),
+    ],
+    'merged Fri 23:00',
+  ),
+  (
+    'kept',
+    'Designs are kept with the thread',
+    [
+      (_quiet, 4, 25, null),
+      (_built, 25, 31, 'finch'),
+      (_checked, 31, 33, 'kite'),
+      (_fixed, 33, 37, 'wren'),
+      (_checked, 37, 39, 'kite'),
+      (_merged, 39, 40, null),
+    ],
+    'merged Sat 23:00',
+  ),
+  (
+    'pictures',
+    'Plumage draws a picture of each design',
+    [
+      (_quiet, 4, 53, null),
+      (_built, 53, 57, 'kite'),
+      (_checked, 57, 58.5, 'wren'),
+      (_quiet, 58.5, 59, null),
+      (_fixed, 59, 61, 'finch'),
+      (_checked, 61, 62.5, 'wren'),
+      (_merged, 62.5, 63.5, null),
+    ],
+    'merged Sun 22:30',
+  ),
+  (
+    'appear',
+    'Designs appear as pictures in the thread',
+    [
+      (_quiet, 4, 63.5, null),
+      (_quiet, 63.5, 69, null),
+      (_built, 69, 74, 'finch'),
+      (_checked, 74, 77, 'wren'),
+    ],
+    'being checked, 4 of 5 passed',
+  ),
+  (
+    'signoff',
+    'A person signs off a design',
+    [(_quiet, 4, 72, null), (_built, 72, 77, 'kite')],
+    'being built, 5 h',
+  ),
+  (
+    'wait',
+    'An item can wait for a design',
+    [(_quiet, 4, 77, null)],
+    'waits on signing off',
+  ),
+  (
+    'reaches',
+    'The signed-off design reaches the implementer',
+    [(_quiet, 4, 77, null)],
+    'waits on signing off',
+  ),
+  (
+    'changed',
+    'A changed design needs a new sign-off',
+    [(_quiet, 4, 77, null)],
+    'waits on signing off',
+  ),
+];
+
+TimeShareDto _share(StepKindDto kind, String name) {
+  var hours = 0.0;
+  for (final (_, _, bars, _) in _designBars) {
+    for (final (one, from, to, _) in bars) {
+      if (one == kind) {
+        hours += to - from;
+      }
+    }
+  }
+  return TimeShareDto(
+    kind: kind,
+    words: '${hours.round()} h $name',
+    millis: (hours * _hour).round(),
+  );
+}
+
+final featurePiecesDesign = FeaturePiecesDto(
+  name: 'designs',
+  title: 'Designs drawn in the chat',
+  project: 'Plumage',
+  summary:
+      "Three of eight pieces are in. Three can't start until a person can "
+      'sign off a design, which is being built now.',
+  rows: [
+    for (final (name, title, bars, state) in _designBars)
+      _designRow(name, title, bars, state),
+  ],
+  whereTime: [
+    _share(_built, 'built'),
+    _share(_checked, 'checked'),
+    _share(_fixed, 'fixed again'),
+    _share(_quiet, 'waiting'),
+  ],
+  ticks: [
+    PieceTickDto(label: 'Fri 07:00', place: 0),
+    PieceTickDto(label: 'Sat', place: _place(17)),
+    PieceTickDto(label: 'Sun', place: _place(41)),
+    PieceTickDto(label: 'Today', place: _place(65)),
+  ],
+  said: [
+    PieceSaidDto(
+      place: 0,
+      text: 'You asked for designs you can see and change in the chat',
+    ),
+    PieceSaidDto(
+      place: _place(26),
+      text: 'Agreed: nothing is built until you sign it off',
+    ),
+    PieceSaidDto(
+      place: _place(54),
+      text: 'You asked for a new sign-off after a change',
+    ),
+  ],
+  nowAt: 'Today 12:00',
+);
+
+const pieceDesign = PieceDto(
+  name: 'pictures',
+  title: 'Plumage draws a picture of each design',
+  feature: 'designs',
+  project: 'Plumage',
+  summary:
+      'Merged Sunday 22:30. It went through three plumes and was sent back '
+      'once.',
+  steps: [
+    PieceStepDto(
+      kind: _asked,
+      when: 'Fri 11:00',
+      title: 'Agreed in the chat',
+      who: 'you and Aerie',
+      took: '',
+      say: 'Every design shows as a picture.',
+      log: [],
+      sessions: [],
+    ),
+    PieceStepDto(
+      kind: _quiet,
+      when: 'Fri 12:00',
+      title: 'Waited for a plume',
+      who: 'two other pieces came first',
+      took: '49 h',
+      say: 'It waited for a plume to take it.',
+      log: [],
+      sessions: [],
+    ),
+    PieceStepDto(
+      kind: _built,
+      when: 'Sun 12:00',
+      title: 'Built',
+      who: 'kite, on codex',
+      took: r'4 h, $0.84',
+      say: 'Added the picture step.',
+      log: [
+        PieceLogDto(at: '14:10', text: 'First picture drawn', failed: false),
+      ],
+      sessions: [SessionRefDto(plume: 'kite', began: 1000)],
+    ),
+    PieceStepDto(
+      kind: _checked,
+      when: 'Sun 16:00',
+      title: 'Checked, and sent back',
+      who: 'wren, on claude sonnet',
+      took: r'1 h 30, $0.21',
+      say:
+          'One of three checks failed. The picture was blank when a design '
+          'loads its own font.',
+      log: [
+        PieceLogDto(
+          at: '16:12',
+          text: 'A picture for each design: passed',
+          failed: false,
+        ),
+        PieceLogDto(
+          at: '16:48',
+          text: 'None blank: failed on 2 of 9 designs',
+          failed: true,
+        ),
+        PieceLogDto(
+          at: '17:20',
+          text: 'Redrawn on change: passed',
+          failed: false,
+        ),
+        PieceLogDto(
+          at: '17:30',
+          text: 'Sent back with the two blank pictures',
+          failed: false,
+        ),
+      ],
+      sessions: [SessionRefDto(plume: 'wren', began: 2000)],
+    ),
+    PieceStepDto(
+      kind: _quiet,
+      when: 'Sun 17:30',
+      title: 'Waited for a plume',
+      who: '',
+      took: '30 min',
+      say: 'It waited for a plume to take it.',
+      log: [],
+      sessions: [],
+    ),
+    PieceStepDto(
+      kind: _fixed,
+      when: 'Sun 18:00',
+      title: 'Fixed',
+      who: 'finch, on claude sonnet',
+      took: r'2 h, $0.37',
+      say: 'Redrew the two blank pictures.',
+      log: [],
+      sessions: [SessionRefDto(plume: 'finch', began: 3000)],
+    ),
+    PieceStepDto(
+      kind: _checked,
+      when: 'Sun 20:00',
+      title: 'Checked, and passed',
+      who: 'wren, on claude sonnet',
+      took: r'1 h 30, $0.18',
+      say: 'All three checks passed.',
+      log: [],
+      sessions: [SessionRefDto(plume: 'wren', began: 4000)],
+    ),
+    PieceStepDto(
+      kind: _merged,
+      when: 'Sun 21:30',
+      title: 'Merged',
+      who: 'Plumage',
+      took: '1 h',
+      say: 'Plumage merged it.',
+      log: [],
+      sessions: [],
+    ),
+  ],
+);
+
+FakeBoardDesk designPiecesDesk() =>
+    FakeBoardDesk(pieceList: featurePiecesDesign, onePiece: pieceDesign);
 typedef _Idea = (String, String, String, String);
 
 const _plumage = 'Plumage';
