@@ -20,6 +20,7 @@ use plumage_kernel::{
 };
 use plumage_kernel::{
     Craft, FieldChange, Finding, IssueRef, ItemEdit, ItemField, PointResult, Results,
+    SmallDifference,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -265,12 +266,28 @@ async fn replaces_results<S: ItemStore>(
         Some("Docs are stale."),
     )?;
     let all_passed = judged(vec![found(1, true)?], None)?;
+    let with_small = WorkResult {
+        results: Some(
+            must(Results::new(vec![found(1, true)?], None), "fixture results")?.with_small(vec![
+                SmallDifference {
+                    screen: text(Line::parse("Under way"))?,
+                    what: text(Prose::parse("The gap is 8, not 12."))?,
+                },
+                SmallDifference {
+                    screen: text(Line::parse("Planned"))?,
+                    what: text(Prose::parse("The title is grey, not black."))?,
+                },
+            ]),
+        ),
+        ..handed_in.clone()
+    };
     let nothing_to_say = judged(Vec::new(), None)?;
     for recorded in [
         &result,
         handed_in,
         &empty,
         &by_points,
+        &with_small,
         &all_passed,
         &nothing_to_say,
         &by_points,
