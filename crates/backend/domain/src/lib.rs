@@ -22,6 +22,7 @@ mod links;
 mod question;
 mod sign_off_words;
 mod step;
+mod suspension;
 mod taking;
 
 pub use awaiting_sign_off::awaiting_sign_off;

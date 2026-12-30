@@ -277,6 +277,7 @@ fn chat_world() -> World {
         id: project.clone(),
         title: Title::parse("Plumage").unwrap(),
         created_at: UnixMillis::new(1),
+        suspended: None,
     };
     let work = Work {
         id: WorkId::parse("store").unwrap(),

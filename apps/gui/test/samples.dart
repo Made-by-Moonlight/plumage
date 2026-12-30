@@ -201,6 +201,7 @@ PlumageApp app({
   UnderWayDto? underWay,
   BoardFailure? underWayFailure,
   WorkView workView = WorkView.planned,
+  DateTime? today,
   QuestionsDto? questions,
   int designSignOffs = 0,
   BoardFailure? designFailure,
@@ -238,6 +239,7 @@ PlumageApp app({
     underWay: underWay,
     underWayFailure: underWayFailure,
     workView: workView,
+    today: today,
     questions: questions,
     designSignOffs: designSignOffs,
     designFailure: designFailure,
@@ -2157,3 +2159,99 @@ class FakeImageSources implements ImageSources {
   @override
   Future<List<ImageDto>> paste() async => pasted;
 }
+
+Uint32List emptyActivity() => Uint32List(activityBuckets * 7);
+
+FeatureDto feature(
+  String name, {
+  AttentionDto attention = AttentionDto.moving,
+  String? reason,
+  bool priority = false,
+  String waited = '3 h',
+  List<StretchDto>? stretches,
+  List<int> specChanges = const [],
+  SignOffDto? signOff,
+  GateStopDto? gate,
+}) => FeatureDto(
+  name: name,
+  title: 'Title of $name',
+  priority: priority,
+  attention: attention,
+  reason: reason,
+  waited: waited,
+  signOff: signOff,
+  gate: gate,
+  specChanges: Uint32List.fromList(specChanges),
+  stretches:
+      stretches ??
+      const [
+        StretchDto(kind: StepKindDto.built, from: 5000, to: 8000),
+        StretchDto(kind: StepKindDto.checked, from: 8000, to: 10000),
+      ],
+);
+
+ProjectFeaturesDto project(
+  String? title,
+  List<FeatureDto> features, {
+  Uint32List? activity,
+  List<GateDto> gates = const [],
+  List<GateAddDto> addable = const [],
+}) => ProjectFeaturesDto(
+  id: title?.toLowerCase(),
+  title: title,
+  features: features,
+  gates: gates,
+  addableGates: addable,
+  needingYou: features
+      .where((one) => one.attention == AttentionDto.needsYou)
+      .length,
+  waiting: features
+      .where((one) => one.attention == AttentionDto.waiting)
+      .length,
+  activity: activity ?? emptyActivity(),
+);
+
+UnderWayDto underWayOf(List<ProjectFeaturesDto> projects, {int working = 0}) =>
+    UnderWayDto(
+      projects: projects,
+      features: projects.fold(0, (sum, one) => sum + one.features.length),
+      needingYou: projects.fold(0, (sum, one) => sum + one.needingYou),
+      workingNow: working,
+    );
+
+GateDto gateOf(
+  String slug,
+  String title,
+  GateWho who, {
+  bool earlier = false,
+  bool later = false,
+  bool removable = false,
+}) => GateDto(
+  slug: slug,
+  title: title,
+  detail: 'About $title',
+  who: who,
+  canMoveEarlier: earlier,
+  canMoveLater: later,
+  canRemove: removable,
+);
+
+final standardGates = [
+  gateOf('fits-on-main', 'Fits onto main', GateWho.plumage),
+  gateOf('checks-are-green', 'Checks are green', GateWho.plumage),
+  gateOf('matches-its-spec', 'Matches its spec', GateWho.aPlume),
+  gateOf(
+    'design-sign-off',
+    'Design sign-off',
+    GateWho.you,
+    later: true,
+    removable: true,
+  ),
+  gateOf(
+    'your-approval',
+    'Your approval',
+    GateWho.you,
+    earlier: true,
+    removable: true,
+  ),
+];

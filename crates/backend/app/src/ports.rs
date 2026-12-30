@@ -8,9 +8,9 @@ use plumage_kernel::ItemEdit;
 use plumage_kernel::{
     Awaited, BuiltDifferently, ChatMessage, ChatProposal, Decision, Design, DesignPreview,
     DesignVersion, Fault, GateRecord, Handled, Idea, IdeaSource, IssueRef, ItemName, KeptDesign,
-    Line, MergeGates, PlumeName, PlumePresence, Previewed, Project, ProjectId, ProposalId,
-    QuestionId, RepoName, SentItem, SignOff, SpecLine, SpecLineId, SpecWording, StepKind,
-    UnixMillis, Work, WorkId, WorkIdeas, WorkWait,
+    Line, MergeGates, PastSuspension, PlumeName, PlumePresence, Previewed, Project, ProjectId,
+    ProposalId, QuestionId, RepoName, SentItem, SignOff, SpecLine, SpecLineId, SpecWording,
+    StepKind, Suspension, UnixMillis, Work, WorkId, WorkIdeas, WorkWait,
 };
 
 /// The time now. Comes in through a port so tests and simulations control it.
@@ -342,6 +342,18 @@ pub enum ChatWriteError {
     Unavailable(#[source] Fault),
 }
 
+/// One step in putting a project aside and taking it up again.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SuspensionWrite {
+    Begin(Suspension),
+    /// The sessions on its items end at once from now on. Who put it aside and when stays.
+    EndSessions,
+    TakeUp {
+        by: PlumeName,
+        at: UnixMillis,
+    },
+}
+
 /// One step in the decisions and proposals of a piece of work.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum IdeasWrite {
@@ -387,6 +399,24 @@ pub trait ChatStore: Send + Sync {
         &self,
         project: &ProjectId,
     ) -> impl Future<Output = Result<Vec<WorkIdeas>, ItemStoreError>> + Send;
+
+    /// Every time the project was put aside, oldest first; none for a project the store lacks. An
+    /// item read from [`ItemStore`] carries the suspension of its project that has not ended.
+    fn suspensions(
+        &self,
+        project: &ProjectId,
+    ) -> impl Future<Output = Result<Vec<PastSuspension>, ItemStoreError>> + Send;
+
+    /// Writes the step only if the project's suspension is `expected` now, else fails with
+    /// `Changed` and stores nothing. The changes to its items are stored in the same step, and
+    /// every item of the project moves to its next revision, so that a claim read before fails.
+    fn write_suspension(
+        &self,
+        project: &ProjectId,
+        expected: Option<&Suspension>,
+        write: &SuspensionWrite,
+        items: &[Change],
+    ) -> impl Future<Output = Result<(), ChatWriteError>> + Send;
 
     fn add_project(
         &self,

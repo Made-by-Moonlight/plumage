@@ -7,8 +7,9 @@ mod ideas {
     use plumage_backend_app::{
         AnswerInChat, AskQuestion, ChatStore, ClaimItem, ConnectIdeas, ConnectIdeasError,
         DisconnectIdeas, DisconnectIdeasError, IdeaStore, ItemStore, MOST_WORKED_OUT_AHEAD,
-        ReadIdeas, ReadIdeasError, ReportChecks, ReportMerge, SetIdeaLevel, SetIdeaLevelError,
-        Submission, SubmitItem, SyncIdeas, SyncIdeasError, TakeWork, TrackerError, WorkWaitStore,
+        ReadIdeas, ReadIdeasError, ReportChecks, ReportMerge, SayInProject, SetIdeaLevel,
+        SetIdeaLevelError, Submission, SubmitItem, SuspendProject, SyncIdeas, SyncIdeasError,
+        TakeWork, TrackerError, UnsuspendProject, WorkWaitStore,
     };
     use plumage_backend_domain::{
         Asking, Assignee, ChatProposed, CheckRuns, DefaultChecks, Lease, SeenEdit, SeenIdea,
@@ -55,6 +56,7 @@ mod ideas {
             id: project(),
             title: Title::parse("Shop").unwrap(),
             created_at: UnixMillis::new(1),
+            suspended: None,
         }))
         .unwrap();
         block_on(
@@ -249,6 +251,83 @@ mod ideas {
         let told = tracker.comments();
         assert_eq!(told.first().map(|(number, _)| *number), Some(2));
         assert_eq!(told.len(), 2);
+    }
+
+    #[test]
+    fn the_ideas_of_a_suspended_project_come_in_and_wait() {
+        let (store, tracker) = connected();
+        tracker.set_open(labelled(7, "ada", IdeaLevel::BuildIt, "ada"));
+        sync(&store, &tracker, 3_000).unwrap();
+        let suspend = |millis: i64| {
+            let clock = at(millis);
+            let suspend = SuspendProject {
+                store: &store,
+                clock: &clock,
+            };
+            block_on(suspend.run(&project(), &ada(), false)).unwrap();
+        };
+        let unsuspend = |millis: i64| {
+            let clock = at(millis);
+            let unsuspend = UnsuspendProject {
+                store: &store,
+                clock: &clock,
+            };
+            block_on(unsuspend.run(&project(), &ada())).unwrap();
+        };
+        let designer = Assignee {
+            plume: PlumeName::parse("wren").unwrap(),
+            repos: BTreeSet::new(),
+            tags: BTreeSet::new(),
+            explains_questions: false,
+            craft: None,
+        };
+        suspend(3_050);
+        tracker.set_open(labelled(8, "ada", IdeaLevel::BuildIt, "ada"));
+        sync(&store, &tracker, 3_100).unwrap();
+        assert_eq!(idea(&store, 8).level, IdeaLevel::BuildIt);
+        assert_eq!(works(&store), vec![work(7)]);
+        let taken = block_on(
+            TakeWork {
+                store: &store,
+                clock: &at(3_150),
+                lease: &LEASE,
+            }
+            .run(&designer),
+        );
+        assert_eq!(taken.unwrap(), None);
+
+        unsuspend(3_200);
+        propose(&store, 7, 3_300);
+        suspend(3_400);
+        sync(&store, &tracker, 3_500).unwrap();
+        assert_eq!(on_board(&store), 0);
+        assert_eq!(works(&store), vec![work(7)]);
+
+        unsuspend(3_600);
+        sync(&store, &tracker, 3_700).unwrap();
+        assert_eq!(on_board(&store), 1);
+        assert_eq!(works(&store), vec![work(7), work(8)]);
+    }
+
+    #[test]
+    fn a_person_who_writes_about_an_idea_of_a_suspended_project_is_answered() {
+        let (store, tracker) = connected();
+        tracker.set_open(labelled(7, "ada", IdeaLevel::WorkItOut, "ada"));
+        sync(&store, &tracker, 3_000).unwrap();
+        let suspend = SuspendProject {
+            store: &store,
+            clock: &at(3_050),
+        };
+        block_on(suspend.run(&project(), &ada(), false)).unwrap();
+        let say = SayInProject {
+            store: &store,
+            clock: &at(3_100),
+        };
+        let words = Prose::parse("What would it take?").unwrap();
+        block_on(say.run(&project(), Some(&work(7)), &ada(), &words, Vec::new())).unwrap();
+        propose(&store, 7, 3_200);
+        let said = messages(&store, &work(7));
+        assert_eq!(said.last().map(String::as_str), Some("Here is the plan."));
     }
 
     #[test]

@@ -236,6 +236,7 @@ fn item_from_draft(
         first_claimed_at: None,
         worked: Some(std::time::Duration::ZERO),
         merge_wait: None,
+        suspended: None,
     }
 }
 

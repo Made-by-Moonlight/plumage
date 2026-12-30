@@ -115,6 +115,7 @@ mod board_actions {
     fn curation_api_errors() -> Vec<BoardApiError> {
         vec![
             BoardApiError::Withdrawn { by: tawny() },
+            BoardApiError::Suspended { by: tawny() },
             BoardApiError::NeedsItself,
             BoardApiError::UnknownProject,
             BoardApiError::BoundElsewhere {
@@ -697,6 +698,17 @@ mod board_actions {
     }
 
     #[test]
+    fn a_claim_refused_for_a_suspended_project_names_who_suspended_it() {
+        let api = FakeBoardApi::new(UnixMillis::new(0));
+        let actions = BoardActions { api: &api };
+        api.fail_next(BoardApiError::Suspended { by: kit() });
+        assert!(matches!(
+            block_on(actions.claim(&name("x"), &tawny())),
+            Err(ClaimItemError::Suspended { by }) if by == kit()
+        ));
+    }
+
+    #[test]
     fn claiming_maps_every_api_error() {
         let api = FakeBoardApi::new(UnixMillis::new(0));
         let actions = BoardActions { api: &api };
@@ -710,6 +722,7 @@ mod board_actions {
                 Err(ClaimItemError::NeedsPerson) => "needs a person",
                 Err(ClaimItemError::AwaitsAnswer { .. }) => "awaits an answer",
                 Err(ClaimItemError::Withdrawn { .. }) => "withdrawn",
+                Err(ClaimItemError::Suspended { .. }) => "suspended",
                 Err(ClaimItemError::Contended) => "contended",
                 Err(ClaimItemError::InvalidFields(_)) => "invalid",
                 Err(ClaimItemError::ServerUnreachable(_)) => "unreachable",

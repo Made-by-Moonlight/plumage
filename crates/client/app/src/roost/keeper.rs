@@ -19,11 +19,12 @@ use super::trouble::Trouble;
 use crate::agent::{Files, checks_failed, failed_checks, failing_checks};
 use crate::{
     ActOnClaimError, Admittance as _, AgentDoor as _, AgentSession, Assigned, BoardActions,
-    BoardApi as _, BoardApiError, CardState, CheckRun, ClaimAction, ClaimItemError, Clock as _,
-    Conversation, Doing, Duty, FilesKept, GiveBackError, HarnessDefinition, HarnessMissing,
-    HarnessSession, Harnesses, ItemChanges, ItemDetail, Leftovers, Offered, Place, PlumeRecord,
-    PlumeSetup, RemoteAddress, RepoSource, Role, RoostPorts, RunReport, Seat, SessionId,
-    SessionLaunch, Standing, StartSessionError, Tally, Toolchain, Workspaces as _, full_reason,
+    BoardApi as _, BoardApiError, Card, CardState, CheckRun, ClaimAction, ClaimItemError,
+    Clock as _, Conversation, Doing, Duty, FilesKept, GiveBackError, HarnessDefinition,
+    HarnessMissing, HarnessSession, Harnesses, ItemChanges, ItemDetail, Leftovers, Offered, Place,
+    PlumeRecord, PlumeSetup, RemoteAddress, RepoSource, Role, RoostPorts, RunReport, Seat,
+    SessionId, SessionLaunch, Standing, StartSessionError, Tally, Toolchain, Workspaces as _,
+    full_reason,
 };
 use crate::{Crossing, crossing, crossings};
 use crate::{GitIdentity, NO_IDENTITY};
@@ -55,6 +56,8 @@ enum Found<P: RoostPorts> {
     /// The item it was given overlaps work in progress too much, and was given back.
     HeldBack(Box<ItemDetail>, Box<Crossing>),
     OutOfTries(Box<ItemDetail>, u32),
+    /// The project of the item was suspended, and no session is to go on with it.
+    Suspended(Box<ItemDetail>),
     Work {
         item: ItemName,
         session: Box<Session<P>>,
@@ -67,9 +70,40 @@ enum Found<P: RoostPorts> {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Hold {
     Ours,
+    /// Ours, but its project was suspended and its session is to save the work and end. Work that is
+    /// submitted already only finishes its checks.
+    OursToEnd,
     /// Somebody said that the item is done.
     Done,
     Lost,
+}
+
+impl Hold {
+    pub(super) fn is_ours(self) -> bool {
+        match self {
+            Hold::Ours | Hold::OursToEnd => true,
+            Hold::Done | Hold::Lost => false,
+        }
+    }
+
+    fn on(card: &Card) -> Self {
+        if card.suspended_at_once().is_some() {
+            Hold::OursToEnd
+        } else {
+            Hold::Ours
+        }
+    }
+}
+
+pub(super) fn suspended_because(card: &Card) -> String {
+    let project = card
+        .project
+        .as_ref()
+        .map_or_else(|| "its project".to_owned(), ToString::to_string);
+    match &card.suspended {
+        Some(suspension) => format!("{} suspended {project}", suspension.by),
+        None => format!("{project} was suspended"),
+    }
 }
 
 /// Looks after one plume: finds it work, runs one session at a time, and ends each one fully
@@ -442,6 +476,7 @@ impl<P: RoostPorts> Keeper<P> {
             }
             Found::ToCheck(item) => self.check(&item).await,
             Found::HeldBack(item, crossing) => self.hold_back(&item, &crossing).await,
+            Found::Suspended(item) => self.put_aside(&item).await,
             Found::OutOfTries(item, tries) => {
                 let left = failing_checks(&item);
                 self.out_of_tries(&item, tries, &left).await
@@ -685,9 +720,11 @@ impl<P: RoostPorts> Keeper<P> {
     /// The claim is the server's one atomic step, and `whoami` is answered with the same item.
     async fn find_work(&mut self) -> Result<Found<P>, Trouble> {
         let mut duty = self.ledger.record().duty;
+        let mut to_end = false;
         if let Duty::Working { item, .. } | Duty::Submitted { item, .. } = &duty {
             match self.keep_hold(item).await? {
                 Hold::Ours => {}
+                Hold::OursToEnd => to_end = true,
                 Hold::Done => {
                     self.finished()?;
                     duty = Duty::Free;
@@ -726,6 +763,9 @@ impl<P: RoostPorts> Keeper<P> {
             } => {
                 let now = self.read(&item).await?;
                 if Offered::on(&now) == submitted_before {
+                    if to_end {
+                        return Ok(Found::Suspended(Box::new(now)));
+                    }
                     let session = Box::new(self.open(&repo).await?);
                     let tries = self.ledger.record().tally.failed_checks;
                     let most = self.ports.pace().failed_checks;
@@ -776,6 +816,9 @@ impl<P: RoostPorts> Keeper<P> {
         };
         let repo = self.begin(&card.name).await?;
         self.may_hold = false;
+        if card.suspended_at_once().is_some() {
+            return Ok(Found::Changed);
+        }
         if let Some((detail, crossing)) = self.heavy_crossing(&card.name, &repo).await? {
             return Ok(Found::HeldBack(Box::new(detail), Box::new(crossing)));
         }
@@ -814,6 +857,18 @@ impl<P: RoostPorts> Keeper<P> {
             .into_iter()
             .find(Crossing::is_heavy)
             .map(|crossing| (detail, crossing)))
+    }
+
+    /// Saves the work and gives the item back at once, because its project was suspended.
+    async fn put_aside(&mut self, item: &ItemDetail) -> Result<Rest, Trouble> {
+        let because = suspended_because(&item.card);
+        let unsaved = self
+            .part_with(item, &because, None, ReleaseReason::ProjectSuspended)
+            .await?;
+        self.finished()?;
+        self.ledger
+            .change(|record| record.notices.extend(unsaved))?;
+        Ok(Rest::No)
     }
 
     /// Gives the item back, saying which work it waits for, and looks for other work meanwhile.
@@ -933,7 +988,7 @@ impl<P: RoostPorts> Keeper<P> {
     pub(super) async fn keep_hold(&self, item: &ItemName) -> Result<Hold, Trouble> {
         let plume = self.ledger.record().setup.plume;
         match self.board().act(item, &plume, ClaimAction::Renew).await {
-            Ok(_) => return Ok(Hold::Ours),
+            Ok(card) => return Ok(Hold::on(&card)),
             Err(ActOnClaimError::LeaseExpired) => {}
             Err(ActOnClaimError::AlreadyDone) => return Ok(Hold::Done),
             Err(
@@ -950,14 +1005,15 @@ impl<P: RoostPorts> Keeper<P> {
             ) => return Err(Trouble::server(&error)),
         }
         match self.board().claim(item, &plume).await {
-            Ok(_) => Ok(Hold::Ours),
+            Ok(card) => Ok(Hold::on(&card)),
             Err(ClaimItemError::AlreadyDone) => Ok(Hold::Done),
             Err(
                 ClaimItemError::NotFound
                 | ClaimItemError::ClaimedByOther { .. }
                 | ClaimItemError::NeedsPerson
                 | ClaimItemError::AwaitsAnswer { .. }
-                | ClaimItemError::Withdrawn { .. },
+                | ClaimItemError::Withdrawn { .. }
+                | ClaimItemError::Suspended { .. },
             ) => Ok(Hold::Lost),
             Err(
                 error @ (ClaimItemError::Contended
@@ -1229,6 +1285,9 @@ impl<P: RoostPorts> Keeper<P> {
                 unheard,
                 handed_off,
             } => {
+                if ending == Ending::Suspended {
+                    return Ok(Rest::No);
+                }
                 if ending == Ending::ClaimLost {
                     return self.lost(limits.unfinished);
                 }
@@ -1319,7 +1378,7 @@ impl<P: RoostPorts> Keeper<P> {
         let how = match ending {
             Ending::Failed(why) => return Err(Trouble::Harness(why)),
             Ending::LoggedOut(needed) => return Err(Trouble::harness(&needed)),
-            Ending::UsageLimited(_) | Ending::ClaimLost => return Ok(Rest::No),
+            Ending::UsageLimited(_) | Ending::ClaimLost | Ending::Suspended => return Ok(Rest::No),
             Ending::Turn(last_words) if last_words.is_empty() => "said nothing".to_owned(),
             Ending::Turn(last_words) => format!("ended with {last_words:?}"),
             Ending::Quiet => "went quiet".to_owned(),
@@ -1420,7 +1479,8 @@ fn harness_failed(ending: &Ending, asked: bool) -> Option<String> {
         | Ending::UsageLimited(_)
         | Ending::Lingered
         | Ending::RanTooLong
-        | Ending::ClaimLost => None,
+        | Ending::ClaimLost
+        | Ending::Suspended => None,
     }
 }
 
@@ -1505,7 +1565,7 @@ fn unfinished_because(ending: &Ending) -> String {
         Ending::UsageLimited(said) => format!("reached the harness's usage limit: {said}"),
         Ending::Quiet => "went quiet and was stopped".to_owned(),
         Ending::RanTooLong => "ran for too long and was stopped".to_owned(),
-        Ending::Lingered | Ending::ClaimLost => "was stopped".to_owned(),
+        Ending::Lingered | Ending::ClaimLost | Ending::Suspended => "was stopped".to_owned(),
     }
 }
 

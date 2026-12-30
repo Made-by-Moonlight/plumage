@@ -649,6 +649,7 @@ mod board {
                 id: project(raw),
                 title: Title::parse(raw).unwrap(),
                 created_at: UnixMillis::new(0),
+                suspended: None,
             };
             block_on(world.store.add_project(&made)).unwrap();
         }
@@ -3091,6 +3092,7 @@ mod board {
                 id: id.clone(),
                 title: Title::parse("Plumage").unwrap(),
                 created_at: UnixMillis::new(1),
+                suspended: None,
             },
         ))
         .unwrap();
@@ -3395,6 +3397,7 @@ mod board {
                     id: id.clone(),
                     title: Title::parse(project).unwrap(),
                     created_at: UnixMillis::new(1),
+                    suspended: None,
                 },
             ))
             .unwrap();

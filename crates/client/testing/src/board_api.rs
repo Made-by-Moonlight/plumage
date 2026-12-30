@@ -18,8 +18,8 @@ use plumage_kernel::{
     AnswerText, BrainEntry, BrainField, BrainFreshness, BrainOverlap, CheckCommand, CommitId,
     Decision, DesignWait, EntryDraft, EntryName, Fault, FieldChange, ItemEdit, ItemField, ItemKind,
     ItemName, KeptDesign, MergeWait, Opening, PlumeName, PlumePresence, PlumeRole, Prose, Question,
-    QuestionId, Remark, RepoName, ReworkReason, Settled, Stage, Step, UnixMillis, Verdict,
-    VerifyAgainReason, Withdrawal, WorkId,
+    QuestionId, Remark, RepoName, ReworkReason, Settled, Stage, Step, Suspension, UnixMillis,
+    Verdict, VerifyAgainReason, Withdrawal, WorkId,
 };
 
 use crate::{FakeClock, InjectedFault};
@@ -155,6 +155,8 @@ impl State {
             to_explain: None,
             withdrawn: None,
             waits_on_withdrawn: Vec::new(),
+            suspended: None,
+            waits_on_suspended: Vec::new(),
             repo_gap: None,
             needs: Vec::new(),
             reworks: draft.links.reworks.clone(),
@@ -293,6 +295,14 @@ impl FakeBoardApi {
                 && let CardState::Claimed { plume, .. } = &item.card.state
             {
                 item.card.state = done(&item.card.state, plume, now, None);
+            }
+        }
+    }
+
+    pub fn suspend(&self, name: &ItemName, suspension: Option<&Suspension>) {
+        for item in &mut self.state().items {
+            if &item.card.name == name {
+                item.card.suspended = suspension.cloned().map(Box::new);
             }
         }
     }
@@ -826,6 +836,14 @@ impl FakeBoardApi {
                     by: withdrawal.by.clone(),
                 });
             }
+            if let Some(card) = item.map(|item| &item.card)
+                && let Some(suspension) = &card.suspended
+                && card.state == CardState::Open
+            {
+                return Err(BoardApiError::Suspended {
+                    by: suspension.by.clone(),
+                });
+            }
             match state.check_hold(name, plume) {
                 Ok(()) | Err(BoardApiError::LeaseExpired | BoardApiError::NotClaimed) => Ok(()),
                 Err(error) => Err(error),
@@ -876,6 +894,7 @@ impl FakeBoardApi {
             .find(|(item, seen)| {
                 seen.state == CardState::Open
                     && seen.withdrawn.is_none()
+                    && seen.suspended.is_none()
                     && item
                         .brief
                         .repo

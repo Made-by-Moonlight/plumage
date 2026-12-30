@@ -2,14 +2,14 @@ use std::collections::BTreeMap;
 
 use plumage_backend_domain::{Assignee, Item, Lease, take_work};
 use plumage_kernel::{
-    ChatMessage, Decision, Fault, FeatureItem, ItemName, PlumePresence, PlumeRole, Project,
-    ProjectId, Question, Stage, Title, Work, WorkId, WorkState,
+    ChatMessage, Decision, Fault, FeatureItem, ItemName, PlumeName, PlumePresence, PlumeRole,
+    Project, ProjectId, Question, Stage, Title, Work, WorkId, WorkState,
 };
 
 use crate::brain_brief::item_state;
 use crate::{
-    ChatStore, ChatWriteError, Clock, ItemStore, ItemStoreError, MAX_ATTEMPTS, PresenceStore,
-    work_ideas,
+    ChatStore, ChatWriteError, Clock, IdeaStore, ItemStore, ItemStoreError, MAX_ATTEMPTS,
+    PresenceStore, work_ideas,
 };
 
 /// One line about a piece of work the designer is not answering in.
@@ -47,7 +47,8 @@ pub enum TakeWorkError {
 
 /// Gives a designer plume the one piece of work it answers in now, held for it on a lease: the
 /// one it holds, or else the one that waited longest, in any project. Archived and finished work
-/// is never taken. Asking is also how people see that a designer is around, so it is noted every
+/// is never taken. In a suspended project it only answers what a person wrote: an idea said from a
+/// tracker before that waits. Asking is also how people see that a designer is around, so it is noted every
 /// time, with the repos, tags and craft it asked with.
 pub struct TakeWork<'a, S, C> {
     pub store: &'a S,
@@ -55,7 +56,31 @@ pub struct TakeWork<'a, S, C> {
     pub lease: &'a Lease,
 }
 
-impl<S: ChatStore + ItemStore + PresenceStore, C: Clock> TakeWork<'_, S, C> {
+impl<S: ChatStore + ItemStore + PresenceStore + IdeaStore, C: Clock> TakeWork<'_, S, C> {
+    async fn to_answer(
+        &self,
+        project: &Project,
+        plume: &PlumeName,
+    ) -> Result<Vec<Work>, ItemStoreError> {
+        let mut work = self.store.project_work(&project.id).await?;
+        if let Some(suspension) = &project.suspended {
+            let ideas = self.store.ideas(&project.id).await?;
+            for found in &mut work {
+                let is_idea = ideas
+                    .iter()
+                    .any(|idea| idea.work.as_ref() == Some(&found.id));
+                let waits = found.awaited.as_ref().is_some_and(|awaited| {
+                    let answering = awaited.hold.as_ref().is_some_and(|hold| &hold.by == plume);
+                    awaited.asked_at <= suspension.at && !answering
+                });
+                if is_idea && waits {
+                    found.awaited = None;
+                }
+            }
+        }
+        Ok(work)
+    }
+
     pub async fn run(&self, designer: &Assignee) -> Result<Option<WorkBrief>, TakeWorkError> {
         let now = self.clock.now();
         let plume = &designer.plume;
@@ -72,12 +97,7 @@ impl<S: ChatStore + ItemStore + PresenceStore, C: Clock> TakeWork<'_, S, C> {
             let projects = ChatStore::projects(self.store).await.map_err(unreadable)?;
             let mut stored = Vec::new();
             for project in &projects {
-                stored.extend(
-                    self.store
-                        .project_work(&project.id)
-                        .await
-                        .map_err(unreadable)?,
-                );
+                stored.extend(self.to_answer(project, plume).await.map_err(unreadable)?);
             }
             let Some((taken, awaited)) = take_work(&stored, plume, now, self.lease) else {
                 return Ok(None);

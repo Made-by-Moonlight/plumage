@@ -5,8 +5,8 @@ mod forge {
     use std::time::Duration;
 
     use plumage_client_app::{
-        CiState, FailedCheck, Forge, MergeError, MergeMethod, OpenPullRequestError, PullState,
-        ReadCiError, RemoteAddress, RepoSource, full_reason,
+        CiState, FailedCheck, Forge, HostLogin, MergeError, MergeMethod, OpenPullRequestError,
+        PullState, ReadCiError, RemoteAddress, RepoSource, full_reason,
     };
     use plumage_client_gitlab::GitlabForge;
     use plumage_client_testing::forge_contract::{
@@ -958,7 +958,15 @@ mod forge {
             assert!(reason.contains(words), "{reason}");
         }
         let missing = opened(&GitlabForge::with_program("/nowhere/glab")).await;
-        assert!(full_reason(&missing).contains("could not run /nowhere/glab"));
+        let reason = full_reason(&missing);
+        assert!(
+            reason.contains("/nowhere/glab is not installed"),
+            "{reason}"
+        );
+        assert!(
+            reason.contains("`plumage toolchain --path DIR`"),
+            "{reason}"
+        );
     }
 
     #[tokio::test]
@@ -970,12 +978,27 @@ mod forge {
              'config get user --host gitlab.example.com') echo someone;;\n\
              'auth status --hostname gitlab.example.org') ;;\n\
              config*) echo;;\n\
-             *) exit 1;;\nesac\n",
+             *git.example.com) printf 'ERROR\\n\\n X git.example.com has not been\\n \
+             authenticated with glab; run\\n' >&2; exit 1;;\n\
+             *far.example.com) echo 'dial tcp: i/o timeout' >&2; exit 1;;\n\
+             *) echo 'it broke' >&2; exit 1;;\nesac\n",
         );
-        assert!(fake.forge.is_logged_in("gitlab.example.com").await);
-        assert!(fake.forge.is_logged_in("gitlab.example.org").await);
-        assert!(!fake.forge.is_logged_in("git.example.com").await);
+        for (host, expected) in [
+            ("gitlab.example.com", HostLogin::LoggedIn),
+            ("gitlab.example.org", HostLogin::LoggedIn),
+            ("git.example.com", HostLogin::NotLoggedIn),
+            (
+                "far.example.com",
+                HostLogin::Unreachable("dial tcp: i/o timeout".to_owned()),
+            ),
+            ("odd.example.com", HostLogin::Failed("it broke".to_owned())),
+        ] {
+            assert_eq!(fake.forge.login_to(host).await, expected, "{host}");
+        }
         let missing = GitlabForge::with_program("/nowhere/glab");
-        assert!(!missing.is_logged_in("gitlab.example.com").await);
+        assert_eq!(
+            missing.login_to("gitlab.example.com").await,
+            HostLogin::NoProgram
+        );
     }
 }

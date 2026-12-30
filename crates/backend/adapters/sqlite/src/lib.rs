@@ -7,6 +7,7 @@ mod ideas;
 mod question;
 mod row;
 mod spec;
+mod suspension;
 mod usage;
 mod work_waits;
 
@@ -59,7 +60,11 @@ macro_rules! select {
              judge, parent, needs, reworks, decision, added_at, state, plume, claimed_at, renewed_at, \
              expires_at, done_at, revision, given_up_by, paused_at, built_by, \
              needs_person, failed_tries, verdict, decided_in, withdrawn_by, withdrawn_at, \
-             withdrawn_reason, claimed_before, reads, harness, model, effort, issues, verify_after_merge, level, priority, first_claimed_at, worked_ms, merge_why, merge_pull, held_back_by, design_project, design_name, merge_gate, project FROM items ",
+             withdrawn_reason, claimed_before, reads, harness, model, effort, issues, verify_after_merge, level, priority, first_claimed_at, worked_ms, merge_why, merge_pull, held_back_by, design_project, design_name, merge_gate, project, \
+             (SELECT by_name FROM project_suspensions aside WHERE aside.project = items.project AND aside.ended_at IS NULL) AS suspended_by, \
+             (SELECT at FROM project_suspensions aside WHERE aside.project = items.project AND aside.ended_at IS NULL) AS suspended_at, \
+             (SELECT ends_sessions FROM project_suspensions aside WHERE aside.project = items.project AND aside.ended_at IS NULL) AS ends_sessions \
+             FROM items ",
             $rest
         )
     };

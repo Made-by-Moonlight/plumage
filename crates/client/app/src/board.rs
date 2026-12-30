@@ -81,6 +81,8 @@ pub enum ClaimItemError {
     AwaitsAnswer { question: QuestionId },
     #[error("{by} withdrew this item")]
     Withdrawn { by: PlumeName },
+    #[error("its project was suspended by {by}")]
+    Suspended { by: PlumeName },
     #[error("other plumes kept changing this item; try again")]
     Contended,
     #[error("the server rejected {}", .0.join(", "))]
@@ -709,6 +711,7 @@ impl<A: BoardApi> BoardActions<'_, A> {
             | BoardApiError::QuestionWithdrawn { .. }
             | BoardApiError::ContextAlreadyWanted { .. }
             | BoardApiError::Withdrawn { .. }
+            | BoardApiError::Suspended { .. }
             | BoardApiError::NeedsItself
             | BoardApiError::UnknownProject
             | BoardApiError::BoundElsewhere { .. }
@@ -756,6 +759,7 @@ impl<A: BoardApi> BoardActions<'_, A> {
             | BoardApiError::QuestionWithdrawn { .. }
             | BoardApiError::ContextAlreadyWanted { .. }
             | BoardApiError::Withdrawn { .. }
+            | BoardApiError::Suspended { .. }
             | BoardApiError::NeedsItself
             | BoardApiError::UnknownProject
             | BoardApiError::BoundElsewhere { .. }
@@ -801,6 +805,7 @@ impl<A: BoardApi> BoardActions<'_, A> {
                     ClaimItemError::AwaitsAnswer { question }
                 }
                 BoardApiError::Withdrawn { by } => ClaimItemError::Withdrawn { by },
+                BoardApiError::Suspended { by } => ClaimItemError::Suspended { by },
                 BoardApiError::Contended => ClaimItemError::Contended,
                 BoardApiError::InvalidFields(fields) => ClaimItemError::InvalidFields(fields),
                 BoardApiError::Unreachable(fault) => ClaimItemError::ServerUnreachable(fault),
@@ -880,6 +885,7 @@ impl<A: BoardApi> BoardActions<'_, A> {
                 | BoardApiError::QuestionWithdrawn { .. }
                 | BoardApiError::ContextAlreadyWanted { .. }
                 | BoardApiError::Withdrawn { .. }
+                | BoardApiError::Suspended { .. }
                 | BoardApiError::NeedsItself
                 | BoardApiError::UnknownProject
                 | BoardApiError::BoundElsewhere { .. }
@@ -934,6 +940,7 @@ impl<A: BoardApi> BoardActions<'_, A> {
                 | BoardApiError::QuestionWithdrawn { .. }
                 | BoardApiError::ContextAlreadyWanted { .. }
                 | BoardApiError::Withdrawn { .. }
+                | BoardApiError::Suspended { .. }
                 | BoardApiError::NeedsItself
                 | BoardApiError::UnknownProject
                 | BoardApiError::BoundElsewhere { .. }
@@ -990,6 +997,7 @@ impl<A: BoardApi> BoardActions<'_, A> {
                 | BoardApiError::QuestionWithdrawn { .. }
                 | BoardApiError::ContextAlreadyWanted { .. }
                 | BoardApiError::Withdrawn { .. }
+                | BoardApiError::Suspended { .. }
                 | BoardApiError::NeedsItself
                 | BoardApiError::UnknownProject
                 | BoardApiError::BoundElsewhere { .. }
@@ -1045,6 +1053,7 @@ impl<A: BoardApi> BoardActions<'_, A> {
                 | BoardApiError::QuestionWithdrawn { .. }
                 | BoardApiError::ContextAlreadyWanted { .. }
                 | BoardApiError::Withdrawn { .. }
+                | BoardApiError::Suspended { .. }
                 | BoardApiError::NeedsItself
                 | BoardApiError::UnknownProject
                 | BoardApiError::BoundElsewhere { .. }
@@ -1102,6 +1111,7 @@ impl<A: BoardApi> BoardActions<'_, A> {
                 | BoardApiError::AlreadyAnswered { .. }
                 | BoardApiError::QuestionWithdrawn { .. }
                 | BoardApiError::Withdrawn { .. }
+                | BoardApiError::Suspended { .. }
                 | BoardApiError::NeedsItself
                 | BoardApiError::UnknownProject
                 | BoardApiError::BoundElsewhere { .. }
@@ -1160,6 +1170,7 @@ impl<A: BoardApi> BoardActions<'_, A> {
                 | BoardApiError::AlreadyAnswered { .. }
                 | BoardApiError::QuestionWithdrawn { .. }
                 | BoardApiError::Withdrawn { .. }
+                | BoardApiError::Suspended { .. }
                 | BoardApiError::NeedsItself
                 | BoardApiError::UnknownProject
                 | BoardApiError::BoundElsewhere { .. }
@@ -1299,6 +1310,7 @@ impl<A: BoardApi> BoardActions<'_, A> {
                 | BoardApiError::ChecksOnVerification
                 | BoardApiError::NotSubmitted
                 | BoardApiError::Withdrawn { .. }
+                | BoardApiError::Suspended { .. }
                 | BoardApiError::NeedsItself
                 | BoardApiError::UnknownProject
                 | BoardApiError::BoundElsewhere { .. }
@@ -1360,6 +1372,7 @@ impl<A: BoardApi> BoardActions<'_, A> {
                 | BoardApiError::VerifiedTooOften
                 | BoardApiError::NotClaimed
                 | BoardApiError::Withdrawn { .. }
+                | BoardApiError::Suspended { .. }
                 | BoardApiError::NeedsItself
                 | BoardApiError::UnknownProject
                 | BoardApiError::BoundElsewhere { .. }
@@ -1421,6 +1434,7 @@ impl<A: BoardApi> BoardActions<'_, A> {
                 | BoardApiError::VerifiedTooOften
                 | BoardApiError::NotClaimed
                 | BoardApiError::Withdrawn { .. }
+                | BoardApiError::Suspended { .. }
                 | BoardApiError::NeedsItself
                 | BoardApiError::UnknownProject
                 | BoardApiError::BoundElsewhere { .. }
@@ -1483,6 +1497,7 @@ impl<A: BoardApi> BoardActions<'_, A> {
                 | BoardApiError::ChecksOnVerification
                 | BoardApiError::NotSubmitted
                 | BoardApiError::Withdrawn { .. }
+                | BoardApiError::Suspended { .. }
                 | BoardApiError::NeedsItself
                 | BoardApiError::UnknownProject
                 | BoardApiError::BoundElsewhere { .. }
@@ -1532,6 +1547,7 @@ impl<A: BoardApi> BoardActions<'_, A> {
             | BoardApiError::LeaseExpired
             | BoardApiError::Contended
             | BoardApiError::Withdrawn { .. }
+            | BoardApiError::Suspended { .. }
             | BoardApiError::NeedsItself
             | BoardApiError::UnknownProject
             | BoardApiError::BoundElsewhere { .. }
@@ -1638,6 +1654,7 @@ impl<A: BoardApi> BoardActions<'_, A> {
             | BoardApiError::QuestionWithdrawn { .. }
             | BoardApiError::ContextAlreadyWanted { .. }
             | BoardApiError::Withdrawn { .. }
+            | BoardApiError::Suspended { .. }
             | BoardApiError::NeedsItself
             | BoardApiError::UnknownProject
             | BoardApiError::BoundElsewhere { .. }
@@ -1686,6 +1703,7 @@ fn not_withdrawn(error: BoardApiError) -> WithdrawItemError {
         | BoardApiError::ContextAlreadyWanted { .. }
         | BoardApiError::QuestionOpen { .. }
         | BoardApiError::Withdrawn { .. }
+        | BoardApiError::Suspended { .. }
         | BoardApiError::NeedsItself
         | BoardApiError::UnknownProject
         | BoardApiError::BoundElsewhere { .. }
@@ -1734,6 +1752,7 @@ fn not_edited(error: BoardApiError) -> EditItemError {
         | BoardApiError::AlreadyAnswered { .. }
         | BoardApiError::QuestionWithdrawn { .. }
         | BoardApiError::ContextAlreadyWanted { .. }
+        | BoardApiError::Suspended { .. }
         | BoardApiError::BoundElsewhere { .. }
         | BoardApiError::QuestionOpen { .. }
         | BoardApiError::HasHistory { .. }
@@ -1778,6 +1797,7 @@ fn not_deleted(error: BoardApiError) -> DeleteItemsError {
         | BoardApiError::ContextAlreadyWanted { .. }
         | BoardApiError::QuestionOpen { .. }
         | BoardApiError::Withdrawn { .. }
+        | BoardApiError::Suspended { .. }
         | BoardApiError::NeedsItself
         | BoardApiError::UnknownProject
         | BoardApiError::BoundElsewhere { .. }
@@ -1823,6 +1843,7 @@ fn plumes_not_listed(error: BoardApiError) -> ListPlumesError {
         | BoardApiError::LeaseExpired
         | BoardApiError::Contended
         | BoardApiError::Withdrawn { .. }
+        | BoardApiError::Suspended { .. }
         | BoardApiError::NeedsItself
         | BoardApiError::UnknownProject
         | BoardApiError::BoundElsewhere { .. }
@@ -1870,6 +1891,7 @@ fn not_offered_again(error: BoardApiError) -> OfferAgainError {
         | BoardApiError::NotClaimed
         | BoardApiError::LeaseExpired
         | BoardApiError::Withdrawn { .. }
+        | BoardApiError::Suspended { .. }
         | BoardApiError::NeedsItself
         | BoardApiError::UnknownProject
         | BoardApiError::BoundElsewhere { .. }
@@ -1916,6 +1938,7 @@ fn prices_not_listed(error: BoardApiError) -> ListPricesError {
         | BoardApiError::NotClaimed
         | BoardApiError::LeaseExpired
         | BoardApiError::Withdrawn { .. }
+        | BoardApiError::Suspended { .. }
         | BoardApiError::NeedsItself
         | BoardApiError::UnknownProject
         | BoardApiError::BoundElsewhere { .. }
@@ -1962,6 +1985,7 @@ fn price_not_set(error: BoardApiError) -> SetPriceError {
         | BoardApiError::NotClaimed
         | BoardApiError::LeaseExpired
         | BoardApiError::Withdrawn { .. }
+        | BoardApiError::Suspended { .. }
         | BoardApiError::NeedsItself
         | BoardApiError::UnknownProject
         | BoardApiError::BoundElsewhere { .. }
@@ -2011,6 +2035,7 @@ fn item_not_added(error: BoardApiError) -> AddItemError {
         | BoardApiError::QuestionWithdrawn { .. }
         | BoardApiError::ContextAlreadyWanted { .. }
         | BoardApiError::Withdrawn { .. }
+        | BoardApiError::Suspended { .. }
         | BoardApiError::NeedsItself
         | BoardApiError::OutcomeOnVerification
         | BoardApiError::HasHistory { .. }
@@ -2055,6 +2080,7 @@ fn item_not_split(error: BoardApiError) -> SplitItemError {
         | BoardApiError::QuestionWithdrawn { .. }
         | BoardApiError::ContextAlreadyWanted { .. }
         | BoardApiError::Withdrawn { .. }
+        | BoardApiError::Suspended { .. }
         | BoardApiError::NeedsItself
         | BoardApiError::UnknownProject
         | BoardApiError::BoundElsewhere { .. }
@@ -2101,6 +2127,7 @@ fn merge_not_reported(error: BoardApiError) -> ReportMergeError {
         | BoardApiError::QuestionWithdrawn { .. }
         | BoardApiError::ContextAlreadyWanted { .. }
         | BoardApiError::Withdrawn { .. }
+        | BoardApiError::Suspended { .. }
         | BoardApiError::NeedsItself
         | BoardApiError::UnknownProject
         | BoardApiError::BoundElsewhere { .. }
@@ -2147,6 +2174,7 @@ fn not_verified_again(error: BoardApiError) -> VerifyAgainError {
         | BoardApiError::QuestionWithdrawn { .. }
         | BoardApiError::ContextAlreadyWanted { .. }
         | BoardApiError::Withdrawn { .. }
+        | BoardApiError::Suspended { .. }
         | BoardApiError::NeedsItself
         | BoardApiError::UnknownProject
         | BoardApiError::BoundElsewhere { .. }
@@ -2193,6 +2221,7 @@ fn not_reworked(error: BoardApiError) -> OpenReworkError {
         | BoardApiError::QuestionWithdrawn { .. }
         | BoardApiError::ContextAlreadyWanted { .. }
         | BoardApiError::Withdrawn { .. }
+        | BoardApiError::Suspended { .. }
         | BoardApiError::NeedsItself
         | BoardApiError::UnknownProject
         | BoardApiError::BoundElsewhere { .. }
@@ -2238,6 +2267,7 @@ fn checks_not_reported(error: BoardApiError) -> ReportChecksError {
         | BoardApiError::QuestionWithdrawn { .. }
         | BoardApiError::ContextAlreadyWanted { .. }
         | BoardApiError::Withdrawn { .. }
+        | BoardApiError::Suspended { .. }
         | BoardApiError::NeedsItself
         | BoardApiError::UnknownProject
         | BoardApiError::BoundElsewhere { .. }

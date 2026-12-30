@@ -31,6 +31,7 @@ mod sign_off {
             id: project(),
             title: Title::parse("Plumage").unwrap(),
             created_at: UnixMillis::new(1),
+            suspended: None,
         }))
         .unwrap();
         let work = WorkId::parse("login").unwrap();

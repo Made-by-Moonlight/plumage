@@ -7,8 +7,8 @@ use plumage_kernel::{
     BuiltDifferently, ChatFiling, ChatImage, ChatMessage, Decision, DesignPreview, DesignVersion,
     DraftItem, Fault, FeatureItem, GateChange, GateRecord, IdeaLevel, ItemName, KeptDesign, Line,
     MergeGates, PlumeName, Previewed, Project, ProjectId, ProposalId, Prose, Question, QuestionId,
-    Ruling, Settlement, SignOff, Spec, SpecCause, SpecLine, SpecLineId, Title, Told, TrackerName,
-    UnixMillis, Work, WorkId, WorkIdeas, WorkRef, WorkWait, WorkWaits,
+    Ruling, Settlement, SignOff, Spec, SpecCause, SpecLine, SpecLineId, Suspension, Title, Told,
+    TrackerName, UnixMillis, Work, WorkId, WorkIdeas, WorkRef, WorkWait, WorkWaits,
 };
 
 /// A piece of work that is not done, with the question of a plume that waits on a person for it.
@@ -153,7 +153,7 @@ pub enum ProjectApiError {
     /// Something in the proposal has to change: a name on the board, an unknown need, no repo.
     #[error("the proposal was refused: {0}")]
     ProposalRefused(String),
-    #[error("{by} is a designer or a plume; only a person signs off a design")]
+    #[error("{by} is a designer or a plume; only a person may do this")]
     NotAPerson { by: PlumeName },
     /// The links would make a feature wait on itself, straight or through others; the message
     /// names the features of the loop.
@@ -489,11 +489,34 @@ pub trait ProjectApi: Send + Sync {
         by: &PlumeName,
     ) -> impl Future<Output = Result<ProjectGates, ProjectApiError>> + Send;
 
+    /// Puts the project aside for `by`, so that no plume takes work of it. What is being done is
+    /// handed in first, unless `ends_sessions`. Refused with `NotAPerson` for a plume.
+    fn suspend_project(
+        &self,
+        project: &ProjectId,
+        by: &PlumeName,
+        ends_sessions: bool,
+    ) -> impl Future<Output = Result<Suspended, ProjectApiError>> + Send;
+
+    /// Takes the project up again. Returns the suspension that ended, or `None` if there was none.
+    fn unsuspend_project(
+        &self,
+        project: &ProjectId,
+        by: &PlumeName,
+    ) -> impl Future<Output = Result<Option<Suspension>, ProjectApiError>> + Send;
+
     /// The gates an item must pass: those of the project whose chat sent it, or the standard five.
     fn item_merge_gates(
         &self,
         item: &ItemName,
     ) -> impl Future<Output = Result<MergeGates, ProjectApiError>> + Send;
+}
+
+/// A project's suspension, and whether it began with this request.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Suspended {
+    pub suspension: Suspension,
+    pub began: bool,
 }
 
 /// A project's gates and every change made to them, oldest first.

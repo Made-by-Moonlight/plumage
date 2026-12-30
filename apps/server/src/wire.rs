@@ -15,8 +15,8 @@ use plumage_kernel::{
     CheckCommand, CheckOutput, Choice, Choices, CommitId, Craft, Decision, DesignWait, EffortLevel,
     Given, Giver, HarnessName, IssueRef, ItemCost, ItemLevel, ItemName, Line, Micros, ModelName,
     Outcome, Phase, PlumeName, PlumePresence, PlumeRole, ProjectId, Prose, QuestionText,
-    ReleaseReason, RepoName, ReworkReason, Ruling, SessionCost, StatusSource, StepKind, Tag,
-    TokenUsage, UnixMillis, Verdict, VerifyAgainReason, VerifyWhen, WorkId,
+    ReleaseReason, RepoName, ReworkReason, Ruling, SessionCost, StatusSource, StepKind, Suspension,
+    Tag, TokenUsage, UnixMillis, Verdict, VerifyAgainReason, VerifyWhen, WorkId,
 };
 use plumage_kernel::{GateKind, ItemEdit, ItemField, MergeWait, Withdrawal};
 use plumage_protocol::board::v1 as pb;
@@ -92,6 +92,8 @@ pub fn item(item: &Item) -> pb::Item {
         reworks: text(item.links.reworks.as_ref()),
         decided_in: text(item.links.decided_in.as_ref()),
         project: text(item.links.project.as_ref()),
+        suspended: item.suspended.as_ref().map(suspension),
+        waits_on_suspended: Vec::new(),
         decision: text(item.links.decision.as_ref()),
         claimed_before: item.claimed_before,
         picked_up_at_ms: item.picked_up_at().map(UnixMillis::get),
@@ -124,6 +126,29 @@ pub fn item(item: &Item) -> pb::Item {
                 behind: Vec::new(),
             })
             .collect(),
+    }
+}
+
+pub fn suspension(suspension: &Suspension) -> pb::Suspension {
+    pb::Suspension {
+        by: suspension.by.to_string(),
+        at_ms: suspension.at.get(),
+        ends_sessions: suspension.ends_sessions,
+    }
+}
+
+pub fn behind_suspended(shown: pb::Item, behind: Option<&Vec<(ItemName, ProjectId)>>) -> pb::Item {
+    let waits_on_suspended = behind
+        .into_iter()
+        .flatten()
+        .map(|(item, project)| pb::SuspendedWork {
+            item: item.to_string(),
+            project: project.to_string(),
+        })
+        .collect();
+    pb::Item {
+        waits_on_suspended,
+        ..shown
     }
 }
 
@@ -431,13 +456,16 @@ pub fn item_view(view: &ItemView) -> pb::GetItemResponse {
     let detail = &view.detail;
     pb::GetItemResponse {
         now_ms: view.now.get(),
-        item: Some(waiting(
-            &detail.item,
-            Some(&view.waits_on_withdrawn),
-            view.verified,
-            view.repo_gap.as_ref(),
-            &view.in_progress,
-            view.awaiting_design,
+        item: Some(behind_suspended(
+            waiting(
+                &detail.item,
+                Some(&view.waits_on_withdrawn),
+                view.verified,
+                view.repo_gap.as_ref(),
+                &view.in_progress,
+                view.awaiting_design,
+            ),
+            Some(&view.waits_on_suspended),
         )),
         brief: Some(brief(&detail.item.brief)),
         links: Some(links(&detail.item.links, view.awaiting_design)),
@@ -661,6 +689,7 @@ pub fn release_reason(field: &'static str, raw: i32) -> Result<ReleaseReason, Fi
             pb::ReleaseReason::PausedTooLong => ReleaseReason::PausedTooLong,
             pb::ReleaseReason::PlumeRemoved => ReleaseReason::PlumeRemoved,
             pb::ReleaseReason::Overlapping => ReleaseReason::Overlapping,
+            pb::ReleaseReason::ProjectSuspended => ReleaseReason::ProjectSuspended,
         })
         .map_err(|error| violation(field, &error))
 }
