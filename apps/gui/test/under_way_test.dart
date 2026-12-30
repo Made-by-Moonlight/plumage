@@ -760,4 +760,100 @@ void main() {
     await tester.pump();
     expect(find.text('Add a gate'), findsNothing);
   });
+
+  group('suspending a project', () {
+    final since = DateTime(2026, 12, 28, 12).millisecondsSinceEpoch;
+
+    testWidgets('a project row offers Suspend and asks to suspend it', (
+      tester,
+    ) async {
+      final desk = FakeProjectDesk();
+      await shown(
+        tester,
+        underWayOf([
+          project('Plumage', [moving]),
+        ]),
+        projectDesk: desk,
+      );
+
+      expect(find.text('Resume'), findsNothing);
+      await tester.tap(find.text('Suspend'));
+      await tester.pump();
+
+      expect(desk.calls, ['suspend plumage']);
+    });
+
+    testWidgets('a suspended project comes last, folded, and says since when', (
+      tester,
+    ) async {
+      final desk = FakeProjectDesk();
+      await shown(
+        tester,
+        underWayOf([
+          project('Murmur', [moving]),
+          project('Finch', [asking], suspendedAt: since),
+        ]),
+        projectDesk: desk,
+      );
+
+      expect(find.text('Suspended since 28 Dec'), findsOneWidget);
+      expect(
+        tester.getTopLeft(find.text('Finch')).dy,
+        greaterThan(tester.getTopLeft(find.text('Murmur')).dy),
+      );
+      expect(
+        find.textContaining('Title of asking', findRichText: true),
+        findsNothing,
+      );
+      expect(
+        find.textContaining('Title of moving', findRichText: true),
+        findsOneWidget,
+      );
+      expect(find.text('Resume'), findsOneWidget);
+      expect(find.text('Suspend'), findsOneWidget);
+
+      await tester.tap(find.text('Resume'));
+      await tester.pump();
+      expect(desk.calls, ['resume finch']);
+    });
+
+    testWidgets('what waits for you inside is shown but not counted', (
+      tester,
+    ) async {
+      await shown(
+        tester,
+        underWayOf([
+          project('Finch', [asking], suspendedAt: since),
+        ]),
+      );
+
+      expect(find.text('1 feature under way, 0 need you'), findsOneWidget);
+      expect(find.text('1 needs you'), findsNothing);
+      await tester.tap(find.text('Finch'));
+      await tester.pump();
+      expect(
+        find.textContaining('Title of asking', findRichText: true),
+        findsOneWidget,
+      );
+      expect(
+        find.textContaining('Should withdrawn items have a Remove button?'),
+        findsOneWidget,
+      );
+    });
+
+    testWidgets('a suspended project with nothing under way can be resumed', (
+      tester,
+    ) async {
+      final desk = FakeProjectDesk();
+      await shown(
+        tester,
+        underWayOf([project('Finch', [], suspendedAt: since)]),
+        projectDesk: desk,
+      );
+
+      await tester.tap(find.text('Resume'));
+      await tester.pump();
+      expect(desk.calls, ['resume finch']);
+    });
+  });
 }

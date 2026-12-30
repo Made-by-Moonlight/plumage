@@ -101,7 +101,31 @@ String projectKey(ProjectFeaturesDto project) => project.id ?? '';
 
 String projectName(ProjectFeaturesDto project) => project.title ?? otherWork;
 
+const _months = [
+  'Jan',
+  'Feb',
+  'Mar',
+  'Apr',
+  'May',
+  'Jun',
+  'Jul',
+  'Aug',
+  'Sep',
+  'Oct',
+  'Nov',
+  'Dec',
+];
+
+String suspendedSince(int at) {
+  final day = DateTime.fromMillisecondsSinceEpoch(at);
+  return 'Suspended since ${day.day} ${_months[day.month - 1]}';
+}
+
 String projectNote(ProjectFeaturesDto project) {
+  final suspended = project.suspendedAt;
+  if (suspended != null) {
+    return suspendedSince(suspended);
+  }
   final need = project.needingYou;
   if (need > 0) {
     return need == 1 ? '1 needs you' : '$need need you';
@@ -114,6 +138,11 @@ typedef SignOffDesign = Future<ProjectFailure?> Function(
   String name,
   int version,
 );
+
+typedef SuspendProject = Future<ProjectFailure?> Function(
+  String project, {
+  required bool suspend,
+});
 
 class WorkScreen extends StatelessWidget {
   const WorkScreen({
@@ -131,6 +160,7 @@ class WorkScreen extends StatelessWidget {
     required this.desk,
     required this.onSignOff,
     required this.onChangeGates,
+    required this.onSuspend,
     this.isPaused = false,
     this.today,
   });
@@ -148,6 +178,7 @@ class WorkScreen extends StatelessWidget {
   final BoardDesk desk;
   final SignOffDesign onSignOff;
   final ChangeGates onChangeGates;
+  final SuspendProject onSuspend;
   final bool isPaused;
   final DateTime? today;
 
@@ -188,6 +219,7 @@ class WorkScreen extends StatelessWidget {
       desk: desk,
       onSignOff: onSignOff,
       onChangeGates: onChangeGates,
+      onSuspend: onSuspend,
       onOpenFeature: onOpenFeature,
       isPaused: isPaused,
       today: today,
@@ -290,6 +322,7 @@ class UnderWayView extends StatefulWidget {
     required this.desk,
     required this.onSignOff,
     required this.onChangeGates,
+    required this.onSuspend,
     required this.onOpenFeature,
     this.isPaused = false,
     this.today,
@@ -301,6 +334,7 @@ class UnderWayView extends StatefulWidget {
   final BoardDesk desk;
   final SignOffDesign onSignOff;
   final ChangeGates onChangeGates;
+  final SuspendProject onSuspend;
   final ValueChanged<String> onOpenFeature;
   final bool isPaused;
   final DateTime? today;
@@ -316,11 +350,12 @@ class _UnderWayViewState extends State<UnderWayView> {
   final Set<String> everything = {};
   final Set<String> editing = {};
 
-  bool isOpen(String key, int index, int matching) {
+  bool isOpen(String key, int index, int matching, {required bool suspended}) {
     if (filter != WorkFilter.all) {
       return matching > 0;
     }
-    return opened.contains(key) || (index == 0 && !closed.contains(key));
+    return opened.contains(key) ||
+        (index == 0 && !suspended && !closed.contains(key));
   }
 
   void toggle(String key, bool wasOpen) => setState(() {
@@ -441,6 +476,15 @@ class _UnderWayViewState extends State<UnderWayView> {
     }
   }
 
+  Future<void> suspend(String project, {required bool suspend}) async {
+    final failure = await widget.onSuspend(project, suspend: suspend);
+    if (failure != null && mounted) {
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text(projectFailureMessage(failure))));
+    }
+  }
+
   Widget _projects(UnderWayDto shown, bool compact) {
     final busiest = shown.projects.fold<int>(
       0,
@@ -457,7 +501,12 @@ class _UnderWayViewState extends State<UnderWayView> {
       if (filter != WorkFilter.all && matching.isEmpty) {
         continue;
       }
-      final open = isOpen(key, index, matching.length);
+      final open = isOpen(
+        key,
+        index,
+        matching.length,
+        suspended: project.suspendedAt != null,
+      );
       sections.add(
         ProjectSection(
           project: project,
@@ -466,6 +515,7 @@ class _UnderWayViewState extends State<UnderWayView> {
           isOpen: open,
           showsAll: filter != WorkFilter.all || everything.contains(key),
           onToggle: () => toggle(key, open),
+          onSuspend: (value) => unawaited(suspend(key, suspend: value)),
           onShowAll: () => setState(() => everything.add(key)),
           onSignOff: (sign) => unawaited(signOff(sign)),
           isEditingGates: editing.contains(key),
@@ -607,6 +657,7 @@ class ProjectSection extends StatelessWidget {
     required this.isOpen,
     required this.showsAll,
     required this.onToggle,
+    required this.onSuspend,
     required this.onShowAll,
     required this.onSignOff,
     required this.isEditingGates,
@@ -621,6 +672,7 @@ class ProjectSection extends StatelessWidget {
   final bool isOpen;
   final bool showsAll;
   final VoidCallback onToggle;
+  final ValueChanged<bool> onSuspend;
   final VoidCallback onShowAll;
   final ValueChanged<SignOffDto> onSignOff;
   final bool isEditingGates;
@@ -637,6 +689,7 @@ class ProjectSection extends StatelessWidget {
     final hidden = rows.length - listed.length;
     final name = projectName(project);
     final needs = project.needingYou > 0;
+    final suspended = project.suspendedAt != null;
     return Container(
       decoration: BoxDecoration(
         border: Border(top: BorderSide(color: colors.line)),
@@ -714,6 +767,14 @@ class ProjectSection extends StatelessWidget {
                         ),
                       ),
                     ),
+                    if (project.id != null)
+                      SizedBox(
+                        width: 96,
+                        child: TextButton(
+                          onPressed: () => onSuspend(!suspended),
+                          child: Text(suspended ? 'Resume' : 'Suspend'),
+                        ),
+                      ),
                   ],
                 ),
               ),

@@ -497,6 +497,16 @@ class ClientProjectDesk implements ProjectDesk {
   );
 
   @override
+  Future<ProjectFailure?> suspendProject(
+    String project, {
+    required bool suspend,
+  }) => call(
+    (client) => suspend
+        ? client.suspendProject(project: project)
+        : client.unsuspendProject(project: project),
+  );
+
+  @override
   Future<ProjectFailure?> acceptProposal(String project, String proposal) =>
       call(
         (client) =>

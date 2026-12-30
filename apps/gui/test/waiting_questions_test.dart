@@ -128,6 +128,7 @@ void main() {
     tags: const [],
     questionId: questionId,
     withdrawn: false,
+    projectSuspended: false,
     linkLines: const [],
     chain: const [],
   );

@@ -33,9 +33,44 @@ class BoardScreen extends StatefulWidget {
 
 enum BoardView { columns, decisions }
 
+int suspendedCards(BoardDto board) => {
+  for (final card in [
+    ...board.waiting.cards,
+    for (final column in board.columns) ...column.cards,
+  ])
+    if (card.projectSuspended) card.name,
+}.length;
+
+BoardDto withoutSuspended(BoardDto board) {
+  ColumnDto kept(ColumnDto column) => ColumnDto(
+    id: column.id,
+    heading: column.heading,
+    cards: [
+      for (final card in column.cards)
+        if (!card.projectSuspended) card,
+    ],
+  );
+  return BoardDto(
+    waiting: kept(board.waiting),
+    columns: [for (final column in board.columns) kept(column)],
+    decisions: [
+      for (final group in board.decisions)
+        DecisionGroupDto(
+          heading: group.heading,
+          decisionId: group.decisionId,
+          rows: [
+            for (final row in group.rows)
+              if (!row.card.projectSuspended) row,
+          ],
+        ),
+    ],
+  );
+}
+
 class _BoardScreenState extends State<BoardScreen> {
   BoardView view = BoardView.columns;
   bool showWithdrawn = false;
+  bool showSuspended = false;
   String? selected;
 
   void select(String name) => setState(() => selected = name);
@@ -59,7 +94,10 @@ class _BoardScreenState extends State<BoardScreen> {
   @override
   Widget build(BuildContext context) {
     final colors = PlumageTheme.of(context);
-    final shown = widget.board;
+    final everything = widget.board;
+    final shown = everything == null || showSuspended
+        ? everything
+        : withoutSuspended(everything);
     final problem = widget.failure;
     final offer = widget.offer;
     final desk = widget.desk;
@@ -104,6 +142,10 @@ class _BoardScreenState extends State<BoardScreen> {
                   showWithdrawn: showWithdrawn,
                   onShowWithdrawn: (next) =>
                       setState(() => showWithdrawn = next),
+                  suspended: suspendedCards(everything!),
+                  showSuspended: showSuspended,
+                  onShowSuspended: (next) =>
+                      setState(() => showSuspended = next),
                   onView: (next) => setState(() => view = next),
                   onClear: clear,
                 ),
@@ -184,6 +226,9 @@ class BoardToolbar extends StatelessWidget {
     required this.withdrawn,
     required this.showWithdrawn,
     required this.onShowWithdrawn,
+    required this.suspended,
+    required this.showSuspended,
+    required this.onShowSuspended,
     required this.onView,
     required this.onClear,
   });
@@ -193,6 +238,9 @@ class BoardToolbar extends StatelessWidget {
   final int withdrawn;
   final bool showWithdrawn;
   final ValueChanged<bool> onShowWithdrawn;
+  final int suspended;
+  final bool showSuspended;
+  final ValueChanged<bool> onShowSuspended;
   final ValueChanged<BoardView> onView;
   final VoidCallback onClear;
 
@@ -222,6 +270,12 @@ class BoardToolbar extends StatelessWidget {
             label: Text('Withdrawn ($withdrawn)'),
             selected: showWithdrawn,
             onSelected: onShowWithdrawn,
+          ),
+        if (suspended > 0)
+          FilterChip(
+            label: Text('Suspended ($suspended)'),
+            selected: showSuspended,
+            onSelected: onShowSuspended,
           ),
         if (name != null) ...[
           Text(

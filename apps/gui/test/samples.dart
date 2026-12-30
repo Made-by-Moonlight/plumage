@@ -32,6 +32,7 @@ const waitingCard = CardDto(
   tags: [],
   questionId: 'greeting-q1',
   withdrawn: false,
+  projectSuspended: false,
   linkLines: [],
   chain: [],
 );
@@ -50,6 +51,7 @@ const mergeCard = CardDto(
   mergeGate: 'Your approval',
   mergePullRequest: 'https://forge.test/pull/1',
   withdrawn: false,
+  projectSuspended: false,
   linkLines: [],
   chain: [],
 );
@@ -71,6 +73,7 @@ const columns = [
         when: 'renewed 20 s ago',
         tags: ['auth', 'sessions'],
         withdrawn: false,
+        projectSuspended: false,
         linkLines: [],
         chain: [],
       ),
@@ -91,6 +94,7 @@ const columns = [
         when: 'added 2 min ago',
         tags: ['auth'],
         withdrawn: false,
+        projectSuspended: false,
         linkLines: [],
         chain: [],
       ),
@@ -677,6 +681,12 @@ class FakeProjectDesk implements ProjectDesk {
     String gate,
     int place,
   ) => did('gates $project ${operation.name} $gate $place');
+
+  @override
+  Future<ProjectFailure?> suspendProject(
+    String project, {
+    required bool suspend,
+  }) => did('${suspend ? 'suspend' : 'resume'} $project');
 
   @override
   Future<ProjectFailure?> acceptProposal(String project, String proposal) =>
@@ -1918,6 +1928,7 @@ CardDto _showcaseCard(
   tags: tags,
   questionId: questionId,
   withdrawn: false,
+  projectSuspended: false,
   linkLines: const [],
   chain: const [],
 );
@@ -2196,15 +2207,17 @@ ProjectFeaturesDto project(
   Uint32List? activity,
   List<GateDto> gates = const [],
   List<GateAddDto> addable = const [],
+  int? suspendedAt,
 }) => ProjectFeaturesDto(
   id: title?.toLowerCase(),
   title: title,
   features: features,
   gates: gates,
   addableGates: addable,
-  needingYou: features
-      .where((one) => one.attention == AttentionDto.needsYou)
-      .length,
+  suspendedAt: suspendedAt,
+  needingYou: suspendedAt != null
+      ? 0
+      : features.where((one) => one.attention == AttentionDto.needsYou).length,
   waiting: features
       .where((one) => one.attention == AttentionDto.waiting)
       .length,

@@ -78,7 +78,7 @@ pub use plumage_client_domain::{
     ClusterBy, Column, ColumnKind, DEFAULT_HOPS, DecisionGroup, DecisionNode, EntryKind, EventKind,
     FOCUS_REACH, Feature, FeatureEvent, FeatureLine, FeaturePage, Filter as BrainFilter, Focus,
     Footprint, Found as BrainFound, Freshness as BrainFreshness, GateStop, GaveUp,
-    Graph as BrainGraph, HeldBack, How as BrainHow, IssueReading, IssueText, ItemDetail,
+    Graph as BrainGraph, HeldBack, Home, How as BrainHow, IssueReading, IssueText, ItemDetail,
     Layout as BrainLayout, LineageGraph, LinkedIssue, Links, MOST_HOPS, MoneyError, Neighbour,
     Overlap, PLUME_PRESENT, Pausing, ProgressEntry, ProjectFeatures, QuestionNode, QuestionsView,
     ROOST_SILENT, RepoWanted, ReworkLink, Row as BrainRow, RunCost, Said, Scope as BrainScope,

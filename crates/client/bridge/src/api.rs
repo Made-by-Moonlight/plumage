@@ -106,6 +106,7 @@ pub struct CardDto {
     pub merge_gate: Option<String>,
     pub merge_pull_request: Option<String>,
     pub withdrawn: bool,
+    pub project_suspended: bool,
     pub link_lines: Vec<String>,
     pub waits_summary: Option<String>,
     pub chain: Vec<String>,
@@ -659,6 +660,7 @@ fn card_dto(card: &Card, view: &BoardView) -> CardDto {
             .as_ref()
             .map(|wait| wait.pull_request.to_string()),
         withdrawn: card.withdrawn.is_some(),
+        project_suspended: card.suspended.is_some(),
         link_lines: links.map_or_else(Vec::new, CardLinks::lines),
         waits_summary: links.and_then(CardLinks::summary),
         chain: links.map_or_else(Vec::new, |links| {

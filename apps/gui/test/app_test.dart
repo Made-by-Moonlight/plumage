@@ -79,6 +79,7 @@ void main() {
       when: 'added 2 min ago',
       tags: [],
       withdrawn: false,
+      projectSuspended: false,
       linkLines: [],
       chain: [],
     );
@@ -115,6 +116,7 @@ void main() {
       when: 'renewed 20 s ago',
       tags: [],
       withdrawn: false,
+      projectSuspended: false,
       linkLines: [],
       chain: [],
     );
@@ -444,6 +446,7 @@ void main() {
                     when: 'withdrawn by kit 1 min ago',
                     tags: [],
                     withdrawn: true,
+                    projectSuspended: false,
                     linkLines: [],
                     chain: [],
                   ),
@@ -456,6 +459,60 @@ void main() {
       );
       expect(find.text('withdrawn'), findsOneWidget);
       expect(find.text('Withdrawn: The plan changed.'), findsOneWidget);
+    });
+
+    testWidgets('Planned leaves suspended projects out unless chosen', (
+      tester,
+    ) async {
+      CardDto card(String name, String subtitle, {bool suspended = false}) =>
+          CardDto(
+            name: name,
+            title: 'Title of $name',
+            subtitle: subtitle,
+            kind: CardKind.work,
+            level: CardLevel.standard,
+            priority: false,
+            status: CardStatus.open,
+            when: suspended
+                ? 'its project is suspended'
+                : 'waits on a suspended project',
+            tags: const [],
+            withdrawn: false,
+            projectSuspended: suspended,
+            linkLines: const [],
+            chain: const [],
+          );
+      await tester.pumpWidget(
+        app(
+          board: BoardDto(
+            waiting: boardWith(const []).waiting,
+            columns: [
+              ColumnDto(
+                id: ColumnId.open,
+                heading: 'Open',
+                cards: [
+                  card('song', 'finch was suspended by ana', suspended: true),
+                  card('tune', 'Waits on song in finch, which is suspended'),
+                ],
+              ),
+            ],
+            decisions: const [],
+          ),
+        ),
+      );
+
+      expect(find.text('Title of song'), findsNothing);
+      expect(find.text('Title of tune'), findsOneWidget);
+      expect(
+        find.text('Waits on song in finch, which is suspended'),
+        findsOneWidget,
+      );
+      expect(find.text('Suspended (1)'), findsOneWidget);
+
+      await tester.tap(find.text('Suspended (1)'));
+      await tester.pump();
+
+      expect(find.text('Title of song'), findsOneWidget);
     });
 
     testWidgets('a card shows non-standard levels on the board', (
@@ -482,6 +539,7 @@ void main() {
                     when: 'added 1 min ago',
                     tags: [],
                     withdrawn: false,
+                    projectSuspended: false,
                     linkLines: [],
                     chain: [],
                   ),
@@ -496,6 +554,7 @@ void main() {
                     when: 'added 1 min ago',
                     tags: [],
                     withdrawn: false,
+                    projectSuspended: false,
                     linkLines: [],
                     chain: [],
                   ),
@@ -510,6 +569,7 @@ void main() {
                     when: 'added 1 min ago',
                     tags: [],
                     withdrawn: false,
+                    projectSuspended: false,
                     linkLines: [],
                     chain: [],
                   ),
@@ -538,6 +598,7 @@ void main() {
       when: 'done 1 min ago',
       tags: [],
       withdrawn: false,
+      projectSuspended: false,
       linkLines: ['holds up adapter'],
       chain: ['adapter', 'budget', 'port'],
     );
@@ -552,6 +613,7 @@ void main() {
       when: 'added 2 min ago',
       tags: [],
       withdrawn: false,
+      projectSuspended: false,
       linkLines: ['waits on port ✓', 'holds up budget'],
       chain: ['adapter', 'budget', 'port'],
     );
@@ -566,6 +628,7 @@ void main() {
       when: 'added 1 min ago',
       tags: [],
       withdrawn: false,
+      projectSuspended: false,
       linkLines: ['waits on adapter'],
       waitsSummary: 'waits on 1 item',
       chain: ['adapter', 'budget', 'port'],
@@ -581,6 +644,7 @@ void main() {
       when: 'added 3 min ago',
       tags: [],
       withdrawn: false,
+      projectSuspended: false,
       linkLines: [],
       chain: ['alone'],
     );
@@ -2952,6 +3016,7 @@ void main() {
       when: 'renewed 20 s ago',
       tags: [],
       withdrawn: false,
+      projectSuspended: false,
       linkLines: [],
       chain: [],
     );
