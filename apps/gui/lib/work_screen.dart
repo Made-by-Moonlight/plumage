@@ -946,7 +946,8 @@ class FeatureRow extends StatelessWidget {
                   style: TextButton.styleFrom(
                     foregroundColor: colors.accent,
                     minimumSize: const Size(0, 44),
-                    textStyle: const TextStyle(fontWeight: FontWeight.w600),
+                    textStyle: Theme.of(context).textTheme.labelLarge
+                        ?.copyWith(fontWeight: FontWeight.w600),
                   ),
                   child: const Text('Sign it off'),
                 ),

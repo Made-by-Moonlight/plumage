@@ -243,3 +243,298 @@ final underWayDesign = UnderWayDto(
   needingYou: 4,
   workingNow: 3,
 );
+
+ChatMessageDto _said(
+  String work,
+  String by,
+  String clock,
+  String text, {
+  bool me = false,
+  int at = 0,
+}) => ChatMessageDto(
+  work: work,
+  by: by,
+  isMe: me,
+  ago: '',
+  clock: clock,
+  atMillis: at,
+  day: 'Today',
+  text: text,
+  images: const [],
+  designs: const [],
+  proposals: const [],
+  sent: const [],
+);
+
+WorkDto _thread(
+  String id,
+  String label,
+  int replies,
+  String by,
+  String clock,
+  String latest, {
+  List<WaitingDto> waiting = const [],
+}) => WorkDto(
+  id: id,
+  label: label,
+  awaitingSignOff: const [],
+  archived: false,
+  waiting: waiting,
+  replies: replies,
+  latestReply: LatestReplyDto(
+    by: by,
+    isMe: by == 'you',
+    clock: clock,
+    text: latest,
+  ),
+);
+
+WaitingDto _asks(
+  String id,
+  String title,
+  String by,
+  String clock,
+  String ask,
+) => WaitingDto(
+  questionId: id,
+  itemTitle: title,
+  by: by,
+  clock: clock,
+  atMillis: 140200,
+  statement: StatementDto(
+    question: ask,
+    whyItMatters:
+        'A new plume has nothing to say for its first minute. A blank '
+        'line keeps everything in place, and nothing makes the list '
+        'shorter.',
+    facts: '',
+    choices: const [],
+  ),
+);
+
+final chatDesign = (() {
+  final ask = _asks(
+    'status-q1',
+    'Plume status',
+    'wren',
+    '14:02',
+    'Should a plume with no status yet show a blank line, or nothing?',
+  );
+  final open = [
+    _thread(
+      'tray-on-mac',
+      'Tray on Mac',
+      4,
+      'aerie',
+      '13:25',
+      'Great. I will post the steps here when the download is ready.',
+    ),
+    _thread(
+      'plume-status',
+      'Plume status',
+      4,
+      'wren',
+      '14:02',
+      'Should a plume with no status yet show a blank line, or nothing?',
+      waiting: [ask],
+    ),
+    _thread(
+      'reply-view',
+      'Reply view',
+      3,
+      'aerie',
+      '13:52',
+      'They are in order now, and the question is only highlighted.',
+      waiting: [
+        _asks(
+          'reply-q1',
+          'Reply view',
+          'aerie',
+          '13:52',
+          'Should the answer go in the thread or the chat?',
+        ),
+      ],
+    ),
+  ];
+  final messages = [
+    _said(
+      'tray-on-mac',
+      'you',
+      '10:02',
+      'The tray needs to work on a Mac. Can we find out why it quits there?',
+      me: true,
+      at: 1,
+    ),
+    _said('tray-on-mac', 'aerie', '13:25', 'Great.', at: 2),
+    _said(
+      'plume-status',
+      'you',
+      '11:15',
+      'Show what each plume is doing in the app: what it says, and what '
+          'Plumage can see.',
+      me: true,
+      at: 3,
+    ),
+    _said(
+      'plume-status',
+      'aerie',
+      '11:16',
+      'I would keep two lines, the plume\'s own and Plumage\'s, each with '
+          'how old it is. Does that work?',
+      at: 4,
+    ),
+    _said('plume-status', 'you', '11:18', 'Yes, do that.', me: true, at: 5),
+    _said(
+      'plume-status',
+      'aerie',
+      '11:19',
+      'It is in the spec, and being built.',
+      at: 6,
+    ),
+    _said(
+      'updates',
+      'aerie',
+      '12:40',
+      'Updates on finished work is merged. Each piece now says when it '
+          'landed. Nothing needed you.',
+      at: 8,
+    ),
+    _said(
+      'reply-view',
+      'you',
+      '13:30',
+      'The reply view is hard to follow. Can you draw something simpler?',
+      me: true,
+      at: 9,
+    ),
+    _said('reply-view', 'aerie', '13:52', 'They are in order now.', at: 10),
+  ];
+  return FakeProjectDesk(
+    projects: [
+      ProjectSummaryDto(id: 'plumage', title: 'Plumage', open: open),
+      const ProjectSummaryDto(
+        id: 'ninox',
+        title: 'Ninox',
+        open: [
+          WorkDto(
+            id: 'panes',
+            label: 'Split panes',
+            awaitingSignOff: [],
+            archived: false,
+            waiting: [
+              WaitingDto(
+                questionId: 'panes-q1',
+                itemTitle: 'Split panes',
+                by: 'kite',
+                clock: '10:00',
+                atMillis: 1,
+                statement: StatementDto(
+                  question: 'Convert saved sessions?',
+                  whyItMatters: 'They would otherwise be lost.',
+                  facts: '',
+                  choices: [],
+                ),
+              ),
+            ],
+            replies: 0,
+          ),
+        ],
+      ),
+      for (final name in ['Murmur', 'Website', 'Homebrew tap'])
+        ProjectSummaryDto(id: name.toLowerCase(), title: name, open: const []),
+    ],
+    chat: ProjectDto(
+      id: 'plumage',
+      title: 'Plumage',
+      open: open,
+      messages: messages,
+    ),
+  );
+})();
+
+int _at24(int hour, int minute) =>
+    DateTime(2026, 1, 1, hour, minute).millisecondsSinceEpoch;
+
+final watchDesign = WatchDto(
+  plume: 'wren',
+  title: 'Show both lines in the app',
+  sub: 'Being built by wren, on claude sonnet, for 14 min, \$0.31',
+  pulse: WatchPulseDto.live,
+  live: 'Live. Watching does not disturb it.',
+  lines: [
+    WatchLineDto(
+      at: _at24(14, 21),
+      kind: WatchKindDto.thought,
+      text:
+          'The person chose a blank line for a plume with no status yet. So '
+          'the row keeps its height, and I should not hide it.',
+      output: '',
+      result: '',
+    ),
+    WatchLineDto(
+      at: _at24(14, 21),
+      kind: WatchKindDto.command,
+      text: 'rg -n "StatusLine" apps/gui/lib',
+      output:
+          'apps/gui/lib/item_sheet.dart:212:  class StatusLine extends '
+          'StatelessWidget {\napps/gui/lib/board_screen.dart:388:      '
+          'StatusLine(said: item.said),',
+      outcome: WatchOutcomeDto.passed,
+      result: '0.1 s',
+    ),
+    WatchLineDto(
+      at: _at24(14, 22),
+      kind: WatchKindDto.said,
+      text: 'Both places use the same widget, so one change covers them.',
+      output: '',
+      result: '',
+    ),
+    WatchLineDto(
+      at: _at24(14, 23),
+      kind: WatchKindDto.command,
+      text: 'edit apps/gui/lib/item_sheet.dart',
+      output: '',
+      outcome: WatchOutcomeDto.passed,
+      result: '+18 -4',
+    ),
+    WatchLineDto(
+      at: _at24(14, 24),
+      kind: WatchKindDto.command,
+      text: 'flutter test test/status_line_test.dart',
+      output:
+          '00:07 +2 -1: a plume with no status keeps its row\n'
+          '  Expected: height 20\n    Actual: height 0',
+      outcome: WatchOutcomeDto.failed,
+      result: 'failed, 9 s',
+    ),
+    WatchLineDto(
+      at: _at24(14, 25),
+      kind: WatchKindDto.thought,
+      text:
+          'The test is right. An empty Text has no height here, so the row '
+          'collapses. I will give the row a fixed height rather than put a '
+          'space in the text, because a screen reader would read the space '
+          'out.',
+      output: '',
+      result: '',
+    ),
+    WatchLineDto(
+      at: _at24(14, 26),
+      kind: WatchKindDto.command,
+      text: 'edit apps/gui/lib/item_sheet.dart',
+      output: '',
+      outcome: WatchOutcomeDto.passed,
+      result: '+3 -1',
+    ),
+    WatchLineDto(
+      at: _at24(14, 27),
+      kind: WatchKindDto.command,
+      text: 'flutter test',
+      output:
+          '00:11 +148: all rows keep their height\n'
+          '00:12 +149: a long status is cut off with a full version on hover',
+      outcome: WatchOutcomeDto.running,
+      result: 'running',
+    ),
+  ],
+);

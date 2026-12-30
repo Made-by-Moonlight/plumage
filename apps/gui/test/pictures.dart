@@ -156,7 +156,7 @@ Set<String> lettersMissing(RenderObject root, FontCoverage fonts) {
     final text = one.text;
     if (text != null) {
       final families = [
-        style?.fontFamily ?? 'Roboto',
+        style?.fontFamily ?? 'Ahem',
         ...?style?.fontFamilyFallback,
       ];
       for (final rune in text.runes) {
