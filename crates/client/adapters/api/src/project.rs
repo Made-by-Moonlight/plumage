@@ -1,13 +1,16 @@
 use plumage_client_app::{
-    Accepted, Archival, Assignee, OpenWork, OtherWork, ProjectApi, ProjectApiError, ProjectGates,
-    ProjectList, ProjectOpen, ProjectView, Proposing, WorkBrief,
+    Accepted, Archival, Assignee, IdeaSourceView, IdeaView, OpenWork, OtherWork, ProjectApi,
+    ProjectApiError, ProjectGates, ProjectIdeas, ProjectList, ProjectOpen, ProjectView, Proposing,
+    Suspended, WorkBrief,
 };
 use plumage_kernel::{
-    ChatFiling, ChatImage, ChatMessage, ChatProposal, CheckCommand, DesignPreview, DesignVersion,
-    DraftItem, Fault, FeatureItem, GateChange, GateRecord, Handled, ItemName, KeptDesign, Line,
-    MergeGates, Outcome, PlumeName, Preview, PreviewFailure, Previewed, Project, ProjectId,
-    ProposalId, Prose, QuestionId, RepoName, SentItem, SignOff, Title, UnixMillis, Work, WorkId,
-    WorkIdeas, WorkState,
+    AnswerText, BuiltDifferently, ChatFiling, ChatImage, ChatMessage, ChatProposal, CheckCommand,
+    DesignPreview, DesignVersion, DraftItem, Fault, FeatureItem, GateChange, GateRecord, Given,
+    Giver, Handled, IdeaLevel, ItemName, KeptDesign, Line, MergeGates, NamedWork, Outcome,
+    PlumeName, Preview, PreviewFailure, Previewed, Project, ProjectId, ProposalId, Prose,
+    QuestionId, RepoName, SentItem, Settlement, SignOff, Spec, SpecCause, SpecLine, SpecLineId,
+    SpecWording, Suspension, Title, Told, TrackerName, UnixMillis, Work, WorkId, WorkIdeas,
+    WorkRef, WorkState, WorkWait, WorkWaits,
 };
 use plumage_protocol::brain::v1::FeatureItem as BrainFeatureItem;
 use plumage_protocol::project::v1 as pb;
@@ -74,6 +77,65 @@ fn gate_change_request(
     }
 }
 
+fn tracker_name(field: &'static str, raw: &str) -> Result<TrackerName, WireError> {
+    TrackerName::parse(raw).map_err(|source| WireError::BadTrackerName { field, source })
+}
+
+fn wire_idea_level(level: IdeaLevel) -> pb::IdeaLevel {
+    match level {
+        IdeaLevel::Keep => pb::IdeaLevel::Keep,
+        IdeaLevel::WorkItOut => pb::IdeaLevel::WorkItOut,
+        IdeaLevel::BuildIt => pb::IdeaLevel::BuildIt,
+    }
+}
+
+fn idea_level(raw: i32) -> Result<IdeaLevel, WireError> {
+    match pb::IdeaLevel::try_from(raw) {
+        Ok(pb::IdeaLevel::Keep) => Ok(IdeaLevel::Keep),
+        Ok(pb::IdeaLevel::WorkItOut) => Ok(IdeaLevel::WorkItOut),
+        Ok(pb::IdeaLevel::BuildIt) => Ok(IdeaLevel::BuildIt),
+        Ok(pb::IdeaLevel::Unspecified) | Err(_) => Err(WireError::UnknownIdeaLevel(raw)),
+    }
+}
+
+fn idea_told(raw: i32) -> Result<Told, WireError> {
+    match pb::IdeaTold::try_from(raw) {
+        Ok(pb::IdeaTold::Nothing) => Ok(Told::Nothing),
+        Ok(pb::IdeaTold::Started) => Ok(Told::Started),
+        Ok(pb::IdeaTold::NeedsPerson) => Ok(Told::NeedsPerson),
+        Ok(pb::IdeaTold::Closed) => Ok(Told::Closed),
+        Ok(pb::IdeaTold::Unspecified) | Err(_) => Err(WireError::UnknownIdeaTold(raw)),
+    }
+}
+
+fn idea_source(sent: &pb::IdeaSource) -> Result<IdeaSourceView, WireError> {
+    Ok(IdeaSourceView {
+        owner: tracker_name("source.owner", &sent.owner)?,
+        repo: tracker_name("source.repo", &sent.repo)?,
+        people: sent
+            .people
+            .iter()
+            .map(|login| tracker_name("source.people", login))
+            .collect::<Result<_, _>>()?,
+        connected_at: UnixMillis::new(sent.connected_at_ms),
+    })
+}
+
+fn idea_view(sent: &pb::Idea) -> Result<IdeaView, WireError> {
+    Ok(IdeaView {
+        number: sent.number,
+        level: idea_level(sent.level)?,
+        title: sent.title.clone(),
+        held: sent.held,
+        work: (!sent.work.is_empty())
+            .then(|| wire::work_id("idea.work", &sent.work))
+            .transpose()?,
+        told: idea_told(sent.told)?,
+        blocked_by: sent.blocked_by.clone(),
+        url: sent.url.clone(),
+    })
+}
+
 fn design_version(sent: &pb::DesignVersion) -> Result<DesignVersion, WireError> {
     Ok(DesignVersion {
         name: text("design.name", Line::parse)(&sent.name)?,
@@ -125,6 +187,110 @@ fn signed_off(sent: &pb::DesignSignOff) -> Result<SignOff, WireError> {
     })
 }
 
+fn spec_cause(field: &'static str, sent: Option<&pb::SpecLink>) -> Result<SpecCause, WireError> {
+    let link = sent.ok_or(WireError::MissingSpecPart)?;
+    SpecCause::from_parts(&link.kind, &link.name)
+        .map_err(|source| WireError::BadSpecLink { field, source })
+}
+
+fn settlement(sent: Option<&pb::SpecLink>) -> Result<Settlement, WireError> {
+    let link = sent.ok_or(WireError::MissingSpecPart)?;
+    Settlement::from_parts(&link.kind, &link.name).map_err(|source| WireError::BadSpecLink {
+        field: "settled",
+        source,
+    })
+}
+
+fn spec_wording(sent: Option<&pb::SpecWording>) -> Result<SpecWording, WireError> {
+    let sent = sent.ok_or(WireError::MissingSpecPart)?;
+    Ok(SpecWording {
+        by: plume("spec.by", &sent.by)?,
+        at: UnixMillis::new(sent.at_ms),
+        text: text("spec.text", Line::parse)(&sent.text)?,
+        cause: spec_cause("spec.cause", sent.cause.as_ref())?,
+    })
+}
+
+fn spec_line(sent: &pb::SpecLine) -> Result<SpecLine, WireError> {
+    Ok(SpecLine {
+        id: SpecLineId::parse(&sent.id).map_err(|source| WireError::BadName {
+            field: "spec.id",
+            source,
+        })?,
+        first: spec_wording(sent.first.as_ref())?,
+        rewrites: sent
+            .rewrites
+            .iter()
+            .map(|wording| spec_wording(Some(wording)))
+            .collect::<Result<_, _>>()?,
+    })
+}
+
+fn spec_answer(sent: &pb::SpecAnswer) -> Result<Given, WireError> {
+    let by = plume("answer.by", &sent.by)?;
+    let giver = if sent.by_agent {
+        Giver::Agent {
+            plume: by,
+            for_person: if sent.for_person.is_empty() {
+                None
+            } else {
+                Some(plume("answer.for_person", &sent.for_person)?)
+            },
+        }
+    } else {
+        Giver::Person(by)
+    };
+    Ok(Given {
+        question: question_id("answer.question", &sent.question)?,
+        giver,
+        at: UnixMillis::new(sent.at_ms),
+        text: text("answer.text", AnswerText::parse)(&sent.text)?,
+    })
+}
+
+fn built_differently(sent: &pb::SpecBuiltDifferently) -> Result<BuiltDifferently, WireError> {
+    Ok(BuiltDifferently {
+        line: SpecLineId::parse(&sent.line).map_err(|source| WireError::BadName {
+            field: "built.line",
+            source,
+        })?,
+        item: name("built.item", &sent.item)?,
+        by: plume("built.by", &sent.by)?,
+        at: UnixMillis::new(sent.at_ms),
+        how: text("built.how", Line::parse)(&sent.how)?,
+        settled: settlement(sent.settled.as_ref())?,
+    })
+}
+
+fn wire_link((kind, name): (&'static str, String)) -> pb::SpecLink {
+    pb::SpecLink {
+        kind: kind.to_owned(),
+        name,
+    }
+}
+
+fn wire_work_ref(feature: &WorkRef) -> pb::WorkRef {
+    pb::WorkRef {
+        project: feature.project.to_string(),
+        work: feature.work.to_string(),
+    }
+}
+
+fn work_ref(field: &'static str, sent: Option<&pb::WorkRef>) -> Result<WorkRef, WireError> {
+    let sent = sent.ok_or(WireError::MissingWorkRef(field))?;
+    Ok(WorkRef {
+        project: project_id(field, &sent.project)?,
+        work: work_id(field, &sent.work)?,
+    })
+}
+
+fn named_work(sent: &pb::NamedWorkRef) -> Result<NamedWork, WireError> {
+    Ok(NamedWork {
+        work: work_ref("work_waits.work", sent.work.as_ref())?,
+        label: sent.label.clone(),
+    })
+}
+
 fn project_id(field: &'static str, raw: &str) -> Result<ProjectId, WireError> {
     ProjectId::parse(raw).map_err(|source| WireError::BadName { field, source })
 }
@@ -138,6 +304,7 @@ fn project(sent: &pb::Project) -> Result<Project, WireError> {
         id: project_id("project.id", &sent.id)?,
         title: Title::parse(&sent.title).map_err(WireError::BadTitle)?,
         created_at: UnixMillis::new(sent.created_at_ms),
+        suspended: sent.suspended.as_ref().map(wire::suspension).transpose()?,
     })
 }
 
@@ -508,6 +675,133 @@ impl ProjectApi for GrpcBoardApi {
         Ok(())
     }
 
+    async fn add_work_wait(&self, wait: &WorkWait) -> Result<(), ProjectApiError> {
+        self.project
+            .clone()
+            .add_work_wait(pb::AddWorkWaitRequest {
+                work: Some(wire_work_ref(&wait.work)),
+                needs: Some(wire_work_ref(&wait.needs)),
+            })
+            .await
+            .map_err(into_project_error)?;
+        Ok(())
+    }
+
+    async fn remove_work_wait(&self, wait: &WorkWait) -> Result<(), ProjectApiError> {
+        self.project
+            .clone()
+            .remove_work_wait(pb::RemoveWorkWaitRequest {
+                work: Some(wire_work_ref(&wait.work)),
+                needs: Some(wire_work_ref(&wait.needs)),
+            })
+            .await
+            .map_err(into_project_error)?;
+        Ok(())
+    }
+
+    async fn read_work_waits(&self, feature: &WorkRef) -> Result<WorkWaits, ProjectApiError> {
+        let response = self
+            .project
+            .clone()
+            .read_work_waits(pb::ReadWorkWaitsRequest {
+                work: Some(wire_work_ref(feature)),
+            })
+            .await
+            .map_err(into_project_error)?
+            .into_inner();
+        let named = |sent: &[pb::NamedWorkRef]| -> Result<Vec<NamedWork>, WireError> {
+            sent.iter().map(named_work).collect()
+        };
+        Ok(WorkWaits {
+            needs: named(&response.needs).map_err(unreadable)?,
+            needed_by: named(&response.needed_by).map_err(unreadable)?,
+        })
+    }
+
+    async fn connect_ideas(
+        &self,
+        by: &PlumeName,
+        project: &ProjectId,
+        owner: &TrackerName,
+        repo: &TrackerName,
+        people: &[TrackerName],
+    ) -> Result<(), ProjectApiError> {
+        self.project
+            .clone()
+            .connect_ideas(pb::ConnectIdeasRequest {
+                project: project.to_string(),
+                by: by.to_string(),
+                owner: owner.to_string(),
+                repo: repo.to_string(),
+                people: people.iter().map(ToString::to_string).collect(),
+            })
+            .await
+            .map_err(into_project_error)?;
+        Ok(())
+    }
+
+    async fn disconnect_ideas(
+        &self,
+        by: &PlumeName,
+        project: &ProjectId,
+    ) -> Result<(), ProjectApiError> {
+        self.project
+            .clone()
+            .disconnect_ideas(pb::DisconnectIdeasRequest {
+                project: project.to_string(),
+                by: by.to_string(),
+            })
+            .await
+            .map_err(into_project_error)?;
+        Ok(())
+    }
+
+    async fn set_idea_level(
+        &self,
+        by: &PlumeName,
+        project: &ProjectId,
+        number: u64,
+        level: IdeaLevel,
+    ) -> Result<(), ProjectApiError> {
+        self.project
+            .clone()
+            .set_idea_level(pb::SetIdeaLevelRequest {
+                project: project.to_string(),
+                by: by.to_string(),
+                number,
+                level: wire_idea_level(level).into(),
+            })
+            .await
+            .map_err(into_project_error)?;
+        Ok(())
+    }
+
+    async fn read_ideas(&self, project: &ProjectId) -> Result<ProjectIdeas, ProjectApiError> {
+        let response = self
+            .project
+            .clone()
+            .read_ideas(pb::ReadIdeasRequest {
+                project: project.to_string(),
+            })
+            .await
+            .map_err(into_project_error)?
+            .into_inner();
+        Ok(ProjectIdeas {
+            source: response
+                .source
+                .as_ref()
+                .map(idea_source)
+                .transpose()
+                .map_err(unreadable)?,
+            ideas: response
+                .ideas
+                .iter()
+                .map(idea_view)
+                .collect::<Result<_, _>>()
+                .map_err(unreadable)?,
+        })
+    }
+
     async fn restore_work(
         &self,
         project: &ProjectId,
@@ -827,6 +1121,128 @@ impl ProjectApi for GrpcBoardApi {
             .map_err(unreadable)
     }
 
+    async fn write_spec_line(
+        &self,
+        project: &ProjectId,
+        work: &WorkId,
+        by: &PlumeName,
+        text: &Line,
+        cause: &SpecCause,
+    ) -> Result<SpecLine, ProjectApiError> {
+        let response = self
+            .project
+            .clone()
+            .write_spec_line(pb::WriteSpecLineRequest {
+                project: project.to_string(),
+                work: work.to_string(),
+                by: by.to_string(),
+                text: text.as_str().to_owned(),
+                cause: Some(wire_link(cause.parts())),
+            })
+            .await
+            .map_err(into_project_error)?
+            .into_inner();
+        response
+            .line
+            .as_ref()
+            .ok_or(WireError::MissingSpecLine)
+            .and_then(spec_line)
+            .map_err(unreadable)
+    }
+
+    async fn rewrite_spec_line(
+        &self,
+        project: &ProjectId,
+        line: &SpecLineId,
+        by: &PlumeName,
+        text: &Line,
+        cause: &SpecCause,
+    ) -> Result<SpecLine, ProjectApiError> {
+        let response = self
+            .project
+            .clone()
+            .rewrite_spec_line(pb::RewriteSpecLineRequest {
+                project: project.to_string(),
+                line: line.to_string(),
+                by: by.to_string(),
+                text: text.as_str().to_owned(),
+                cause: Some(wire_link(cause.parts())),
+            })
+            .await
+            .map_err(into_project_error)?
+            .into_inner();
+        response
+            .line
+            .as_ref()
+            .ok_or(WireError::MissingSpecLine)
+            .and_then(spec_line)
+            .map_err(unreadable)
+    }
+
+    async fn read_spec(&self, project: &ProjectId, work: &WorkId) -> Result<Spec, ProjectApiError> {
+        let response = self
+            .project
+            .clone()
+            .read_spec(pb::ReadSpecRequest {
+                project: project.to_string(),
+                work: work.to_string(),
+            })
+            .await
+            .map_err(into_project_error)?
+            .into_inner();
+        let read = || -> Result<Spec, WireError> {
+            Ok(Spec {
+                lines: response
+                    .lines
+                    .iter()
+                    .map(spec_line)
+                    .collect::<Result<_, _>>()?,
+                answers: response
+                    .answers
+                    .iter()
+                    .map(spec_answer)
+                    .collect::<Result<_, _>>()?,
+                built_differently: response
+                    .built_differently
+                    .iter()
+                    .map(built_differently)
+                    .collect::<Result<_, _>>()?,
+            })
+        };
+        read().map_err(unreadable)
+    }
+
+    async fn report_built_differently(
+        &self,
+        project: &ProjectId,
+        item: &ItemName,
+        by: &PlumeName,
+        line: &SpecLineId,
+        how: &Line,
+        settled: &Settlement,
+    ) -> Result<BuiltDifferently, ProjectApiError> {
+        let response = self
+            .project
+            .clone()
+            .report_built_differently(pb::ReportBuiltDifferentlyRequest {
+                project: project.to_string(),
+                item: item.to_string(),
+                by: by.to_string(),
+                line: line.to_string(),
+                how: how.as_str().to_owned(),
+                settled: Some(wire_link(settled.parts())),
+            })
+            .await
+            .map_err(into_project_error)?
+            .into_inner();
+        response
+            .built_differently
+            .as_ref()
+            .ok_or(WireError::MissingBuiltDifferently)
+            .and_then(built_differently)
+            .map_err(unreadable)
+    }
+
     async fn list_sign_offs(&self, project: &ProjectId) -> Result<Vec<SignOff>, ProjectApiError> {
         let response = self
             .project
@@ -872,6 +1288,55 @@ impl ProjectApi for GrpcBoardApi {
             .map_err(into_project_error)?
             .into_inner();
         project_gates(&response.gates, &response.changes)
+    }
+
+    async fn suspend_project(
+        &self,
+        project: &ProjectId,
+        by: &PlumeName,
+        ends_sessions: bool,
+    ) -> Result<Suspended, ProjectApiError> {
+        let response = self
+            .project
+            .clone()
+            .suspend_project(pb::SuspendProjectRequest {
+                project: project.to_string(),
+                by: by.to_string(),
+                ends_sessions,
+            })
+            .await
+            .map_err(into_project_error)?
+            .into_inner();
+        let sent = response
+            .suspension
+            .ok_or_else(|| unreadable(WireError::MissingSuspension))?;
+        Ok(Suspended {
+            suspension: wire::suspension(&sent).map_err(unreadable)?,
+            began: response.began,
+        })
+    }
+
+    async fn unsuspend_project(
+        &self,
+        project: &ProjectId,
+        by: &PlumeName,
+    ) -> Result<Option<Suspension>, ProjectApiError> {
+        let response = self
+            .project
+            .clone()
+            .unsuspend_project(pb::UnsuspendProjectRequest {
+                project: project.to_string(),
+                by: by.to_string(),
+            })
+            .await
+            .map_err(into_project_error)?
+            .into_inner();
+        response
+            .ended
+            .as_ref()
+            .map(wire::suspension)
+            .transpose()
+            .map_err(unreadable)
     }
 
     async fn item_merge_gates(&self, item: &ItemName) -> Result<MergeGates, ProjectApiError> {

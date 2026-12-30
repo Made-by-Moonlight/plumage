@@ -7,6 +7,7 @@ import 'package:design_system/design_system.dart';
 import 'package:plumage_gui/app_shell.dart';
 import 'package:plumage_gui/atlas_screen.dart';
 import 'package:plumage_gui/brain_desk.dart';
+import 'package:plumage_gui/feature_page.dart';
 import 'package:plumage_gui/image_sources.dart';
 import 'package:plumage_gui/plume_watch_screen.dart';
 import 'package:plumage_gui/project_screen.dart';
@@ -17,6 +18,7 @@ import 'package:plumage_gui/markdown_text.dart';
 import 'package:plumage_gui/plumes_screen.dart';
 import 'package:plumage_gui/settings_screen.dart';
 import 'package:plumage_gui/updates.dart';
+import 'package:plumage_gui/work_screen.dart';
 
 const waitingCard = CardDto(
   name: 'greeting',
@@ -196,6 +198,10 @@ Finder get designPage => find.byKey(const Key('new-project'));
 PlumageApp app({
   BoardDto? board,
   BoardFailure? boardFailure,
+  UnderWayDto? underWay,
+  BoardFailure? underWayFailure,
+  WorkView workView = WorkView.planned,
+  DateTime? today,
   QuestionsDto? questions,
   int designSignOffs = 0,
   BoardFailure? designFailure,
@@ -230,6 +236,10 @@ PlumageApp app({
     server: 'http://127.0.0.1:7457',
     board: board ?? boardWith(const []),
     boardFailure: boardFailure,
+    underWay: underWay,
+    underWayFailure: underWayFailure,
+    workView: workView,
+    today: today,
     questions: questions,
     designSignOffs: designSignOffs,
     designFailure: designFailure,
@@ -661,6 +671,14 @@ class FakeProjectDesk implements ProjectDesk {
   ) => did('sign off $project $name $version');
 
   @override
+  Future<ProjectFailure?> changeMergeGates(
+    String project,
+    GateOperation operation,
+    String gate,
+    int place,
+  ) => did('gates $project ${operation.name} $gate $place');
+
+  @override
   Future<ProjectFailure?> acceptProposal(String project, String proposal) =>
       did('accept $project $proposal');
 
@@ -749,9 +767,279 @@ const sampleItem = ItemDto(
   ],
 );
 
-class FakeBoardDesk implements BoardDesk {
-  FakeBoardDesk({this.item = sampleItem, this.failure});
+final sampleFeaturePage = FeaturePageDto(
+  name: 'tickets',
+  title: 'Idle tickets on the board',
+  project: 'Plumage',
+  what: 'The board lists only work that is really open.',
+  why: 'Half of the 17 open tickets were withdrawn.',
+  stretches: const [
+    StretchDto(kind: StepKindDto.built, from: 0, to: 800),
+    StretchDto(kind: StepKindDto.waiting, from: 800, to: 5000),
+    StretchDto(kind: StepKindDto.waitingForPerson, from: 5000, to: 9000),
+    StretchDto(kind: StepKindDto.merged, from: 9000, to: 10000),
+  ],
+  began: '2026-12-25 11:47',
+  waited: null,
+  ended: 'passed 2026-12-26 16:55',
+  events: const [
+    FeatureEventDto(
+      number: 1,
+      kind: EventKindDto.agreed,
+      place: 0,
+      title: 'You asked, and it was agreed',
+      when: '2026-12-25 11:47, in the chat',
+      body: 'Withdrawn work leaves the open list.',
+      choices: [],
+      did: 'Added 2 lines',
+    ),
+    FeatureEventDto(
+      number: 2,
+      kind: EventKindDto.question,
+      place: 5000,
+      title: 'Should tickets with no repo give a reason too?',
+      when: '2026-12-26 03:02, asked by wren',
+      body: 'Two cases still show nothing.',
+      choices: [
+        EventChoiceDto(text: 'Pass it as it is', chosen: false),
+        EventChoiceDto(text: 'Require both', chosen: true),
+      ],
+      answer: EventAnswerDto(
+        by: 'Answered by claude, an agent, for tawny, 12 h later',
+        text: 'Require both.',
+        byAgent: true,
+      ),
+      did: 'Added 1 line, changed 1 line',
+    ),
+    FeatureEventDto(
+      number: 3,
+      kind: EventKindDto.merged,
+      place: 10000,
+      title: 'It merged',
+      when: '2026-12-26 16:55',
+      body: 'Every check passed.',
+      choices: [],
+      did: 'No change to the spec',
+    ),
+  ],
+  lines: [
+    FeatureLineDto(
+      first: 'Withdrawn work is not open.',
+      now: 'Withdrawn work is not listed.',
+      was: 'Withdrawn work is not open.',
+      flag: 'Built differently: it shows a line but asks nothing.',
+      agreedAtStart: true,
+      changedBy: 2,
+      causedBy: Uint32List.fromList([1, 2]),
+    ),
+    FeatureLineDto(
+      first: 'Work with no repo says so.',
+      now: 'Work with no repo says so.',
+      agreedAtStart: false,
+      addedBy: 2,
+      causedBy: Uint32List.fromList([2]),
+    ),
+    FeatureLineDto(
+      first: 'Every ticket gives its reason.',
+      now: 'Every ticket gives its reason.',
+      agreedAtStart: true,
+      causedBy: Uint32List.fromList([1]),
+    ),
+  ],
+  leftOut: const ['The live terminal'],
+  hasSpec: true,
+);
 
+RelatedDto related(
+  String name,
+  String title, {
+  String? project = 'Plumage',
+  PlannedStandingDto standing = PlannedStandingDto.waiting,
+  String note = 'waiting',
+}) => RelatedDto(
+  name: name,
+  title: title,
+  project: project,
+  standing: standing,
+  note: note,
+);
+
+PlannedFeatureDto plannedFeature(
+  String name,
+  String title, {
+  String? project = 'Plumage',
+  String what = '',
+  PlannedStandingDto standing = PlannedStandingDto.waiting,
+  String note = 'waiting',
+  required int column,
+  required int row,
+  List<String> needs = const [],
+  List<RelatedDto> first = const [],
+  List<RelatedDto> frees = const [],
+  int? place,
+}) => PlannedFeatureDto(
+  name: name,
+  title: title,
+  project: project,
+  what: what,
+  standing: standing,
+  note: note,
+  column: column,
+  row: row,
+  needs: needs,
+  first: first,
+  frees: frees,
+  freesCount: frees.length,
+  place: place,
+);
+
+PlannedDto plannedOf(
+  List<PlannedFeatureDto> features, {
+  String head = '4 features planned, 1 can start now',
+  String? aiming,
+  List<AloneDto> onTheirOwn = const [],
+  List<PlannedIdeaDto> ideas = const [],
+  List<String> projects = const ['Murmur', 'Plumage'],
+  String? only,
+}) => PlannedDto(
+  features: features,
+  onTheirOwn: onTheirOwn,
+  ideas: ideas,
+  projects: projects,
+  only: only,
+  aiming: aiming,
+  head: head,
+  rows: features.fold(
+    0,
+    (rows, one) => one.row + 1 > rows ? one.row + 1 : rows,
+  ),
+);
+
+final samplePlanned = plannedOf(
+  [
+    plannedFeature(
+      'designs',
+      'Designs drawn in the chat',
+      standing: PlannedStandingDto.underWay,
+      note: 'being built',
+      column: 0,
+      row: 0,
+      frees: [
+        related('timeline', 'Work timeline'),
+        related('page', 'Spec page'),
+      ],
+    ),
+    plannedFeature(
+      'history',
+      'Record every step',
+      what: 'Keeps when each step began and ended.',
+      standing: PlannedStandingDto.canStart,
+      note: 'can start now',
+      column: 1,
+      row: 0,
+      frees: [
+        related('timeline', 'Work timeline'),
+        related('page', 'Spec page'),
+      ],
+    ),
+    plannedFeature(
+      'timeline',
+      'Work timeline',
+      what: 'One row per feature.',
+      column: 2,
+      row: 0,
+      needs: ['designs', 'history'],
+      first: [
+        related(
+          'designs',
+          'Designs drawn in the chat',
+          standing: PlannedStandingDto.underWay,
+          note: 'being built',
+        ),
+        related(
+          'history',
+          'Record every step',
+          standing: PlannedStandingDto.canStart,
+          note: 'can start now',
+        ),
+      ],
+      frees: [related('page', 'Spec page')],
+    ),
+    plannedFeature(
+      'page',
+      'Spec page',
+      what: 'What a feature is, how that changed, and what changed it.',
+      column: 3,
+      row: 0,
+      needs: ['timeline'],
+      first: [
+        related(
+          'designs',
+          'Designs drawn in the chat',
+          standing: PlannedStandingDto.underWay,
+          note: 'being built',
+        ),
+        related(
+          'history',
+          'Record every step',
+          standing: PlannedStandingDto.canStart,
+          note: 'can start now',
+        ),
+        related('timeline', 'Work timeline'),
+      ],
+      frees: [related('first', 'Murmur first version', project: 'Murmur')],
+    ),
+  ],
+  onTheirOwn: [
+    for (final title in [
+      'Checks token-rotation',
+      'Tests leave temp folders behind',
+      'Drafts with no checks are refused',
+      'Codex sessions end without handing in',
+      'Change a repo address in place',
+      'Show clearly that everything is paused',
+    ])
+      AloneDto(
+        name: title == 'Checks token-rotation'
+            ? 'verify-token-rotation'
+            : title.toLowerCase().replaceAll(' ', '-'),
+        title: title,
+      ),
+  ],
+  ideas: [
+    PlannedIdeaDto(
+      project: 'Plumage',
+      projectId: 'plumage',
+      number: 122,
+      title: 'Always have a designer around',
+      level: IdeaLevelDto.workItOut,
+      url: 'https://github.com/made/plumage/issues/122',
+      source: 'GitHub #122',
+    ),
+    PlannedIdeaDto(
+      project: 'Plumage',
+      projectId: 'plumage',
+      number: 162,
+      title: 'Build output is cleaned up',
+      level: IdeaLevelDto.buildIt,
+      url: 'https://github.com/made/plumage/issues/162',
+      source: 'GitHub #162',
+    ),
+  ],
+);
+
+class FakeBoardDesk implements BoardDesk {
+  FakeBoardDesk({
+    this.item = sampleItem,
+    this.failure,
+    this.featurePage,
+    this.planned,
+    this.plannedFailure,
+  });
+
+  FeaturePageDto? featurePage;
+  PlannedDto? planned;
+  PlannedFailure? plannedFailure;
   ItemDto item;
   CurateFailure? failure;
   final List<String> calls = [];
@@ -768,6 +1056,32 @@ class FakeBoardDesk implements BoardDesk {
   Future<Opened> open(String name) async {
     calls.add('open $name');
     return (item: item, failure: null);
+  }
+
+  @override
+  Future<FeatureOpened> openFeature(String name) async {
+    calls.add('openFeature $name');
+    return (page: featurePage ?? sampleFeaturePage, failure: null);
+  }
+
+  @override
+  Future<PlannedOpened> openPlanned(String? only, String? aim) async {
+    calls.add('openPlanned ${only ?? '-'} ${aim ?? '-'}');
+    return (planned: planned ?? samplePlanned, failure: plannedFailure);
+  }
+
+  @override
+  Future<CurateFailure?> aimFor(String name, bool on) =>
+      did('aimFor $name $on');
+
+  @override
+  Future<ProjectFailure?> setIdeaLevel(
+    String project,
+    int number,
+    IdeaLevelDto level,
+  ) async {
+    calls.add('setIdeaLevel $project $number ${level.name}');
+    return null;
   }
 
   @override
@@ -2051,3 +2365,99 @@ class FakeImageSources implements ImageSources {
   @override
   Future<List<ImageDto>> paste() async => pasted;
 }
+
+Uint32List emptyActivity() => Uint32List(activityBuckets * 7);
+
+FeatureDto feature(
+  String name, {
+  AttentionDto attention = AttentionDto.moving,
+  String? reason,
+  bool priority = false,
+  String waited = '3 h',
+  List<StretchDto>? stretches,
+  List<int> specChanges = const [],
+  SignOffDto? signOff,
+  GateStopDto? gate,
+}) => FeatureDto(
+  name: name,
+  title: 'Title of $name',
+  priority: priority,
+  attention: attention,
+  reason: reason,
+  waited: waited,
+  signOff: signOff,
+  gate: gate,
+  specChanges: Uint32List.fromList(specChanges),
+  stretches:
+      stretches ??
+      const [
+        StretchDto(kind: StepKindDto.built, from: 5000, to: 8000),
+        StretchDto(kind: StepKindDto.checked, from: 8000, to: 10000),
+      ],
+);
+
+ProjectFeaturesDto project(
+  String? title,
+  List<FeatureDto> features, {
+  Uint32List? activity,
+  List<GateDto> gates = const [],
+  List<GateAddDto> addable = const [],
+}) => ProjectFeaturesDto(
+  id: title?.toLowerCase(),
+  title: title,
+  features: features,
+  gates: gates,
+  addableGates: addable,
+  needingYou: features
+      .where((one) => one.attention == AttentionDto.needsYou)
+      .length,
+  waiting: features
+      .where((one) => one.attention == AttentionDto.waiting)
+      .length,
+  activity: activity ?? emptyActivity(),
+);
+
+UnderWayDto underWayOf(List<ProjectFeaturesDto> projects, {int working = 0}) =>
+    UnderWayDto(
+      projects: projects,
+      features: projects.fold(0, (sum, one) => sum + one.features.length),
+      needingYou: projects.fold(0, (sum, one) => sum + one.needingYou),
+      workingNow: working,
+    );
+
+GateDto gateOf(
+  String slug,
+  String title,
+  GateWho who, {
+  bool earlier = false,
+  bool later = false,
+  bool removable = false,
+}) => GateDto(
+  slug: slug,
+  title: title,
+  detail: 'About $title',
+  who: who,
+  canMoveEarlier: earlier,
+  canMoveLater: later,
+  canRemove: removable,
+);
+
+final standardGates = [
+  gateOf('fits-on-main', 'Fits onto main', GateWho.plumage),
+  gateOf('checks-are-green', 'Checks are green', GateWho.plumage),
+  gateOf('matches-its-spec', 'Matches its spec', GateWho.aPlume),
+  gateOf(
+    'design-sign-off',
+    'Design sign-off',
+    GateWho.you,
+    later: true,
+    removable: true,
+  ),
+  gateOf(
+    'your-approval',
+    'Your approval',
+    GateWho.you,
+    earlier: true,
+    removable: true,
+  ),
+];

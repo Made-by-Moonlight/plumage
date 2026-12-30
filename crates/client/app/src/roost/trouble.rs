@@ -137,6 +137,7 @@ impl From<CheckoutError> for Trouble {
         match error {
             CheckoutError::RemoteUnreachable(why) => Self::Remote(why),
             error @ (CheckoutError::UnknownCommit(_)
+            | CheckoutError::LargeFiles(_)
             | CheckoutError::Busy
             | CheckoutError::Unavailable(_)) => Self::Checks(full_reason(&error)),
         }
@@ -165,6 +166,7 @@ impl From<OpenSessionError> for Trouble {
             }
             OpenSessionError::Workspace(
                 error @ (PrepareError::NotSaved(_)
+                | PrepareError::LargeFiles(_)
                 | PrepareError::NoDefaultBranch
                 | PrepareError::UnknownCommit(_)
                 | PrepareError::UnknownBranch(_)

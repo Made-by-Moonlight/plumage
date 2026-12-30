@@ -7,15 +7,15 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use plumage_client_app::{
-    CiState, FailedCheck, Forge, MergeError, MergeMethod, OpenPullRequestError, PullRequest,
-    PullState, ReadCiError, RepoSource,
+    CiState, FailedCheck, Forge, HostLogin, HostUnfit, MergeError, MergeMethod,
+    OpenPullRequestError, PullRequest, PullState, ReadCiError, RepoSource, Toolchain,
 };
 use plumage_client_domain::is_semantic;
 use plumage_kernel::{BranchName, CommitId, Fault};
 
 use crate::fault::GithubFault;
 use crate::gh::{ApiErrorDetail, GhCli, GhFailure};
-use crate::remote::Repository;
+use crate::remote::{GITHUB, Repository, SSH_HOST};
 use crate::wire::{
     Annotation, CheckRun, CheckRunsResponse, CombinedStatus, Count, JobDetail, MergeResponse,
     PullRequestSummary, RepositoryInfo, aggregate_ci, decode_json, has_no_runner_annotation,
@@ -49,6 +49,14 @@ impl GithubForge {
     pub fn with_timeout(mut self, limit: Duration) -> Self {
         self.gh = self.gh.with_timeout(limit);
         self
+    }
+
+    pub fn is_home(host: &str) -> bool {
+        host == GITHUB || host == SSH_HOST
+    }
+
+    pub async fn login_to(&self, host: &str) -> HostLogin {
+        self.gh.login_to(host).await
     }
 
     async fn read_check_runs(
@@ -516,6 +524,30 @@ impl GithubForge {
 }
 
 impl Forge for GithubForge {
+    fn use_toolchain(&self, toolchain: &Toolchain) {
+        self.gh.use_toolchain(toolchain);
+    }
+
+    async fn finishes_on(&self, repo: &RepoSource) -> Result<(), HostUnfit> {
+        let parsed = Repository::parse(&repo.remote)
+            .map_err(|fault| HostUnfit::Cannot(fault.to_string()))?;
+        let host = parsed.host;
+        match self.login_to(&host).await {
+            HostLogin::LoggedIn => Ok(()),
+            HostLogin::NotLoggedIn => Err(HostUnfit::Cannot(format!(
+                "gh is not logged in to {host}; run `gh auth login --hostname {host}`"
+            ))),
+            HostLogin::NoProgram => Err(HostUnfit::Cannot(
+                "gh is not installed, or not in a folder Plumage looks in; install it or \
+                 name its folder with `plumage toolchain --path DIR`"
+                    .to_owned(),
+            )),
+            HostLogin::Unreachable(why) | HostLogin::Failed(why) => Err(HostUnfit::Cannot(
+                format!("gh could not tell whether it is logged in to {host}: {why}"),
+            )),
+        }
+    }
+
     async fn find_or_open(
         &self,
         repo: &RepoSource,
@@ -528,6 +560,21 @@ impl Forge for GithubForge {
         }
         let base = self.default_branch(&parsed).await?;
         self.create_pull(&parsed, branch, &base, title).await
+    }
+
+    async fn find(
+        &self,
+        repo: &RepoSource,
+        branch: &BranchName,
+    ) -> Result<Option<PullRequest>, OpenPullRequestError> {
+        let parsed = Repository::parse(&repo.remote).map_err(open_unavailable)?;
+        let mut pulls = self.pulls_of(&parsed, branch).await?;
+        pulls.sort_by_key(|pull| (!pull.is_open(), !pull.is_merged()));
+        let found = pulls.into_iter().next();
+        found
+            .map(PullRequestSummary::into_pull_request)
+            .transpose()
+            .map_err(open_unavailable)
     }
 
     async fn pull_state(

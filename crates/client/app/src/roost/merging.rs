@@ -1,27 +1,30 @@
 use plumage_client_domain::{Card, CardState, Guarded};
 use plumage_kernel::{
-    BranchName, CommitId, GateKind, ItemName, Line, MergeGates, MergeWait, PlumeName, Prose,
-    Remark, RepoName, ReworkReason, Verdict, VerifyAgainReason,
+    BranchName, CommitId, GateKind, ItemName, Line, MOST_REWORKS_TO_LAND, MergeGates, MergeWait,
+    PlumeName, Prose, Remark, RepoName, ReworkReason, Verdict, VerifyAgainReason,
 };
 
-use super::keeper::{Keeper, Rest};
+use super::keeper::Desk;
+use super::line::Queued;
 use super::pulling::{merging, opened, read};
 use super::trouble::Trouble;
 use crate::{
     CiState, Clock as _, Duty, Forge as _, MergeError, MergeMethod, Mergeability,
     MergeabilityError, OpenPullRequestError, OpenReworkError, ProjectApi as _, PullRequest,
-    PullState, RepoSource, ReportMergeError, RoostPorts, VerifyAgainError, WithdrawItemError,
-    Workspaces as _, full_reason,
+    PullState, RepoSource, ReportMergeError, RoostPorts, Stage, VerifyAgainError,
+    WithdrawItemError, Workspaces as _, full_reason,
 };
 
 const MOST_LINE: usize = 500;
+
+const TURNS_OF_WAITING_WORK: u32 = 5;
 
 /// How trying to land a verified pull request ended.
 pub(super) enum Landing {
     /// It is on the default branch, at this commit if the forge named it.
     Merged(Option<CommitId>),
-    /// Its checks have not finished. Look again soon.
-    Waiting,
+    /// It cannot be merged yet, for this reason. Look again soon.
+    Waiting(Stage),
     /// It changes files its repo guards, so only a person merges it. Look again for their merge.
     Guarded(Vec<String>),
     /// Its branch moved on to this commit, which changes more than the default branch brought in
@@ -35,92 +38,149 @@ pub(super) enum Landing {
     Blocked(String),
 }
 
-impl<P: RoostPorts> Keeper<P> {
+/// What became of merging verified work.
+pub(super) enum Merge {
+    /// It is behind the plume: merged, or with whoever has to put it right.
+    Over,
+    Waits {
+        work: ItemName,
+        priority: bool,
+        stage: Stage,
+    },
+}
+
+impl<P: RoostPorts> Desk<P> {
     /// Merges the pull request of work that a verifier passed, if it is still green and merges
     /// into the default branch as it is now. Nothing is merged twice: a pull request that is
-    /// already merged is found out from the forge.
+    /// already merged is found out from the forge. Work that is not first in its repo's line asks
+    /// the forge nothing.
     pub(super) async fn merge_verified(
-        &mut self,
-        verification: ItemName,
-        repo: RepoName,
-    ) -> Result<Rest, Trouble> {
-        let verification = self.read(&verification).await?;
+        &self,
+        verification: &ItemName,
+        repo: &RepoName,
+    ) -> Result<Merge, Trouble> {
+        let verification = self.read(verification).await?;
         let reviewed = verification
             .result
             .as_ref()
             .and_then(|result| result.final_commit.clone());
+        let judged = verification.card.name.clone();
         let (Some(work), Some(commit)) = (verification.card.verifies.clone(), reviewed) else {
-            self.finished()?;
-            return Ok(Rest::No);
+            self.over(&judged)?;
+            return Ok(Merge::Over);
         };
         let built = self.read(&work).await?;
-        if built.brief.verify.after_merge() {
-            self.finished()?;
-            return Ok(Rest::No);
+        if built.brief.verify.after_merge() || built.card.withdrawn.is_some() {
+            self.over(&judged)?;
+            return Ok(Merge::Over);
         }
-        let source = self.source(&repo)?;
+        let priority = built.card.priority;
+        let queued = Queued {
+            item: judged.clone(),
+            work: work.clone(),
+            repo: repo.clone(),
+            priority,
+        };
+        let waits = |stage| Merge::Waits {
+            work: work.clone(),
+            priority,
+            stage,
+        };
+        let _turn = match self.take_turn(&queued)? {
+            Ok(turn) => turn,
+            Err(behind) => return Ok(waits(Stage::InLine { behind })),
+        };
+        let source = self.source(repo)?;
         if self.is_on_default(&source, &commit).await? {
             self.merge_settled(&work).await?;
-            self.finished()?;
-            return Ok(Rest::No);
+            self.over(&judged)?;
+            return Ok(Merge::Over);
         }
         let branch = BranchName::for_item(&work);
-        let title = self.pull_title(&source, &built, &commit).await?;
-        let pull = match self
+        let found = self
             .ports
             .forge()
-            .find_or_open(&source, &branch, &title)
+            .find(&source, &branch)
             .await
-        {
-            Ok(pull) => pull,
-            Err(OpenPullRequestError::BranchNotPushed(_)) => {
-                self.finished()?;
-                return Ok(Rest::No);
+            .map_err(opened)?;
+        let pull = match found {
+            Some(pull) if pull.closed => {
+                let why = format!("{} was closed", pull.name);
+                self.not_merged(&judged, &work, &why, &pull, None).await?;
+                return Ok(Merge::Over);
             }
-            Err(error) => return Err(opened(error)),
+            Some(pull) => pull,
+            None => {
+                let title = self.pull_title(&source, &built, &commit).await?;
+                let opening = self.ports.forge().find_or_open(&source, &branch, &title);
+                match opening.await {
+                    Ok(pull) => pull,
+                    Err(OpenPullRequestError::BranchNotPushed(_)) => {
+                        self.over(&judged)?;
+                        return Ok(Merge::Over);
+                    }
+                    Err(error) => return Err(opened(error)),
+                }
+            }
         };
         let gates = self.gates_of(&work).await?;
-        let landing = self.land(&source, &commit, &pull, &gates).await?;
-        self.after_landing(&work, landing, &pull).await
+        match self.land(&judged, &source, &commit, &pull, &gates).await? {
+            Landing::Waiting(stage) => Ok(waits(stage)),
+            landing @ (Landing::Merged(_)
+            | Landing::Guarded(_)
+            | Landing::Changed(..)
+            | Landing::ChecksFailed(_)
+            | Landing::Conflicts(_)
+            | Landing::Blocked(_)) => {
+                self.after_landing(&judged, &work, landing, &pull).await?;
+                Ok(Merge::Over)
+            }
+        }
     }
 
-    /// Does what a landing that ended as given needs: finishes the plume's turn if it merged,
+    /// Does what a landing that ended as given needs: lets the work go if it merged,
     /// puts work that cannot land right by a rework or a new verification, or leaves it for a
     /// person at the gate that holds it.
     async fn after_landing(
-        &mut self,
+        &self,
+        judged: &ItemName,
         work: &ItemName,
         landing: Landing,
         pull: &PullRequest,
-    ) -> Result<Rest, Trouble> {
+    ) -> Result<(), Trouble> {
         match landing {
             Landing::Merged(_) => {
                 self.merge_settled(work).await?;
                 self.close_pulls_after_a_merge().await?;
-                self.finished()?;
-                Ok(Rest::No)
+                self.over(judged)
             }
-            Landing::Waiting => Ok(Rest::For(self.ports.pace().pull_poll)),
+            Landing::Waiting(_) => Ok(()),
             Landing::Guarded(files) => {
                 let why = format!("it changes guarded files: {}", files.join(", "));
                 self.notice(format!(
                     "{work} is verified but changes guarded files, so it is not merged: {}",
                     files.join(", ")
                 ))?;
-                self.waits_for_a_person(work, &why, pull, Some(GateKind::YourApproval))
+                self.waits_for_a_person(judged, work, &why, pull, Some(GateKind::YourApproval))
                     .await
             }
-            Landing::Changed(head, why) => self.verify_again(work, &head, &why, pull).await,
+            Landing::Changed(head, why) => self.verify_again(judged, work, &head, &why, pull).await,
             Landing::ChecksFailed(facts) => {
-                let headline = format!(
-                    "the checks of pull request #{} failed at commit {}",
-                    pull.number, pull.head
-                );
-                self.rework(work, ReworkReason::CiFailed, &headline, &facts, pull)
-                    .await
+                let headline =
+                    format!("the checks of {} failed at commit {}", pull.name, pull.head);
+                self.rework(
+                    judged,
+                    work,
+                    ReworkReason::CiFailed,
+                    &headline,
+                    &facts,
+                    pull,
+                )
+                .await
             }
             Landing::Conflicts(why) => {
                 self.rework(
+                    judged,
                     work,
                     ReworkReason::Conflict,
                     &why,
@@ -131,7 +191,8 @@ impl<P: RoostPorts> Keeper<P> {
             }
             Landing::Blocked(why) => {
                 self.notice(format!("{work} is verified but was not merged: {why}"))?;
-                self.waits_for_a_person(work, &why, pull, None).await
+                self.waits_for_a_person(judged, work, &why, pull, None)
+                    .await
             }
         }
     }
@@ -141,11 +202,12 @@ impl<P: RoostPorts> Keeper<P> {
     /// changing is left for a person.
     async fn verify_again(
         &self,
+        judged: &ItemName,
         work: &ItemName,
         head: &CommitId,
         why: &str,
         pull: &PullRequest,
-    ) -> Result<Rest, Trouble> {
+    ) -> Result<(), Trouble> {
         let by = self.ledger.record().setup.plume;
         let asked = self
             .board()
@@ -158,11 +220,11 @@ impl<P: RoostPorts> Keeper<P> {
                      again at {head}, and it is merged once that passes"
                 ))?;
                 self.merge_settled(work).await?;
-                self.finished()?;
-                Ok(Rest::No)
+                self.over(judged)
             }
             Err(VerifyAgainError::TooOften) => {
                 self.not_merged(
+                    judged,
                     work,
                     &format!("{why}, and it was verified again as often as it may be"),
                     pull,
@@ -171,7 +233,7 @@ impl<P: RoostPorts> Keeper<P> {
                 .await
             }
             Err(VerifyAgainError::NotFound | VerifyAgainError::NotVerified) => {
-                self.not_merged(work, why, pull, Some(GateKind::MatchesItsSpec))
+                self.not_merged(judged, work, why, pull, Some(GateKind::MatchesItsSpec))
                     .await
             }
             Err(
@@ -185,23 +247,25 @@ impl<P: RoostPorts> Keeper<P> {
     }
 
     /// Has verified work that cannot land put right by a rework, whose first note says why, which
-    /// is verified and merged in its turn. Work is reworked only a few times, so work that keeps
+    /// is verified and merged in its turn. The plume that was to merge the work takes the rework
+    /// next, if no other has by then. Work is reworked only a few times, so work that keeps
     /// failing is left for a person.
     async fn rework(
         &self,
+        judged: &ItemName,
         work: &ItemName,
         reason: ReworkReason,
         headline: &str,
         facts: &[String],
         pull: &PullRequest,
-    ) -> Result<Rest, Trouble> {
+    ) -> Result<(), Trouble> {
         let by: PlumeName = self.ledger.record().setup.plume;
         let gate = Some(match reason {
             ReworkReason::Conflict => GateKind::FitsOnMain,
             ReworkReason::CiFailed => GateKind::ChecksAreGreen,
         });
         let Ok(why) = Prose::parse(&facts.join("\n")).or_else(|_| Prose::parse(headline)) else {
-            return self.not_merged(work, headline, pull, gate).await;
+            return self.not_merged(judged, work, headline, pull, gate).await;
         };
         let asked = self
             .board()
@@ -214,20 +278,24 @@ impl<P: RoostPorts> Keeper<P> {
                      it is verified and merged once that is done"
                 ))?;
                 self.merge_settled(work).await?;
-                self.finished()?;
-                Ok(Rest::No)
+                self.take_next(judged, rework)?;
+                self.over(judged)
             }
             Err(OpenReworkError::TooOften) => {
                 self.not_merged(
+                    judged,
                     work,
-                    &format!("{headline}, and it was reworked as often as it may be"),
+                    &format!(
+                        "{headline}, and it was put right {MOST_REWORKS_TO_LAND} times to land \
+                         without success"
+                    ),
                     pull,
                     gate,
                 )
                 .await
             }
             Err(OpenReworkError::NotFound | OpenReworkError::NotVerified) => {
-                self.not_merged(work, headline, pull, gate).await
+                self.not_merged(judged, work, headline, pull, gate).await
             }
             Err(
                 error @ (OpenReworkError::Contended
@@ -248,33 +316,30 @@ impl<P: RoostPorts> Keeper<P> {
             .map_err(|error| Trouble::server(&error))
     }
 
-    pub(super) fn brought_up_to_date(&self, commit: &CommitId) -> bool {
-        self.updated.as_ref() == Some(commit)
-    }
-
     async fn not_merged(
         &self,
+        judged: &ItemName,
         work: &ItemName,
         why: &str,
         pull: &PullRequest,
         gate: Option<GateKind>,
-    ) -> Result<Rest, Trouble> {
+    ) -> Result<(), Trouble> {
         self.notice(format!("{work} is verified but was not merged: {why}"))?;
-        self.waits_for_a_person(work, why, pull, gate).await
+        self.waits_for_a_person(judged, work, why, pull, gate).await
     }
 
-    /// Tells the board that the work waits for a person to merge it, and lets the plume go on. The
-    /// plume looks again at the pull request now and then, once it holds nothing.
+    /// Tells the board that the work waits for a person to merge it, and lets it go. A plume looks
+    /// again at the pull request now and then, once it holds nothing.
     async fn waits_for_a_person(
         &self,
+        judged: &ItemName,
         work: &ItemName,
         why: &str,
         pull: &PullRequest,
         gate: Option<GateKind>,
-    ) -> Result<Rest, Trouble> {
+    ) -> Result<(), Trouble> {
         self.report_wait(work, why, pull, gate).await?;
-        self.finished()?;
-        Ok(Rest::No)
+        self.over(judged)
     }
 
     async fn report_wait(
@@ -285,13 +350,23 @@ impl<P: RoostPorts> Keeper<P> {
         gate: Option<GateKind>,
     ) -> Result<(), Trouble> {
         let link = if pull.url.is_empty() {
-            format!("pull request #{}", pull.number)
+            &pull.name
         } else {
-            pull.url.clone()
+            &pull.url
         };
+        self.tell_a_person(work, why, link, gate).await
+    }
+
+    pub(super) async fn tell_a_person(
+        &self,
+        work: &ItemName,
+        why: &str,
+        link: &str,
+        gate: Option<GateKind>,
+    ) -> Result<(), Trouble> {
         let wait = MergeWait {
             why: one_line(why),
-            pull_request: one_line(&link),
+            pull_request: one_line(link),
             gate,
         };
         match self.board().report_merge(work, Some(&wait)).await {
@@ -309,17 +384,25 @@ impl<P: RoostPorts> Keeper<P> {
     /// Says that work no longer waits for a person to merge it, once its pull request is merged
     /// or closed. Work whose pull request was closed without a merge is withdrawn, and put back
     /// if the pull request is reopened. It looks at the pull requests of the repos this roost has,
-    /// at most once in a while.
-    pub(super) async fn settle_merge_waits(
-        &mut self,
-    ) -> Result<Option<(ItemName, RepoName)>, Trouble> {
+    /// at most once in a while, and less often while work of this plume waits for the forge, so
+    /// that both together ask it no more than one of them would.
+    pub(super) async fn settle_merge_waits(&self) -> Result<Option<(ItemName, RepoName)>, Trouble> {
         let now = self.ports.clock().now();
-        if let Some(looked) = self.merges_looked_at
-            && now < looked.plus(self.ports.pace().pull_poll)
-        {
-            return Ok(None);
+        let mut every = self.ports.pace().pull_poll;
+        if self.asks_the_forge() {
+            every *= TURNS_OF_WAITING_WORK;
         }
-        self.merges_looked_at = Some(now);
+        {
+            let mut signs = self.signs();
+            if signs
+                .merges_looked_at
+                .is_some_and(|looked| now < looked.plus(every))
+            {
+                return Ok(None);
+            }
+            signs.merges_looked_at = Some(now);
+            signs.forge_asked_at = Some(now);
+        }
         let (board, cards) = self
             .board()
             .load_with_cards()
@@ -379,6 +462,9 @@ impl<P: RoostPorts> Keeper<P> {
                     }
                 }
                 PullState::Merged | PullState::Missing => self.merge_settled(&work).await?,
+                PullState::Closed if self.replaced_by_a_merged_version(&work, &cards).await? => {
+                    self.merge_settled(&work).await?;
+                }
                 PullState::Closed => self.let_go(&work).await?,
             }
         }
@@ -431,7 +517,7 @@ impl<P: RoostPorts> Keeper<P> {
         Ok(())
     }
 
-    async fn merge_settled(&self, work: &ItemName) -> Result<(), Trouble> {
+    pub(super) async fn merge_settled(&self, work: &ItemName) -> Result<(), Trouble> {
         match self.board().report_merge(work, None).await {
             Ok(()) | Err(ReportMergeError::NotFound | ReportMergeError::NotDoneWork) => Ok(()),
             Err(
@@ -509,7 +595,8 @@ impl<P: RoostPorts> Keeper<P> {
     /// exact commit is green and merges cleanly into the default branch, and it changes nothing
     /// its repo guards.
     pub(super) async fn land(
-        &mut self,
+        &self,
+        item: &ItemName,
         repo: &RepoSource,
         verified: &CommitId,
         pull: &PullRequest,
@@ -522,9 +609,9 @@ impl<P: RoostPorts> Keeper<P> {
             verified
         } else {
             let moved = format!(
-                "the branch of pull request #{} moved on to {} with more than the default branch \
+                "the branch of {} moved on to {} with more than the default branch \
                  since {verified} was verified",
-                pull.number, pull.head
+                pull.name, pull.head
             );
             match self
                 .ports
@@ -550,7 +637,7 @@ impl<P: RoostPorts> Keeper<P> {
                 return Ok(landing);
             }
         }
-        self.merge_by_rebase_or_squash(repo, pull, verified, commit)
+        self.merge_by_rebase_or_squash(item, repo, pull, commit)
             .await
     }
 
@@ -580,25 +667,25 @@ impl<P: RoostPorts> Keeper<P> {
     }
 
     async fn checks_are_green(
-        &mut self,
+        &self,
         repo: &RepoSource,
         commit: &CommitId,
         pull: &PullRequest,
     ) -> Result<Option<Landing>, Trouble> {
         match self.checks_at(repo, commit).await? {
             CiState::Passed | CiState::Absent => Ok(None),
-            CiState::Pending | CiState::Unreported => Ok(Some(Landing::Waiting)),
-            CiState::Failed if self.rerun.as_ref() != Some(commit) => {
+            CiState::Pending | CiState::Unreported => Ok(Some(Landing::Waiting(Stage::Checks))),
+            CiState::Failed if !self.signs().rerun.contains(commit) => {
                 self.ports
                     .forge()
                     .rerun_failed(repo, commit)
                     .await
                     .map_err(read)?;
-                self.rerun = Some(commit.clone());
-                Ok(Some(Landing::Waiting))
+                self.signs().rerun.insert(commit.clone());
+                Ok(Some(Landing::Waiting(Stage::Checks)))
             }
             CiState::Failed => Ok(Some(Landing::ChecksFailed(
-                self.failed_again(repo, commit, pull.number).await,
+                self.failed_again(repo, commit, &pull.name).await,
             ))),
         }
     }
@@ -623,17 +710,17 @@ impl<P: RoostPorts> Keeper<P> {
             .map(|file| file.display().to_string())
             .collect();
         Ok(Some(Landing::Conflicts(format!(
-            "pull request #{} conflicts with the default branch in: {}",
-            pull.number,
+            "{} conflicts with the default branch in: {}",
+            pull.name,
             files.join(", ")
         ))))
     }
 
     async fn merge_by_rebase_or_squash(
-        &mut self,
+        &self,
+        item: &ItemName,
         repo: &RepoSource,
         pull: &PullRequest,
-        verified: &CommitId,
         commit: &CommitId,
     ) -> Result<Landing, Trouble> {
         let mut merged = self
@@ -649,7 +736,7 @@ impl<P: RoostPorts> Keeper<P> {
                 .await;
         }
         if !matches!(merged, Err(MergeError::MethodNotAllowed)) {
-            self.refused_since = None;
+            self.signs().refused_since.remove(commit);
         }
         match merged {
             Ok(landed) => Ok(Landing::Merged(Some(landed))),
@@ -666,20 +753,20 @@ impl<P: RoostPorts> Keeper<P> {
                 Ok(Landing::Merged(landed))
             }
             Err(MergeError::Conflict) => Ok(Landing::Conflicts(format!(
-                "pull request #{} conflicts with the default branch",
-                pull.number
+                "{} conflicts with the default branch",
+                pull.name
             ))),
             Err(MergeError::MethodNotAllowed) => {
                 let now = self.ports.clock().now();
-                let since = match &self.refused_since {
-                    Some((refused, since)) if refused == commit => *since,
-                    Some(_) | None => now,
-                };
-                self.refused_since = Some((commit.clone(), since));
+                let since = *self
+                    .signs()
+                    .refused_since
+                    .entry(commit.clone())
+                    .or_insert(now);
                 if now < since.plus(self.ports.pace().merge_allowed) {
-                    return Ok(Landing::Waiting);
+                    return Ok(Landing::Waiting(Stage::Looking));
                 }
-                self.refused_since = None;
+                self.signs().refused_since.remove(commit);
                 Ok(Landing::Blocked(
                     "the repo allows neither rebase nor squash merges, or does not yet allow \
                      this merge"
@@ -687,13 +774,15 @@ impl<P: RoostPorts> Keeper<P> {
                 ))
             }
             Err(MergeError::Behind) => {
-                self.updated = Some(verified.clone());
-                Ok(Landing::Waiting)
+                let times = self.count_update(item, commit)?;
+                Ok(Landing::Waiting(Stage::Updating { times }))
             }
-            Err(MergeError::HeadMoved { .. } | MergeError::Computing) => Ok(Landing::Waiting),
+            Err(MergeError::HeadMoved { .. } | MergeError::Computing) => {
+                Ok(Landing::Waiting(Stage::Looking))
+            }
             Err(MergeError::NotClean { state }) => Ok(Landing::Blocked(format!(
-                "pull request #{} is not clean: {state}",
-                pull.number
+                "{} is not clean: {state}",
+                pull.name
             ))),
             Err(MergeError::ForgeUnreachable(why)) => Err(Trouble::Remote(why)),
             Err(error @ MergeError::Unavailable(_)) => Err(Trouble::Checks(full_reason(&error))),

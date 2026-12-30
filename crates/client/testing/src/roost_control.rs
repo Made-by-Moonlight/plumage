@@ -1,6 +1,7 @@
 use std::collections::VecDeque;
 use std::future::{Ready, ready};
 use std::num::NonZeroU32;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use plumage_client_app::{
@@ -47,6 +48,8 @@ struct State {
     enforcement: Option<Enforcement>,
     refusals: VecDeque<RoostControlError>,
     orders: Vec<&'static str>,
+    missing: Vec<String>,
+    looked_near: Vec<Option<PathBuf>>,
     transcripts: Vec<(PlumeName, Transcript)>,
 }
 
@@ -108,6 +111,14 @@ impl FakeRoostControl {
 
     pub fn is_design_closed(&self) -> bool {
         self.state().design_closed
+    }
+
+    pub fn lacks(&self, lines: &[&str]) {
+        self.state().missing = lines.iter().map(|line| (*line).to_owned()).collect();
+    }
+
+    pub fn looked_near(&self) -> Vec<Option<PathBuf>> {
+        self.state().looked_near.clone()
     }
 
     pub fn orders(&self) -> Vec<&'static str> {
@@ -204,6 +215,7 @@ impl RoostControl for FakeRoostControl {
                 add_repo(state, repo)?;
             }
             state.plumes.push(PlumeStatus {
+                waiting: Vec::new(),
                 plume: setup.plume.clone(),
                 harness: setup.harness.clone(),
                 repo: None,
@@ -217,6 +229,17 @@ impl RoostControl for FakeRoostControl {
 
     fn add_repo(&self, repo: &RepoSource) -> impl Future<Output = Result<(), RoostControlError>> {
         self.order("add_repo", |state| move_repo(state, repo))
+    }
+
+    fn check_repo(
+        &self,
+        _repo: &RepoSource,
+        near: Option<&Path>,
+    ) -> impl Future<Output = Result<Vec<String>, RoostControlError>> {
+        self.order("check_repo", |state| {
+            state.looked_near.push(near.map(Path::to_path_buf));
+            Ok(state.missing.clone())
+        })
     }
 
     fn remove_repo(&self, name: &RepoName) -> impl Future<Output = Result<(), RoostControlError>> {

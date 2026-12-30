@@ -62,7 +62,7 @@ void main() {
     await tester.pumpWidget(app(questions: asking));
     expect(line, findsNothing);
 
-    await tester.tap(rail(Section.board));
+    await tester.tap(rail(Section.work));
     await tester.pumpAndSettle();
     expect(line, findsNothing);
   });
@@ -77,7 +77,7 @@ void main() {
 
     expect(line, findsNothing);
     expect(designPage, findsOneWidget);
-    await tester.tap(rail(Section.board));
+    await tester.tap(rail(Section.work));
     await tester.pumpAndSettle();
     expect(line, findsNothing);
   });

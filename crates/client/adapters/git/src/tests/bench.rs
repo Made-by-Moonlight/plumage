@@ -17,6 +17,7 @@ use crate::{GitWorkspaces, Identity, Limits};
 pub const LIMITS: Limits = Limits {
     first_answer: Duration::from_secs(20),
     network: Duration::from_secs(20),
+    large_files: Duration::from_secs(60),
     local: Duration::from_secs(20),
     lock: Duration::from_secs(60),
     running_git: Duration::from_millis(300),

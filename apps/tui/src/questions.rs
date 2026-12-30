@@ -1,5 +1,5 @@
 use plumage_client_app::{AskedQuestion, QuestionsView, age_label};
-use plumage_kernel::{Question, Stage, Statement, Step, UnixMillis};
+use plumage_kernel::{Giver, Question, Stage, Statement, Step, UnixMillis};
 
 use crate::detail::{row, rows};
 use crate::markdown::plain;
@@ -17,7 +17,11 @@ fn statement_rows(statement: &Statement) -> [Option<String>; 4] {
     ]
 }
 
-pub fn question_rows(question: &Question, now: UnixMillis) -> Vec<Option<String>> {
+pub fn question_rows(
+    question: &Question,
+    answered_by: Option<&Giver>,
+    now: UnixMillis,
+) -> Vec<Option<String>> {
     let mut all = Vec::from(statement_rows(&question.opening.statement));
     for turn in &question.later {
         let ago = age_label(now, turn.at);
@@ -34,6 +38,8 @@ pub fn question_rows(question: &Question, now: UnixMillis) -> Vec<Option<String>
             }
             Step::Answered(answer) => {
                 all.push(said("answered"));
+                let giver = answered_by.map(Giver::described);
+                all.push(row("answered by", giver.as_ref()));
                 all.push(row("answer", Some(&plain(answer.as_str()))));
             }
             Step::Withdrawn(reason) => {
@@ -60,7 +66,7 @@ fn asked_text(asked: &AskedQuestion, now: UnixMillis) -> String {
         row("outcome", asked.outcome.as_ref()),
     ]
     .into_iter()
-    .chain(question_rows(question, now));
+    .chain(question_rows(question, asked.answered_by.as_ref(), now));
     let rows: String = rows.flatten().collect();
     format!(
         "\n{}: {}, {}, asked {} ago\n{rows}",
@@ -168,6 +174,7 @@ pub mod tests {
             title: Title::parse("Rotate plume tokens daily").unwrap(),
             outcome: Some("No token lives longer than a day.".parse().unwrap()),
             explainer: None,
+            answered_by: None,
         }
     }
 
@@ -194,5 +201,35 @@ pub mod tests {
             ..view
         };
         assert_eq!(questions_text(&quiet), "No question waits for an answer.\n");
+    }
+
+    #[test]
+    fn says_who_answered_and_that_an_agent_did_so_for_a_person() {
+        use plumage_kernel::Giver;
+        let now = UnixMillis::new(120_000);
+        let answered_by = |giver: Giver| {
+            let view = QuestionsView {
+                now,
+                open: Vec::new(),
+                unclear: Vec::new(),
+                settled: vec![AskedQuestion {
+                    answered_by: Some(giver),
+                    ..asked(answered("token-rotation", 1))
+                }],
+            };
+            questions_text(&view)
+        };
+        let person = answered_by(Giver::Person(PlumeName::parse("ethan").unwrap()));
+        assert!(person.contains("answered by    ethan\n"));
+        let agent = Giver::Agent {
+            plume: PlumeName::parse("kite").unwrap(),
+            for_person: Some(PlumeName::parse("ethan").unwrap()),
+        };
+        assert!(answered_by(agent).contains("answered by    kite, an agent, for ethan\n"));
+        let alone = Giver::Agent {
+            plume: PlumeName::parse("aerie").unwrap(),
+            for_person: None,
+        };
+        assert!(answered_by(alone).contains("answered by    aerie, an agent\n"));
     }
 }

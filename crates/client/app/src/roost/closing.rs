@@ -3,16 +3,16 @@ use std::collections::BTreeMap;
 use plumage_client_domain::{Card, CardState};
 use plumage_kernel::{BranchName, ItemName, Remark};
 
-use super::keeper::Keeper;
+use super::keeper::Desk;
 use super::pulling::opened;
 use super::trouble::Trouble;
 use crate::{Forge as _, PullState, RepoSource, RoostPorts};
 
-impl<P: RoostPorts> Keeper<P> {
+impl<P: RoostPorts> Desk<P> {
     /// Closes the open pull requests of work that was withdrawn, and of every attempt a merged
     /// rework replaces. Each item is looked at until its pull request has settled, and branches
     /// are left as they are.
-    pub(super) async fn close_pulls_after_a_merge(&mut self) -> Result<(), Trouble> {
+    pub(super) async fn close_pulls_after_a_merge(&self) -> Result<(), Trouble> {
         let cards = self
             .board()
             .cards()
@@ -22,14 +22,14 @@ impl<P: RoostPorts> Keeper<P> {
     }
 
     pub(super) async fn close_pulls_of_withdrawn_and_replaced(
-        &mut self,
+        &self,
         cards: &[Card],
     ) -> Result<(), Trouble> {
         let by_name: BTreeMap<&ItemName, &Card> =
             cards.iter().map(|card| (&card.name, card)).collect();
         let closed = Remark::pull_request_closed();
         for card in cards {
-            if self.pulls_swept.contains(&card.name) {
+            if self.signs().pulls_swept.contains(&card.name) {
                 continue;
             }
             match &card.withdrawn {
@@ -42,18 +42,18 @@ impl<P: RoostPorts> Keeper<P> {
         Ok(())
     }
 
-    async fn close_withdrawn(&mut self, work: &ItemName) -> Result<(), Trouble> {
+    async fn close_withdrawn(&self, work: &ItemName) -> Result<(), Trouble> {
         let Some(source) = self.source_of(work).await? else {
             return Ok(());
         };
-        let comment = format!("Plumage closed this pull request because {work} was withdrawn.");
+        let comment = format!("Plumage closed this because {work} was withdrawn.");
         self.close_pull(&source, work, &comment).await?;
-        self.pulls_swept.insert(work.clone());
+        self.signs().pulls_swept.insert(work.clone());
         Ok(())
     }
 
     async fn close_replaced(
-        &mut self,
+        &self,
         rework: &Card,
         by_name: &BTreeMap<&ItemName, &Card>,
     ) -> Result<(), Trouble> {
@@ -71,7 +71,7 @@ impl<P: RoostPorts> Keeper<P> {
             PullState::Closed => {}
             PullState::Merged => {
                 let comment = format!(
-                    "Plumage closed this pull request because {} replaces it and was merged.",
+                    "Plumage closed this because {} replaces it and was merged.",
                     rework.name
                 );
                 let mut attempt = rework.reworks.clone();
@@ -82,13 +82,41 @@ impl<P: RoostPorts> Keeper<P> {
                         break;
                     }
                     self.close_pull(&source, &replaced, &comment).await?;
+                    self.merge_settled(&replaced).await?;
                     attempt = by_name.get(&replaced).and_then(|card| card.reworks.clone());
                     seen.push(replaced);
                 }
             }
         }
-        self.pulls_swept.insert(rework.name.clone());
+        self.signs().pulls_swept.insert(rework.name.clone());
         Ok(())
+    }
+
+    /// Whether a later version of the work has had its pull request merged, so that a closed
+    /// pull request of this one was Plumage's doing and not a person giving up.
+    pub(super) async fn replaced_by_a_merged_version(
+        &self,
+        work: &ItemName,
+        cards: &[Card],
+    ) -> Result<bool, Trouble> {
+        for later in later_versions(work, cards) {
+            if later.withdrawn.is_some() || !matches!(later.state, CardState::Done { .. }) {
+                continue;
+            }
+            let Some(source) = self.source_of(&later.name).await? else {
+                continue;
+            };
+            let state = self
+                .ports
+                .forge()
+                .pull_state(&source, &BranchName::for_item(&later.name))
+                .await
+                .map_err(opened)?;
+            if state == PullState::Merged {
+                return Ok(true);
+            }
+        }
+        Ok(false)
     }
 
     async fn close_pull(
@@ -117,9 +145,7 @@ impl<P: RoostPorts> Keeper<P> {
 }
 
 fn replaces_another(card: &Card) -> bool {
-    card.reworks.is_some()
-        && card.merge_wait.is_none()
-        && matches!(card.state, CardState::Done { .. })
+    card.reworks.is_some() && matches!(card.state, CardState::Done { .. })
 }
 
 fn work_judged_by(named: &ItemName, by_name: &BTreeMap<&ItemName, &Card>) -> ItemName {
@@ -127,4 +153,37 @@ fn work_judged_by(named: &ItemName, by_name: &BTreeMap<&ItemName, &Card>) -> Ite
         .get(named)
         .and_then(|card| card.verifies.clone())
         .unwrap_or_else(|| named.clone())
+}
+
+fn later_versions<'a>(work: &ItemName, cards: &'a [Card]) -> Vec<&'a Card> {
+    let mut judging: Vec<&ItemName> = vec![work];
+    judging.extend(
+        cards
+            .iter()
+            .filter(|card| card.verifies.as_ref() == Some(work))
+            .map(|card| &card.name),
+    );
+    let mut later: Vec<&Card> = Vec::new();
+    let mut grew = true;
+    while grew {
+        grew = false;
+        for card in cards {
+            let follows = card
+                .reworks
+                .as_ref()
+                .is_some_and(|before| judging.contains(&before));
+            if follows && !later.iter().any(|seen| seen.name == card.name) {
+                later.push(card);
+                judging.push(&card.name);
+                judging.extend(
+                    cards
+                        .iter()
+                        .filter(|check| check.verifies.as_ref() == Some(&card.name))
+                        .map(|check| &check.name),
+                );
+                grew = true;
+            }
+        }
+    }
+    later
 }

@@ -7,6 +7,9 @@ use plumage_kernel::{BranchName, CommitId, PlumeName};
 
 use crate::command::{Call, Git};
 use crate::disk::{self, Lock};
+use crate::large::{
+    GIT_LFS, LONGEST_POINTER, LargeFile, Pointer, STORE, Source, settings_for_a_workspace,
+};
 use crate::mirror::{Mirror, commit_in, format_of};
 use crate::snapshot::paths;
 use crate::trouble::{Trouble, at};
@@ -47,7 +50,7 @@ impl<'a> Checkout<'a> {
         plume: &PlumeName,
         commit: &CommitId,
         purpose: Purpose<'_>,
-    ) -> Result<(), Trouble> {
+    ) -> Result<Option<Vec<LargeFile>>, Trouble> {
         let repo = self.repo();
         let branch = match purpose {
             Purpose::Build(branch, _) => branch.as_str(),
@@ -90,13 +93,45 @@ impl<'a> Checkout<'a> {
         self.git.run(fetch).await?;
 
         match purpose {
-            Purpose::Build(..) => self.follow(mirror, &repo).await,
+            Purpose::Build(..) => self.follow(mirror, &repo).await?,
             Purpose::Idle => {
                 self.follow(mirror, &repo).await?;
-                self.detach(commit, &repo).await
+                self.detach(commit, &repo).await?;
             }
-            Purpose::Review => self.detach(commit, &repo).await,
+            Purpose::Review => self.detach(commit, &repo).await?,
         }
+        self.share_large_files(mirror, commit, purpose).await
+    }
+
+    async fn share_large_files(
+        &self,
+        mirror: &Mirror<'_>,
+        commit: &CommitId,
+        purpose: Purpose<'_>,
+    ) -> Result<Option<Vec<LargeFile>>, Trouble> {
+        let Some(files) = mirror.large_files(commit).await? else {
+            return Ok(None);
+        };
+        let repo = self.repo();
+        let default = mirror.default_tip().await?;
+        let (others, source) = match purpose {
+            Purpose::Build(_, needs) => (
+                needs
+                    .iter()
+                    .map(|need| &need.commit)
+                    .chain(&default)
+                    .collect(),
+                Source::Mirror(mirror.dir()),
+            ),
+            Purpose::Idle => (default.iter().collect(), Source::Mirror(mirror.dir())),
+            Purpose::Review => (Vec::new(), Source::Nowhere),
+        };
+        mirror.share_large_files(&files, &others, &repo).await?;
+        if let Some(program) = self.git.logins.programs.find(GIT_LFS) {
+            let settings = settings_for_a_workspace(&program, source);
+            disk::append(&repo.join("config"), settings.as_bytes())?;
+        }
+        Ok(Some(files))
     }
 
     async fn follow(&self, mirror: &Mirror<'_>, repo: &Path) -> Result<(), Trouble> {
@@ -134,6 +169,11 @@ impl<'a> Checkout<'a> {
 
     pub async fn put_in_repo(&self) -> Result<(), Trouble> {
         self.git.steps.next().await;
+        let known = disk::index_beside(self.tree);
+        disk::remove(&known)?;
+        if disk::exists(&self.repo().join(STORE))? {
+            disk::copy_with_its_time(&self.repo().join("index"), &known)?;
+        }
         let current = self.tree.join(".git");
         if disk::exists(&current)? {
             disk::move_entry(&current, &self.scratch.join("stray"))?;
@@ -152,14 +192,82 @@ impl<'a> Checkout<'a> {
         Ok(present)
     }
 
-    pub async fn match_files(&self) -> Result<(), Trouble> {
-        self.git.run(self.call(&["read-tree", "HEAD"])).await?;
+    pub async fn match_files(&self, large: Option<Vec<LargeFile>>) -> Result<(), Trouble> {
+        let index = self.repo().join("index");
+        let is_known =
+            large.is_some() && disk::copy_with_its_time(&disk::index_beside(self.tree), &index)?;
+        let mut is_read = false;
+        if is_known {
+            let read = self.call(&["read-tree", "--reset", "HEAD"]);
+            is_read = self.git.ask(read).await?.success;
+        }
+        if !is_read {
+            disk::remove(&index)?;
+            self.git.run(self.call(&["read-tree", "HEAD"])).await?;
+        }
         let refresh = self.call(&["update-index", "-q", "--refresh"]);
         self.git.ask(refresh).await?;
         self.git
-            .run(self.call(&["reset", "--quiet", "--hard"]))
-            .await
-            .map(|_reset| ())
+            .run(
+                self.call(&["reset", "--quiet", "--hard"])
+                    .leaving_pointers(),
+            )
+            .await?;
+        match large {
+            Some(large) if !large.is_empty() => self.put_large_files(large).await,
+            Some(_) | None => Ok(()),
+        }
+    }
+
+    async fn put_large_files(&self, large: Vec<LargeFile>) -> Result<(), Trouble> {
+        let tree = self.tree.to_owned();
+        let (large, unmeasured) = disk::aside(self.lock, move || {
+            let mut unmeasured = Vec::new();
+            for file in &large {
+                let path = tree.join(&file.path);
+                let text = disk::read_if_short(&path, LONGEST_POINTER)?;
+                if text.and_then(|text| Pointer::parse(&text)).as_ref() == Some(&file.pointer) {
+                    disk::remove(&path)?;
+                    disk::copy_large(&file.kept, &path, file.executable)?;
+                    unmeasured.extend(file.index_line());
+                }
+            }
+            Ok((large, unmeasured))
+        })
+        .await?;
+        let forget_sizes = self
+            .call(&["update-index", "-z", "--index-info"])
+            .fed(unmeasured);
+        self.git.run(forget_sizes).await?;
+        let refresh = self.call(&["update-index", "-q", "--refresh"]);
+        self.git.ask(refresh).await?;
+        let differing = self.call(&["diff-files", "--name-only", "--ignore-submodules", "-z"]);
+        let differing: BTreeSet<PathBuf> = paths(&self.git.run(differing).await?.output)
+            .into_iter()
+            .collect();
+        let differing: Vec<LargeFile> = large
+            .into_iter()
+            .filter(|file| differing.contains(&file.path))
+            .collect();
+        let broken = disk::aside(self.lock, move || {
+            let mut broken = None;
+            for file in differing {
+                if !disk::holds(&file.kept, &file.pointer.object)? {
+                    disk::remove(&file.kept)?;
+                    broken = Some(file.path);
+                }
+            }
+            Ok(broken)
+        })
+        .await?;
+        let Some(broken) = broken else {
+            return Ok(());
+        };
+        Err(Trouble::LargeFiles(format!(
+            "this machine's copy of {} was not what was pushed, so it was thrown away; it is \
+             fetched again on the next try",
+            broken.display()
+        )))
     }
 
     pub async fn strangers(&self) -> Result<Vec<PathBuf>, Trouble> {

@@ -2,17 +2,20 @@ use std::process::ExitCode;
 
 use plumage_client_app::{
     Accepted, Archival, AskedQuestion, OpenWork, ProjectApi, ProjectApiError, ProjectGates,
-    ProjectList, ProjectView, RoostControl, ShownDesign, age_label, chat_notice, show_designs,
+    ProjectIdeas, ProjectList, ProjectView, RoostControl, Said, Searchable, ShownDesign, Suspended,
+    age_label, chat_notice, find_lines, read_in_full_hint, show_designs,
 };
 use plumage_kernel::{
-    ChatMessage, ChatProposal, GateChange, GateKind, Line, PlumeName, Preview, ProjectId,
-    ProposalId, SentItem, Title, UnixMillis, WorkId, WorkIdeas, WorkState,
+    BuiltDifferently, ChatMessage, ChatProposal, GateChange, GateKind, Given, Line, NamedWork,
+    PlumeName, Preview, Project, ProjectId, ProposalId, Prose, SentItem, Settlement, Spec,
+    SpecCause, SpecLine, SpecLineId, Title, Told, TrackerName, UnixMillis, WorkId, WorkIdeas,
+    WorkRef, WorkState, WorkWait, WorkWaits,
 };
 
 use crate::commands::{named, print, say};
 use crate::markdown::plain;
 use crate::questions::{needs, question_rows};
-use crate::{GatesCommand, ProjectCommand};
+use crate::{GatesCommand, IdeasCommand, ProjectCommand, SpecCommand, WaitsCommand};
 
 fn names(work: &[WorkId]) -> String {
     work.iter()
@@ -25,7 +28,10 @@ fn asked_text(asked: &AskedQuestion, now: UnixMillis, more: bool) -> String {
     let question = &asked.question;
     let ago = age_label(now, question.opening.at);
     if more {
-        let rows: String = question_rows(question, now).into_iter().flatten().collect();
+        let rows: String = question_rows(question, asked.answered_by.as_ref(), now)
+            .into_iter()
+            .flatten()
+            .collect();
         return format!(
             "      {}: {}, asked {ago} ago\n{rows}",
             asked.title.as_str(),
@@ -171,6 +177,100 @@ fn age_stamp(at: UnixMillis) -> String {
         minutes / 60,
         minutes % 60
     )
+}
+
+fn ideas_text(project: &ProjectId, shown: &ProjectIdeas) -> String {
+    let Some(source) = &shown.source else {
+        return format!("{project} takes no ideas in\n");
+    };
+    let people: Vec<&str> = source.people.iter().map(TrackerName::as_str).collect();
+    let mut text = format!(
+        "{project} takes its ideas from github.com/{}/{}, counting {}\n",
+        source.owner,
+        source.repo,
+        people.join(", ")
+    );
+    let lines: Vec<String> = shown
+        .ideas
+        .iter()
+        .map(|idea| {
+            let held = if idea.held {
+                "  (text held back: no listed person wrote or approved it)"
+            } else {
+                ""
+            };
+            let work = idea
+                .work
+                .as_ref()
+                .map_or_else(String::new, |work| format!("  feature {work}"));
+            let told = match idea.told {
+                Told::Nothing => "",
+                Told::Started => "  told: started",
+                Told::NeedsPerson => "  told: needs you",
+                Told::Closed => "  told: closed",
+            };
+            let title = if idea.title.is_empty() {
+                "(no text a listed person wrote or approved)"
+            } else {
+                &idea.title
+            };
+            format!(
+                "  #{} {} {title}{work}{told}{held}\n    {}\n",
+                idea.number, idea.level, idea.url
+            )
+        })
+        .collect();
+    text.push_str(&lines.concat());
+    text
+}
+
+async fn ideas_command<A: ProjectApi>(api: &A, command: IdeasCommand) -> ExitCode {
+    match command {
+        IdeasCommand::Show { project } => say(api
+            .read_ideas(&project)
+            .await
+            .map(|shown| ideas_text(&project, &shown))),
+        IdeasCommand::Connect {
+            project,
+            repo,
+            people,
+            person,
+        } => {
+            let Some((owner, name)) = repo.split_once('/') else {
+                eprintln!("plumage: repo: {repo:?} is not OWNER/REPO");
+                return ExitCode::FAILURE;
+            };
+            let (owner, name) = match (TrackerName::parse(owner), TrackerName::parse(name)) {
+                (Ok(owner), Ok(name)) => (owner, name),
+                (Err(error), _) | (_, Err(error)) => {
+                    eprintln!("plumage: repo: {error}");
+                    return ExitCode::FAILURE;
+                }
+            };
+            let people = if people.is_empty() {
+                vec![owner.clone()]
+            } else {
+                people
+            };
+            say(api
+                .connect_ideas(&named(person), &project, &owner, &name, &people)
+                .await
+                .map(|()| format!("{project} takes its ideas from github.com/{owner}/{name}\n")))
+        }
+        IdeasCommand::Disconnect { project, person } => say(api
+            .disconnect_ideas(&named(person), &project)
+            .await
+            .map(|()| format!("{project} takes no ideas in\n"))),
+        IdeasCommand::Level {
+            project,
+            number,
+            level,
+            person,
+        } => say(api
+            .set_idea_level(&named(person), &project, number, level)
+            .await
+            .map(|()| format!("#{number} is set to {level}\n"))),
+    }
 }
 
 async fn gates_command<A: ProjectApi>(api: &A, command: GatesCommand) -> ExitCode {
@@ -364,6 +464,7 @@ fn view_text(
     more: bool,
 ) -> String {
     let mut text = format!("{} ({})\n", view.project.title.as_str(), view.project.id);
+    text.push_str(&suspended_line(&view.project, view.now));
     text.push_str("\nopen work\n");
     if view.open.is_empty() {
         text.push_str("  none\n");
@@ -391,6 +492,61 @@ fn view_text(
     text
 }
 
+fn suspended_line(project: &Project, now: UnixMillis) -> String {
+    project
+        .suspended
+        .as_ref()
+        .map_or_else(String::new, |suspension| {
+            format!(
+                "  suspended by {} {} ago\n",
+                suspension.by,
+                age_label(now, suspension.at)
+            )
+        })
+}
+
+fn suspended_text(project: &ProjectId, suspended: &Suspended) -> String {
+    let what = if suspended.began {
+        format!("suspended {project}")
+    } else {
+        format!(
+            "{project} was already suspended by {}",
+            suspended.suspension.by
+        )
+    };
+    let under_way = if suspended.suspension.ends_sessions {
+        "the sessions working in it save their work and end within a few minutes"
+    } else {
+        "what is being done is finished and handed in first"
+    };
+    format!("{what}; {under_way}")
+}
+
+async fn suspend<A: ProjectApi>(
+    api: &A,
+    project: &ProjectId,
+    now: bool,
+    person: Option<PlumeName>,
+) -> ExitCode {
+    let suspended = api.suspend_project(project, &named(person), now).await;
+    say(suspended.map(|suspended| suspended_text(project, &suspended)))
+}
+
+async fn unsuspend<A: ProjectApi>(
+    api: &A,
+    project: &ProjectId,
+    person: Option<PlumeName>,
+) -> ExitCode {
+    let ended = api.unsuspend_project(project, &named(person)).await;
+    say(ended.map(|ended| {
+        if ended.is_some() {
+            format!("{project} goes on where it stopped")
+        } else {
+            format!("{project} was not suspended")
+        }
+    }))
+}
+
 fn list_text(list: &ProjectList, more: bool) -> String {
     let mut text = String::new();
     for listed in &list.projects {
@@ -398,6 +554,7 @@ fn list_text(list: &ProjectList, more: bool) -> String {
         text.push_str(" (");
         text.push_str(listed.project.id.as_str());
         text.push_str(")\n");
+        text.push_str(&suspended_line(&listed.project, list.now));
         if listed.open.is_empty() {
             text.push_str("  no open work\n");
         }
@@ -486,6 +643,330 @@ async fn page<A: ProjectApi>(
     }
 }
 
+fn given_text(given: &Given) -> String {
+    format!("answered by {}", given.giver.described())
+}
+
+fn cause_text(cause: &SpecCause, spec: &Spec) -> String {
+    match cause {
+        SpecCause::Agreed(decision) => format!("agreed in {decision}"),
+        SpecCause::Answered(question) => {
+            let given = spec
+                .answers
+                .iter()
+                .find(|given| &given.question == question);
+            let who = given.map_or_else(String::new, |given| format!(", {}", given_text(given)));
+            format!("answered {question}{who}")
+        }
+        SpecCause::FailedCheck(item) => format!("{item} failed a check"),
+    }
+}
+
+fn settled_text(settled: &Settlement) -> String {
+    match settled {
+        Settlement::Agreed(decision) => format!("agreed in {decision}"),
+        Settlement::Asked(question) => format!("asked in {question}"),
+    }
+}
+
+fn line_text(line: &SpecLine, spec: &Spec) -> String {
+    let wordings = line
+        .wordings()
+        .map(|wording| {
+            format!(
+                "    {} wrote {:?}: {}\n",
+                wording.by,
+                wording.text.as_str(),
+                cause_text(&wording.cause, spec)
+            )
+        })
+        .collect::<Vec<String>>()
+        .concat();
+    format!("{}  {}\n{wordings}", line.id, line.latest().text.as_str())
+}
+
+fn built_text(built: &BuiltDifferently) -> String {
+    format!(
+        "built differently: {} by {} in {}: {} ({})\n",
+        built.line,
+        built.by,
+        built.item,
+        built.how.as_str(),
+        settled_text(&built.settled)
+    )
+}
+
+fn spec_text(spec: &Spec, work: &WorkId) -> String {
+    if spec.lines.is_empty() {
+        return format!("{work} has no spec lines\n");
+    }
+    let lines = spec.lines.iter().map(|line| line_text(line, spec));
+    let built = spec.built_differently.iter().map(built_text);
+    lines.chain(built).collect()
+}
+
+async fn write_spec<A: ProjectApi>(
+    api: &A,
+    project: &ProjectId,
+    work: &WorkId,
+    text: &Line,
+    cause: Option<SpecCause>,
+    person: Option<PlumeName>,
+) -> ExitCode {
+    let Some(cause) = cause else {
+        eprintln!("plumage: a spec line needs its cause");
+        return ExitCode::FAILURE;
+    };
+    say(api
+        .write_spec_line(project, work, &named(person), text, &cause)
+        .await
+        .map(|line| format!("wrote {}", line.id)))
+}
+
+async fn rewrite_spec<A: ProjectApi>(
+    api: &A,
+    project: &ProjectId,
+    line: &SpecLineId,
+    text: &Line,
+    cause: Option<SpecCause>,
+    person: Option<PlumeName>,
+) -> ExitCode {
+    let Some(cause) = cause else {
+        eprintln!("plumage: a rewritten line needs its cause");
+        return ExitCode::FAILURE;
+    };
+    say(api
+        .rewrite_spec_line(project, line, &named(person), text, &cause)
+        .await
+        .map(|line| {
+            format!(
+                "rewrote {}; it was written {} times",
+                line.id,
+                line.wordings().count()
+            )
+        }))
+}
+
+async fn spec_run<A: ProjectApi>(api: &A, command: SpecCommand) -> ExitCode {
+    match command {
+        SpecCommand::Show { project, work } => print(
+            api.read_spec(&project, &work)
+                .await
+                .map(|spec| spec_text(&spec, &work)),
+        ),
+        SpecCommand::Write {
+            project,
+            work,
+            text,
+            cause,
+            person,
+        } => write_spec(api, &project, &work, &text, cause.cause(), person).await,
+        SpecCommand::Rewrite {
+            project,
+            line,
+            text,
+            cause,
+            person,
+        } => rewrite_spec(api, &project, &line, &text, cause.cause(), person).await,
+        SpecCommand::BuiltDifferently {
+            project,
+            item,
+            line,
+            how,
+            agreed,
+            asked,
+            plume,
+        } => {
+            let settled = agreed
+                .map(Settlement::Agreed)
+                .or_else(|| asked.map(Settlement::Asked));
+            let Some(settled) = settled else {
+                eprintln!("plumage: say which decision agreed to it or which question you asked");
+                return ExitCode::FAILURE;
+            };
+            say(api
+                .report_built_differently(&project, &item, &plume, &line, &how, &settled)
+                .await
+                .map(|kept| format!("kept that {} was built differently", kept.line)))
+        }
+    }
+}
+
+fn feature_line(named: &NamedWork) -> String {
+    format!("  {} ({})\n", named.label, named.work)
+}
+
+fn waits_text(feature: &WorkRef, waits: &WorkWaits) -> String {
+    let section = |heading: &str, none: &str, features: &[NamedWork]| {
+        if features.is_empty() {
+            format!("{none}\n")
+        } else {
+            let lines: String = features.iter().map(feature_line).collect();
+            format!("{heading}\n{lines}")
+        }
+    };
+    format!(
+        "{}{}",
+        section(
+            &format!("{feature} waits for:"),
+            &format!("{feature} waits for nothing"),
+            &waits.needs
+        ),
+        section(
+            &format!("{feature} is waited for by:"),
+            &format!("nothing waits for {feature}"),
+            &waits.needed_by
+        )
+    )
+}
+
+async fn waits_run<A: ProjectApi>(api: &A, command: WaitsCommand) -> ExitCode {
+    match command {
+        WaitsCommand::Show { project, work } => {
+            let feature = WorkRef { project, work };
+            print(
+                api.read_work_waits(&feature)
+                    .await
+                    .map(|waits| waits_text(&feature, &waits)),
+            )
+        }
+        WaitsCommand::Add {
+            project,
+            work,
+            needs_project,
+            needs,
+        } => {
+            let wait = WorkWait {
+                work: WorkRef { project, work },
+                needs: WorkRef {
+                    project: needs_project,
+                    work: needs,
+                },
+            };
+            say(api
+                .add_work_wait(&wait)
+                .await
+                .map(|()| format!("{} now waits for {}", wait.work, wait.needs)))
+        }
+        WaitsCommand::Remove {
+            project,
+            work,
+            needs_project,
+            needs,
+        } => {
+            let wait = WorkWait {
+                work: WorkRef { project, work },
+                needs: WorkRef {
+                    project: needs_project,
+                    work: needs,
+                },
+            };
+            say(api
+                .remove_work_wait(&wait)
+                .await
+                .map(|()| format!("{} no longer waits for {}", wait.work, wait.needs)))
+        }
+    }
+}
+
+async fn speak<A: ProjectApi>(
+    api: &A,
+    project: &ProjectId,
+    work: Option<&WorkId>,
+    text: &Prose,
+    person: Option<PlumeName>,
+) -> ExitCode {
+    let said = api
+        .say_in_project(project, work, &named(person), text, &[])
+        .await;
+    say(said.map(|_| match work {
+        Some(work) => format!("said in {project} under {work}"),
+        None => format!("said in {project}, in a new thread; the designer answers there"),
+    }))
+}
+
+async fn find<A: ProjectApi>(
+    api: &A,
+    words: &[String],
+    only: Option<ProjectId>,
+) -> Result<String, ProjectApiError> {
+    let projects = match only {
+        Some(project) => vec![project],
+        None => api
+            .list_projects(true)
+            .await?
+            .projects
+            .into_iter()
+            .map(|listed| listed.project.id)
+            .collect(),
+    };
+    let mut everything = Vec::new();
+    for project in &projects {
+        let view = api.read_project(project, None, true).await?;
+        everything.extend(searchable_in(&view));
+    }
+    let lines = find_lines(words, &everything);
+    let mut text = String::new();
+    for line in &lines {
+        text.push_str(line);
+        text.push('\n');
+    }
+    match read_in_full_hint(&lines) {
+        Some(hint) => text.push_str(hint),
+        None => text.push_str("nothing matches"),
+    }
+    text.push('\n');
+    Ok(text)
+}
+
+fn searchable_in(view: &ProjectView) -> Vec<Searchable> {
+    let project = view.project.id.to_string();
+    let label_of = |work: &WorkId| {
+        view.open
+            .iter()
+            .find(|open| open.work.id == *work)
+            .map_or_else(String::new, |open| open.work.label.as_str().to_owned())
+    };
+    let mut found = Vec::new();
+    for open in &view.open {
+        found.push(Searchable {
+            project: project.clone(),
+            work: open.work.id.to_string(),
+            label: open.work.label.as_str().to_owned(),
+            said: Said::Work,
+            by: String::new(),
+            text: open.work.label.as_str().to_owned(),
+            at: UnixMillis::new(0),
+        });
+    }
+    for message in &view.messages {
+        found.push(Searchable {
+            project: project.clone(),
+            work: message.work.to_string(),
+            label: label_of(&message.work),
+            said: Said::Message,
+            by: message.by.to_string(),
+            text: message.text.as_str().to_owned(),
+            at: message.at,
+        });
+    }
+    for ideas in &view.ideas {
+        for decision in &ideas.decisions {
+            let recorded = decision.latest();
+            found.push(Searchable {
+                project: project.clone(),
+                work: ideas.work.to_string(),
+                label: label_of(&ideas.work),
+                said: Said::Decision,
+                by: recorded.by.to_string(),
+                text: format!("{} {}", recorded.ruling.decided, recorded.ruling.why),
+                at: recorded.at,
+            });
+        }
+    }
+    found
+}
+
 pub async fn run<A: ProjectApi, R: RoostControl>(
     api: &A,
     roost: Option<&R>,
@@ -497,6 +978,7 @@ pub async fn run<A: ProjectApi, R: RoostControl>(
                 .await
                 .map(|list| list_text(&list, more)),
         ),
+        ProjectCommand::Find { words, project } => print(find(api, &words, project).await),
         ProjectCommand::StartProject { title } => match Title::parse(&title) {
             Ok(title) => say(api
                 .start_project(&title)
@@ -518,35 +1000,33 @@ pub async fn run<A: ProjectApi, R: RoostControl>(
             name,
             version,
         } => page(api, &project, &name, version).await,
+        ProjectCommand::Suspend {
+            project,
+            now,
+            person,
+        } => suspend(api, &project, now, person).await,
+        ProjectCommand::Unsuspend { project, person } => unsuspend(api, &project, person).await,
         ProjectCommand::Gates(command) => gates_command(api, command).await,
+        ProjectCommand::Ideas(command) => ideas_command(api, command).await,
         ProjectCommand::SignOff {
             project,
             name,
             version,
             person,
         } => sign_off(api, &project, &name, version, person).await,
+        ProjectCommand::Spec(spec) => spec_run(api, spec).await,
+        ProjectCommand::Waits(waits) => waits_run(api, waits).await,
         ProjectCommand::SayInProject {
             project,
             work,
             text,
             person,
-        } => {
-            let said = api
-                .say_in_project(&project, Some(&work), &named(person), &text, &[])
-                .await;
-            say(said.map(|_| format!("said in {project} under {work}")))
-        }
+        } => speak(api, &project, Some(&work), &text, person).await,
         ProjectCommand::Say {
             project,
             text,
             person,
-        } => {
-            let said = api
-                .say_in_project(&project, None, &named(person), &text, &[])
-                .await;
-            say(said
-                .map(|_| format!("said in {project}, in a new thread; the designer answers there")))
-        }
+        } => speak(api, &project, None, &text, person).await,
         ProjectCommand::AcceptProposal {
             project,
             proposal,
@@ -598,11 +1078,14 @@ mod tests {
     use plumage_client_app::ShownDesign;
     use plumage_kernel::{
         ChatImage, ChatMessage, ChatProposal, DesignVersion, DraftItem, Handled, Line, Outcome,
-        Preview, PreviewFailure, Project, Ruling, SentItem, SignOff, Title, UnixMillis, Work,
-        WorkIdeas, WorkState,
+        Preview, PreviewFailure, Project, ProjectId, Ruling, SentItem, SignOff, Suspension, Title,
+        UnixMillis, Work, WorkIdeas, WorkState,
     };
 
-    use super::{age_stamp, gates_text, view_text};
+    use super::{
+        age_stamp, gates_text, ideas_text, list_text, searchable_in, suspended_text, view_text,
+        waits_text,
+    };
 
     const PNG: [u8; 8] = [0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A];
     use crate::questions::tests::question;
@@ -614,6 +1097,7 @@ mod tests {
                 title: Title::parse("Rotate tokens").unwrap(),
                 outcome: None,
                 explainer: None,
+                answered_by: None,
             })
             .into_iter()
             .collect();
@@ -652,6 +1136,7 @@ mod tests {
                 id: "plumage".parse().unwrap(),
                 title: Title::parse("Plumage").unwrap(),
                 created_at: UnixMillis::new(0),
+                suspended: None,
             },
             open: vec![
                 work("tokens", "Token rotation", true),
@@ -663,6 +1148,56 @@ mod tests {
             ],
             ideas: Vec::new(),
         }
+    }
+
+    #[test]
+    fn find_prints_one_short_line_for_each_match_across_messages_and_work() {
+        let found =
+            plumage_client_app::find_lines(&["midnight".to_owned()], &searchable_in(&view()));
+        assert_eq!(
+            found,
+            vec!["plumage/tokens message heron: Rotating at midnight.".to_owned()]
+        );
+        let by_label = plumage_client_app::find_lines(
+            &["side".to_owned(), "rail".to_owned()],
+            &searchable_in(&view()),
+        );
+        assert_eq!(by_label.len(), 2);
+        assert!(
+            by_label
+                .iter()
+                .any(|line| line.starts_with("plumage/rail work"))
+        );
+    }
+
+    #[test]
+    fn find_looks_through_the_decisions_of_a_thread_too() {
+        let mut shown = view();
+        shown.ideas.push(WorkIdeas {
+            work: "tokens".parse().unwrap(),
+            decisions: vec![plumage_kernel::Decision {
+                id: "tokens-d1".parse().unwrap(),
+                answers: None,
+                first: plumage_kernel::Recorded {
+                    by: "heron".parse().unwrap(),
+                    at: UnixMillis::new(100_000),
+                    ruling: Ruling {
+                        decided: Line::parse("Rotate daily").unwrap(),
+                        why: "Old tokens leak.".parse().unwrap(),
+                        considered: Vec::new(),
+                    },
+                },
+                edits: Vec::new(),
+            }],
+            proposals: Vec::new(),
+            sent: Vec::new(),
+        });
+        let found = plumage_client_app::find_lines(&["leak".to_owned()], &searchable_in(&shown));
+        assert_eq!(found.len(), 1, "{found:?}");
+        assert!(
+            found[0].starts_with("plumage/tokens decision heron:"),
+            "{found:?}"
+        );
     }
 
     #[test]
@@ -883,6 +1418,107 @@ mod tests {
     }
 
     #[test]
+    fn a_spec_shows_each_line_with_its_old_wording_its_cause_and_who_answered() {
+        use plumage_kernel::{
+            AnswerText, BuiltDifferently, DecisionId, Given, Giver, QuestionId, Settlement, Spec,
+            SpecCause, SpecLine, SpecLineId, SpecWording,
+        };
+        let work: plumage_kernel::WorkId = "tokens".parse().unwrap();
+        let item: plumage_kernel::ItemName = "tokens-build".parse().unwrap();
+        let wording = |text: &str, cause: SpecCause| SpecWording {
+            by: "aerie".parse().unwrap(),
+            at: UnixMillis::new(1),
+            text: Line::parse(text).unwrap(),
+            cause,
+        };
+        let question = QuestionId::of(&item, 1);
+        let spec = Spec {
+            lines: vec![SpecLine {
+                id: SpecLineId::of(&work, 1),
+                first: wording(
+                    "Tokens live a day",
+                    SpecCause::Agreed(DecisionId::of(&work, 1)),
+                ),
+                rewrites: vec![wording(
+                    "Tokens live an hour",
+                    SpecCause::Answered(question.clone()),
+                )],
+            }],
+            answers: vec![Given {
+                question: question.clone(),
+                giver: Giver::Agent {
+                    plume: "kite".parse().unwrap(),
+                    for_person: Some("tawny".parse().unwrap()),
+                },
+                at: UnixMillis::new(2),
+                text: AnswerText::parse("An hour.").unwrap(),
+            }],
+            built_differently: vec![BuiltDifferently {
+                line: SpecLineId::of(&work, 1),
+                item: item.clone(),
+                by: "owl".parse().unwrap(),
+                at: UnixMillis::new(3),
+                how: Line::parse("Tokens live ten minutes").unwrap(),
+                settled: Settlement::Asked(question),
+            }],
+        };
+        let text = super::spec_text(&spec, &work);
+        assert!(text.contains("tokens-s1  Tokens live an hour\n"));
+        assert!(text.contains("wrote \"Tokens live a day\": agreed in tokens-d1"));
+        assert!(text.contains(
+            "wrote \"Tokens live an hour\": answered tokens-build-q1, answered by kite, an agent, for tawny"
+        ));
+        assert!(text.contains("built differently: tokens-s1 by owl in tokens-build"));
+        assert!(text.contains("asked in tokens-build-q1"));
+        let none = Spec {
+            lines: Vec::new(),
+            answers: Vec::new(),
+            built_differently: Vec::new(),
+        };
+        assert_eq!(super::spec_text(&none, &work), "tokens has no spec lines\n");
+    }
+
+    #[test]
+    fn a_suspended_project_is_listed_with_who_suspended_it_and_when() {
+        let suspension = Suspension {
+            by: "ana".parse().unwrap(),
+            at: UnixMillis::new(0),
+            ends_sessions: false,
+        };
+        let mut listed = plumage_client_app::ProjectList {
+            now: UnixMillis::new(120_000),
+            projects: vec![plumage_client_app::ProjectOpen {
+                project: view().project,
+                open: Vec::new(),
+            }],
+        };
+        assert!(!list_text(&listed, false).contains("suspended"));
+        listed.projects[0].project.suspended = Some(suspension.clone());
+        let mut shown = view();
+        shown.project.suspended = Some(suspension.clone());
+        let header = "Plumage (plumage)\n  suspended by ana 2 min ago\n";
+        assert!(view_text(&shown, &[], None, false).starts_with(header));
+        assert!(list_text(&listed, false).contains("  suspended by ana 2 min ago\n"));
+
+        let finch: ProjectId = "finch".parse().unwrap();
+        let mut suspended = plumage_client_app::Suspended {
+            suspension,
+            began: true,
+        };
+        assert_eq!(
+            suspended_text(&finch, &suspended),
+            "suspended finch; what is being done is finished and handed in first"
+        );
+        suspended.began = false;
+        suspended.suspension.ends_sessions = true;
+        assert_eq!(
+            suspended_text(&finch, &suspended),
+            "finch was already suspended by ana; the sessions working in it save their work and \
+             end within a few minutes"
+        );
+    }
+
+    #[test]
     fn gates_are_listed_in_order_with_who_changed_them_and_when() {
         let gates = plumage_kernel::MergeGates::standard()
             .changed(plumage_kernel::GateChange::Remove(
@@ -903,5 +1539,82 @@ mod tests {
             "merge gates of shop, in order:\n  1. Fits onto main (fits-on-main): decided by Plumage\n  2. Checks are green (checks-are-green): decided by Plumage\n  3. Matches its spec (matches-its-spec): decided by Plumage\n  4. Your approval (your-approval): a person decides\nchanges:\n  2026-12-29 13:03 UTC sam removed Design sign-off"
         );
         assert_eq!(age_stamp(UnixMillis::new(0)), "1970-01-01 00:00 UTC");
+    }
+
+    #[test]
+    fn waits_are_printed_by_the_name_a_person_knows_with_their_project() {
+        let named = |project: &str, work: &str, label: &str| plumage_kernel::NamedWork {
+            work: plumage_kernel::WorkRef {
+                project: project.parse().unwrap(),
+                work: work.parse().unwrap(),
+            },
+            label: label.to_owned(),
+        };
+        let cart = plumage_kernel::WorkRef {
+            project: "shop".parse().unwrap(),
+            work: "cart".parse().unwrap(),
+        };
+        let waits = plumage_kernel::WorkWaits {
+            needs: vec![named("accounts", "login", "Logging in")],
+            needed_by: Vec::new(),
+        };
+        assert_eq!(
+            waits_text(&cart, &waits),
+            "shop/cart waits for:\n  Logging in (accounts/login)\nnothing waits for shop/cart\n"
+        );
+        assert_eq!(
+            waits_text(&cart, &plumage_kernel::WorkWaits::default()),
+            "shop/cart waits for nothing\nnothing waits for shop/cart\n"
+        );
+    }
+
+    #[test]
+    fn ideas_are_listed_with_their_level_and_what_is_held_back() {
+        use plumage_client_app::{IdeaSourceView, IdeaView, ProjectIdeas};
+        use plumage_kernel::{IdeaLevel, Told, TrackerName};
+
+        let project = "shop".parse().unwrap();
+        let name = |raw: &str| TrackerName::parse(raw).unwrap();
+        let shown = ProjectIdeas {
+            source: Some(IdeaSourceView {
+                owner: name("moon"),
+                repo: name("shop"),
+                people: vec![name("ada")],
+                connected_at: UnixMillis::new(1),
+            }),
+            ideas: vec![
+                IdeaView {
+                    number: 7,
+                    level: IdeaLevel::BuildIt,
+                    title: "Dark mode".into(),
+                    held: false,
+                    work: Some("idea-7".parse().unwrap()),
+                    told: Told::NeedsPerson,
+                    blocked_by: Vec::new(),
+                    url: "https://github.com/moon/shop/issues/7".into(),
+                },
+                IdeaView {
+                    number: 8,
+                    level: IdeaLevel::WorkItOut,
+                    title: String::new(),
+                    held: true,
+                    work: None,
+                    told: Told::Nothing,
+                    blocked_by: Vec::new(),
+                    url: "https://github.com/moon/shop/issues/8".into(),
+                },
+            ],
+        };
+
+        let text = ideas_text(&project, &shown);
+
+        assert!(text.starts_with("shop takes its ideas from github.com/moon/shop, counting ada\n"));
+        assert!(text.contains("#7 build-it Dark mode  feature idea-7  told: needs you\n"));
+        assert!(text.contains("#8 work-it-out (no text a listed person wrote or approved)"));
+        assert!(text.contains("(text held back"));
+        assert_eq!(
+            ideas_text(&project, &ProjectIdeas::default()),
+            "shop takes no ideas in\n"
+        );
     }
 }

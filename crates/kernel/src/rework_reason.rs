@@ -27,10 +27,11 @@ impl fmt::Display for ReworkReason {
 /// Why a rework whose verification failed waits for a person instead of being fixed again.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum ReworkStuck {
-    /// The verdict names a fault the verdict before it named too.
+    /// The verdict fails a point the verdict before it failed too.
     SameFault,
-    /// The verdict names nothing to fix.
-    NothingToFix,
     /// Reworks have failed three times.
     ThirdFailed,
 }
+
+/// How often verified work that cannot land goes back to be put right before a person is asked.
+pub const MOST_REWORKS_TO_LAND: usize = 2;

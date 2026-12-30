@@ -4,8 +4,11 @@ use std::sync::{Mutex, OnceLock};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 pub mod brain;
+pub mod feature_page;
 pub mod folds;
+pub mod planned;
 pub mod project;
+pub mod under_way;
 pub mod updates;
 
 use crate::brain_state::BrainState;
@@ -21,7 +24,7 @@ use plumage_client_app::{
     LocalServices, Machine, ModelPrice, Pace, PlumeActivity, PlumeRow, PlumesActions, PlumesView,
     PriceChange, Pulse, QuestionsView, RequestContextError, RoostControl as _, RoostControlError,
     ServiceState, WatchActions, WatchedPlume, WatchedWhat, age_label, date_label, full_reason,
-    price_dollars, span_label, took_words, total_text,
+    price_dollars, span_label, took_words, total_text, waiting_work,
 };
 use plumage_client_control::{RoostSocket, default_home};
 use plumage_client_systemd::SystemdUnits;
@@ -568,6 +571,10 @@ fn decision_group_dto(group: &DecisionGroup, view: &BoardView) -> DecisionGroupD
         (None, Some(id)) => id.to_string(),
         (None, None) => "No decision".to_owned(),
     };
+    let heading = match &group.project {
+        Some(project) => format!("{project}: {heading}"),
+        None => heading,
+    };
     DecisionGroupDto {
         heading,
         decision_id: group.decision.as_ref().map(ToString::to_string),
@@ -795,7 +802,12 @@ impl BoardClient {
         let detail = curate_runtime()?
             .block_on(BoardActions { api: &self.api }.show(&name))
             .map_err(|error| curate_refused(&error))?;
-        Ok(item_dto(&detail))
+        let happening = curate_runtime()?.block_on(waiting_work(self.roost.as_ref(), &name));
+        let mut dto = item_dto(&detail);
+        if let Some(words) = happening {
+            dto.state = format!("{}; {words}", dto.state);
+        }
+        Ok(dto)
     }
 
     pub fn withdraw(&self, name: &str, reason: &str) -> Result<(), CurateFailure> {
@@ -846,7 +858,7 @@ fn unreadable(field: &str, error: &impl std::fmt::Display) -> CurateFailure {
     }
 }
 
-fn curate_refused(error: &dyn std::error::Error) -> CurateFailure {
+pub(crate) fn curate_refused(error: &dyn std::error::Error) -> CurateFailure {
     CurateFailure {
         reason: full_reason(error),
         needed_by: Vec::new(),
@@ -914,6 +926,7 @@ fn changes_in(input: &EditInput) -> Result<ItemChanges, CurateFailure> {
             .transpose()?,
         level: input.level.map(item_level),
         priority: None,
+        project: None,
         give_back: input.give_back,
     })
 }
@@ -960,6 +973,12 @@ fn goal_and_scope(detail: &ItemDetail) -> [Option<SectionDto>; 3] {
             [
                 vec![
                     Some(row("level", card.level)),
+                    Some(row(
+                        "project",
+                        card.project
+                            .as_ref()
+                            .map_or_else(|| "none".to_owned(), ToString::to_string),
+                    )),
                     brief.repo.as_ref().map(|one| row("repo", one)),
                 ],
                 many(each_row("reads", &brief.reads)),
@@ -1166,6 +1185,7 @@ fn field_label(field: ItemField) -> &'static str {
         ItemField::Repo => "repo was",
         ItemField::Level => "level was",
         ItemField::Priority => "priority was",
+        ItemField::Project => "project was",
     }
 }
 
@@ -1240,6 +1260,7 @@ fn waiting_section(detail: &ItemDetail) -> Option<SectionDto> {
                 detail
                     .needs_person_reason()
                     .map(|why| row("needs a person", why)),
+                detail.card.suspended_reason().map(|why| row("why", why)),
                 detail.waits_for_repos().map(|why| row("why", why)),
             ],
             many(each_row("given back", &detail.given_back())),
@@ -2038,10 +2059,13 @@ mod tests {
                 to_explain: None,
                 withdrawn: None,
                 waits_on_withdrawn: Vec::new(),
+                suspended: None,
+                waits_on_suspended: Vec::new(),
                 repo_gap: None,
                 needs: Vec::new(),
                 reworks: None,
                 decided_in: None,
+                project: None,
                 decision: None,
                 claimed_before: false,
                 picked_up_at: None,
@@ -2058,6 +2082,7 @@ mod tests {
             progress: Vec::new(),
             result: None,
             questions: Vec::new(),
+            answered_by: Vec::new(),
             decision: None,
             edits: Vec::new(),
             repos: Vec::new(),
@@ -2065,6 +2090,7 @@ mod tests {
             cost: ItemCost::default(),
             shared_design: Vec::new(),
             taking: None,
+            steps: Vec::new(),
             reported: None,
             observed: None,
         }

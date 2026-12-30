@@ -69,7 +69,7 @@ impl Placed {
                 .get(&question.id)
                 .or_else(|| sent_from.get(&question.item))
                 .cloned();
-            let Some(asked) = asked_about(question, &items, now) else {
+            let Some(asked) = asked_about(question, &items, &[], now) else {
                 continue;
             };
             match place {
@@ -108,6 +108,7 @@ async fn ensure_home_project<S: ChatStore>(
         id: ProjectId::from_title(title.as_str(), 1),
         title,
         created_at: now,
+        suspended: None,
     };
     match store.add_project(&project).await {
         Ok(()) | Err(ChatWriteError::AlreadyExists) => Ok(project),

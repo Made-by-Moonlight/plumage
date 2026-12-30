@@ -2,9 +2,9 @@ import 'package:design_system/design_system.dart';
 import 'package:material_ui/material_ui.dart';
 
 enum Section {
+  work('Work', RailGlyph.work),
   atlas('Atlas', RailGlyph.atlas),
   design('Chat', RailGlyph.design),
-  board('Board', RailGlyph.board),
   brain('Brains', RailGlyph.brain),
   settings('Settings', RailGlyph.settings);
 

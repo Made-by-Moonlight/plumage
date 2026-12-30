@@ -7,6 +7,7 @@ use plumage_client_testing::{
 };
 use std::future::{Future, ready};
 use std::num::NonZeroU32;
+use std::path::Path;
 
 use plumage_kernel::{CheckCommand, Project, ProjectId, UnixMillis, Work, WorkId, WorkState};
 
@@ -109,6 +110,14 @@ impl RoostControl for InThisRoost<'_> {
     }
 
     fn add_repo(&self, _: &RepoSource) -> impl Future<Output = Result<(), RoostControlError>> {
+        ready(Err(unreachable_here()))
+    }
+
+    fn check_repo(
+        &self,
+        _: &RepoSource,
+        _: Option<&Path>,
+    ) -> impl Future<Output = Result<Vec<String>, RoostControlError>> {
         ready(Err(unreachable_here()))
     }
 
@@ -277,6 +286,7 @@ fn chat_world() -> World {
         id: project.clone(),
         title: Title::parse("Plumage").unwrap(),
         created_at: UnixMillis::new(1),
+        suspended: None,
     };
     let work = Work {
         id: WorkId::parse("store").unwrap(),

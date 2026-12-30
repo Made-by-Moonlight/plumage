@@ -1,14 +1,14 @@
 use std::sync::Arc;
 
 use plumage_client_app::{
-    AgentCall, BrainLearn, Division, Draft, Handoff, Inquiry, Reply, StatusSaid,
+    AgentCall, BrainLearn, Division, Draft, Handoff, Inquiry, PointAnswer, Reply, StatusSaid,
 };
 use plumage_client_domain::{Brief, Links};
 use plumage_kernel::{
     ChatFiling, CheckCommand, Choice, Choices, ChoicesError, CommitId, CommitIdError, DecisionId,
-    DraftItem, EntryKind, EntryName, ItemName, Line, NameError, Outcome, Phase, Prose,
-    QuestionText, Remark, RepoName, Ruling, Statement, StatusSource, Tag, TextError, Title,
-    TitleError, Verdict, WorkId,
+    DraftItem, EntryKind, EntryName, Finding, ItemName, Line, NameError, Outcome, Phase,
+    PointResult, Prose, QuestionText, Remark, RepoName, Results, ResultsError, Ruling, Statement,
+    StatusSource, Tag, TextError, Title, TitleError, Verdict, WorkId,
 };
 use rmcp::model::Tool;
 use serde::Deserialize;
@@ -43,6 +43,9 @@ const DRAFTS: &str = "drafts";
 const FILE_UNDER: &str = "file_under";
 const VERDICT: &str = "verdict";
 const CHOICES: &str = "choices";
+const POINTS: &str = "points";
+const RESULTS: &str = "results";
+const OTHER_FAULT: &str = "other_fault";
 
 const DEFAULT_RECALL_LIMIT: usize = 10;
 const MAX_RECALL_LIMIT: usize = 50;
@@ -85,6 +88,10 @@ pub(crate) enum CallProblem {
     NoDecision(String),
     #[error("`file_under` needs the `title` of the thread")]
     FileUnder,
+    #[error("`results` is wrong: {0}")]
+    Results(#[source] ResultsError),
+    #[error("`results` is wrong: point {0} failed, so it needs `wrong` and `to_do`")]
+    FailedWithoutWords(usize),
 }
 
 #[derive(Deserialize)]
@@ -110,6 +117,26 @@ struct SubmitArguments {
     verdict: Option<VerdictArgument>,
     commit: Option<String>,
     evidence: Option<String>,
+    points: Option<Vec<PointArgument>>,
+    results: Option<Vec<ResultArgument>>,
+    other_fault: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ResultArgument {
+    point: usize,
+    passed: bool,
+    wrong: Option<String>,
+    to_do: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PointArgument {
+    point: usize,
+    met: String,
+    test: String,
 }
 
 #[derive(Deserialize)]
@@ -427,26 +454,7 @@ pub(crate) fn parse(tool: &str, arguments: Map<String, Value>) -> Result<AgentCa
             }))
         }
         STATUS => Ok(AgentCall::Status(reported(read(arguments)?)?)),
-        SUBMIT => {
-            let SubmitArguments {
-                summary,
-                verdict,
-                commit,
-                evidence,
-            } = read(arguments)?;
-            Ok(AgentCall::Submit {
-                evidence: optional("evidence", evidence)?,
-                summary: prose("summary", &summary)?,
-                verdict: verdict.map(|verdict| match verdict {
-                    VerdictArgument::Pass => Verdict::Pass,
-                    VerdictArgument::Fail => Verdict::Fail,
-                }),
-                commit: commit
-                    .filter(|commit| !commit.trim().is_empty())
-                    .map(|commit| text("commit", Line::parse(&commit)))
-                    .transpose()?,
-            })
-        }
+        SUBMIT => submit_call(arguments),
         ASK => {
             let AskArguments {
                 question,
@@ -606,6 +614,79 @@ fn status_tool() -> Tool {
     )
 }
 
+fn found(
+    results: Option<Vec<ResultArgument>>,
+    other_fault: Option<String>,
+) -> Result<Option<Results>, CallProblem> {
+    let other = optional("other_fault", other_fault)?;
+    let Some(given) = results else {
+        return other
+            .map(|other| Results::new(Vec::new(), Some(other)).map_err(CallProblem::Results))
+            .transpose();
+    };
+    let points = given
+        .into_iter()
+        .map(|result| {
+            let finding = if result.passed {
+                Finding::Passed
+            } else {
+                let said = |field, raw: Option<String>| {
+                    optional(field, raw)?.ok_or(CallProblem::FailedWithoutWords(result.point))
+                };
+                Finding::Failed {
+                    wrong: said("wrong", result.wrong)?,
+                    to_do: said("to_do", result.to_do)?,
+                }
+            };
+            Ok(PointResult {
+                point: result.point,
+                finding,
+            })
+        })
+        .collect::<Result<Vec<_>, CallProblem>>()?;
+    Results::new(points, other)
+        .map(Some)
+        .map_err(CallProblem::Results)
+}
+
+fn submit_call(arguments: Map<String, Value>) -> Result<AgentCall, CallProblem> {
+    let SubmitArguments {
+        summary,
+        verdict,
+        commit,
+        evidence,
+        points,
+        results,
+        other_fault,
+    } = read(arguments)?;
+    let results = found(results, other_fault)?;
+    let points = points
+        .unwrap_or_default()
+        .iter()
+        .map(|given| {
+            Ok(PointAnswer {
+                point: given.point,
+                met: prose("met", &given.met)?,
+                test: prose("test", &given.test)?,
+            })
+        })
+        .collect::<Result<_, _>>()?;
+    Ok(AgentCall::Submit {
+        results,
+        points,
+        evidence: optional("evidence", evidence)?,
+        summary: prose("summary", &summary)?,
+        verdict: verdict.map(|verdict| match verdict {
+            VerdictArgument::Pass => Verdict::Pass,
+            VerdictArgument::Fail => Verdict::Fail,
+        }),
+        commit: commit
+            .filter(|commit| !commit.trim().is_empty())
+            .map(|commit| text("commit", Line::parse(&commit)))
+            .transpose()?,
+    })
+}
+
 fn submit_tool() -> Tool {
     tool(
         SUBMIT,
@@ -618,7 +699,8 @@ fn submit_tool() -> Tool {
         &[
             (
                 VERDICT,
-                "Verifier only, and then it must be given: whether the outcome is true. A \
+                "Verifier only, and then it must be given: whether the outcome is true. It \
+                     must be `pass` only if every point passed and no other fault is given. A \
                      builder leaves it out.",
             ),
             (
@@ -631,6 +713,22 @@ fn submit_tool() -> Tool {
                 "Builder only, when the default branch already makes the outcome true and you \
                      changed nothing: how you know, point by point. Without it, work that \
                      changes nothing is refused.",
+            ),
+            (
+                RESULTS,
+                "Verifier only: a result for each point under `Done when` or `The verifier will \
+                     judge`, by its number: `passed`, and for one that failed `wrong` (what is \
+                     wrong) and `to_do` (what the next builder is to do). A submit that leaves a \
+                     point out is refused.",
+            ),
+            (
+                OTHER_FAULT,
+                "Verifier only: a fault that belongs to no point. Any makes the verdict `fail`.",
+            ),
+            (
+                POINTS,
+                "Builder only, when the item lists points the verifier will judge: an answer for \
+                     each, by its number. A submit that leaves one out is refused.",
             ),
         ],
     )
@@ -812,8 +910,9 @@ fn recall_tool() -> Tool {
     Tool::new(
         RECALL,
         "Search the project brain for lasting knowledge: decisions, features, lessons and repos. \
-         Exact repo, tag and path matches rank first, then keywords and meaning. Does not end \
-         your work.",
+         Use it before exploring code or a repo you do not know, even if your brief listed no \
+         entries. Exact repo, tag and path matches rank first, then keywords and meaning. Does \
+         not end your work.",
         Arc::new(schema),
     )
 }
@@ -885,9 +984,11 @@ fn learn_tool() -> Tool {
     ]);
     Tool::new(
         LEARN,
-        "Add a new entry to the brain or update/fix an existing one (such as a stale entry your \
-         work touches). Keep each entry to one topic of at most 600 characters. Does not end your \
-         work.",
+        "Write one small fact to the brain, in a sentence or two, linked to related entries; \
+         several facts are several entries, never a summary. Update the entry that holds a fact \
+         instead of adding another. Use it for what the next session would otherwise find out \
+         again, not for progress or what the code already says. 600 characters is a ceiling. Does \
+         not end your work.",
         Arc::new(schema),
     )
 }
@@ -1000,6 +1101,63 @@ fn parts_schema(meaning: &str) -> Value {
     json!({"type": "array", "items": items, "description": meaning})
 }
 
+fn answers_schema(properties: &[(&str, Value)], required: &[&str], meaning: &str) -> Value {
+    let properties: Map<String, Value> = properties
+        .iter()
+        .map(|(name, schema)| ((*name).to_owned(), schema.clone()))
+        .collect();
+    let items = json!({
+        "type": "object",
+        "properties": properties,
+        "required": required,
+        "additionalProperties": false,
+    });
+    json!({"type": "array", "items": items, "description": meaning})
+}
+
+fn results_schema(meaning: &str) -> Value {
+    answers_schema(
+        &[
+            (
+                "point",
+                json!({"type": "integer", "description": "The point's number."}),
+            ),
+            ("passed", json!({"type": "boolean"})),
+            (
+                "wrong",
+                json!({"type": "string", "description": "What is wrong, when it failed."}),
+            ),
+            (
+                "to_do",
+                json!({"type": "string", "description": "What to do, when it failed."}),
+            ),
+        ],
+        &["point", "passed"],
+        meaning,
+    )
+}
+
+fn points_schema(meaning: &str) -> Value {
+    answers_schema(
+        &[
+            (
+                "point",
+                json!({"type": "integer", "description": "The point's number."}),
+            ),
+            (
+                "met",
+                json!({"type": "string", "description": "How the work meets it."}),
+            ),
+            (
+                "test",
+                json!({"type": "string", "description": "The test that shows it, or why there is none."}),
+            ),
+        ],
+        &["point", "met", "test"],
+        meaning,
+    )
+}
+
 fn field_schema(field: &str, meaning: &str) -> Value {
     match field {
         TAGS | READS | CHECKS | PATHS | OUT_OF_SCOPE | NEEDS => {
@@ -1024,6 +1182,8 @@ fn field_schema(field: &str, meaning: &str) -> Value {
             });
             json!({"type": "array", "items": items, "description": meaning})
         }
+        RESULTS => results_schema(meaning),
+        POINTS => points_schema(meaning),
         PARTS => parts_schema(meaning),
         DECISION => {
             let lines = json!({"type": "array", "items": {"type": "string"}});
@@ -1136,6 +1296,33 @@ mod tests {
                     Err(CallProblem::Arguments(_))
                 ));
             }
+        }
+    }
+
+    #[test]
+    fn recall_and_learn_say_when_to_use_them_and_ask_for_one_small_fact() {
+        let described = |name: &str| {
+            definitions()
+                .into_iter()
+                .find(|tool| tool.name == name)
+                .unwrap()
+                .description
+                .unwrap()
+                .to_string()
+        };
+        let recall = described("recall");
+        assert!(
+            recall.contains("before exploring code or a repo you do not know"),
+            "{recall}"
+        );
+        let learn = described("learn");
+        for told in [
+            "one small fact",
+            "never a summary",
+            "Update the entry that holds a fact",
+            "600 characters is a ceiling",
+        ] {
+            assert!(learn.contains(told), "{told:?} missing from {learn}");
         }
     }
 
@@ -1298,6 +1485,8 @@ mod tests {
                 | CallProblem::Phase(_)
                 | CallProblem::Commit { .. }
                 | CallProblem::NoDecision(_)
+                | CallProblem::Results(_)
+                | CallProblem::FailedWithoutWords(_)
                 | CallProblem::FileUnder => "other",
             };
             assert_eq!(named, problem);
@@ -1395,6 +1584,129 @@ mod tests {
                 AgentCall::Submit { evidence, .. }
                     if evidence.as_ref().map(plumage_kernel::Prose::as_str) == expected
             ));
+        }
+    }
+
+    #[test]
+    fn a_submit_carries_an_answer_for_each_point() {
+        let arguments = json!({
+            "summary": "x",
+            "points": [
+                {"point": 2, "met": "It lasts.", "test": "token_lasts"},
+                {"point": 1, "met": "Revoked.", "test": "none: nothing to run"},
+            ],
+        });
+        let AgentCall::Submit { points, .. } = parse("submit", object(arguments)).unwrap() else {
+            panic!("expected a submit");
+        };
+        let points: Vec<_> = points
+            .iter()
+            .map(|answer| (answer.point, answer.met.as_str(), answer.test.as_str()))
+            .collect();
+        assert_eq!(
+            points,
+            [
+                (2, "It lasts.", "token_lasts"),
+                (1, "Revoked.", "none: nothing to run")
+            ]
+        );
+        let AgentCall::Submit { points, .. } =
+            parse("submit", object(json!({"summary": "x"}))).unwrap()
+        else {
+            panic!("expected a submit");
+        };
+        assert_eq!(points.len(), 0);
+    }
+
+    #[test]
+    fn a_submit_carries_a_result_for_each_point_and_a_fault_beside_them() {
+        let arguments = json!({
+            "summary": "x",
+            "verdict": "fail",
+            "results": [
+                {"point": 2, "passed": false, "wrong": "No clock.", "to_do": "Read it."},
+                {"point": 1, "passed": true},
+            ],
+            "other_fault": "The docs are stale.",
+        });
+        let AgentCall::Submit { results, .. } = parse("submit", object(arguments)).unwrap() else {
+            panic!("expected a submit");
+        };
+        let results = results.unwrap();
+        assert_eq!(results.failed(), [2]);
+        assert_eq!(results.points().len(), 2);
+        assert_eq!(
+            results.other().map(plumage_kernel::Prose::as_str),
+            Some("The docs are stale.")
+        );
+        let AgentCall::Submit { results, .. } =
+            parse("submit", object(json!({"summary": "x"}))).unwrap()
+        else {
+            panic!("expected a submit");
+        };
+        assert_eq!(results, None);
+        let AgentCall::Submit { results, .. } = parse(
+            "submit",
+            object(json!({"summary": "x", "other_fault": "Broken."})),
+        )
+        .unwrap() else {
+            panic!("expected a submit");
+        };
+        assert_eq!(results.unwrap().verdict(), Verdict::Fail);
+    }
+
+    #[test]
+    fn a_wrong_result_for_a_point_says_what_is_wrong() {
+        for (result, part) in [
+            (
+                json!({"point": 1, "passed": false}),
+                "point 1 failed, so it needs `wrong` and `to_do`",
+            ),
+            (
+                json!({"point": 1, "passed": false, "wrong": "x"}),
+                "point 1 failed, so it needs `wrong` and `to_do`",
+            ),
+            (
+                json!({"point": 1, "passed": false, "wrong": " ", "to_do": "y"}),
+                "point 1 failed",
+            ),
+            (json!({"point": 1}), "missing field `passed`"),
+        ] {
+            let arguments = json!({"summary": "x", "results": [result]});
+            let problem = parse("submit", object(arguments)).unwrap_err().to_string();
+            assert!(problem.contains(part), "{problem}");
+        }
+        let twice = json!({"summary": "x", "results": [
+            {"point": 1, "passed": true},
+            {"point": 1, "passed": true},
+        ]});
+        let problem = parse("submit", object(twice)).unwrap_err().to_string();
+        assert!(
+            problem.contains("point 1 has more than one result"),
+            "{problem}"
+        );
+    }
+
+    #[test]
+    fn a_wrong_answer_for_a_point_says_what_is_wrong() {
+        for (point, part) in [
+            (json!({"point": 1, "met": "x"}), "missing field `test`"),
+            (
+                json!({"point": 1, "met": " ", "test": "x"}),
+                "`met` is wrong",
+            ),
+            (
+                json!({"point": 1, "met": "x", "test": ""}),
+                "`test` is wrong",
+            ),
+            (
+                json!({"point": "one", "met": "x", "test": "y"}),
+                "invalid type",
+            ),
+        ] {
+            let arguments = json!({"summary": "x", "points": [point]});
+            let problem = parse("submit", object(arguments)).unwrap_err().to_string();
+            assert!(problem.contains(part), "{problem}");
         }
     }
 

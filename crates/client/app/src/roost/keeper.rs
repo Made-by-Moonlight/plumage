@@ -1,5 +1,6 @@
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::num::NonZeroU32;
+use std::ops::Deref;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
@@ -10,20 +11,23 @@ use plumage_kernel::{
 };
 
 use super::ledger::{Ledger, Scribe};
+use super::merging::Merge;
 use super::pace::{Backoff, Pace};
 use super::roster::{Known, SetAside, Slot};
 use super::session::{Ending, PROMPT, PROMPT_AGAIN, permissions};
 use super::signal::{First, Order, race};
 use super::sweeping::{HELD_BACK_SLOWDOWN, with_build_jobs};
+use super::tending::{Tender, is_changed};
 use super::trouble::Trouble;
 use crate::agent::{Files, checks_failed, failed_checks, failing_checks};
 use crate::{
-    ActOnClaimError, Admittance as _, AgentDoor as _, AgentSession, Assigned, BoardActions,
-    BoardApi as _, BoardApiError, CardState, CheckRun, ClaimAction, ClaimItemError, Clock as _,
-    Conversation, Doing, Duty, FilesKept, GiveBackError, HarnessDefinition, HarnessMissing,
-    HarnessSession, Harnesses, ItemChanges, ItemDetail, Leftovers, Offered, Place, PlumeRecord,
-    PlumeSetup, RemoteAddress, RepoSource, Role, RoostPorts, RunReport, Seat, SessionId,
-    SessionLaunch, Standing, StartSessionError, Tally, Toolchain, Workspaces as _, full_reason,
+    ActOnClaimError, Admittance as _, AgentDoor as _, AgentSession, Assigned, Awaited,
+    BoardActions, BoardApi as _, BoardApiError, Card, CardState, CheckRun, ClaimAction,
+    ClaimItemError, Clock as _, Conversation, Doing, Duty, FilesKept, GiveBackError,
+    HarnessDefinition, HarnessMissing, HarnessSession, Harnesses, ItemChanges, ItemDetail,
+    Leftovers, Offered, Place, PlumeRecord, PlumeSetup, RemoteAddress, RepoSource, Role,
+    RoostPorts, RunReport, Seat, SessionId, SessionLaunch, Stage, Standing, StartSessionError,
+    Tally, Toolchain, Waiting, Workspaces as _, full_reason,
 };
 use crate::{Crossing, crossing, crossings};
 use crate::{GitIdentity, NO_IDENTITY};
@@ -35,6 +39,11 @@ pub(super) enum Rest {
     /// The plume was removed. There is nothing left to keep.
     Gone,
 }
+
+/// How many handed in items of one plume may wait for their checks at once. Every one of them may
+/// come back to the same plume, and work started meanwhile does not have theirs, so more would
+/// mostly add conflicts. Work that waits to be merged holds no claim and is not counted.
+const MOST_HANDED_IN: usize = 2;
 
 /// How long a plume may go without a status before its next tool result reminds it.
 const STALE_STATUS_AFTER: Duration = Duration::from_mins(10);
@@ -52,9 +61,13 @@ enum Found<P: RoostPorts> {
     /// This many plumes hold work, which is as many as the roost allows.
     Full(NonZeroU32),
     ToCheck(Box<ItemDetail>),
+    /// As much of what it handed in waits as may, this item for longest.
+    HandedInEnough(ItemName),
     /// The item it was given overlaps work in progress too much, and was given back.
     HeldBack(Box<ItemDetail>, Box<Crossing>),
     OutOfTries(Box<ItemDetail>, u32),
+    /// The project of the item was suspended, and no session is to go on with it.
+    Suspended(Box<ItemDetail>),
     Work {
         item: ItemName,
         session: Box<Session<P>>,
@@ -67,9 +80,40 @@ enum Found<P: RoostPorts> {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Hold {
     Ours,
+    /// Ours, but its project was suspended and its session is to save the work and end. Work that is
+    /// submitted already only finishes its checks.
+    OursToEnd,
     /// Somebody said that the item is done.
     Done,
     Lost,
+}
+
+impl Hold {
+    pub(super) fn is_ours(self) -> bool {
+        match self {
+            Hold::Ours | Hold::OursToEnd => true,
+            Hold::Done | Hold::Lost => false,
+        }
+    }
+
+    fn on(card: &Card) -> Self {
+        if card.suspended_at_once().is_some() {
+            Hold::OursToEnd
+        } else {
+            Hold::Ours
+        }
+    }
+}
+
+pub(super) fn suspended_because(card: &Card) -> String {
+    let project = card
+        .project
+        .as_ref()
+        .map_or_else(|| "its project".to_owned(), ToString::to_string);
+    match &card.suspended {
+        Some(suspension) => format!("{} suspended {project}", suspension.by),
+        None => format!("{project} was suspended"),
+    }
 }
 
 /// Looks after one plume: finds it work, runs one session at a time, and ends each one fully
@@ -78,9 +122,7 @@ pub(super) enum Hold {
 /// It can be stopped or killed at any moment. Everything it needs to carry on is in the plume's
 /// record and on the board, so a new keeper for the same record picks up where this one was.
 pub struct Keeper<P: RoostPorts> {
-    pub(super) ports: Arc<P>,
-    pub(super) ledger: Arc<Ledger<P>>,
-    pub(super) known: Arc<Mutex<Known<P>>>,
+    desk: Desk<P>,
     pub(super) ask: Backoff,
     pub(super) retry: Backoff,
     /// The repo whose remote could not be reached last, to try before taking more work there.
@@ -97,27 +139,20 @@ pub struct Keeper<P: RoostPorts> {
     pub(super) unswept: bool,
     /// What sessions spent, not yet told to the board. A pause does not wait for the board.
     unreported: Vec<(Spent, RunReport)>,
-    /// Work whose checks passed, and whose pull request is not ready to be verified yet.
+    /// Work whose checks passed here, and whose pull request was not looked at yet.
     pub(super) awaiting: Option<(CommitId, Vec<CheckRun>)>,
-    /// The commit whose failed pull request checks were run again, which is done once.
-    pub(super) rerun: Option<CommitId>,
-    /// The commit without any reported check, and since when it was seen so.
-    pub(super) without_checks: Option<(CommitId, UnixMillis)>,
-    /// The commit whose pull request was last given a title, and that title.
-    pub(super) titled: Option<(CommitId, String)>,
-    /// The verified commit whose pull request branch the forge was asked to bring up to date.
-    /// Its head has moved on since, and only that move is accepted.
-    pub(super) updated: Option<CommitId>,
-    /// The commit whose merge the forge refuses with both methods, and since when.
-    pub(super) refused_since: Option<(CommitId, UnixMillis)>,
-    pub(super) merges_looked_at: Option<UnixMillis>,
-    /// The items whose pull requests were seen to need nothing more from the sweep that closes
-    /// pull requests of withdrawn and replaced work.
-    pub(super) pulls_swept: BTreeSet<ItemName>,
     /// What the next session of the plume has to hear about its pull request.
     pub(super) pull_news: Option<String>,
     /// When a plume that gave back too many items tries another. A restart starts the wait anew.
     next_trial: Option<UnixMillis>,
+}
+
+impl<P: RoostPorts> Deref for Keeper<P> {
+    type Target = Desk<P>;
+
+    fn deref(&self) -> &Desk<P> {
+        &self.desk
+    }
 }
 
 impl<P: RoostPorts> Drop for Keeper<P> {
@@ -126,37 +161,28 @@ impl<P: RoostPorts> Drop for Keeper<P> {
     }
 }
 
-impl<P: RoostPorts> Keeper<P> {
-    pub(super) fn new(
-        ports: Arc<P>,
-        ledger: Arc<Ledger<P>>,
-        known: Arc<Mutex<Known<P>>>,
-        may_hold: bool,
-    ) -> Self {
-        let (ask, retry) = (ports.pace().ask, ports.pace().retry);
+/// What a plume's keeper and the tender beside it both work from.
+pub struct Desk<P: RoostPorts> {
+    pub(super) ports: Arc<P>,
+    pub(super) ledger: Arc<Ledger<P>>,
+    pub(super) known: Arc<Mutex<Known<P>>>,
+    signs: Arc<Mutex<Signs>>,
+}
+
+impl<P: RoostPorts> Clone for Desk<P> {
+    fn clone(&self) -> Self {
         Self {
-            ports,
-            ledger,
-            known,
-            ask: Backoff::new(ask),
-            retry: Backoff::new(retry),
-            remote_failed: None,
-            unreported: Vec::new(),
-            may_hold,
-            pause_ends: None,
-            chatting: None,
-            unswept: true,
-            awaiting: None,
-            rerun: None,
-            without_checks: None,
-            titled: None,
-            updated: None,
-            refused_since: None,
-            merges_looked_at: None,
-            pulls_swept: BTreeSet::new(),
-            pull_news: None,
-            next_trial: None,
+            ports: Arc::clone(&self.ports),
+            ledger: Arc::clone(&self.ledger),
+            known: Arc::clone(&self.known),
+            signs: Arc::clone(&self.signs),
         }
+    }
+}
+
+impl<P: RoostPorts> Desk<P> {
+    pub(super) fn signs(&self) -> MutexGuard<'_, Signs> {
+        self.signs.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     /// Every repo plumes here take work from now.
@@ -167,23 +193,6 @@ impl<P: RoostPorts> Keeper<P> {
 
     pub(super) fn known(&self) -> MutexGuard<'_, Known<P>> {
         self.known.lock().unwrap_or_else(PoisonError::into_inner)
-    }
-
-    /// The remote this plume was last in trouble with: the one it failed to open, else that of the
-    /// repo it holds, else the roost's first.
-    fn remote_in_trouble(&self) -> Option<RemoteAddress> {
-        if let Some(failed) = &self.remote_failed {
-            return Some(failed.remote.clone());
-        }
-        let repos = self.repos();
-        let holding = self
-            .ledger
-            .record()
-            .duty
-            .holding()
-            .map(|(_, repo)| repo.clone());
-        let found = holding.and_then(|name| repos.iter().find(|one| one.name == name));
-        found.or(repos.first()).map(|one| one.remote.clone())
     }
 
     /// Where the roost reaches the repo, if it has it.
@@ -206,6 +215,133 @@ impl<P: RoostPorts> Keeper<P> {
         own.ok_or_else(|| Trouble::Workspace(format!("{} names no repo", item.card.name)))
     }
 
+    /// Every plume of this roost, this one included.
+    pub(super) fn known_plumes(&self) -> Vec<PlumeRecord> {
+        let known = self.known.lock().unwrap_or_else(PoisonError::into_inner);
+        known
+            .plumes
+            .values()
+            .map(|ledger| ledger.record())
+            .collect()
+    }
+
+    /// Renews the plume's claim, or takes it again if it lapsed and nobody else has the item.
+    pub(super) async fn keep_hold(&self, item: &ItemName) -> Result<Hold, Trouble> {
+        let plume = self.ledger.record().setup.plume;
+        match self.board().act(item, &plume, ClaimAction::Renew).await {
+            Ok(card) => return Ok(Hold::on(&card)),
+            Err(ActOnClaimError::LeaseExpired) => {}
+            Err(ActOnClaimError::AlreadyDone) => return Ok(Hold::Done),
+            Err(
+                ActOnClaimError::NotFound
+                | ActOnClaimError::NotClaimed
+                | ActOnClaimError::ClaimedByOther { .. },
+            ) => return Ok(Hold::Lost),
+            Err(
+                error @ (ActOnClaimError::Contended
+                | ActOnClaimError::InvalidFields(_)
+                | ActOnClaimError::ServerUnreachable(_)
+                | ActOnClaimError::BoardUnavailable
+                | ActOnClaimError::ServerMisbehaved(_)),
+            ) => return Err(Trouble::server(&error)),
+        }
+        match self.board().claim(item, &plume).await {
+            Ok(card) => Ok(Hold::on(&card)),
+            Err(ClaimItemError::AlreadyDone) => Ok(Hold::Done),
+            Err(error) => passing(&error).map_or(Ok(Hold::Lost), Err),
+        }
+    }
+
+    /// Forgets the item, which is behind the plume for good.
+    pub(super) fn finished(&self) -> Result<(), Trouble> {
+        self.ledger.change(|record| {
+            record.tally = Tally::default();
+            record.conversation = None;
+            record.duty = Duty::Free;
+        })?;
+        Ok(())
+    }
+
+    pub(super) fn board(&self) -> BoardActions<'_, P::Board> {
+        BoardActions {
+            api: self.ports.board(),
+        }
+    }
+
+    pub(super) async fn read(&self, item: &ItemName) -> Result<ItemDetail, Trouble> {
+        let shown = self.board().show(item).await;
+        shown.map_err(|error| Trouble::server(&error))
+    }
+}
+
+/// What was seen of the forge. A restart sees it anew.
+#[derive(Debug, Default)]
+pub(super) struct Signs {
+    /// The commits whose failed pull request checks were run again, which is done once.
+    pub rerun: HashSet<CommitId>,
+    /// The commits without any reported check, and since when each was seen so.
+    pub without_checks: HashMap<CommitId, UnixMillis>,
+    /// The commit whose pull request was last given a title, and that title.
+    pub titled: Option<(CommitId, String)>,
+    /// How often the forge was asked to bring the branch of a verified or handed in item up to
+    /// date, and the commit it was at when that was last asked.
+    pub updated: BTreeMap<ItemName, (CommitId, u32)>,
+    /// The commits whose merge the forge refuses with both methods, and since when.
+    pub refused_since: HashMap<CommitId, UnixMillis>,
+    pub merges_looked_at: Option<UnixMillis>,
+    /// When the forge was last asked about work that waits.
+    pub forge_asked_at: Option<UnixMillis>,
+    /// The items whose pull requests were seen to need nothing more from the sweep that closes
+    /// pull requests of withdrawn and replaced work.
+    pub pulls_swept: BTreeSet<ItemName>,
+}
+
+impl<P: RoostPorts> Keeper<P> {
+    pub(super) fn new(
+        ports: Arc<P>,
+        ledger: Arc<Ledger<P>>,
+        known: Arc<Mutex<Known<P>>>,
+        may_hold: bool,
+    ) -> Self {
+        let (ask, retry) = (ports.pace().ask, ports.pace().retry);
+        Self {
+            desk: Desk {
+                ports,
+                ledger,
+                known,
+                signs: Arc::default(),
+            },
+            ask: Backoff::new(ask),
+            retry: Backoff::new(retry),
+            remote_failed: None,
+            unreported: Vec::new(),
+            may_hold,
+            pause_ends: None,
+            chatting: None,
+            unswept: true,
+            awaiting: None,
+            pull_news: None,
+            next_trial: None,
+        }
+    }
+
+    /// The remote this plume was last in trouble with: the one it failed to open, else that of the
+    /// repo it holds, else the roost's first.
+    fn remote_in_trouble(&self) -> Option<RemoteAddress> {
+        if let Some(failed) = &self.remote_failed {
+            return Some(failed.remote.clone());
+        }
+        let repos = self.repos();
+        let holding = self
+            .ledger
+            .record()
+            .duty
+            .holding()
+            .map(|(_, repo)| repo.clone());
+        let found = holding.and_then(|name| repos.iter().find(|one| one.name == name));
+        found.or(repos.first()).map(|one| one.remote.clone())
+    }
+
     /// What sessions and checks started now find first on `PATH`, and the build jobs they may run
     /// at once while the machine is held to a limit.
     pub(super) fn toolchain(&self) -> Toolchain {
@@ -225,16 +361,6 @@ impl<P: RoostPorts> Keeper<P> {
             .is_some();
         let slowdown = if limited { HELD_BACK_SLOWDOWN } else { 1 };
         self.ports.pace().stretched(slowdown)
-    }
-
-    /// Every plume of this roost, this one included.
-    pub(super) fn known_plumes(&self) -> Vec<PlumeRecord> {
-        let known = self.known.lock().unwrap_or_else(PoisonError::into_inner);
-        known
-            .plumes
-            .values()
-            .map(|ledger| ledger.record())
-            .collect()
     }
 
     /// Looks at the machine's own git settings again, so that what a person just set there counts,
@@ -269,7 +395,12 @@ impl<P: RoostPorts> Keeper<P> {
     }
 
     /// Runs until asked to stop, and returns once nothing of the plume is running.
-    pub async fn run(mut self) {
+    pub async fn run(self) {
+        let tender = Tender::new(self.desk.clone());
+        race(self.keep(), tender.run()).await;
+    }
+
+    async fn keep(mut self) {
         let ledger = Arc::clone(&self.ledger);
         loop {
             let order = ledger.asks.order();
@@ -390,14 +521,14 @@ impl<P: RoostPorts> Keeper<P> {
         }
         let ledger = Arc::clone(&self.ledger);
         if let Duty::Merging { item, repo } = ledger.record().duty {
-            let Some(merged) = ledger
-                .asks
-                .unless_halted(self.merge_verified(item, repo))
-                .await
-            else {
-                return Ok(Rest::No);
+            let merging = self.merge_or_queue(&item, &repo);
+            return match ledger.asks.unless_halted(merging).await {
+                Some(merged) => merged.map(|()| Rest::No),
+                None => Ok(Rest::No),
             };
-            return merged;
+        }
+        if matches!(ledger.record().duty, Duty::Free) && ledger.status().doing.is_at_work() {
+            ledger.show(Doing::LookingForWork);
         }
         self.sweep().await?;
         if let Some((verification, repo)) = self.settle_merge_waits().await? {
@@ -441,7 +572,13 @@ impl<P: RoostPorts> Keeper<P> {
                 Ok(Rest::UntilAsked)
             }
             Found::ToCheck(item) => self.check(&item).await,
+            Found::HandedInEnough(item) => {
+                self.retry.reset();
+                ledger.show(Doing::AwaitingCheck { item });
+                Ok(Rest::For(self.ask.step()))
+            }
             Found::HeldBack(item, crossing) => self.hold_back(&item, &crossing).await,
+            Found::Suspended(item) => self.put_aside(&item).await,
             Found::OutOfTries(item, tries) => {
                 let left = failing_checks(&item);
                 self.out_of_tries(&item, tries, &left).await
@@ -455,6 +592,43 @@ impl<P: RoostPorts> Keeper<P> {
                 self.work(item, *session, news).await
             }
         }
+    }
+
+    /// Merges verified work if it can be at once, and otherwise leaves it to the plume's tender.
+    async fn merge_or_queue(&self, item: &ItemName, repo: &RepoName) -> Result<(), Trouble> {
+        let judged = self.read(item).await?;
+        if let Some(work) = judged.card.verifies {
+            self.ledger.show(Doing::Merging { work });
+        }
+        let Merge::Waits {
+            work,
+            priority,
+            stage,
+        } = self.merge_verified(item, repo).await?
+        else {
+            return Ok(());
+        };
+        let now = self.ports.clock().now();
+        if !matches!(stage, Stage::InLine { .. }) {
+            self.signs().forge_asked_at = Some(now);
+        }
+        self.ledger.show_stage(item, stage);
+        let waiting = Waiting {
+            item: item.clone(),
+            repo: repo.clone(),
+            since: now,
+            priority,
+            updates: self.updates_of(item),
+            what: Awaited::Merge { work },
+        };
+        self.ledger.change(|record| {
+            record.waiting.push(waiting);
+            record.tally = Tally::default();
+            record.conversation = None;
+            record.duty = Duty::Free;
+        })?;
+        self.ledger.tending.try_again();
+        Ok(())
     }
 
     /// A plume that could not start on an item takes none, so that another plume can. Every chain
@@ -675,19 +849,15 @@ impl<P: RoostPorts> Keeper<P> {
         Ok(Rest::No)
     }
 
-    pub(super) fn board(&self) -> BoardActions<'_, P::Board> {
-        BoardActions {
-            api: self.ports.board(),
-        }
-    }
-
     /// Takes the plume's item before any harness starts, so a plume without work costs nothing.
     /// The claim is the server's one atomic step, and `whoami` is answered with the same item.
     async fn find_work(&mut self) -> Result<Found<P>, Trouble> {
         let mut duty = self.ledger.record().duty;
+        let mut to_end = false;
         if let Duty::Working { item, .. } | Duty::Submitted { item, .. } = &duty {
             match self.keep_hold(item).await? {
                 Hold::Ours => {}
+                Hold::OursToEnd => to_end = true,
                 Hold::Done => {
                     self.finished()?;
                     duty = Duty::Free;
@@ -726,6 +896,9 @@ impl<P: RoostPorts> Keeper<P> {
             } => {
                 let now = self.read(&item).await?;
                 if Offered::on(&now) == submitted_before {
+                    if to_end {
+                        return Ok(Found::Suspended(Box::new(now)));
+                    }
                     let session = Box::new(self.open(&repo).await?);
                     let tries = self.ledger.record().tally.failed_checks;
                     let most = self.ports.pace().failed_checks;
@@ -752,9 +925,92 @@ impl<P: RoostPorts> Keeper<P> {
                 if let Err(limit) = taken {
                     return Ok(Found::Full(limit));
                 }
-                self.take_new_work().await
+                if let Some(found) = self.take_own_work().await? {
+                    return Ok(found);
+                }
+                let handed_in: Vec<ItemName> = self
+                    .ledger
+                    .record()
+                    .waiting
+                    .into_iter()
+                    .filter(|one| matches!(one.what, Awaited::Checks { .. }))
+                    .map(|one| one.item)
+                    .collect();
+                match handed_in.first() {
+                    Some(first) if handed_in.len() >= MOST_HANDED_IN => {
+                        Ok(Found::HandedInEnough(first.clone()))
+                    }
+                    Some(_) | None => self.take_new_work().await,
+                }
             }
         }
+    }
+
+    /// Takes back what this plume has to put right, before anything new: first what it handed in
+    /// itself, then what reworks the work it could not merge.
+    async fn take_own_work(&mut self) -> Result<Option<Found<P>>, Trouble> {
+        let waiting = self.ledger.record().waiting;
+        for one in &waiting {
+            if let Awaited::PutRight {
+                facts,
+                failed_checks,
+                conversation,
+            } = &one.what
+            {
+                let me = self.ledger.record().setup.plume;
+                let changed = is_changed(one, &self.read(&one.item).await?, &me);
+                if changed || !self.keep_hold(&one.item).await?.is_ours() {
+                    self.over(&one.item)?;
+                    return Ok(Some(Found::Changed));
+                }
+                let now = self.read(&one.item).await?;
+                if now.result.is_none() {
+                    self.begin(&one.item).await?;
+                    self.over(&one.item)?;
+                    return Ok(Some(Found::Changed));
+                }
+                self.ledger.change(|record| {
+                    record.waiting.retain(|other| other.item != one.item);
+                    record.duty = Duty::Submitted {
+                        item: one.item.clone(),
+                        repo: one.repo.clone(),
+                    };
+                    record.tally.failed_checks = *failed_checks;
+                    record.conversation.clone_from(conversation);
+                })?;
+                self.ledger.forget_stage(&one.item);
+                if !facts.is_empty() {
+                    self.send_back(&now, facts).await?;
+                }
+                return Ok(Some(Found::Changed));
+            }
+        }
+        for one in &waiting {
+            if one.what != Awaited::Rework {
+                continue;
+            }
+            let plume = self.ledger.record().setup.plume;
+            self.may_hold = true;
+            let claimed = self.board().claim(&one.item, &plume).await;
+            if let Err(error) = claimed {
+                if let Some(trouble) = passing(&error) {
+                    return Err(trouble);
+                }
+                self.may_hold = false;
+                self.over(&one.item)?;
+                return Ok(Some(Found::Changed));
+            }
+            let repo = self.begin(&one.item).await?;
+            self.may_hold = false;
+            self.over(&one.item)?;
+            let session = Box::new(self.open(&repo).await?);
+            return Ok(Some(Found::Work {
+                item: one.item.clone(),
+                session,
+                news: None,
+            }));
+        }
+        Ok(None)
     }
 
     async fn take_new_work(&mut self) -> Result<Found<P>, Trouble> {
@@ -774,8 +1030,16 @@ impl<P: RoostPorts> Keeper<P> {
             self.may_hold = false;
             return Ok(Found::Nothing);
         };
+        let mut waiting = self.ledger.record().waiting.into_iter();
+        if waiting.any(|one| one.item == card.name) {
+            self.may_hold = false;
+            return Ok(Found::Nothing);
+        }
         let repo = self.begin(&card.name).await?;
         self.may_hold = false;
+        if card.suspended_at_once().is_some() {
+            return Ok(Found::Changed);
+        }
         if let Some((detail, crossing)) = self.heavy_crossing(&card.name, &repo).await? {
             return Ok(Found::HeldBack(Box::new(detail), Box::new(crossing)));
         }
@@ -816,6 +1080,18 @@ impl<P: RoostPorts> Keeper<P> {
             .map(|crossing| (detail, crossing)))
     }
 
+    /// Saves the work and gives the item back at once, because its project was suspended.
+    async fn put_aside(&mut self, item: &ItemDetail) -> Result<Rest, Trouble> {
+        let because = suspended_because(&item.card);
+        let unsaved = self
+            .part_with(item, &because, None, ReleaseReason::ProjectSuspended)
+            .await?;
+        self.finished()?;
+        self.ledger
+            .change(|record| record.notices.extend(unsaved))?;
+        Ok(Rest::No)
+    }
+
     /// Gives the item back, saying which work it waits for, and looks for other work meanwhile.
     /// The server keeps the item from this plume for a while, so that other items come first.
     async fn hold_back(&mut self, item: &ItemDetail, crossing: &Crossing) -> Result<Rest, Trouble> {
@@ -838,11 +1114,6 @@ impl<P: RoostPorts> Keeper<P> {
             until: self.ports.clock().now().plus(wait),
         });
         Ok(Rest::For(wait))
-    }
-
-    pub(super) async fn read(&self, item: &ItemName) -> Result<ItemDetail, Trouble> {
-        let shown = self.board().show(item).await;
-        shown.map_err(|error| Trouble::server(&error))
     }
 
     /// Notes that the plume works on this item from now on, and returns the repo it is in.
@@ -927,56 +1198,6 @@ impl<P: RoostPorts> Keeper<P> {
             self.remote_failed = Some(source);
         }
         Err(trouble)
-    }
-
-    /// Renews the plume's claim, or takes it again if it lapsed and nobody else has the item.
-    pub(super) async fn keep_hold(&self, item: &ItemName) -> Result<Hold, Trouble> {
-        let plume = self.ledger.record().setup.plume;
-        match self.board().act(item, &plume, ClaimAction::Renew).await {
-            Ok(_) => return Ok(Hold::Ours),
-            Err(ActOnClaimError::LeaseExpired) => {}
-            Err(ActOnClaimError::AlreadyDone) => return Ok(Hold::Done),
-            Err(
-                ActOnClaimError::NotFound
-                | ActOnClaimError::NotClaimed
-                | ActOnClaimError::ClaimedByOther { .. },
-            ) => return Ok(Hold::Lost),
-            Err(
-                error @ (ActOnClaimError::Contended
-                | ActOnClaimError::InvalidFields(_)
-                | ActOnClaimError::ServerUnreachable(_)
-                | ActOnClaimError::BoardUnavailable
-                | ActOnClaimError::ServerMisbehaved(_)),
-            ) => return Err(Trouble::server(&error)),
-        }
-        match self.board().claim(item, &plume).await {
-            Ok(_) => Ok(Hold::Ours),
-            Err(ClaimItemError::AlreadyDone) => Ok(Hold::Done),
-            Err(
-                ClaimItemError::NotFound
-                | ClaimItemError::ClaimedByOther { .. }
-                | ClaimItemError::NeedsPerson
-                | ClaimItemError::AwaitsAnswer { .. }
-                | ClaimItemError::Withdrawn { .. },
-            ) => Ok(Hold::Lost),
-            Err(
-                error @ (ClaimItemError::Contended
-                | ClaimItemError::InvalidFields(_)
-                | ClaimItemError::ServerUnreachable(_)
-                | ClaimItemError::BoardUnavailable
-                | ClaimItemError::ServerMisbehaved(_)),
-            ) => Err(Trouble::server(&error)),
-        }
-    }
-
-    /// Forgets the item, which is behind the plume for good.
-    pub(super) fn finished(&self) -> Result<(), Trouble> {
-        self.ledger.change(|record| {
-            record.tally = Tally::default();
-            record.conversation = None;
-            record.duty = Duty::Free;
-        })?;
-        Ok(())
     }
 
     async fn work(
@@ -1229,6 +1450,9 @@ impl<P: RoostPorts> Keeper<P> {
                 unheard,
                 handed_off,
             } => {
+                if ending == Ending::Suspended {
+                    return Ok(Rest::No);
+                }
                 if ending == Ending::ClaimLost {
                     return self.lost(limits.unfinished);
                 }
@@ -1319,7 +1543,7 @@ impl<P: RoostPorts> Keeper<P> {
         let how = match ending {
             Ending::Failed(why) => return Err(Trouble::Harness(why)),
             Ending::LoggedOut(needed) => return Err(Trouble::harness(&needed)),
-            Ending::UsageLimited(_) | Ending::ClaimLost => return Ok(Rest::No),
+            Ending::UsageLimited(_) | Ending::ClaimLost | Ending::Suspended => return Ok(Rest::No),
             Ending::Turn(last_words) if last_words.is_empty() => "said nothing".to_owned(),
             Ending::Turn(last_words) => format!("ended with {last_words:?}"),
             Ending::Quiet => "went quiet".to_owned(),
@@ -1403,6 +1627,24 @@ impl<P: RoostPorts> Keeper<P> {
 
 type Started<P> = Result<<<P as RoostPorts>::Harnesses as Harnesses>::Session, StartSessionError>;
 
+/// Trouble that a refused claim is about, or `None` if the item is just not to be had.
+fn passing(error: &ClaimItemError) -> Option<Trouble> {
+    match error {
+        ClaimItemError::NotFound
+        | ClaimItemError::AlreadyDone
+        | ClaimItemError::ClaimedByOther { .. }
+        | ClaimItemError::NeedsPerson
+        | ClaimItemError::AwaitsAnswer { .. }
+        | ClaimItemError::Withdrawn { .. }
+        | ClaimItemError::Suspended { .. } => None,
+        ClaimItemError::Contended
+        | ClaimItemError::InvalidFields(_)
+        | ClaimItemError::ServerUnreachable(_)
+        | ClaimItemError::BoardUnavailable
+        | ClaimItemError::ServerMisbehaved(_) => Some(Trouble::server(error)),
+    }
+}
+
 fn set_aside_notice(harness: &str) -> String {
     format!("{harness} does not work, so other harnesses are used until it does: ")
 }
@@ -1420,7 +1662,8 @@ fn harness_failed(ending: &Ending, asked: bool) -> Option<String> {
         | Ending::UsageLimited(_)
         | Ending::Lingered
         | Ending::RanTooLong
-        | Ending::ClaimLost => None,
+        | Ending::ClaimLost
+        | Ending::Suspended => None,
     }
 }
 
@@ -1505,7 +1748,7 @@ fn unfinished_because(ending: &Ending) -> String {
         Ending::UsageLimited(said) => format!("reached the harness's usage limit: {said}"),
         Ending::Quiet => "went quiet and was stopped".to_owned(),
         Ending::RanTooLong => "ran for too long and was stopped".to_owned(),
-        Ending::Lingered | Ending::ClaimLost => "was stopped".to_owned(),
+        Ending::Lingered | Ending::ClaimLost | Ending::Suspended => "was stopped".to_owned(),
     }
 }
 

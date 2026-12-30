@@ -5,9 +5,8 @@ use clap::Parser;
 use plumage_client_acp::{BadDefinitions, shipped_definitions};
 use plumage_client_app::{Pace, full_reason};
 use plumage_client_control::default_home;
-use plumage_client_github::GithubForge;
 use plumage_client_systemd::SystemdGovernor;
-use plumage_roost::{Options, RunError, run};
+use plumage_roost::{Forges, Options, RunError, run};
 use tokio::signal::unix::{Signal, SignalKind, signal};
 
 #[derive(Debug, Parser)]
@@ -109,7 +108,7 @@ fn start(args: Args) -> Result<(), StartError> {
         };
         run(
             options,
-            GithubForge::new(),
+            Forges::default(),
             SystemdGovernor::default(),
             asked.any(),
         )

@@ -7,19 +7,24 @@ mod board;
 mod brain;
 mod check;
 mod crossing;
+mod designer_context;
 mod designs_shown;
+mod feature_page;
 mod folds;
 mod forge;
 mod harness;
 mod machine;
 mod pictures;
+mod planned;
 mod plumes;
 mod port;
 mod project;
 mod reason;
+mod repo_check;
 mod roost;
 mod sandbox;
 mod top_bar;
+mod under_way;
 mod update;
 mod watched;
 mod workspace;
@@ -27,9 +32,9 @@ mod workspace;
 pub use agent::{
     AgentAnswer, AgentCall, AgentSession, AskPersonError, Assignment, Beginning, BrainCallError,
     BrainLearn, ChatJob, Division, FilesKept, Finished, GiveBackError, Handoff, Inquiry, Job,
-    OpenSessionError, Parent, ReadCheckout, ReadRepoError, SaveHandoffError, SayStatusError, Seat,
-    SignedDesign, SplitWorkError, Standing, SubmitWorkError, SuggestWorkError, Whoami, WhoamiError,
-    WithdrawError, WorkspaceProblem, WriteReplyError,
+    OpenSessionError, Parent, PointAnswer, ReadCheckout, ReadRepoError, SaveHandoffError,
+    SayStatusError, Seat, SignedDesign, SplitWorkError, Standing, SubmitWorkError,
+    SuggestWorkError, Whoami, WhoamiError, WithdrawError, WorkspaceProblem, WriteReplyError,
 };
 pub use atlas::{
     AreaFocus, AtlasActions, Clusters, LoadClustersError, LoadFocusError, LoadLineageError,
@@ -49,11 +54,13 @@ pub use brain::{
 };
 pub use check::{CheckEnd, CheckOrder, CheckOutcome, CheckRunner, ProgramFinder, RunCheckError};
 pub use crossing::{Crossing, crossings};
+pub use designer_context::{DesignerContext, DesignerKnows};
 pub use designs_shown::{ShownDesign, show_designs};
+pub use feature_page::{FeaturePageActions, LoadFeatureError};
 pub use folds::{ThreadFolds, ThreadFoldsError};
 pub use forge::{
-    CiState, FailedCheck, Forge, MergeError, MergeMethod, OpenPullRequestError, PullRequest,
-    PullState, ReadCiError,
+    CiState, FailedCheck, Forge, HostLogin, MergeError, MergeMethod, OpenPullRequestError,
+    PullRequest, PullState, ReadCiError,
 };
 pub use harness::{
     ASKED_BY_VARIABLE, CommandAccess, DESIGNER_VARIABLE, EnvVar, HOME_VARIABLE, HarnessDefinition,
@@ -67,18 +74,21 @@ pub use machine::{
     StartPlumageError,
 };
 pub use pictures::{DesignPictures, DrawError};
+pub use planned::{AimError, IdeaLevelError, LoadPlannedError, PlannedActions};
 pub use plumage_client_domain::{
-    Area, AreaGraph, AreaLink, AskedQuestion, AwaitedDesign, BoardView, BrainEntry, BrainView,
-    Brief, BrokenPage, Card, CardLinks, CardState, CheckRun, Checked, ClusterBy, Column,
-    ColumnKind, DEFAULT_HOPS, DecisionGroup, DecisionNode, EntryKind, FOCUS_REACH,
-    Filter as BrainFilter, Focus, Footprint, Found as BrainFound, Freshness as BrainFreshness,
-    GaveUp, Graph as BrainGraph, HeldBack, How as BrainHow, IssueReading, IssueText, ItemDetail,
+    Alone, Area, AreaGraph, AreaLink, AskedQuestion, Attention, AwaitedDesign, BoardView,
+    BrainEntry, BrainView, Brief, BrokenPage, CONTEXT_LIMIT, Card, CardLinks, CardState, CheckRun,
+    Checked, ClusterBy, Column, ColumnKind, DEFAULT_HOPS, DecisionGroup, DecisionNode, EntryKind,
+    EventKind, FOCUS_REACH, Feature, FeatureEvent, FeatureLine, FeaturePage, Filter as BrainFilter,
+    Focus, Footprint, Found as BrainFound, Freshness as BrainFreshness, GateStop, GaveUp,
+    Graph as BrainGraph, HeldBack, How as BrainHow, IssueReading, IssueText, ItemDetail,
     Layout as BrainLayout, LineageGraph, LinkedIssue, Links, MOST_HOPS, MoneyError, Neighbour,
-    Overlap, PLUME_PRESENT, Pausing, ProgressEntry, QuestionNode, QuestionsView, ROOST_SILENT,
-    RepoWanted, ReworkLink, Row as BrainRow, RunCost, Scope as BrainScope, SharedDesign,
-    ShownStatus, Split, StatusRow, Taking, UnreadIssue, VerificationNode, Weight, WorkNode,
-    WorkResult, age_label, build_graph, date_label, dollars, overlap, parse_dollars, price_dollars,
-    span_label, tokens_label, total_text,
+    Overlap, PLUME_PRESENT, Pausing, Planned, PlannedFeature, PlannedIdea, PlannedStanding,
+    ProgressEntry, ProjectFeatures, QuestionNode, QuestionsView, ROOST_SILENT, Related, RepoWanted,
+    ReworkLink, Row as BrainRow, RunCost, Said, Scope as BrainScope, Searchable, SharedDesign,
+    ShownStatus, Split, StatusRow, Taking, UnderWay, UnreadIssue, VerificationNode, Weight,
+    WorkNode, WorkResult, age_label, build_graph, date_label, dollars, find_lines, overlap,
+    parse_dollars, price_dollars, read_in_full_hint, span_label, tokens_label, total_text,
 };
 pub use plumes::{PlumeActivity, PlumeRow, PlumesActions, PlumesView};
 pub use port::{
@@ -88,20 +98,24 @@ pub use port::{
 };
 pub use project::{
     Accepted, Archival, OpenWork, OtherWork, ProjectApi, ProjectApiError, ProjectGates,
-    ProjectList, ProjectOpen, ProjectView, Proposing, WorkBrief,
+    ProjectList, ProjectOpen, ProjectView, Proposing, Suspended, WorkBrief,
 };
+pub use project::{IdeaSourceView, IdeaView, ProjectIdeas};
 pub use reason::full_reason;
+pub use repo_check::{HostUnfit, InspectError, RepoProblem};
 pub use roost::{
-    AdmitError, Admittance, AgentDoor, ChosenIdentity, Clock, Conversation, DiskPlan, Doing, Duty,
-    Enforcement, GitIdentity, Heard, IdentityError, IdentitySource, Keeper, LoadRecordError,
-    MachineSize, Moment, NO_IDENTITY, Offered, OfferedFolder, Pace, PlumeRecord, PlumeRecords,
-    PlumeSetup, PlumeStatus, REMOTE_CUT_OFF, Removal, Removed, ResourceChoice, ResourceGovernor,
-    ResourceLimit, Role, Roost, RoostControl, RoostControlError, RoostPorts, RoostStatus,
-    SHIM_FOLDERS, SaveRecordError, ShimFolder, Tally, Toolchain, ToolchainError, ToolchainVariable,
-    Transcript, Watcher, chat_notice, plumes_words, shim_folders,
+    AdmitError, Admittance, AgentDoor, Awaited, ChosenIdentity, Clock, Conversation, DiskPlan,
+    Doing, Duty, Enforcement, GitIdentity, Heard, IdentityError, IdentitySource, Keeper,
+    LoadRecordError, MachineSize, Moment, NO_IDENTITY, Offered, OfferedFolder, Pace, PlumeRecord,
+    PlumeRecords, PlumeSetup, PlumeStatus, REMOTE_CUT_OFF, Removal, Removed, ResourceChoice,
+    ResourceGovernor, ResourceLimit, Role, Roost, RoostControl, RoostControlError, RoostPorts,
+    RoostStatus, SHIM_FOLDERS, SaveRecordError, ShimFolder, Stage, Tally, Toolchain,
+    ToolchainError, ToolchainVariable, Transcript, Waiting, WaitingWork, Watcher, chat_notice,
+    plumes_words, shim_folders, waiting_work,
 };
 pub use sandbox::{Limit, Sandbox, SandboxError, SandboxPolicy};
 pub use top_bar::{Choice, Entry, Face, Look, Next, Panel, TopBar, Window};
+pub use under_way::{LoadUnderWayError, UnderWayActions};
 pub use update::{
     Backup, BoardBackup, BoardBackupError, COMING_UP, FAILED_LOOKS_BEFORE_SAYING,
     InstallUpdateError, LookForUpdateError, Packages, PackagesError, Release, UpdateNotes,

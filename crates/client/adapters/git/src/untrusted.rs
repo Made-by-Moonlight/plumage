@@ -1,10 +1,11 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
-use plumage_kernel::CommitId;
+use plumage_kernel::{CommitId, PlumeName};
 
 use crate::command::{Call, Git, join};
 use crate::disk::{self, Lock};
+use crate::large::STORE;
 use crate::mirror::{Mirror, commit_in, format_of};
 use crate::trouble::{Trouble, at};
 
@@ -235,6 +236,12 @@ impl<'a> View<'a> {
         } else {
             Err(Trouble::Damaged(format!("commit {id} is missing")))
         }
+    }
+
+    pub async fn hand_over(&self, mirror: &Mirror<'_>, plume: &PlumeName) -> Result<(), Trouble> {
+        let stores = [&self.dir, &self.tree.join(".git")].map(|repo| repo.join(STORE));
+        mirror.take_in_large_files(stores.to_vec()).await?;
+        mirror.receive(&self.dir, plume).await
     }
 
     pub async fn offer(&self, commit: &CommitId) -> Result<(), Trouble> {

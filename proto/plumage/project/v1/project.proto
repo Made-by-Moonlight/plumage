@@ -27,7 +27,9 @@ service ProjectService {
   rpc RestoreWork(RestoreWorkRequest) returns (RestoreWorkResponse);
   // Joins two threads that are really one: every message, decision, proposal and sent item of
   // `from` moves into `into` in time order, the items on the board keep their link to their
-  // decision, and `from` is gone. Refused if a plume waits on a person in both.
+  // decision, and `from` is gone. Refused if a plume waits on a person in both, and with
+  // ERROR_REASON_WORK_WAIT_LOOP if the features they wait on would then make a feature wait on
+  // itself.
   rpc JoinWork(JoinWorkRequest) returns (JoinWorkResponse);
   // Removes a piece of work with its messages, after a summary of it is written to the brain. The
   // server chooses where and as whom: the first repo on the board, the commit of its latest merged
@@ -70,7 +72,15 @@ service ProjectService {
   // refused with ERROR_REASON_NOT_A_PERSON; a change the rules of the gates refuse is
   // ERROR_REASON_INVALID_FIELD on "gate" or "place".
   rpc ChangeMergeGates(ChangeMergeGatesRequest) returns (ChangeMergeGatesResponse);
-  // The gates an item must pass: those of the project whose chat sent it, or the standard five.
+  // Puts a project aside. No plume takes work of it any more; what is being done is finished and
+  // handed in first, unless `ends_sessions` has its sessions save their work and end at once. Asked
+  // again, it keeps who suspended the project and when, and can still have the sessions end. A plume
+  // is refused with ERROR_REASON_NOT_A_PERSON.
+  rpc SuspendProject(SuspendProjectRequest) returns (SuspendProjectResponse);
+  // Takes a suspended project up again where it stopped: every claim, pause and wait of its items
+  // has as long left as it had. A project that is not suspended stays as it is.
+  rpc UnsuspendProject(UnsuspendProjectRequest) returns (UnsuspendProjectResponse);
+  // The gates an item must pass: those of the project it belongs to, or the standard five.
   rpc ReadItemMergeGates(ReadItemMergeGatesRequest) returns (ReadItemMergeGatesResponse);
   // What a designer needs to answer in one piece of work, without taking it.
   rpc ReadWorkBrief(ReadWorkBriefRequest) returns (ReadWorkBriefResponse);
@@ -80,6 +90,42 @@ service ProjectService {
   rpc AcceptChatProposal(AcceptChatProposalRequest) returns (AcceptChatProposalResponse);
   // A person puts aside what a designer proposed. Doing it again changes nothing.
   rpc DiscardChatProposal(DiscardChatProposalRequest) returns (DiscardChatProposalResponse);
+  // A designer adds a line to a piece of work's spec, linked to what caused it: a decision of the
+  // work, an answered question, or an item that failed a check. A cause that does not exist is
+  // refused with ERROR_REASON_INVALID_FIELD.
+  rpc WriteSpecLine(WriteSpecLineRequest) returns (WriteSpecLineResponse);
+  // A designer rewrites a line because an answer or a failed check changed what is built. The old
+  // wording stays and the new one links its cause. Rewriting to the words it has is refused.
+  rpc RewriteSpecLine(RewriteSpecLineRequest) returns (RewriteSpecLineResponse);
+  // A piece of work's spec as it is now: each line with every wording and its cause, who gave each
+  // answer behind a rewrite, and what was built differently. Work from before specs were kept has
+  // no lines.
+  rpc ReadSpec(ReadSpecRequest) returns (ReadSpecResponse);
+  // A plume says it built something other than a spec line says. It is kept with the decision that
+  // agreed to it or the question the plume asked about it, and with nothing else.
+  rpc ReportBuiltDifferently(ReportBuiltDifferentlyRequest) returns (ReportBuiltDifferentlyResponse);
+  // Says that one feature waits for another to merge first. The two may be of different projects.
+  // A link that would make a feature wait on itself, straight or through others, is refused with
+  // ERROR_REASON_WORK_WAIT_LOOP and the features of the loop named. Saying it again changes
+  // nothing.
+  rpc AddWorkWait(AddWorkWaitRequest) returns (AddWorkWaitResponse);
+  // Says that one feature no longer waits for another. A link that is not kept is refused with
+  // ERROR_REASON_INVALID_FIELD.
+  rpc RemoveWorkWait(RemoveWorkWaitRequest) returns (RemoveWorkWaitResponse);
+  // What a feature waits on and what waits on it, in any project.
+  rpc ReadWorkWaits(ReadWorkWaitsRequest) returns (ReadWorkWaitsResponse);
+  // A person names the GitHub repo a project's ideas come from, and the people whose issues and
+  // labels count there. Issues open now come in as Keep. Plumes and designers are refused with
+  // ERROR_REASON_NOT_A_PERSON. Saying it again starts over.
+  rpc ConnectIdeas(ConnectIdeasRequest) returns (ConnectIdeasResponse);
+  // A person stops a project taking ideas in, and forgets the ones it had. A project that took
+  // none is refused with ERROR_REASON_INVALID_FIELD.
+  rpc DisconnectIdeas(DisconnectIdeasRequest) returns (DisconnectIdeasResponse);
+  // A person sets how far an idea goes. A level label put on the issue later by one of the
+  // people sets it again.
+  rpc SetIdeaLevel(SetIdeaLevelRequest) returns (SetIdeaLevelResponse);
+  // Where a project's ideas come from and the ideas it has, by issue number.
+  rpc ReadIdeas(ReadIdeasRequest) returns (ReadIdeasResponse);
 }
 
 enum WorkState {
@@ -92,6 +138,8 @@ message Project {
   string id = 1;
   string title = 2;
   int64 created_at_ms = 3;
+  // Set while the project is suspended.
+  plumage.board.v1.Suspension suspended = 4;
 }
 
 message Work {
@@ -534,6 +582,30 @@ message ChangeMergeGatesResponse {
   repeated GateChangeRecord changes = 2;
 }
 
+message SuspendProjectRequest {
+  string project = 1;
+  // Who suspends it.
+  string by = 2;
+  bool ends_sessions = 3;
+}
+
+message SuspendProjectResponse {
+  plumage.board.v1.Suspension suspension = 1;
+  // False if the project was suspended already.
+  bool began = 2;
+}
+
+message UnsuspendProjectRequest {
+  string project = 1;
+  // Who takes it up again.
+  string by = 2;
+}
+
+message UnsuspendProjectResponse {
+  // The suspension that ended; not set if the project was not suspended.
+  plumage.board.v1.Suspension ended = 1;
+}
+
 message ReadItemMergeGatesRequest {
   string item = 1;
 }
@@ -572,3 +644,209 @@ message DiscardChatProposalRequest {
 }
 
 message DiscardChatProposalResponse {}
+
+// What a spec line or a built-differently note points at. `kind` and `name` are:
+//   cause:      "agreed" (a decision id), "answered" (a question id), "failed-check" (an item name)
+//   settlement: "agreed" (a decision id), "asked" (a question id)
+message SpecLink {
+  string kind = 1;
+  string name = 2;
+}
+
+message SpecWording {
+  string by = 1;
+  int64 at_ms = 2;
+  string text = 3;
+  SpecLink cause = 4;
+}
+
+message SpecLine {
+  string id = 1;
+  SpecWording first = 2;
+  // Oldest first. The last wording of the line is what holds now.
+  repeated SpecWording rewrites = 3;
+}
+
+// An answer behind a rewrite, with who gave it.
+message SpecAnswer {
+  string question = 1;
+  // The name the answer was given under.
+  string by = 2;
+  // True when a plume or the designer gave it, not a person.
+  bool by_agent = 3;
+  // Whom an agent answered for, when its name says; empty otherwise.
+  string for_person = 4;
+  int64 at_ms = 5;
+  string text = 6;
+}
+
+message SpecBuiltDifferently {
+  string line = 1;
+  string item = 2;
+  string by = 3;
+  int64 at_ms = 4;
+  string how = 5;
+  SpecLink settled = 6;
+}
+
+message WriteSpecLineRequest {
+  string project = 1;
+  string work = 2;
+  string by = 3;
+  string text = 4;
+  SpecLink cause = 5;
+}
+
+message WriteSpecLineResponse {
+  SpecLine line = 1;
+}
+
+message RewriteSpecLineRequest {
+  string project = 1;
+  string line = 2;
+  string by = 3;
+  string text = 4;
+  SpecLink cause = 5;
+}
+
+message RewriteSpecLineResponse {
+  SpecLine line = 1;
+}
+
+message ReadSpecRequest {
+  string project = 1;
+  string work = 2;
+}
+
+message ReadSpecResponse {
+  repeated SpecLine lines = 1;
+  repeated SpecAnswer answers = 2;
+  repeated SpecBuiltDifferently built_differently = 3;
+}
+
+message ReportBuiltDifferentlyRequest {
+  string project = 1;
+  string item = 2;
+  string by = 3;
+  string line = 4;
+  string how = 5;
+  SpecLink settled = 6;
+}
+
+message ReportBuiltDifferentlyResponse {
+  SpecBuiltDifferently built_differently = 1;
+}
+
+message WorkRef {
+  string project = 1;
+  string work = 2;
+}
+
+message NamedWorkRef {
+  WorkRef work = 1;
+  // The name a person knows the feature by.
+  string label = 2;
+}
+
+message AddWorkWaitRequest {
+  // The feature that waits.
+  WorkRef work = 1;
+  // The feature it waits for.
+  WorkRef needs = 2;
+}
+
+message AddWorkWaitResponse {}
+
+message RemoveWorkWaitRequest {
+  WorkRef work = 1;
+  WorkRef needs = 2;
+}
+
+message RemoveWorkWaitResponse {}
+
+message ReadWorkWaitsRequest {
+  WorkRef work = 1;
+}
+
+message ReadWorkWaitsResponse {
+  // What the feature waits for, ordered by project and then work id.
+  repeated NamedWorkRef needs = 1;
+  // What waits for the feature, in the same order.
+  repeated NamedWorkRef needed_by = 2;
+}
+
+enum IdeaLevel {
+  IDEA_LEVEL_UNSPECIFIED = 0;
+  // Nothing happens.
+  IDEA_LEVEL_KEEP = 1;
+  // The designer writes the spec, then waits for the person's OK.
+  IDEA_LEVEL_WORK_IT_OUT = 2;
+  // The same, then it is built and merged without waiting, unless a gate stops it.
+  IDEA_LEVEL_BUILD_IT = 3;
+}
+
+enum IdeaTold {
+  IDEA_TOLD_UNSPECIFIED = 0;
+  IDEA_TOLD_NOTHING = 1;
+  IDEA_TOLD_STARTED = 2;
+  IDEA_TOLD_NEEDS_PERSON = 3;
+  IDEA_TOLD_CLOSED = 4;
+}
+
+message ConnectIdeasRequest {
+  string project = 1;
+  string by = 2;
+  string owner = 3;
+  string repo = 4;
+  // At least one.
+  repeated string people = 5;
+}
+
+message ConnectIdeasResponse {}
+
+message DisconnectIdeasRequest {
+  string project = 1;
+  string by = 2;
+}
+
+message DisconnectIdeasResponse {}
+
+message SetIdeaLevelRequest {
+  string project = 1;
+  string by = 2;
+  uint64 number = 3;
+  IdeaLevel level = 4;
+}
+
+message SetIdeaLevelResponse {}
+
+message ReadIdeasRequest {
+  string project = 1;
+}
+
+message IdeaSource {
+  string owner = 1;
+  string repo = 2;
+  repeated string people = 3;
+  int64 connected_at_ms = 4;
+}
+
+message Idea {
+  uint64 number = 1;
+  IdeaLevel level = 2;
+  // The title of the text a person wrote or approved; empty while no text is.
+  string title = 3;
+  // The text now is not one a person wrote or approved, so nothing of it is acted on.
+  bool held = 4;
+  // The feature it became; empty before the designer has it.
+  string work = 5;
+  IdeaTold told = 6;
+  repeated uint64 blocked_by = 7;
+  string url = 8;
+}
+
+message ReadIdeasResponse {
+  // Unset when the project takes no ideas in.
+  IdeaSource source = 1;
+  repeated Idea ideas = 2;
+}

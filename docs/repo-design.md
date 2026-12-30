@@ -541,8 +541,14 @@ So prose is fixed and small, and enforced by `just check`:
   reported check waits 10 minutes for one, in case no workflow covers what it changes.
 - Trouble with the server, the git remote or its login never counts against an
   item or a plume. The work is kept and tried again after 5 seconds to 10 minutes.
-- The roost goes on renewing the claim on a submitted item, because a lapsed claim
-  would offer finished work to another plume. The plume starts no agent meanwhile.
+- Work that waits for its forge does not hold its plume up. It moves from the plume's `Duty`
+  to `PlumeRecord.waiting`, and `Tender` asks the forge about it beside the plume's `Keeper`.
+  A claim that waits for checks is `Paused` with `for_checks`: nobody else is offered the item,
+  and its plume may be assigned another. At most two handed in items of a plume wait at once.
+- A plume takes back what failed its checks, and then the rework of what it could not merge,
+  before anything new. What waits is asked of the board and the forge anew after a restart.
+- Work is merged one at a time in each repo, priority first and then what waits longest. Only
+  the first in line is looked at and brought up to date with the default branch.
 - `crates/simulation/tests/roost.rs` kills a real roost process and restarts it.
 
 ### Built in the pause slice
@@ -739,6 +745,14 @@ Not built. Decided after plume registration and usage-limit handling, whose shap
   such as `plume-identity-d1`. Wording it again appends; the latest holds and the earlier ones are
   shown. Each item it puts on the board keeps `Links.decided_in`, and `whoami` puts the decision,
   with its reasons and what was not taken, above the notes.
+- An item's project is `Links.project`, apart from the decision, so work added with the command has
+  one too. `belongs_to` decides it when an item is added; migration 0047 gave the items already
+  there one by the same rules. A repo is not tied to a project: two may share one.
+- A suspension is a row of its own, never written on the items: the store fills in `Item.suspended`
+  on every read. Suspending bumps the revision of the project's items, so a claim read just before
+  it fails and is tried again. Clocks are not stopped but shifted: while suspended, a lease, pause or
+  wait is read as if no time passed since, and taking the project up again writes the shift down.
+  Roosts learn of it from the answer when they ask for work or renew a claim.
 - A plume is a builder or a designer, chosen when it is added: `plumage spawn NAME --designer`. A
   designer takes no items. `TakeChatReply` gives it the work it holds, else the work that waited
   longest, on the claim lease; `KeepChatReply` renews or lets go. Each ask notes the designer with
