@@ -130,6 +130,7 @@ class WorkScreen extends StatefulWidget {
     required this.onWorking,
     this.isPaused = false,
     this.initialView = WorkView.underWay,
+    this.today,
   });
 
   final UnderWayDto? underWay;
@@ -144,6 +145,7 @@ class WorkScreen extends StatefulWidget {
   final VoidCallback onWorking;
   final bool isPaused;
   final WorkView initialView;
+  final DateTime? today;
 
   @override
   State<WorkScreen> createState() => _WorkScreenState();
@@ -223,6 +225,7 @@ class _WorkScreenState extends State<WorkScreen> {
               onChangeGates: widget.onChangeGates,
               onOpenFeature: (name) => setState(() => feature = name),
               isPaused: widget.isPaused,
+              today: widget.today,
             ),
           },
         ),
@@ -288,6 +291,7 @@ class UnderWayView extends StatefulWidget {
     required this.onChangeGates,
     required this.onOpenFeature,
     this.isPaused = false,
+    this.today,
   });
 
   final UnderWayDto? shown;
@@ -298,6 +302,7 @@ class UnderWayView extends StatefulWidget {
   final ChangeGates onChangeGates;
   final ValueChanged<String> onOpenFeature;
   final bool isPaused;
+  final DateTime? today;
 
   @override
   State<UnderWayView> createState() => _UnderWayViewState();
@@ -475,7 +480,11 @@ class _UnderWayViewState extends State<UnderWayView> {
       );
     }
     return ListView(
-      children: [const DayAxis(), ...sections, const SizedBox(height: 24)],
+      children: [
+        DayAxis(today: widget.today),
+        ...sections,
+        const SizedBox(height: 24),
+      ],
     );
   }
 }
@@ -523,14 +532,16 @@ class KindLegend extends StatelessWidget {
 }
 
 class DayAxis extends StatelessWidget {
-  const DayAxis({super.key});
+  const DayAxis({super.key, this.today});
+
+  final DateTime? today;
 
   static const weekdays = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
 
   @override
   Widget build(BuildContext context) {
     final colors = PlumageTheme.of(context);
-    final now = DateTime.now();
+    final now = today ?? DateTime.now();
     final labels = <(double, String)>[];
     for (var back = 6; back >= 0; back--) {
       final day = DateTime(now.year, now.month, now.day - back);
@@ -654,9 +665,12 @@ class ProjectSection extends StatelessWidget {
                         children: [
                           SizedBox(
                             width: 20,
-                            child: Text(
-                              isOpen ? '▾' : '▸',
-                              style: TextStyle(color: colors.textMuted),
+                            child: Icon(
+                              isOpen
+                                  ? Icons.arrow_drop_down
+                                  : Icons.arrow_right,
+                              size: 20,
+                              color: colors.textMuted,
                             ),
                           ),
                           Flexible(
@@ -943,7 +957,8 @@ class FeatureRow extends StatelessWidget {
                   style: TextButton.styleFrom(
                     foregroundColor: colors.accent,
                     minimumSize: const Size(0, 44),
-                    textStyle: const TextStyle(fontWeight: FontWeight.w600),
+                    textStyle: Theme.of(context).textTheme.labelLarge
+                        ?.copyWith(fontWeight: FontWeight.w600),
                   ),
                   child: const Text('Sign it off'),
                 ),
