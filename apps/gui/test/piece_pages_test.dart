@@ -40,22 +40,24 @@ Future<void> draw(
 Widget piecesScreen({
   void Function(PieceRowDto)? onPiece,
   VoidCallback? onFeature,
+  VoidCallback? onChat,
 }) => FeaturePiecesScreen(
   open: () async => (pieces: sampleFeaturePieces, failure: null),
   onAllWork: () {},
   onFeature: onFeature ?? () {},
   onPiece: onPiece ?? (_) {},
+  onChat: onChat ?? () {},
 );
 
 Widget pieceScreen({
-  void Function(PieceStepDto, SessionRefDto)? onReadSession,
+  void Function(PieceStepDto, SessionRefDto, String)? onReadSession,
   PieceDto piece = samplePiece,
 }) => PieceScreen(
   open: () async => (piece: piece, failure: null),
   featureTitle: 'Idle tickets on the board',
   onAllWork: () {},
   onPieces: () {},
-  onReadSession: onReadSession ?? (_, _) {},
+  onReadSession: onReadSession ?? (_, _, _) {},
 );
 
 void main() {
@@ -78,7 +80,7 @@ void main() {
       findsOneWidget,
     );
     for (final kind in StepKindDto.values) {
-      expect(find.text(stepWords(kind)), findsWidgets);
+      expect(find.text(capitalized(stepWords(kind))), findsWidgets);
     }
   });
 
@@ -157,14 +159,14 @@ void main() {
     await draw(
       tester,
       pieceScreen(
-        onReadSession: (step, session) =>
-            read.add('${session.plume} ${session.began}'),
+        onReadSession: (step, session, piece) =>
+            read.add('${session.plume} ${session.began} $piece'),
       ),
     );
 
     expect(find.text(sessionReadOnlyWhereItRan), findsOneWidget);
     await tester.tap(find.text('Read the whole session'));
-    expect(read, ['wren 2000']);
+    expect(read, ['wren 2000 Plumage draws a picture of each design']);
   });
 
   testWidgets('a step with no session says none was recorded', (tester) async {
@@ -260,6 +262,64 @@ void main() {
     expect(find.text(words), findsOneWidget);
   });
 
+  testWidgets('a session read from a piece can be narrowed to the terminal', (
+    tester,
+  ) async {
+    await draw(
+      tester,
+      SessionReadScreen(
+        open: () async => (watched: sampleSession(), failed: false),
+        onClose: () {},
+      ),
+    );
+    expect(find.text('Reading how designs are stored.'), findsOneWidget);
+
+    await tester.tap(find.byKey(const Key('session-terminal')));
+    await tester.pump();
+    expect(find.text('Reading how designs are stored.'), findsNothing);
+
+    await tester.tap(find.byKey(const Key('session-everything')));
+    await tester.pump();
+    expect(find.text('Reading how designs are stored.'), findsOneWidget);
+  });
+
+  testWidgets('a session from another machine says so in the body', (
+    tester,
+  ) async {
+    const words = 'wren ran this on another machine.';
+    await draw(
+      tester,
+      SessionReadScreen(
+        open: () async => (
+          watched: sampleSession(
+            pulse: WatchPulseDto.elsewhere,
+            live: words,
+            lines: const [],
+          ),
+          failed: false,
+        ),
+        onClose: () {},
+      ),
+    );
+    expect(
+      tester.widget<Text>(find.byKey(const Key('session-elsewhere'))).data,
+      words,
+    );
+  });
+
+  testWidgets('the legend names each step with a capital', (tester) async {
+    await draw(tester, piecesScreen());
+    expect(find.text('Worked out'), findsOneWidget);
+    expect(find.text('Built'), findsOneWidget);
+  });
+
+  testWidgets('the chat can be opened from the pieces', (tester) async {
+    var opened = 0;
+    await draw(tester, piecesScreen(onChat: () => opened += 1));
+    await tester.tap(find.byKey(const Key('open-the-chat')));
+    expect(opened, 1);
+  });
+
   testWidgets('a session that cannot be read says so', (tester) async {
     await draw(
       tester,
@@ -297,8 +357,8 @@ void main() {
   ) async {
     await under_way.shown(
       tester,
-      under_way.underWayOf([
-        under_way.project('Plumage', [under_way.moving]),
+      underWayOf([
+        project('Plumage', [under_way.moving]),
       ]),
     );
 

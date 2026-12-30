@@ -374,6 +374,7 @@ class _AppShellState extends State<AppShell> {
                         section = Section.settings;
                         showsPlumes = true;
                       }),
+                      onOpenChat: () => openDesign(''),
                       board: widget.board,
                       boardFailure: widget.boardFailure,
                       offer: widget.offer,

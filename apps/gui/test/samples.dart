@@ -862,7 +862,7 @@ const samplePiece = PieceDto(
       kind: StepKindDto.workedOut,
       when: '2026-12-25 11:00',
       title: 'Agreed in the chat',
-      who: 'you and the designer',
+      who: 'you and Aerie',
       took: '1 h',
       say: 'Every design shows as a picture.',
       log: [],

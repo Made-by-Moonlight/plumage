@@ -1,7 +1,8 @@
 use std::collections::BTreeSet;
 
 use plumage_kernel::{
-    ItemKind, ItemName, Micros, PlumeName, SessionCost, StepKind, Title, UnixMillis,
+    Decision, ItemKind, ItemName, Micros, PlumeName, SessionCost, StepKind, Title, UnixMillis,
+    Verdict,
 };
 
 use crate::under_way::{family_of, stretches_between};
@@ -79,12 +80,31 @@ fn inside(step: &ItemStep, at: UnixMillis) -> bool {
     at >= step.started_at && step.ended_at.is_none_or(|end| at < end)
 }
 
+fn has_session(kind: StepKind) -> bool {
+    matches!(kind, StepKind::Built | StepKind::Checked | StepKind::Fixed)
+}
+
+fn begun_in(step: &ItemStep, at: UnixMillis) -> bool {
+    inside(step, at) || (at == step.started_at && step.ended_at == Some(at))
+}
+
 fn sessions_in<'a>(step: &ItemStep, members: &[&'a ItemDetail]) -> Vec<&'a RunCost> {
-    let mut found: Vec<&RunCost> = members
+    if !has_session(step.kind) {
+        return Vec::new();
+    }
+    let mut found: Vec<&RunCost> = Vec::new();
+    for run in members
         .iter()
         .flat_map(|detail| &detail.sessions)
-        .filter(|run| inside(step, run.started_at))
-        .collect();
+        .filter(|run| begun_in(step, run.started_at))
+    {
+        if !found
+            .iter()
+            .any(|seen| seen.plume == run.plume && seen.started_at == run.started_at)
+        {
+            found.push(run);
+        }
+    }
     found.sort_by_key(|run| run.started_at);
     found
 }
@@ -114,7 +134,7 @@ fn spent(runs: &[&RunCost]) -> Option<String> {
 
 fn who_of(kind: StepKind, runs: &[&RunCost]) -> String {
     match kind {
-        StepKind::WorkedOut => "you and the designer".to_owned(),
+        StepKind::WorkedOut => "you and Aerie".to_owned(),
         StepKind::Merged => "Plumage".to_owned(),
         StepKind::WaitingForPerson => "you".to_owned(),
         StepKind::Waiting => String::new(),
@@ -131,7 +151,30 @@ fn who_of(kind: StepKind, runs: &[&RunCost]) -> String {
     }
 }
 
-fn title_of(step: &ItemStep, next: Option<&ItemStep>) -> String {
+fn sent_back(step: &ItemStep, after: &[ItemStep], members: &[&ItemDetail]) -> bool {
+    let failed_check = members
+        .iter()
+        .filter(|detail| detail.card.verifies.is_some())
+        .filter(|detail| {
+            matches!(
+                detail.card.state,
+                CardState::Done {
+                    verdict: Some(Verdict::Fail),
+                    ..
+                }
+            )
+        })
+        .filter_map(|detail| detail.result.as_ref())
+        .filter_map(|result| result.checked.as_ref())
+        .any(|checked| inside(step, checked.at));
+    let fixed_next = after
+        .iter()
+        .take_while(|later| !matches!(later.kind, StepKind::Checked | StepKind::Merged))
+        .any(|later| later.kind == StepKind::Fixed);
+    failed_check || fixed_next
+}
+
+fn title_of(step: &ItemStep, after: &[ItemStep], members: &[&ItemDetail]) -> String {
     match step.kind {
         StepKind::WorkedOut => "Agreed in the chat".to_owned(),
         StepKind::Waiting => "Waited for a plume".to_owned(),
@@ -139,12 +182,11 @@ fn title_of(step: &ItemStep, next: Option<&ItemStep>) -> String {
         StepKind::Fixed => "Fixed".to_owned(),
         StepKind::WaitingForPerson => "Waiting for you".to_owned(),
         StepKind::Merged => "Merged".to_owned(),
-        StepKind::Checked => match next {
-            Some(next) if next.kind == StepKind::Fixed => "Checked, and sent back".to_owned(),
-            Some(_) => "Checked, and passed".to_owned(),
-            None if step.ended_at.is_some() => "Checked, and passed".to_owned(),
-            None => "Being checked".to_owned(),
-        },
+        StepKind::Checked if sent_back(step, after, members) => "Checked, and sent back".to_owned(),
+        StepKind::Checked if step.ended_at.is_some() || !after.is_empty() => {
+            "Checked, and passed".to_owned()
+        }
+        StepKind::Checked => "Being checked".to_owned(),
     }
 }
 
@@ -216,11 +258,11 @@ fn log_of(step: &ItemStep, members: &[&ItemDetail]) -> Vec<PieceLog> {
                 checked.at,
                 PieceLog {
                     at: clock_label(checked.at),
-                    text: format!(
-                        "{}: {}",
-                        run.command,
-                        if run.passed { "passed" } else { "failed" }
-                    ),
+                    text: if run.passed {
+                        format!("{}: passed", run.command)
+                    } else {
+                        run.command.to_string()
+                    },
                     failed: !run.passed,
                 },
             ));
@@ -232,7 +274,7 @@ fn log_of(step: &ItemStep, members: &[&ItemDetail]) -> Vec<PieceLog> {
 
 fn step_of(
     step: &ItemStep,
-    next: Option<&ItemStep>,
+    after: &[ItemStep],
     top: &ItemDetail,
     members: &[&ItemDetail],
     now: UnixMillis,
@@ -249,7 +291,7 @@ fn step_of(
         started_at: step.started_at,
         ended_at: step.ended_at,
         when: when_label(step.started_at),
-        title: title_of(step, next),
+        title: title_of(step, after, members),
         who: who_of(step.kind, &runs),
         took,
         say: say_of(step, top, members),
@@ -320,7 +362,15 @@ impl Piece {
             .steps
             .iter()
             .enumerate()
-            .map(|(at, step)| step_of(step, top.steps.get(at + 1), top, &members, now))
+            .map(|(at, step)| {
+                step_of(
+                    step,
+                    top.steps.get(at + 1..).unwrap_or_default(),
+                    top,
+                    &members,
+                    now,
+                )
+            })
             .collect();
         Some(Self {
             name: top.card.name.clone(),
@@ -553,9 +603,14 @@ impl FeaturePieces {
             if rows.len() == 1 { "is" } else { "are" },
         );
         let span = (end.get() - began.get()).max(1);
-        let said = roots
-            .iter()
-            .filter_map(|top| top.decision.as_ref())
+        let mut decisions: Vec<&Decision> = Vec::new();
+        for decision in roots.iter().filter_map(|top| top.decision.as_ref()) {
+            if !decisions.iter().any(|seen| seen.id == decision.id) {
+                decisions.push(decision);
+            }
+        }
+        let said = decisions
+            .into_iter()
             .map(|decision| {
                 let at = decision.first.at;
                 PieceSaid {
@@ -604,12 +659,16 @@ impl FeaturePieces {
 #[cfg(test)]
 mod tests {
     use plumage_kernel::{
-        DecisionId, ItemCost, ItemKind, ItemLevel, ItemName, Micros, PlumeName, Prose, SessionCost,
-        StepKind, Title, UnixMillis, WorkId,
+        CheckCommand, Decision, DecisionId, ItemCost, ItemKind, ItemLevel, ItemName, Line, Micros,
+        PlumeName, Prose, Recorded, Ruling, SessionCost, StepKind, Title, UnixMillis, Verdict,
+        WorkId,
     };
 
     use super::{FeaturePieces, Piece, pieces_of};
-    use crate::{Brief, Card, CardState, ItemDetail, ItemStep, Links, ProgressEntry, RunCost};
+    use crate::{
+        Brief, Card, CardState, CheckRun, Checked, ItemDetail, ItemStep, Links, ProgressEntry,
+        RunCost, WorkResult,
+    };
 
     const HOUR: i64 = 3_600_000;
 
@@ -648,6 +707,9 @@ mod tests {
             after_merge: None,
             merge_wait: None,
             design: None,
+            project: None,
+            suspended: None,
+            waits_on_suspended: Vec::new(),
         }
     }
 
@@ -765,6 +827,162 @@ mod tests {
             "{}",
             piece.summary
         );
+    }
+
+    #[test]
+    fn a_check_is_sent_back_even_when_a_wait_comes_before_the_fix() {
+        let own = detail(
+            "pictures",
+            None,
+            vec![
+                step(StepKind::Built, 0, Some(4)),
+                step(StepKind::Checked, 4, Some(6)),
+                step(StepKind::Waiting, 6, Some(9)),
+                step(StepKind::Fixed, 9, Some(11)),
+                step(StepKind::Checked, 11, Some(12)),
+                step(StepKind::Merged, 12, None),
+            ],
+        );
+        let cards = vec![own.card.clone()];
+        let piece = Piece::of(
+            &name("pictures"),
+            None,
+            &cards,
+            &[own],
+            None,
+            UnixMillis::new(30 * HOUR),
+        )
+        .unwrap();
+        assert_eq!(piece.steps[1].title, "Checked, and sent back");
+        assert_eq!(piece.steps[4].title, "Checked, and passed");
+    }
+
+    #[test]
+    fn a_check_with_a_failed_verdict_is_sent_back_before_any_fix_exists() {
+        let own = detail(
+            "pictures",
+            None,
+            vec![
+                step(StepKind::Built, 0, Some(4)),
+                step(StepKind::Checked, 4, Some(6)),
+                step(StepKind::WaitingForPerson, 6, None),
+            ],
+        );
+        let mut check = detail("verify-pictures", None, Vec::new());
+        check.card.verifies = Some(name("pictures"));
+        check.card.reworks = None;
+        check.card.state = CardState::Done {
+            plume: plume("wren"),
+            at: UnixMillis::new(6 * HOUR),
+            verdict: Some(Verdict::Fail),
+            craft: None,
+        };
+        check.result = Some(WorkResult {
+            summary: Prose::parse("It fails.").unwrap(),
+            final_commit: None,
+            checked: Some(Checked {
+                at: UnixMillis::new(5 * HOUR),
+                runs: vec![CheckRun {
+                    command: CheckCommand::parse("just test").unwrap(),
+                    passed: false,
+                    output: None,
+                }],
+            }),
+        });
+        let mut verifying = check.card.clone();
+        verifying.verifies = Some(name("pictures"));
+        let cards = vec![own.card.clone(), verifying];
+        let piece = Piece::of(
+            &name("pictures"),
+            None,
+            &cards,
+            &[own, check],
+            None,
+            UnixMillis::new(30 * HOUR),
+        )
+        .unwrap();
+        assert_eq!(piece.steps[1].title, "Checked, and sent back");
+        let failed: Vec<&str> = piece.steps[1]
+            .log
+            .iter()
+            .filter(|line| line.failed)
+            .map(|line| line.text.as_str())
+            .collect();
+        assert_eq!(failed, ["just test"]);
+    }
+
+    #[test]
+    fn a_session_known_to_the_root_and_its_rework_is_counted_once() {
+        let mut own = detail(
+            "pictures",
+            None,
+            vec![
+                step(StepKind::Built, 0, Some(4)),
+                step(StepKind::Waiting, 4, Some(6)),
+                step(StepKind::Fixed, 6, Some(8)),
+            ],
+        );
+        let kite = run("kite", 1, SessionCost::Priced(Micros(500_000)));
+        let finch = run("finch", 7, SessionCost::Priced(Micros(300_000)));
+        own.sessions = vec![kite.clone(), finch.clone()];
+        let mut rework = detail("pictures-rework-1", None, Vec::new());
+        rework.card.reworks = Some(name("pictures"));
+        rework.sessions = vec![finch];
+        let cards = vec![own.card.clone(), rework.card.clone()];
+        let piece = Piece::of(
+            &name("pictures"),
+            None,
+            &cards,
+            &[own, rework],
+            None,
+            UnixMillis::new(30 * HOUR),
+        )
+        .unwrap();
+        assert_eq!(piece.steps[2].sessions.len(), 1);
+        assert_eq!(piece.steps[2].took, "2 h, $0.30");
+        assert_eq!(piece.steps[0].sessions.len(), 1);
+        assert_eq!(piece.steps[1].sessions.len(), 0);
+        assert_eq!(piece.steps[1].who, "");
+    }
+
+    #[test]
+    fn a_decision_shared_by_pieces_is_said_once_on_the_timeline() {
+        let decision = Decision {
+            id: DecisionId::of(&WorkId::parse("designs").unwrap(), 1),
+            answers: None,
+            first: Recorded {
+                by: plume("tawny"),
+                at: UnixMillis::new(HOUR),
+                ruling: Ruling {
+                    decided: Line::parse("Every design shows as a picture.").unwrap(),
+                    why: Prose::parse("To see it.").unwrap(),
+                    considered: Vec::new(),
+                },
+            },
+            edits: Vec::new(),
+        };
+        let mut one = detail(
+            "one",
+            Some("designs"),
+            vec![step(StepKind::Waiting, 0, None)],
+        );
+        one.decision = Some(decision.clone());
+        let mut two = detail(
+            "two",
+            Some("designs"),
+            vec![step(StepKind::Waiting, 0, None)],
+        );
+        two.decision = Some(decision);
+        let cards = vec![one.card.clone(), two.card.clone()];
+        let pieces = FeaturePieces::of(
+            &name("one"),
+            &cards,
+            &[one, two],
+            None,
+            UnixMillis::new(30 * HOUR),
+        )
+        .unwrap();
+        assert_eq!(pieces.said.len(), 1);
     }
 
     #[test]

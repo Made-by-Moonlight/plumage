@@ -383,14 +383,14 @@ class _Header extends StatelessWidget {
               ],
             ),
           ),
-          _ViewChoice(
+          ViewChoice(
             keyName: 'watch-everything',
             label: 'Everything',
             isOn: !onlyTerminal,
             onTap: () => onChoose(false),
           ),
           const SizedBox(width: 4),
-          _ViewChoice(
+          ViewChoice(
             keyName: 'watch-terminal',
             label: 'Only the terminal',
             isOn: onlyTerminal,
@@ -402,8 +402,9 @@ class _Header extends StatelessWidget {
   }
 }
 
-class _ViewChoice extends StatelessWidget {
-  const _ViewChoice({
+class ViewChoice extends StatelessWidget {
+  const ViewChoice({
+    super.key,
     required this.keyName,
     required this.label,
     required this.isOn,

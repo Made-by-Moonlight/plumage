@@ -75,18 +75,17 @@ impl<B: BoardApi, P: ProjectApi> PieceActions<'_, B, P> {
         cards: &[plumage_client_domain::Card],
         feature: &ItemName,
     ) -> Option<String> {
-        let work = cards
+        let project = cards
             .iter()
             .find(|card| &card.name == feature)
-            .and_then(|card| card.decided_in.as_ref())
-            .map(|decision| decision.work().clone())?;
+            .and_then(|card| card.project.as_ref())?;
         let (homes, _unsigned) = UnderWayActions {
             board: self.board,
             projects: self.projects,
         }
         .homes()
         .await;
-        homes.get(&work).map(|home| home.title.clone())
+        homes.get(project).map(|home| home.title.clone())
     }
 }
 

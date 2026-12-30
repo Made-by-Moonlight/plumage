@@ -147,6 +147,7 @@ class WorkScreen extends StatefulWidget {
     required this.onSignOff,
     required this.onChangeGates,
     required this.onWorking,
+    required this.onOpenChat,
     this.isPaused = false,
     this.initialView = WorkView.underWay,
     this.today,
@@ -162,6 +163,7 @@ class WorkScreen extends StatefulWidget {
   final SignOffDesign onSignOff;
   final ChangeGates onChangeGates;
   final VoidCallback onWorking;
+  final VoidCallback onOpenChat;
   final bool isPaused;
   final WorkView initialView;
   final DateTime? today;
@@ -223,6 +225,7 @@ class _WorkScreenState extends State<WorkScreen> {
         open: () => widget.desk.openPieces(feature),
         onAllWork: () => backTo(0),
         onFeature: () => backTo(depth - 1),
+        onChat: widget.onOpenChat,
         onPiece: (row) => push(
           WorkStage(
             WorkStageKind.piece,
@@ -238,11 +241,11 @@ class _WorkScreenState extends State<WorkScreen> {
         featureTitle: stage.title,
         onAllWork: () => backTo(0),
         onPieces: () => backTo(depth - 1),
-        onReadSession: (step, session) => push(
+        onReadSession: (step, session, piece) => push(
           WorkStage(
             WorkStageKind.session,
             feature,
-            title: step.title,
+            title: piece,
             piece: stage.piece,
             session: session,
           ),

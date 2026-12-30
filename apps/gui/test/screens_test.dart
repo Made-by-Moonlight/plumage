@@ -34,6 +34,38 @@ void main() {
     await tester.pumpAndSettle();
   });
 
+  screen('FeaturePieces', const Size(1440, 900), (tester, colors) async {
+    await tester.pumpWidget(
+      app(
+        underWay: underWayDesign,
+        workView: WorkView.underWay,
+        colors: colors,
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Withdrawn section on the board'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('see-pieces')));
+    await tester.pumpAndSettle();
+  });
+
+  screen('Piece', const Size(1440, 900), (tester, colors) async {
+    await tester.pumpWidget(
+      app(
+        underWay: underWayDesign,
+        workView: WorkView.underWay,
+        colors: colors,
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Withdrawn section on the board'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('see-pieces')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('piece-pictures')));
+    await tester.pumpAndSettle();
+  });
+
   screen('Chat', const Size(1440, 900), (tester, colors) async {
     await tester.pumpWidget(app(projectDesk: chatDesign, colors: colors));
     await tester.tap(

@@ -223,7 +223,19 @@ class FeatureBody extends StatelessWidget {
         return ListView(
           padding: const EdgeInsets.fromLTRB(28, 22, 28, 32),
           children: [
-            Breadcrumb(project: page.project ?? otherWork, onClose: onClose),
+            Breadcrumb(
+              project: page.project ?? otherWork,
+              onClose: onClose,
+              trailing: switch (onPieces) {
+                final VoidCallback open => TextButton(
+                  key: const Key('see-pieces'),
+                  onPressed: open,
+                  style: TextButton.styleFrom(minimumSize: const Size(0, 44)),
+                  child: const Text('See its pieces'),
+                ),
+                null => null,
+              },
+            ),
             const SizedBox(height: 16),
             if (wide && reason != null)
               Row(
@@ -240,17 +252,6 @@ class FeatureBody extends StatelessWidget {
             ],
             const SizedBox(height: 24),
             FeatureTimeline(page: page, selected: selected, onSelect: onSelect),
-            if (onPieces case final VoidCallback open) ...[
-              const SizedBox(height: 12),
-              Align(
-                alignment: Alignment.centerLeft,
-                child: OutlinedButton(
-                  key: const Key('see-pieces'),
-                  onPressed: open,
-                  child: const Text('See its pieces'),
-                ),
-              ),
-            ],
             const SizedBox(height: 24),
             if (wide)
               Row(
@@ -281,11 +282,13 @@ class Breadcrumb extends StatelessWidget {
     required this.project,
     required this.onClose,
     this.trail = const [],
+    this.trailing,
   });
 
   final String? project;
   final VoidCallback onClose;
   final List<Crumb> trail;
+  final Widget? trailing;
 
   @override
   Widget build(BuildContext context) {
@@ -349,6 +352,7 @@ class Breadcrumb extends StatelessWidget {
               style: TextStyle(color: colors.textMuted, fontSize: 13.5),
             ),
         ],
+        if (trailing case final Widget end) ...[const Spacer(), end],
       ],
     );
   }

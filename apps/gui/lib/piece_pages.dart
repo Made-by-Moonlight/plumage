@@ -25,6 +25,9 @@ int firstStep(PieceDto piece) {
   return failed >= 0 ? failed : (piece.steps.length - 1).clamp(0, 1 << 20);
 }
 
+String capitalized(String words) =>
+    words.isEmpty ? words : words[0].toUpperCase() + words.substring(1);
+
 String sessionButtonLabel(PieceStepDto step, SessionRefDto session) =>
     step.sessions.length == 1
     ? 'Read the whole session'
@@ -63,12 +66,14 @@ class FeaturePiecesScreen extends StatefulWidget {
     required this.onAllWork,
     required this.onFeature,
     required this.onPiece,
+    required this.onChat,
   });
 
   final Future<PiecesOpened> Function() open;
   final VoidCallback onAllWork;
   final VoidCallback onFeature;
   final ValueChanged<PieceRowDto> onPiece;
+  final VoidCallback onChat;
 
   @override
   State<FeaturePiecesScreen> createState() => _FeaturePiecesScreenState();
@@ -112,6 +117,7 @@ class _FeaturePiecesScreenState extends State<FeaturePiecesScreen> {
       onAllWork: widget.onAllWork,
       onFeature: widget.onFeature,
       onPiece: widget.onPiece,
+      onChat: widget.onChat,
     );
   }
 }
@@ -123,12 +129,14 @@ class PiecesBody extends StatelessWidget {
     required this.onAllWork,
     required this.onFeature,
     required this.onPiece,
+    required this.onChat,
   });
 
   final FeaturePiecesDto pieces;
   final VoidCallback onAllWork;
   final VoidCallback onFeature;
   final ValueChanged<PieceRowDto> onPiece;
+  final VoidCallback onChat;
 
   @override
   Widget build(BuildContext context) {
@@ -152,11 +160,6 @@ class PiecesBody extends StatelessWidget {
           pieces.summary,
           style: TextStyle(color: colors.text2, fontSize: 16),
         ),
-        TextButton(
-          key: const Key('back-to-feature'),
-          onPressed: onFeature,
-          child: const Text('Back to the feature'),
-        ),
       ],
     );
     return LayoutBuilder(
@@ -168,6 +171,12 @@ class PiecesBody extends StatelessWidget {
             Breadcrumb(
               project: pieces.project ?? otherWork,
               onClose: onAllWork,
+              trailing: TextButton(
+                key: const Key('back-to-feature'),
+                onPressed: onFeature,
+                style: TextButton.styleFrom(minimumSize: const Size(0, 44)),
+                child: const Text('Back to the feature'),
+              ),
             ),
             const SizedBox(height: 18),
             if (wide)
@@ -185,7 +194,7 @@ class PiecesBody extends StatelessWidget {
               WhereTheTimeWent(pieces: pieces),
             ],
             const SizedBox(height: 20),
-            PiecesTimeline(pieces: pieces, onPiece: onPiece),
+            PiecesTimeline(pieces: pieces, onPiece: onPiece, onChat: onChat),
             const SizedBox(height: 14),
             Wrap(
               alignment: WrapAlignment.spaceBetween,
@@ -209,7 +218,7 @@ class PiecesBody extends StatelessWidget {
                           ),
                           const SizedBox(width: 7),
                           Text(
-                            stepWords(kind),
+                            capitalized(stepWords(kind)),
                             style: TextStyle(color: colors.text2, fontSize: 13),
                           ),
                         ],
@@ -259,7 +268,7 @@ class WhereTheTimeWent extends StatelessWidget {
               children: [
                 for (final share in shares)
                   Expanded(
-                    flex: share.millis.clamp(1, 1 << 30).toInt(),
+                    flex: (share.millis ~/ 60000).clamp(1, 1 << 30).toInt(),
                     child: Container(
                       margin: const EdgeInsets.only(right: 2),
                       decoration: BoxDecoration(
@@ -290,7 +299,10 @@ class WhereTheTimeWent extends StatelessWidget {
                     ),
                   ),
                   const SizedBox(width: 6),
-                  Text(share.words, style: const TextStyle(fontSize: 13)),
+                  Text(
+                    share.words,
+                    style: TextStyle(color: colors.text, fontSize: 13),
+                  ),
                 ],
               ),
           ],
@@ -305,14 +317,17 @@ class PiecesTimeline extends StatelessWidget {
     super.key,
     required this.pieces,
     required this.onPiece,
+    required this.onChat,
   });
 
   final FeaturePiecesDto pieces;
   final ValueChanged<PieceRowDto> onPiece;
+  final VoidCallback onChat;
 
   static const nameColumn = 300.0;
   static const stateColumn = 170.0;
   static const gap = 16.0;
+  static const saidWidth = 215.0;
 
   @override
   Widget build(BuildContext context) {
@@ -393,10 +408,10 @@ class PiecesTimeline extends StatelessWidget {
                           Positioned(
                             left: (said.place / wholeWeek * lane).clamp(
                               0.0,
-                              lane - 120,
+                              (lane - saidWidth).clamp(0.0, lane),
                             ),
                             top: 6,
-                            width: 215.0.clamp(0.0, lane),
+                            width: saidWidth.clamp(0.0, lane),
                             child: Container(
                               padding: const EdgeInsets.only(left: 8),
                               decoration: BoxDecoration(
@@ -411,14 +426,28 @@ class PiecesTimeline extends StatelessWidget {
                                 said.text,
                                 maxLines: 2,
                                 overflow: TextOverflow.ellipsis,
-                                style: const TextStyle(fontSize: 12.5),
+                                style: TextStyle(
+                                  color: colors.text,
+                                  fontSize: 12.5,
+                                ),
                               ),
                             ),
                           ),
                       ],
                     ),
                   ),
-                  state: const SizedBox.shrink(),
+                  state: Align(
+                    alignment: Alignment.centerLeft,
+                    child: TextButton(
+                      key: const Key('open-the-chat'),
+                      onPressed: onChat,
+                      style: TextButton.styleFrom(
+                        minimumSize: const Size(0, 44),
+                        padding: EdgeInsets.zero,
+                      ),
+                      child: const Text('Open the chat'),
+                    ),
+                  ),
                 ),
                 for (final row in pieces.rows)
                   _row(
@@ -574,7 +603,8 @@ class PieceScreen extends StatefulWidget {
   final String featureTitle;
   final VoidCallback onAllWork;
   final VoidCallback onPieces;
-  final void Function(PieceStepDto step, SessionRefDto session) onReadSession;
+  final void Function(PieceStepDto step, SessionRefDto session, String piece)
+  onReadSession;
 
   @override
   State<PieceScreen> createState() => _PieceScreenState();
@@ -625,7 +655,8 @@ class _PieceScreenState extends State<PieceScreen> {
       onSelect: (at) => setState(() => selected = at),
       onAllWork: widget.onAllWork,
       onPieces: widget.onPieces,
-      onReadSession: widget.onReadSession,
+      onReadSession: (step, session) =>
+          widget.onReadSession(step, session, shown.title),
     );
   }
 }
@@ -777,7 +808,7 @@ class StepRow extends StatelessWidget {
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
                 SizedBox(
-                  width: 78,
+                  width: 124,
                   child: Padding(
                     padding: const EdgeInsets.only(top: 12),
                     child: Text(
@@ -928,7 +959,14 @@ class StepDetail extends StatelessWidget {
               alignment: Alignment.centerLeft,
               child: OutlinedButton(
                 key: Key('read-session-${session.plume}-${session.began}'),
-                style: OutlinedButton.styleFrom(minimumSize: const Size(0, 44)),
+                style: OutlinedButton.styleFrom(
+                  minimumSize: const Size(0, 44),
+                  foregroundColor: colors.text,
+                  side: BorderSide(color: colors.edge),
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(10),
+                  ),
+                ),
                 onPressed: () => onReadSession(step, session),
                 child: Text(sessionButtonLabel(step, session)),
               ),
@@ -968,6 +1006,7 @@ class SessionReadScreen extends StatefulWidget {
 class _SessionReadScreenState extends State<SessionReadScreen> {
   WatchDto? watched;
   bool failed = false;
+  bool onlyTerminal = false;
 
   @override
   void initState() {
@@ -990,7 +1029,10 @@ class _SessionReadScreenState extends State<SessionReadScreen> {
   Widget build(BuildContext context) {
     final colors = PlumageTheme.of(context);
     final shown = watched;
-    final lines = shown?.lines ?? const <WatchLineDto>[];
+    final lines = [
+      for (final line in shown?.lines ?? const <WatchLineDto>[])
+        if (!onlyTerminal || line.kind == WatchKindDto.command) line,
+    ];
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -1031,6 +1073,19 @@ class _SessionReadScreenState extends State<SessionReadScreen> {
                   ],
                 ),
               ),
+              ViewChoice(
+                keyName: 'session-everything',
+                label: 'Everything',
+                isOn: !onlyTerminal,
+                onTap: () => setState(() => onlyTerminal = false),
+              ),
+              const SizedBox(width: 4),
+              ViewChoice(
+                keyName: 'session-terminal',
+                label: 'Only the terminal',
+                isOn: onlyTerminal,
+                onTap: () => setState(() => onlyTerminal = true),
+              ),
             ],
           ),
         ),
@@ -1040,6 +1095,19 @@ class _SessionReadScreenState extends State<SessionReadScreen> {
                   child: Text(
                     failed ? 'This session cannot be read now.' : 'Looking in…',
                     style: TextStyle(color: colors.textMuted),
+                  ),
+                )
+              : shown.pulse == WatchPulseDto.elsewhere
+              ? Padding(
+                  padding: const EdgeInsets.all(24),
+                  child: Text(
+                    shown.live,
+                    key: const Key('session-elsewhere'),
+                    style: TextStyle(
+                      color: colors.text2,
+                      fontSize: 15,
+                      height: 1.55,
+                    ),
                   ),
                 )
               : ListView.separated(
@@ -1058,7 +1126,7 @@ class _SessionReadScreenState extends State<SessionReadScreen> {
             border: Border(top: BorderSide(color: colors.line)),
           ),
           child: Text(
-            shown?.live ?? '',
+            shown?.pulse == WatchPulseDto.elsewhere ? '' : shown?.live ?? '',
             key: const Key('session-live'),
             style: TextStyle(color: colors.text2, fontSize: 13.5),
           ),
