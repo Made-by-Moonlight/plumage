@@ -1240,7 +1240,9 @@ impl Workspaces for GitWorkspaces {
         repo: &RepoSource,
         near: Option<&Path>,
     ) -> Result<Vec<RepoProblem>, InspectError> {
-        let mirror = self.mirror(&repo.name).await.map_err(trouble::inspecting)?;
+        let mirror = Mirror::open(&self.git, &self.root.join(inspect::CHECKING), &repo.name)
+            .await
+            .map_err(trouble::inspecting)?;
         inspect::problems_of(&mirror, &self.git.logins.programs, repo, near)
             .await
             .map_err(trouble::inspecting)

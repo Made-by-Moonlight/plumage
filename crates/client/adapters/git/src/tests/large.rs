@@ -821,3 +821,28 @@ async fn an_old_pointer_still_becomes_its_file_and_an_extended_one_stops_the_wor
         "{refused:?}"
     );
 }
+
+#[tokio::test]
+async fn adding_a_repo_whose_large_files_cannot_be_fetched_says_so_and_leaves_the_remote_alone() {
+    let bench = with_large_file();
+    let remote = bench.remote();
+    let objects = objects_in(&remote);
+    assert_eq!(objects.len(), 1);
+    for object in objects {
+        fs::remove_file(object).unwrap();
+    }
+    let before = git(&remote, &["for-each-ref"]);
+    let found = Workspaces::inspect(&bench.workspaces, &bench.repo(), None)
+        .await
+        .unwrap();
+    assert!(
+        matches!(found.as_slice(), [RepoProblem::LargeFilesMissing(_)]),
+        "{found:?}"
+    );
+    assert!(
+        found[0]
+            .line()
+            .starts_with("large files could not be fetched")
+    );
+    assert_eq!(git(&remote, &["for-each-ref"]), before);
+}

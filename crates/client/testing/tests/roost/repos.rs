@@ -272,3 +272,73 @@ fn checking_a_repo_says_in_a_line_each_what_is_missing_and_adds_nothing() {
     world.0.workspaces.fail_inspecting(InspectError::Busy);
     assert!(block_on(roost.check_repo(&design_source(), None)).is_err());
 }
+
+impl World {
+    fn advice_after(&self, waits: &[Duration], change: impl Fn(usize)) -> Vec<Vec<String>> {
+        let clock = self.0.clock.clone();
+        let seen = clock.run(async {
+            let (roost, keepers) = Roost::open(self.0.clone()).await.unwrap();
+            let person = async {
+                let mut seen = Vec::new();
+                for (index, wait) in waits.iter().enumerate() {
+                    change(index);
+                    clock.sleep(*wait).await;
+                    seen.push(roost.status().advice);
+                }
+                roost.stop();
+                seen
+            };
+            both(both(keep(keepers), roost.watcher().run()), person)
+                .await
+                .1
+        });
+        seen.unwrap()
+    }
+}
+
+#[test]
+fn a_repo_that_stops_being_usable_is_said_once_and_unsaid_when_it_is_usable_again() {
+    let world = World::new();
+    let found = |index: usize| match index {
+        1 => {
+            world
+                .0
+                .workspaces
+                .finds_in_repos(vec![RepoProblem::CannotWrite("denied".to_owned())]);
+        }
+        3 => world.0.workspaces.finds_in_repos(Vec::new()),
+        _other => {}
+    };
+
+    let seen = world.advice_after(&[HOUR; 4], found);
+
+    assert_eq!(seen[0], Vec::<String>::new());
+    assert_eq!(seen[1].len(), 1, "{:?}", seen[1]);
+    assert!(
+        seen[1][0].contains("the remote can be read but not written to"),
+        "{:?}",
+        seen[1]
+    );
+    assert_eq!(seen[2], seen[1]);
+    assert_eq!(seen[3], Vec::<String>::new());
+}
+
+#[test]
+fn a_repo_that_cannot_be_looked_at_for_now_is_left_as_it_was() {
+    let world = World::new();
+    world
+        .0
+        .workspaces
+        .finds_in_repos(vec![RepoProblem::CannotWrite("denied".to_owned())]);
+    let busy = |index: usize| {
+        if index == 1 {
+            world.0.workspaces.fail_inspecting(InspectError::Busy);
+        }
+    };
+
+    let seen = world.advice_after(&[HOUR; 3], busy);
+
+    assert_eq!(seen[0].len(), 1);
+    assert_eq!(seen[1], seen[0]);
+    assert_eq!(seen[2], seen[0]);
+}

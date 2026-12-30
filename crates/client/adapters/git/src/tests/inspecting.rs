@@ -76,3 +76,93 @@ async fn a_checkout_of_another_remote_is_left_alone() {
         .unwrap();
     assert_eq!(found, []);
 }
+
+#[tokio::test]
+async fn looking_never_moves_the_remote_or_leaves_a_probe_branch_on_it() {
+    let bench = Bench::new();
+    let remote = bench.remote();
+    let before = git(&remote, &["for-each-ref"]);
+    Workspaces::inspect(&bench.workspaces, &bench.repo(), None)
+        .await
+        .unwrap();
+    assert_eq!(git(&remote, &["for-each-ref"]), before);
+    assert!(!before.contains("plumage-access-check"));
+}
+
+#[tokio::test]
+async fn a_checkout_whose_default_branch_has_a_slash_in_its_name_is_compared() {
+    let bench = Bench::new();
+    let remote = bench.remote();
+    let checkout = bench.folder.path().join("mine");
+    git(
+        bench.folder.path(),
+        &["clone", "-q", remote.to_str().unwrap(), "mine"],
+    );
+    let default = git(&remote, &["symbolic-ref", "--short", "HEAD"]);
+    git(&remote, &["branch", "-m", &default, "release/main"]);
+    git(
+        &remote,
+        &["symbolic-ref", "HEAD", "refs/heads/release/main"],
+    );
+    git(&checkout, &["fetch", "-q", "origin"]);
+    git(
+        &checkout,
+        &[
+            "checkout",
+            "-q",
+            "-B",
+            "release/main",
+            "origin/release/main",
+        ],
+    );
+    fs::write(checkout.join("one"), "one").unwrap();
+    git(&checkout, &["add", "one"]);
+    git(&checkout, &["commit", "-q", "-m", "one"]);
+    let found = Workspaces::inspect(&bench.workspaces, &bench.repo(), Some(&checkout))
+        .await
+        .unwrap();
+    assert_eq!(
+        found,
+        [RepoProblem::CheckoutAhead {
+            folder: checkout,
+            commits: 1
+        }]
+    );
+}
+
+#[tokio::test]
+async fn looking_at_a_remote_that_is_refused_leaves_the_repo_already_kept_under_that_name() {
+    let bench = Bench::new();
+    Workspaces::prepare(&bench.workspaces, &bench.order("first"))
+        .await
+        .unwrap();
+    let mirror = bench.mirror();
+    let before = git(&mirror, &["for-each-ref"]);
+    let other = bench.folder.path().join("other.git");
+    git(
+        bench.folder.path(),
+        &[
+            "init",
+            "-q",
+            "--bare",
+            "-b",
+            "main",
+            other.to_str().unwrap(),
+        ],
+    );
+    let elsewhere = bench.folder.path().join("elsewhere");
+    git(
+        bench.folder.path(),
+        &["clone", "-q", other.to_str().unwrap(), "elsewhere"],
+    );
+    fs::write(elsewhere.join("x"), "x").unwrap();
+    git(&elsewhere, &["add", "x"]);
+    git(&elsewhere, &["commit", "-q", "-m", "x"]);
+    git(&elsewhere, &["push", "-q", "origin", "HEAD:main"]);
+    let mut moved = bench.repo();
+    moved.remote = plumage_client_app::RemoteAddress::new(other.to_str().unwrap());
+    Workspaces::inspect(&bench.workspaces, &moved, None)
+        .await
+        .unwrap();
+    assert_eq!(git(&mirror, &["for-each-ref"]), before);
+}

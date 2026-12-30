@@ -1,6 +1,8 @@
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use plumage_kernel::Fault;
+
+use crate::{Forge as _, RepoSource, RoostPorts, Workspaces as _};
 
 /// What stands in the way of work in a repo, found before any work starts. Each says in one line
 /// what is missing and what to do about it.
@@ -73,6 +75,20 @@ pub enum InspectError {
 pub enum HostUnfit {
     #[error("{0}")]
     Cannot(String),
+}
+
+/// Everything that is missing before work in the repo can start: what the repo's remote and a
+/// checkout `near` it show, and whether its host is one work can be finished on.
+pub(crate) async fn missing_in<P: RoostPorts>(
+    ports: &P,
+    repo: &RepoSource,
+    near: Option<&Path>,
+) -> Result<Vec<RepoProblem>, InspectError> {
+    let mut problems = ports.workspaces().inspect(repo, near).await?;
+    if let Err(HostUnfit::Cannot(why)) = ports.forge().finishes_on(repo).await {
+        problems.push(RepoProblem::HostCannotFinish(why));
+    }
+    Ok(problems)
 }
 
 #[cfg(test)]

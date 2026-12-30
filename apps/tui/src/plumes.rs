@@ -251,13 +251,14 @@ async fn repo(roost: &impl RoostControl, command: RepoCommand) -> Result<String,
             name,
             remote,
             anyway,
+            near,
         } => {
             let repo = RepoSource {
                 name,
                 remote: reachable_from_anywhere(remote),
                 checks: Vec::new(),
             };
-            let near = here();
+            let near = near.or_else(here);
             let missing = roost
                 .check_repo(&repo, near.as_deref())
                 .await
@@ -275,14 +276,14 @@ async fn repo(roost: &impl RoostControl, command: RepoCommand) -> Result<String,
                 repo.name
             ))
         }
-        RepoCommand::Check { name } => {
+        RepoCommand::Check { name, near } => {
             let status = roost.status().await.map_err(refused)?;
             let repo = status
                 .repos
                 .into_iter()
                 .find(|known| known.name == name)
                 .ok_or(Refused::Roost(RoostControlError::UnknownRepo))?;
-            let near = here();
+            let near = near.or_else(here);
             let missing = roost
                 .check_repo(&repo, near.as_deref())
                 .await
@@ -1212,6 +1213,7 @@ mod tests {
             name: RepoName::parse("app").unwrap(),
             remote: "https://gitlab.example.org/team/app.git".to_owned(),
             anyway,
+            near: None,
         }
     }
 
@@ -1226,6 +1228,25 @@ mod tests {
         assert!(said.contains("  - git-lfs is missing\n"), "{said}");
         assert!(said.contains("--anyway"), "{said}");
         assert_eq!(roost.orders(), ["check_repo"]);
+    }
+
+    #[tokio::test]
+    async fn the_checkout_named_is_the_one_compared_wherever_the_command_runs() {
+        let roost = FakeRoostControl::default();
+        let folder = std::path::PathBuf::from("/home/me/app");
+        let named = RepoCommand::Add {
+            name: RepoName::parse("app").unwrap(),
+            remote: "https://gitlab.example.org/team/app.git".to_owned(),
+            anyway: false,
+            near: Some(folder.clone()),
+        };
+        repo(&roost, named).await.unwrap();
+        let again = RepoCommand::Check {
+            name: RepoName::parse("app").unwrap(),
+            near: Some(folder.clone()),
+        };
+        repo(&roost, again).await.unwrap();
+        assert_eq!(roost.looked_near(), [Some(folder.clone()), Some(folder)]);
     }
 
     #[tokio::test]
@@ -1246,6 +1267,7 @@ mod tests {
             &roost,
             RepoCommand::Check {
                 name: RepoName::parse("app").unwrap(),
+                near: None,
             },
         )
         .await
@@ -1256,6 +1278,7 @@ mod tests {
             &roost,
             RepoCommand::Check {
                 name: RepoName::parse("app").unwrap(),
+                near: None,
             },
         )
         .await
@@ -1268,6 +1291,7 @@ mod tests {
             &roost,
             RepoCommand::Check {
                 name: RepoName::parse("other").unwrap(),
+                near: None,
             },
         )
         .await;

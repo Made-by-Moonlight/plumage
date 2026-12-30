@@ -529,12 +529,9 @@ impl Forge for GithubForge {
     }
 
     async fn finishes_on(&self, repo: &RepoSource) -> Result<(), HostUnfit> {
-        let Some((host, _path)) = repo.remote.host_and_path() else {
-            return Err(HostUnfit::Cannot(format!(
-                "{} names no host, so there is nowhere to open or merge work",
-                repo.remote.shown()
-            )));
-        };
+        let parsed = Repository::parse(&repo.remote)
+            .map_err(|fault| HostUnfit::Cannot(fault.to_string()))?;
+        let host = parsed.host;
         match self.login_to(&host).await {
             HostLogin::LoggedIn => Ok(()),
             HostLogin::NotLoggedIn => Err(HostUnfit::Cannot(format!(

@@ -426,6 +426,10 @@ mod designer {
             "`plumage gates add`, `plumage gates remove` or `plumage gates move`",
             "Never loosen a gate, by removing it or moving it later, unless the person says so",
             "Ask only when several fit or none does",
+            "`plumage repo add NAME REMOTE`, with `--near FOLDER` if you found its folder",
+            "tell the person each line it printed, with what to do, and use `--anyway` only if \
+             they agree",
+            "`plumage repo check NAME` says the same for a repo the roost holds",
             "Name no command in your answer unless the person asks how",
             "is really the same matter as this one, offer to join it",
             "plumage join-work PROJECT THAT-THREAD THIS-THREAD",

@@ -730,7 +730,11 @@ const CHAT_COMMAND: &str = "The `plumage` command is on your PATH, set to this r
      that name on this machine, such as under their home folder, and read its remote with `git -C \
      FOLDER remote get-url origin`. Otherwise look in the GitHub accounts of the repos this roost \
      holds, with `gh repo list OWNER` and `gh search repos`. If exactly one fits, add it with \
-     `plumage repo add NAME REMOTE`, give it the checks its own files say to run, such as its \
+     `plumage repo add NAME REMOTE`, with `--near FOLDER` if you found its folder on this machine, \
+     so that a checkout that is ahead of the remote is said. It checks first and refuses what would \
+     leave work stuck: tell the person each line it printed, with what to do, and use `--anyway` \
+     only if they agree; `plumage repo check NAME` says the same for a repo the roost holds. Then \
+     give it the checks its own files say to run, such as its \
      justfile, Makefile, package scripts or CI, then read its files with `read_repo` and its open \
      issues with `gh issue list`. Ask only when several fit or none does.";
 

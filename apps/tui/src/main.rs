@@ -396,6 +396,12 @@ enum RepoCommand {
             help = "Add it even though what is missing for work in it is said"
         )]
         anyway: bool,
+        #[arg(
+            long,
+            help = "A folder in a checkout of the same remote on this machine, to say if it is \
+                    ahead; the folder you are in if left out"
+        )]
+        near: Option<std::path::PathBuf>,
     },
     #[command(
         about = "Say, in a line each, what is missing before work in a repo the roost has can \
@@ -404,6 +410,12 @@ enum RepoCommand {
     Check {
         #[arg(help = "The repo, named as items name it")]
         name: RepoName,
+        #[arg(
+            long,
+            help = "A folder in a checkout of the same remote on this machine, to say if it is \
+                    ahead; the folder you are in if left out"
+        )]
+        near: Option<std::path::PathBuf>,
     },
     #[command(about = "Print the repos plumes on this machine work on.")]
     List,

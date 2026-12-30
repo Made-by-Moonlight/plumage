@@ -9,6 +9,7 @@ use crate::mirror::{DEFAULT_BRANCH, Mirror};
 use crate::programs::Programs;
 use crate::trouble::Trouble;
 
+pub const CHECKING: &str = "checking";
 const PROBE: &str = "refs/plumage/probe";
 const PROBE_BRANCH: &str = "refs/heads/plumage-access-check";
 
@@ -101,8 +102,7 @@ impl Mirror<'_> {
             .ask(self.call(&["symbolic-ref", "--short", DEFAULT_BRANCH]))
             .await?
             .text()
-            .rsplit('/')
-            .next()
+            .strip_prefix("origin/")
             .map(str::to_owned)
         else {
             return Ok(None);

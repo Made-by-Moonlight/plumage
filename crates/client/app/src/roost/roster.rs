@@ -8,8 +8,9 @@ use plumage_kernel::{CheckCommand, Fault, ItemName, PlumeName, RepoName, UnixMil
 use super::ledger::Ledger;
 use super::signal::{Asks, Farewell, First, Rest, race};
 use super::trouble::Trouble;
+use crate::repo_check::missing_in;
 use crate::{
-    ChosenIdentity, Enforcement, Forge as _, GitIdentity, HostUnfit, RepoProblem, ResourceChoice,
+    ChosenIdentity, Enforcement, Forge as _, GitIdentity, RepoProblem, ResourceChoice,
     ResourceGovernor as _, ResourceLimit,
 };
 use crate::{
@@ -53,6 +54,9 @@ pub struct Known<P> {
     /// The remotes that could not be reached or refused the login when last tried, whichever
     /// plume tried. Only the roost's watcher takes one off, once it answers again.
     pub cut_off: Vec<RemoteAddress>,
+    /// What the watcher found missing in a repo when it last looked, for each repo that cannot be
+    /// used as it is.
+    pub unusable: BTreeMap<RepoName, Vec<String>>,
     /// Harnesses at their account's usage limit, with when each is tried again and what it said.
     pub limited: BTreeMap<String, (UnixMillis, String)>,
     /// Harnesses that did not work when last tried.
@@ -126,6 +130,16 @@ impl<P: RoostPorts> Known<P> {
         if !self.cut_off.contains(&remote) {
             self.cut_off.push(remote);
         }
+    }
+
+    /// What a person should know about the machine itself, one line each.
+    fn advice(&self) -> Vec<String> {
+        let cut_off = (!self.cut_off.is_empty()).then(|| REMOTE_CUT_OFF.to_owned());
+        let unusable = self
+            .unusable
+            .iter()
+            .map(|(repo, lines)| format!("work in {repo} will get stuck: {}", lines.join("; ")));
+        cut_off.into_iter().chain(unusable).collect()
     }
 
     pub fn reached(&mut self, remote: &RemoteAddress) {
@@ -202,6 +216,7 @@ impl<P: RoostPorts> Roost<P> {
             enforcement: None,
             asking: BTreeSet::new(),
             cut_off: Vec::new(),
+            unusable: BTreeMap::new(),
             limited: BTreeMap::new(),
             set_aside: BTreeMap::new(),
         }));
@@ -379,11 +394,7 @@ impl<P: RoostPorts> Roost<P> {
                 .values()
                 .find(|one| one.record().setup.role == Role::Designer)
                 .map(|one| known.status_of(one)),
-            advice: if known.cut_off.is_empty() {
-                Vec::new()
-            } else {
-                vec![REMOTE_CUT_OFF.to_owned()]
-            },
+            advice: known.advice(),
             toolchain: known.toolchain.clone(),
             identity: known.identity.clone(),
             repos: known.repos.clone(),
@@ -421,15 +432,9 @@ impl<P: RoostPorts> Roost<P> {
         repo: &RepoSource,
         near: Option<&Path>,
     ) -> Result<Vec<String>, RoostControlError> {
-        let mut problems = self
-            .ports
-            .workspaces()
-            .inspect(repo, near)
+        let problems = missing_in(&*self.ports, repo, near)
             .await
             .map_err(|error| RoostControlError::Unavailable(Fault::new(error)))?;
-        if let Err(HostUnfit::Cannot(why)) = self.ports.forge().finishes_on(repo).await {
-            problems.push(RepoProblem::HostCannotFinish(why));
-        }
         Ok(problems.iter().map(RepoProblem::line).collect())
     }
 

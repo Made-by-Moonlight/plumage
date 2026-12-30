@@ -144,10 +144,30 @@ impl Forge for Forges {
     }
 
     async fn finishes_on(&self, repo: &RepoSource) -> Result<(), HostUnfit> {
-        self.kind_of(&repo.remote)
-            .await
-            .map(|_kind| ())
-            .map_err(|error| HostUnfit::Cannot(error.to_string()))
+        let Some((host, _path)) = repo.remote.host_and_path() else {
+            let no_host = NoForge::NoHost {
+                remote: repo.remote.shown(),
+            };
+            return Err(HostUnfit::Cannot(no_host.to_string()));
+        };
+        if GithubForge::is_home(&host) {
+            return self.github.finishes_on(repo).await;
+        }
+        if GitlabForge::is_home(&host) {
+            return self.gitlab.finishes_on(repo).await;
+        }
+        let kind = match self.ask_programs(&host).await {
+            Ok(kind) => kind,
+            Err(error) => {
+                self.lock().remove(&host);
+                return Err(HostUnfit::Cannot(error.to_string()));
+            }
+        };
+        self.lock().insert(host, kind);
+        match kind {
+            Kind::GitHub => self.github.finishes_on(repo).await,
+            Kind::GitLab => self.gitlab.finishes_on(repo).await,
+        }
     }
 
     async fn find_or_open(
@@ -231,7 +251,7 @@ mod tests {
     use std::path::{Path, PathBuf};
 
     use plumage_client_app::{
-        Forge, MergeError, MergeMethod, OpenPullRequestError, PullState, ReadCiError,
+        Forge, HostUnfit, MergeError, MergeMethod, OpenPullRequestError, PullState, ReadCiError,
         RemoteAddress, RepoSource, Toolchain, full_reason,
     };
     use plumage_client_github::GithubForge;
@@ -423,5 +443,65 @@ mod tests {
             reason.contains("gh is not logged in to it; glab failed: no version is set"),
             "{reason}"
         );
+    }
+
+    #[tokio::test]
+    async fn finishing_is_asked_of_the_program_even_on_the_homes_and_after_a_host_was_known() {
+        let folder = tempfile::tempdir().unwrap();
+        let forges = forges(folder.path());
+        for (remote, program) in [
+            ("git@github.com:acme/widgets.git", "gh"),
+            ("git@ssh.github.com:acme/widgets.git", "gh"),
+            ("https://gitlab.com/acme/widgets.git", "glab"),
+            ("git@altssh.gitlab.com:acme/widgets.git", "glab"),
+        ] {
+            let lost = forges.finishes_on(&repo(remote)).await.unwrap_err();
+            let HostUnfit::Cannot(why) = lost;
+            assert!(
+                why.contains(&format!("{program} is not logged in")),
+                "{why}"
+            );
+        }
+        for remote in ["git@github.example.com:acme/widgets.git"] {
+            forges.finishes_on(&repo(remote)).await.unwrap();
+        }
+        let known = repo("git@gitlab.example.com:acme/widgets.git");
+        forges.finishes_on(&known).await.unwrap();
+        forges.pull_state(&known, &branch()).await.unwrap();
+
+        let gone = tempfile::tempdir().unwrap();
+        let logged_out = Forges::new(
+            GithubForge::with_program(program(gone.path(), "gh", "nowhere.example.com")),
+            GitlabForge::with_program(gone.path().join("glab")),
+        );
+        let remote = repo("git@gitlab.example.com:acme/widgets.git");
+        let HostUnfit::Cannot(why) = logged_out.finishes_on(&remote).await.unwrap_err();
+        assert!(why.contains("glab is not installed"), "{why}");
+    }
+
+    #[tokio::test]
+    async fn a_host_forgotten_after_logout_is_not_taken_from_what_was_known() {
+        let folder = tempfile::tempdir().unwrap();
+        let forges = forges(folder.path());
+        let remote = repo("git@gitlab.example.com:acme/widgets.git");
+        forges.finishes_on(&remote).await.unwrap();
+        let glab = folder.path().join("glab");
+        write(&glab, "#!/bin/sh\nexit 1\n").unwrap();
+        let HostUnfit::Cannot(why) = forges.finishes_on(&remote).await.unwrap_err();
+        assert!(why.contains("is not logged in"), "{why}");
+    }
+
+    #[tokio::test]
+    async fn a_remote_without_a_host_or_a_path_cannot_be_finished_on() {
+        let folder = tempfile::tempdir().unwrap();
+        let forges = forges(folder.path());
+        for (remote, said) in [
+            ("/srv/git/widgets.git", "names no host"),
+            ("https://github.com/only-one", "not a GitHub repository"),
+            ("https://gitlab.com/only-one", "not a GitLab repository"),
+        ] {
+            let HostUnfit::Cannot(why) = forges.finishes_on(&repo(remote)).await.unwrap_err();
+            assert!(why.contains(said), "{remote}: {why}");
+        }
     }
 }
