@@ -11,6 +11,15 @@ use crate::{Card, CardState, ItemDetail, ItemStep, RunCost, Stretch, dollars, sp
 const HOUR_MS: i64 = 3_600_000;
 const DAY_MS: i64 = 24 * HOUR_MS;
 const MOST_TICKS: usize = 8;
+const WEEKDAYS: [&str; 7] = [
+    "Sunday",
+    "Monday",
+    "Tuesday",
+    "Wednesday",
+    "Thursday",
+    "Friday",
+    "Saturday",
+];
 
 pub(crate) fn when_label(at: UnixMillis) -> String {
     let in_day = at.get().rem_euclid(DAY_MS);
@@ -20,6 +29,49 @@ pub(crate) fn when_label(at: UnixMillis) -> String {
         in_day / HOUR_MS,
         (in_day % HOUR_MS) / 60_000
     )
+}
+
+fn day_name(at: UnixMillis, now: UnixMillis, full: bool) -> String {
+    let day = at.get().div_euclid(DAY_MS);
+    let back = now.get().div_euclid(DAY_MS) - day;
+    if back == 0 {
+        return if full { "today" } else { "Today" }.to_owned();
+    }
+    if !(-6..7).contains(&back) {
+        return crate::date_label(at);
+    }
+    let weekday = WEEKDAYS
+        .get(usize::try_from((day + 4).rem_euclid(7)).unwrap_or(0))
+        .copied()
+        .unwrap_or_default();
+    if full {
+        weekday.to_owned()
+    } else {
+        weekday.chars().take(3).collect()
+    }
+}
+
+const COUNT_WORDS: [&str; 13] = [
+    "no", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven",
+    "twelve",
+];
+
+fn count_words(count: usize) -> String {
+    COUNT_WORDS
+        .get(count)
+        .map_or_else(|| count.to_string(), |words| (*words).to_owned())
+}
+
+fn capitalized(words: &str) -> String {
+    let mut letters = words.chars();
+    match letters.next() {
+        Some(first) => first.to_uppercase().chain(letters).collect(),
+        None => String::new(),
+    }
+}
+
+fn when_since(at: UnixMillis, now: UnixMillis) -> String {
+    format!("{} {}", day_name(at, now, false), clock_label(at))
 }
 
 fn clock_label(at: UnixMillis) -> String {
@@ -261,7 +313,7 @@ fn log_of(step: &ItemStep, members: &[&ItemDetail]) -> Vec<PieceLog> {
                     text: if run.passed {
                         format!("{}: passed", run.command)
                     } else {
-                        run.command.to_string()
+                        format!("{}: failed", run.command)
                     },
                     failed: !run.passed,
                 },
@@ -283,6 +335,7 @@ fn step_of(
     let end = step.ended_at.unwrap_or(now);
     let lasted = span_label(end.since(step.started_at));
     let took = match spent(&runs) {
+        _ if step.kind == StepKind::WorkedOut => String::new(),
         Some(money) => format!("{lasted}, {money}"),
         None => lasted,
     };
@@ -290,7 +343,7 @@ fn step_of(
         kind: step.kind,
         started_at: step.started_at,
         ended_at: step.ended_at,
-        when: when_label(step.started_at),
+        when: when_since(step.started_at, now),
         title: title_of(step, after, members),
         who: who_of(step.kind, &runs),
         took,
@@ -319,7 +372,7 @@ fn summary_of(top: &ItemDetail, members: &[&ItemDetail], now: UnixMillis) -> Str
         .count();
     let how = format!(
         "It went through {} {} and was sent back {}.",
-        plumes.len(),
+        count_words(plumes.len()),
         if plumes.len() == 1 { "plume" } else { "plumes" },
         match sent_back {
             0 => "no times".to_owned(),
@@ -328,13 +381,18 @@ fn summary_of(top: &ItemDetail, members: &[&ItemDetail], now: UnixMillis) -> Str
         }
     );
     match top.steps.iter().find(|step| step.kind == StepKind::Merged) {
-        Some(merged) => format!("Merged {}. {how}", when_label(merged.started_at)),
+        Some(merged) => format!(
+            "Merged {} {}. {how}",
+            day_name(merged.started_at, now, true),
+            clock_label(merged.started_at)
+        ),
         None => format!(
             "Under way since {}, {} so far. {how}",
-            when_label(
+            when_since(
                 top.steps
                     .first()
-                    .map_or(top.card.added_at, |s| s.started_at)
+                    .map_or(top.card.added_at, |s| s.started_at),
+                now
             ),
             span_label(
                 now.since(
@@ -344,6 +402,39 @@ fn summary_of(top: &ItemDetail, members: &[&ItemDetail], now: UnixMillis) -> Str
                 )
             )
         ),
+    }
+}
+
+fn first_built(top: &ItemDetail) -> Option<UnixMillis> {
+    top.steps
+        .iter()
+        .find(|step| step.kind == StepKind::Built)
+        .map(|step| step.started_at)
+}
+
+fn came_first(
+    top: &ItemDetail,
+    feature: Option<&ItemName>,
+    cards: &[Card],
+    details: &[ItemDetail],
+) -> Option<String> {
+    let waited = top
+        .steps
+        .iter()
+        .take_while(|step| step.kind != StepKind::Built)
+        .find(|step| step.kind == StepKind::Waiting)?;
+    let others = pieces_of(cards, feature?);
+    let before = others
+        .iter()
+        .filter(|other| **other != top.card.name)
+        .filter_map(|other| details.iter().find(|detail| &detail.card.name == other))
+        .filter_map(first_built)
+        .filter(|began| waited.ended_at.is_none_or(|end| *began < end))
+        .count();
+    match before {
+        0 => None,
+        1 => Some("one other piece came first".to_owned()),
+        many => Some(format!("{} other pieces came first", count_words(many))),
     }
 }
 
@@ -358,7 +449,7 @@ impl Piece {
     ) -> Option<Self> {
         let top = details.iter().find(|detail| &detail.card.name == root)?;
         let members = members_of(root, cards, details);
-        let steps = top
+        let mut steps: Vec<PieceStep> = top
             .steps
             .iter()
             .enumerate()
@@ -372,6 +463,11 @@ impl Piece {
                 )
             })
             .collect();
+        if let Some(words) = came_first(top, feature.as_ref(), cards, details)
+            && let Some(waited) = steps.iter_mut().find(|step| step.kind == StepKind::Waiting)
+        {
+            waited.who = words;
+        }
         Some(Self {
             name: top.card.name.clone(),
             title: top.card.title.clone(),
@@ -432,6 +528,32 @@ pub struct FeaturePieces {
     pub now_at: String,
 }
 
+const SHARE_KINDS: [StepKind; 4] = [
+    StepKind::Built,
+    StepKind::Checked,
+    StepKind::Fixed,
+    StepKind::Waiting,
+];
+
+fn share_place(kind: StepKind) -> usize {
+    SHARE_KINDS
+        .iter()
+        .position(|shown| *shown == kind)
+        .unwrap_or(SHARE_KINDS.len())
+}
+
+fn share_name(kind: StepKind) -> &'static str {
+    match kind {
+        StepKind::Fixed => "fixed again",
+        StepKind::WorkedOut
+        | StepKind::Waiting
+        | StepKind::Built
+        | StepKind::Checked
+        | StepKind::WaitingForPerson
+        | StepKind::Merged => kind.name(),
+    }
+}
+
 fn is_root(card: &Card, cards: &[Card]) -> bool {
     card.reworks.is_none()
         && card.verifies.is_none()
@@ -439,32 +561,53 @@ fn is_root(card: &Card, cards: &[Card]) -> bool {
 }
 
 pub fn pieces_of(cards: &[Card], feature: &ItemName) -> Vec<ItemName> {
-    let work = cards
-        .iter()
-        .find(|card| &card.name == feature)
+    let head = cards.iter().find(|card| &card.name == feature);
+    let work = head
         .and_then(|card| card.decided_in.as_ref())
         .map(|decision| decision.work().clone());
+    let project = head.map(|card| &card.project);
     let mut roots: Vec<&Card> = cards
         .iter()
         .filter(|card| card.kind == ItemKind::Work && is_root(card, cards))
         .filter(|card| {
             &card.name == feature
-                || work.as_ref().is_some_and(|work| {
-                    card.decided_in
-                        .as_ref()
-                        .is_some_and(|decision| decision.work() == work)
-                })
+                || project.is_some_and(|project| &card.project == project)
+                    && work.as_ref().is_some_and(|work| {
+                        card.decided_in
+                            .as_ref()
+                            .is_some_and(|decision| decision.work() == work)
+                    })
         })
         .collect();
     roots.sort_by_key(|card| card.added_at);
     roots.into_iter().map(|card| card.name.clone()).collect()
 }
 
-fn mark_state(top: &ItemDetail, now: UnixMillis) -> (String, bool, bool) {
+fn waits_on_words(top: &ItemDetail, cards: &[Card]) -> Option<String> {
+    let titles: Vec<&str> = top
+        .card
+        .needs
+        .iter()
+        .filter_map(|need| {
+            cards
+                .iter()
+                .find(|card| &card.name == need && card.project == top.card.project)
+        })
+        .filter(|card| !matches!(card.state, CardState::Done { .. }))
+        .map(|card| card.title.as_str())
+        .collect();
+    match titles.as_slice() {
+        [] => None,
+        [only] => Some(format!("waits on {only}")),
+        [first, rest @ ..] => Some(format!("waits on {first} and {} more", rest.len())),
+    }
+}
+
+fn mark_state(top: &ItemDetail, cards: &[Card], now: UnixMillis) -> (String, bool, bool) {
     let merged = top.steps.iter().find(|s| s.kind == StepKind::Merged);
     if let Some(step) = merged {
         return (
-            format!("merged {}", when_label(step.started_at)),
+            format!("merged {}", when_since(step.started_at, now)),
             true,
             false,
         );
@@ -478,7 +621,9 @@ fn mark_state(top: &ItemDetail, now: UnixMillis) -> (String, bool, bool) {
                 StepKind::Fixed => format!("being fixed, {since}"),
                 StepKind::Checked => format!("being checked, {since}"),
                 StepKind::WaitingForPerson => format!("waiting for you, {since}"),
-                StepKind::Waiting => format!("waiting, {since}"),
+                StepKind::Waiting => {
+                    waits_on_words(top, cards).unwrap_or_else(|| format!("waiting, {since}"))
+                }
                 StepKind::WorkedOut => format!("being worked out, {since}"),
                 StepKind::Merged => "merged".to_owned(),
             };
@@ -500,19 +645,19 @@ fn bar_words(step: &ItemStep, runs: &[&RunCost], end: UnixMillis) -> String {
     )
 }
 
-fn ticks_between(began: UnixMillis, end: UnixMillis) -> Vec<PieceTick> {
+fn ticks_between(began: UnixMillis, end: UnixMillis, now: UnixMillis) -> Vec<PieceTick> {
     let span = (end.get() - began.get()).max(1);
     let place = |at: i64| {
         u32::try_from(((at - began.get()) * 10_000 / span).clamp(0, 10_000)).unwrap_or(10_000)
     };
     let mut ticks = vec![PieceTick {
-        label: when_label(began),
+        label: when_since(began, now),
         place: 0,
     }];
     let mut day = (began.get().div_euclid(DAY_MS) + 1) * DAY_MS;
     while day < end.get() && ticks.len() < MOST_TICKS {
         ticks.push(PieceTick {
-            label: crate::date_label(UnixMillis::new(day)),
+            label: day_name(UnixMillis::new(day), now, false),
             place: place(day),
         });
         day += DAY_MS;
@@ -549,7 +694,7 @@ fn row_of(
             }
         })
         .collect();
-    let (state, merged, at_work) = mark_state(top, now);
+    let (state, merged, at_work) = mark_state(top, cards, now);
     PieceRow {
         name: top.card.name.clone(),
         title: top.card.title.clone(),
@@ -597,10 +742,19 @@ impl FeaturePieces {
             .collect();
         let in_count = rows.iter().filter(|row| row.merged).count();
         let summary = format!(
-            "{in_count} of {} {} {} in.",
-            rows.len(),
+            "{} of {} {} {} in.",
+            if in_count == 0 {
+                "None".to_owned()
+            } else {
+                capitalized(&count_words(in_count))
+            },
+            count_words(rows.len()),
             if rows.len() == 1 { "piece" } else { "pieces" },
-            if rows.len() == 1 { "is" } else { "are" },
+            if in_count == 1 || rows.len() == 1 {
+                "is"
+            } else {
+                "are"
+            },
         );
         let span = (end.get() - began.get()).max(1);
         let mut decisions: Vec<&Decision> = Vec::new();
@@ -622,7 +776,7 @@ impl FeaturePieces {
                 }
             })
             .collect();
-        share.sort_by_key(|(kind, _)| *kind);
+        share.sort_by_key(|(kind, _)| share_place(*kind));
         Some(Self {
             name: head.card.name.clone(),
             title: head.card.title.clone(),
@@ -631,12 +785,7 @@ impl FeaturePieces {
             rows,
             where_time: share
                 .into_iter()
-                .filter(|(kind, _)| {
-                    matches!(
-                        kind,
-                        StepKind::Built | StepKind::Checked | StepKind::Fixed | StepKind::Waiting
-                    )
-                })
+                .filter(|(kind, _)| share_place(*kind) < SHARE_KINDS.len())
                 .map(|(kind, millis)| TimeShare {
                     kind,
                     words: format!(
@@ -644,14 +793,14 @@ impl FeaturePieces {
                         span_label(std::time::Duration::from_millis(
                             u64::try_from(millis).unwrap_or(0)
                         )),
-                        kind.name()
+                        share_name(kind)
                     ),
                     millis,
                 })
                 .collect(),
-            ticks: ticks_between(began, end),
+            ticks: ticks_between(began, end, now),
             said,
-            now_at: when_label(now),
+            now_at: when_since(now, now),
         })
     }
 }
@@ -660,8 +809,8 @@ impl FeaturePieces {
 mod tests {
     use plumage_kernel::{
         CheckCommand, Decision, DecisionId, ItemCost, ItemKind, ItemLevel, ItemName, Line, Micros,
-        PlumeName, Prose, Recorded, Ruling, SessionCost, StepKind, Title, UnixMillis, Verdict,
-        WorkId,
+        PlumeName, ProjectId, Prose, Recorded, Ruling, SessionCost, StepKind, Title, UnixMillis,
+        Verdict, WorkId,
     };
 
     use super::{FeaturePieces, Piece, pieces_of};
@@ -821,7 +970,7 @@ mod tests {
         assert_eq!(piece.steps[1].log.len(), 1);
         assert_eq!(piece.steps[1].sessions.len(), 1);
         assert_eq!(piece.steps[0].sessions.len(), 0);
-        assert!(piece.summary.contains("3 plumes"), "{}", piece.summary);
+        assert!(piece.summary.contains("three plumes"), "{}", piece.summary);
         assert!(
             piece.summary.contains("sent back once"),
             "{}",
@@ -908,7 +1057,7 @@ mod tests {
             .filter(|line| line.failed)
             .map(|line| line.text.as_str())
             .collect();
-        assert_eq!(failed, ["just test"]);
+        assert_eq!(failed, ["just test: failed"]);
     }
 
     #[test]
@@ -1027,7 +1176,7 @@ mod tests {
         )
         .unwrap();
         assert_eq!(pieces.rows.len(), 2);
-        assert_eq!(pieces.summary, "1 of 2 pieces are in.");
+        assert_eq!(pieces.summary, "One of two pieces is in.");
         let row = pieces.rows.iter().find(|row| row.merged).unwrap();
         assert_eq!(row.spans.len(), 6);
         assert_eq!(row.spans[1].who, Some(plume("kite")));
@@ -1049,5 +1198,271 @@ mod tests {
             FeaturePieces::of(&name("nothing"), &[], &[], None, UnixMillis::new(0)),
             None
         );
+    }
+
+    fn feature_of(own: ItemDetail, others: Vec<ItemDetail>, now: i64) -> FeaturePieces {
+        let mut all = vec![own];
+        all.extend(others);
+        let cards: Vec<Card> = all.iter().map(|one| one.card.clone()).collect();
+        FeaturePieces::of(
+            &name("pictures"),
+            &cards,
+            &all,
+            None,
+            UnixMillis::new(now * HOUR),
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn days_read_as_weekdays_and_today_not_as_dates() {
+        let own = built_and_fixed();
+        let cards = vec![own.card.clone()];
+        let piece = Piece::of(
+            &name("pictures"),
+            None,
+            &cards,
+            std::slice::from_ref(&own),
+            None,
+            UnixMillis::new(30 * HOUR),
+        )
+        .unwrap();
+        assert_eq!(piece.steps[1].when, "Thu 10:00");
+        assert_eq!(
+            piece.summary.split(". ").next(),
+            Some("Merged Thursday 20:00")
+        );
+        let pieces = feature_of(own, Vec::new(), 30);
+        assert_eq!(pieces.ticks[0].label, "Thu 00:00");
+        assert_eq!(pieces.now_at, "Today 06:00");
+        assert_eq!(pieces.rows[0].state, "merged Thu 20:00");
+        let later = Piece::of(
+            &name("pictures"),
+            None,
+            &cards,
+            &[built_and_fixed()],
+            None,
+            UnixMillis::new(26 * HOUR),
+        )
+        .unwrap();
+        assert_eq!(later.steps[5].when, "Thu 20:00");
+        let on_the_day = Piece::of(
+            &name("pictures"),
+            None,
+            &cards,
+            &[built_and_fixed()],
+            None,
+            UnixMillis::new(21 * HOUR),
+        )
+        .unwrap();
+        assert_eq!(on_the_day.steps[5].when, "Today 20:00");
+        assert_eq!(
+            on_the_day.summary.split(". ").next(),
+            Some("Merged today 20:00")
+        );
+    }
+
+    #[test]
+    fn a_day_a_week_back_or_more_is_named_by_its_date() {
+        let own = built_and_fixed();
+        let cards = vec![own.card.clone()];
+        let piece = Piece::of(
+            &name("pictures"),
+            None,
+            &cards,
+            &[own],
+            None,
+            UnixMillis::new(20 * 24 * HOUR),
+        )
+        .unwrap();
+        assert_eq!(piece.steps[1].when, "1970-01-01 10:00");
+    }
+
+    #[test]
+    fn where_the_time_went_runs_built_checked_fixed_then_waiting() {
+        let pieces = feature_of(built_and_fixed(), Vec::new(), 30);
+        let kinds: Vec<StepKind> = pieces.where_time.iter().map(|share| share.kind).collect();
+        assert_eq!(
+            kinds,
+            [
+                StepKind::Built,
+                StepKind::Checked,
+                StepKind::Fixed,
+                StepKind::Waiting
+            ]
+        );
+        let words: Vec<&str> = pieces
+            .where_time
+            .iter()
+            .map(|share| share.words.as_str())
+            .collect();
+        assert_eq!(
+            words,
+            [
+                "4 h built",
+                "4 h checked",
+                "2 h fixed again",
+                "10 h waiting"
+            ]
+        );
+    }
+
+    #[test]
+    fn the_pieces_of_a_feature_leave_out_a_same_named_chat_in_another_project() {
+        let mut first = card("one", Some("designs"));
+        first.project = Some(ProjectId::parse("plumage").unwrap());
+        let mut same = card("two", Some("designs"));
+        same.project = Some(ProjectId::parse("plumage").unwrap());
+        let mut stranger = card("three", Some("designs"));
+        stranger.project = Some(ProjectId::parse("other").unwrap());
+        let cards = vec![first, same, stranger];
+        assert_eq!(
+            pieces_of(&cards, &name("one")),
+            vec![name("one"), name("two")]
+        );
+    }
+
+    #[test]
+    fn a_waiting_piece_says_what_it_waits_on_and_nothing_when_that_is_unknown() {
+        let own = built_and_fixed();
+        let mut later = detail(
+            "later",
+            Some("designs"),
+            vec![step(StepKind::Waiting, 0, None)],
+        );
+        later.card.needs = vec![name("signoff")];
+        let mut blocker = detail(
+            "signoff",
+            Some("designs"),
+            vec![step(StepKind::Built, 0, None)],
+        );
+        blocker.card.title = Title::parse("A person signs off a design").unwrap();
+        later.card.needs.push(name("pictures"));
+        let pieces = feature_of(own.clone(), vec![later.clone(), blocker], 30);
+        let row = pieces
+            .rows
+            .iter()
+            .find(|row| row.name == name("later"))
+            .unwrap();
+        assert_eq!(row.state, "waits on A person signs off a design and 1 more");
+        later.card.needs = vec![name("nothing-known")];
+        let alone = feature_of(own, vec![later], 30);
+        let row = alone
+            .rows
+            .iter()
+            .find(|row| row.name == name("later"))
+            .unwrap();
+        assert_eq!(row.state, "waiting, 30 h");
+    }
+
+    #[test]
+    fn agreeing_in_the_chat_has_no_duration_beside_it() {
+        let mut own = detail(
+            "pictures",
+            Some("designs"),
+            vec![
+                step(StepKind::WorkedOut, 0, Some(1)),
+                step(StepKind::Merged, 1, None),
+            ],
+        );
+        own.sessions = Vec::new();
+        let cards = vec![own.card.clone()];
+        let piece = Piece::of(
+            &name("pictures"),
+            None,
+            &cards,
+            &[own],
+            None,
+            UnixMillis::new(30 * HOUR),
+        )
+        .unwrap();
+        assert_eq!(piece.steps[0].took, "");
+        assert_ne!(piece.steps[1].took, "");
+    }
+
+    #[test]
+    fn counts_in_the_summaries_are_said_in_words() {
+        let mut pieces = Vec::new();
+        for at in 0..8 {
+            let steps = if at < 3 {
+                vec![step(StepKind::Merged, 0, None)]
+            } else {
+                vec![step(StepKind::Waiting, 0, None)]
+            };
+            pieces.push(detail(&format!("p{at}"), Some("designs"), steps));
+        }
+        let head = pieces.remove(0);
+        let shown = {
+            let mut all = vec![head];
+            all.extend(pieces);
+            let cards: Vec<Card> = all.iter().map(|one| one.card.clone()).collect();
+            FeaturePieces::of(&name("p0"), &cards, &all, None, UnixMillis::new(30 * HOUR)).unwrap()
+        };
+        assert_eq!(shown.summary, "Three of eight pieces are in.");
+        let none = detail("solo", None, vec![step(StepKind::Waiting, 0, None)]);
+        let cards = vec![none.card.clone()];
+        let alone =
+            FeaturePieces::of(&name("solo"), &cards, &[none], None, UnixMillis::new(HOUR)).unwrap();
+        assert_eq!(alone.summary, "None of one piece is in.");
+        let own = built_and_fixed();
+        let cards = vec![own.card.clone()];
+        let piece = Piece::of(
+            &name("pictures"),
+            None,
+            &cards,
+            &[own],
+            None,
+            UnixMillis::new(30 * HOUR),
+        )
+        .unwrap();
+        assert!(
+            piece
+                .summary
+                .contains("went through three plumes and was sent back once")
+        );
+    }
+
+    #[test]
+    fn the_first_wait_says_how_many_other_pieces_came_first() {
+        let own = built_and_fixed();
+        let mut first = detail(
+            "first",
+            Some("designs"),
+            vec![step(StepKind::Built, 1, Some(5))],
+        );
+        first.card.added_at = UnixMillis::new(0);
+        let mut second = detail(
+            "second",
+            Some("designs"),
+            vec![step(StepKind::Built, 2, Some(6))],
+        );
+        second.card.added_at = UnixMillis::new(1);
+        let late = detail(
+            "late",
+            Some("designs"),
+            vec![step(StepKind::Built, 12, Some(13))],
+        );
+        let all = vec![own.clone(), first, second, late];
+        let cards: Vec<Card> = all.iter().map(|one| one.card.clone()).collect();
+        let piece = Piece::of(
+            &name("pictures"),
+            Some(name("pictures")),
+            &cards,
+            &all,
+            None,
+            UnixMillis::new(30 * HOUR),
+        )
+        .unwrap();
+        assert_eq!(piece.steps[0].who, "two other pieces came first");
+        let alone = Piece::of(
+            &name("pictures"),
+            Some(name("pictures")),
+            &cards[..1],
+            &[own],
+            None,
+            UnixMillis::new(30 * HOUR),
+        )
+        .unwrap();
+        assert_eq!(alone.steps[0].who, "");
     }
 }

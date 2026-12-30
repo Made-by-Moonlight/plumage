@@ -39,11 +39,12 @@ void main() {
       app(
         underWay: underWayDesign,
         workView: WorkView.underWay,
+        boardDesk: designPiecesDesk(),
         colors: colors,
       ),
     );
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Withdrawn section on the board'));
+    await tester.tap(find.textContaining('Designs drawn in the chat'));
     await tester.pumpAndSettle();
     await tester.tap(find.byKey(const Key('see-pieces')));
     await tester.pumpAndSettle();
@@ -54,11 +55,12 @@ void main() {
       app(
         underWay: underWayDesign,
         workView: WorkView.underWay,
+        boardDesk: designPiecesDesk(),
         colors: colors,
       ),
     );
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Withdrawn section on the board'));
+    await tester.tap(find.textContaining('Designs drawn in the chat'));
     await tester.pumpAndSettle();
     await tester.tap(find.byKey(const Key('see-pieces')));
     await tester.pumpAndSettle();

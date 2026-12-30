@@ -60,7 +60,7 @@ mod piece_actions {
         let pieces = block_on(screen.actions().pieces(&tokens())).unwrap();
         assert_eq!(pieces.rows.len(), 1);
         assert_eq!(pieces.rows[0].name, tokens());
-        assert_eq!(pieces.summary, "0 of 1 piece is in.");
+        assert_eq!(pieces.summary, "None of one piece is in.");
     }
 
     #[test]

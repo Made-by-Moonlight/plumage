@@ -67,9 +67,9 @@ void main() {
     await draw(tester, piecesScreen());
 
     expect(find.text('Idle tickets on the board'), findsOneWidget);
-    expect(find.text('1 of 3 pieces are in.'), findsOneWidget);
+    expect(find.text('One of three pieces is in.'), findsOneWidget);
     expect(find.text('Plumage draws a picture of each design'), findsOneWidget);
-    expect(find.text('merged 2026-12-27 22:30'), findsOneWidget);
+    expect(find.text('merged Sun 22:30'), findsOneWidget);
     expect(find.text('being built, 5 h'), findsOneWidget);
     expect(find.text('waiting, 77 h'), findsOneWidget);
     expect(find.text('In the chat'), findsOneWidget);
@@ -131,25 +131,19 @@ void main() {
     expect(find.text('Built'), findsOneWidget);
     expect(find.text('Merged'), findsOneWidget);
     expect(find.text('Checked, and sent back'), findsWidgets);
-    expect(
-      find.text('None blank: failed on 2 of 9 designs (failed)'),
-      findsOne,
-    );
+    expect(find.text('None blank: failed on 2 of 9 designs'), findsOne);
     expect(find.text('wren, on claude sonnet'), findsWidgets);
   });
 
   testWidgets('choosing another step opens its own detail', (tester) async {
     await draw(tester, pieceScreen());
 
-    await tester.tap(find.byKey(const Key('step-2026-12-27 12:00-Built')));
+    await tester.tap(find.byKey(const Key('step-Sun 12:00-Built')));
     await tester.pumpAndSettle();
 
     expect(find.text('Added the picture step.'), findsOneWidget);
     expect(find.text('First picture drawn'), findsOneWidget);
-    expect(
-      find.text('None blank: failed on 2 of 9 designs (failed)'),
-      findsNothing,
-    );
+    expect(find.text('None blank: failed on 2 of 9 designs'), findsNothing);
   });
 
   testWidgets('a step with a session can be read, and says where', (
@@ -164,7 +158,6 @@ void main() {
       ),
     );
 
-    expect(find.text(sessionReadOnlyWhereItRan), findsOneWidget);
     await tester.tap(find.text('Read the whole session'));
     expect(read, ['wren 2000 Plumage draws a picture of each design']);
   });
@@ -177,7 +170,7 @@ void main() {
       steps: [
         PieceStepDto(
           kind: StepKindDto.built,
-          when: '2026-12-27 12:00',
+          when: 'Sun 12:00',
           title: 'Built',
           who: '',
           took: '4 h',
@@ -201,7 +194,7 @@ void main() {
       steps: [
         PieceStepDto(
           kind: StepKindDto.built,
-          when: '2026-12-27 12:00',
+          when: 'Sun 12:00',
           title: 'Built',
           who: 'kite, on codex; finch, on codex',
           took: '4 h',
@@ -302,9 +295,97 @@ void main() {
       ),
     );
     expect(
-      tester.widget<Text>(find.byKey(const Key('session-elsewhere'))).data,
+      tester.widget<Text>(find.byKey(const Key('session-explained'))).data,
       words,
     );
+  });
+
+  testWidgets('a session this machine no longer has says so in the body', (
+    tester,
+  ) async {
+    const words = 'This machine ran wren\'s session but no longer has it.';
+    await draw(
+      tester,
+      SessionReadScreen(
+        open: () async => (
+          watched: sampleSession(live: words, lines: const []),
+          failed: false,
+        ),
+        onClose: () {},
+      ),
+    );
+
+    expect(
+      tester.widget<Text>(find.byKey(const Key('session-explained'))).data,
+      words,
+    );
+    expect(find.text(words), findsOneWidget);
+    expect(tester.widget<Text>(find.byKey(const Key('session-live'))).data, '');
+  });
+
+  testWidgets('a piece does not say where sessions can be read', (
+    tester,
+  ) async {
+    await draw(tester, pieceScreen());
+    expect(find.textContaining('only on the machine'), findsNothing);
+    expect(find.text('Read the whole session'), findsOneWidget);
+  });
+
+  testWidgets('a step with no duration shows no stray comma', (tester) async {
+    const agreed = PieceDto(
+      name: 'pictures',
+      title: 'Plumage draws a picture of each design',
+      summary: 'Under way.',
+      steps: [
+        PieceStepDto(
+          kind: StepKindDto.workedOut,
+          when: 'Fri 11:00',
+          title: 'Agreed in the chat',
+          who: 'you and Aerie',
+          took: '',
+          say: 'Every design shows as a picture.',
+          log: [],
+          sessions: [],
+        ),
+      ],
+    );
+    await draw(tester, pieceScreen(piece: agreed));
+    expect(find.text('Fri 11:00'), findsWidgets);
+    expect(find.text('Fri 11:00,'), findsNothing);
+    expect(find.textContaining(', '), findsNothing);
+  });
+
+  testWidgets('the links in the pieces are in the accent colour', (
+    tester,
+  ) async {
+    for (final colors in themes) {
+      await draw(tester, piecesScreen(), colors: colors);
+      for (final key in ['open-the-chat', 'back-to-feature']) {
+        final style = tester
+            .widget<TextButton>(find.byKey(Key(key)))
+            .style!
+            .foregroundColor!
+            .resolve({});
+        expect(style, colors.accent);
+      }
+    }
+  });
+
+  testWidgets('where the time went is drawn by hours, not all equal', (
+    tester,
+  ) async {
+    await draw(tester, piecesScreen());
+    final flexes = tester
+        .widgetList<Expanded>(
+          find.descendant(
+            of: find.byType(WhereTheTimeWent),
+            matching: find.byType(Expanded),
+          ),
+        )
+        .map((one) => one.flex)
+        .toList();
+    expect(flexes.length, 2);
+    expect(flexes[1], greaterThan(flexes[0] * 10));
   });
 
   testWidgets('the legend names each step with a capital', (tester) async {
@@ -366,11 +447,11 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.byKey(const Key('see-pieces')));
     await tester.pumpAndSettle();
-    expect(find.text('1 of 3 pieces are in.'), findsOneWidget);
+    expect(find.text('One of three pieces is in.'), findsOneWidget);
 
     await tester.tap(find.byKey(const Key('piece-pictures')));
     await tester.pumpAndSettle();
-    expect(find.text(sessionReadOnlyWhereItRan), findsOneWidget);
+    expect(find.text('Read the whole session'), findsOneWidget);
 
     await tester.tap(find.text('Read the whole session'));
     await tester.pumpAndSettle();
@@ -378,7 +459,7 @@ void main() {
 
     await tester.tap(find.byKey(const Key('session-close')));
     await tester.pumpAndSettle();
-    expect(find.text(sessionReadOnlyWhereItRan), findsOneWidget);
+    expect(find.text('Read the whole session'), findsOneWidget);
 
     await tester.tap(find.text('All work'));
     await tester.pumpAndSettle();

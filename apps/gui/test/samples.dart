@@ -856,11 +856,11 @@ const samplePiece = PieceDto(
   title: 'Plumage draws a picture of each design',
   feature: 'tickets',
   project: 'Plumage',
-  summary: 'Merged 2026-12-26 22:30. It went through 3 plumes and was sent back once.',
+  summary: 'Merged Sunday 22:30. It went through three plumes and was sent back once.',
   steps: [
     PieceStepDto(
       kind: StepKindDto.workedOut,
-      when: '2026-12-25 11:00',
+      when: 'Fri 11:00',
       title: 'Agreed in the chat',
       who: 'you and Aerie',
       took: '1 h',
@@ -870,7 +870,7 @@ const samplePiece = PieceDto(
     ),
     PieceStepDto(
       kind: StepKindDto.waiting,
-      when: '2026-12-25 12:00',
+      when: 'Fri 12:00',
       title: 'Waited for a plume',
       who: '',
       took: '49 h',
@@ -880,7 +880,7 @@ const samplePiece = PieceDto(
     ),
     PieceStepDto(
       kind: StepKindDto.built,
-      when: '2026-12-27 12:00',
+      when: 'Sun 12:00',
       title: 'Built',
       who: 'kite, on codex',
       took: '4 h, \$0.84',
@@ -892,7 +892,7 @@ const samplePiece = PieceDto(
     ),
     PieceStepDto(
       kind: StepKindDto.checked,
-      when: '2026-12-27 16:00',
+      when: 'Sun 16:00',
       title: 'Checked, and sent back',
       who: 'wren, on claude sonnet',
       took: '1 h 30, \$0.21',
@@ -913,7 +913,7 @@ const samplePiece = PieceDto(
     ),
     PieceStepDto(
       kind: StepKindDto.merged,
-      when: '2026-12-27 21:30',
+      when: 'Sun 21:30',
       title: 'Merged',
       who: 'Plumage',
       took: '1 h',
@@ -928,7 +928,7 @@ const sampleFeaturePieces = FeaturePiecesDto(
   name: 'tickets',
   title: 'Idle tickets on the board',
   project: 'Plumage',
-  summary: '1 of 3 pieces are in.',
+  summary: 'One of three pieces is in.',
   rows: [
     PieceRowDto(
       name: 'pictures',
@@ -948,7 +948,7 @@ const sampleFeaturePieces = FeaturePiecesDto(
           words: 'merged, 1 h',
         ),
       ],
-      state: 'merged 2026-12-27 22:30',
+      state: 'merged Sun 22:30',
       merged: true,
       atWork: false,
     ),
@@ -985,16 +985,20 @@ const sampleFeaturePieces = FeaturePiecesDto(
     ),
   ],
   whereTime: [
-    TimeShareDto(kind: StepKindDto.built, words: '9 h built', millis: 9),
+    TimeShareDto(
+      kind: StepKindDto.built,
+      words: '9 h built',
+      millis: 9 * 3600000,
+    ),
     TimeShareDto(
       kind: StepKindDto.waiting,
       words: '196 h waiting',
-      millis: 196,
+      millis: 196 * 3600000,
     ),
   ],
   ticks: [
-    PieceTickDto(label: '2026-12-25 11:00', place: 0),
-    PieceTickDto(label: '2026-12-26', place: 3500),
+    PieceTickDto(label: 'Fri 11:00', place: 0),
+    PieceTickDto(label: 'Sat', place: 3500),
   ],
   said: [
     PieceSaidDto(
@@ -1002,7 +1006,7 @@ const sampleFeaturePieces = FeaturePiecesDto(
       text: 'You asked for designs you can see and change in the chat',
     ),
   ],
-  nowAt: '2026-12-28 12:00',
+  nowAt: 'Today 12:00',
 );
 
 WatchDto sampleSession({
@@ -1032,9 +1036,13 @@ class FakeBoardDesk implements BoardDesk {
     this.failure,
     this.featurePage,
     this.session,
+    this.pieceList,
+    this.onePiece,
   });
 
   WatchDto? session;
+  FeaturePiecesDto? pieceList;
+  PieceDto? onePiece;
 
   FeaturePageDto? featurePage;
   ItemDto item;
@@ -1064,13 +1072,13 @@ class FakeBoardDesk implements BoardDesk {
   @override
   Future<PiecesOpened> openPieces(String feature) async {
     calls.add('openPieces $feature');
-    return (pieces: sampleFeaturePieces, failure: null);
+    return (pieces: pieceList ?? sampleFeaturePieces, failure: null);
   }
 
   @override
   Future<PieceOpened> openPiece(String piece, String feature) async {
     calls.add('openPiece $piece $feature');
-    return (piece: samplePiece, failure: null);
+    return (piece: onePiece ?? samplePiece, failure: null);
   }
 
   @override

@@ -15,8 +15,18 @@ typedef PiecesOpened = ({
 typedef PieceOpened = ({PieceDto? piece, FeaturePageFailure? failure});
 typedef SessionOpened = ({WatchDto? watched, bool failed});
 
-const sessionReadOnlyWhereItRan =
-    'A session can be read only on the machine that ran it.';
+ButtonStyle linkStyle(BuildContext context, PlumageColors colors) =>
+    TextButton.styleFrom(
+      minimumSize: const Size(0, 44),
+      padding: EdgeInsets.zero,
+      foregroundColor: colors.accent,
+      textStyle: Theme.of(context).textTheme.labelLarge
+          ?.copyWith(fontSize: 13, fontWeight: FontWeight.w400),
+      alignment: Alignment.centerLeft,
+    );
+
+String joined(Iterable<String> parts) =>
+    parts.where((part) => part.isNotEmpty).join(', ');
 
 int firstStep(PieceDto piece) {
   final failed = piece.steps.indexWhere(
@@ -174,11 +184,11 @@ class PiecesBody extends StatelessWidget {
               trailing: TextButton(
                 key: const Key('back-to-feature'),
                 onPressed: onFeature,
-                style: TextButton.styleFrom(minimumSize: const Size(0, 44)),
+                style: linkStyle(context, colors),
                 child: const Text('Back to the feature'),
               ),
             ),
-            const SizedBox(height: 18),
+            const SizedBox(height: 0),
             if (wide)
               Row(
                 crossAxisAlignment: CrossAxisAlignment.end,
@@ -268,7 +278,7 @@ class WhereTheTimeWent extends StatelessWidget {
               children: [
                 for (final share in shares)
                   Expanded(
-                    flex: (share.millis ~/ 60000).clamp(1, 1 << 30).toInt(),
+                    flex: (share.millis ~/ 1000).clamp(1, 1 << 30).toInt(),
                     child: Container(
                       margin: const EdgeInsets.only(right: 2),
                       decoration: BoxDecoration(
@@ -441,10 +451,7 @@ class PiecesTimeline extends StatelessWidget {
                     child: TextButton(
                       key: const Key('open-the-chat'),
                       onPressed: onChat,
-                      style: TextButton.styleFrom(
-                        minimumSize: const Size(0, 44),
-                        padding: EdgeInsets.zero,
-                      ),
+                      style: linkStyle(context, colors),
                       child: const Text('Open the chat'),
                     ),
                   ),
@@ -558,14 +565,16 @@ class PieceBars extends StatelessWidget {
                       label: span.words,
                       child: Container(
                         padding: EdgeInsets.symmetric(
-                          horizontal: width >= 56 && who != null ? 7 : 0,
+                          horizontal: width >= 36 && who != null
+                              ? (width >= 48 ? 7 : 4)
+                              : 0,
                         ),
                         alignment: Alignment.centerLeft,
                         decoration: BoxDecoration(
                           color: stepColor(colors, span.stretch.kind),
                           borderRadius: BorderRadius.circular(3),
                         ),
-                        child: !waits && width >= 56 && who != null
+                        child: !waits && width >= 36 && who != null
                             ? Text(
                                 who,
                                 maxLines: 1,
@@ -696,7 +705,7 @@ class PieceBody extends StatelessWidget {
           onClose: onAllWork,
           trail: [(label: featureTitle, onTap: onPieces)],
         ),
-        const SizedBox(height: 18),
+        const SizedBox(height: 0),
         Semantics(
           header: true,
           child: Text(
@@ -788,7 +797,7 @@ class StepRow extends StatelessWidget {
     return Semantics(
       button: true,
       selected: isChosen,
-      label: '${step.title}, ${step.who}, $took',
+      label: joined([step.title, step.who, took]),
       excludeSemantics: true,
       onTap: onTap,
       child: InkWell(
@@ -897,7 +906,7 @@ class StepDetail extends StatelessWidget {
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         Text(
-          '${step.when}, ${step.took}',
+          joined([step.when, step.took]),
           style: TextStyle(color: colors.textMuted, fontSize: 13),
         ),
         const SizedBox(height: 4),
@@ -942,7 +951,7 @@ class StepDetail extends StatelessWidget {
                 const SizedBox(width: 12),
                 Expanded(
                   child: Text(
-                    line.failed ? '${line.text} (failed)' : line.text,
+                    line.text,
                     style: TextStyle(
                       color: line.failed ? colors.areas[3] : colors.text,
                     ),
@@ -972,13 +981,7 @@ class StepDetail extends StatelessWidget {
               ),
             ),
           ),
-        if (step.sessions.isNotEmpty)
-          Text(
-            sessionReadOnlyWhereItRan,
-            key: const Key('session-where'),
-            style: TextStyle(color: colors.textMuted, fontSize: 13),
-          )
-        else if (ran)
+        if (step.sessions.isEmpty && ran)
           Text(
             'No session was recorded for this step.',
             key: const Key('session-none'),
@@ -1097,12 +1100,12 @@ class _SessionReadScreenState extends State<SessionReadScreen> {
                     style: TextStyle(color: colors.textMuted),
                   ),
                 )
-              : shown.pulse == WatchPulseDto.elsewhere
+              : shown.lines.isEmpty
               ? Padding(
                   padding: const EdgeInsets.all(24),
                   child: Text(
                     shown.live,
-                    key: const Key('session-elsewhere'),
+                    key: const Key('session-explained'),
                     style: TextStyle(
                       color: colors.text2,
                       fontSize: 15,
@@ -1126,7 +1129,7 @@ class _SessionReadScreenState extends State<SessionReadScreen> {
             border: Border(top: BorderSide(color: colors.line)),
           ),
           child: Text(
-            shown?.pulse == WatchPulseDto.elsewhere ? '' : shown?.live ?? '',
+            shown == null || shown.lines.isEmpty ? '' : shown.live,
             key: const Key('session-live'),
             style: TextStyle(color: colors.text2, fontSize: 13.5),
           ),
