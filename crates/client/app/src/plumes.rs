@@ -176,14 +176,22 @@ fn from_roost(
     PlumeRow {
         plume: status.plume.clone(),
         activity: activity_of(&status.doing),
-        doing: status.doing.short_words(now),
+        doing: with_waiting_work(status, now),
         running_on: Some(status.harness.clone()),
         work: status.doing.work_name(),
         at_work_here: status.doing.is_at_work(),
         paused_here: matches!(status.doing, Doing::Paused { item: Some(_), .. }),
-        awaiting_work: matches!(status.doing, Doing::Idle),
+        awaiting_work: status.doing == Doing::Idle && status.waiting.is_empty(),
         today: costs.map(|by_plume| by_plume.get(&status.plume).copied().unwrap_or_default()),
     }
+}
+
+fn with_waiting_work(status: &PlumeStatus, now: UnixMillis) -> String {
+    let waiting = status.waiting.iter().map(|one| one.words.clone());
+    let all: Vec<String> = std::iter::once(status.doing.short_words(now))
+        .chain(waiting)
+        .collect();
+    all.join("; ")
 }
 
 fn from_presence(
@@ -214,7 +222,8 @@ fn activity_of(doing: &Doing) -> PlumeActivity {
         | Doing::Starting { .. }
         | Doing::Working { .. }
         | Doing::AwaitingCheck { .. }
-        | Doing::Checking { .. } => PlumeActivity::Working,
+        | Doing::Checking { .. }
+        | Doing::Merging { .. } => PlumeActivity::Working,
         Doing::Answering { .. } => PlumeActivity::Replying,
         Doing::Paused { .. }
         | Doing::Held { .. }

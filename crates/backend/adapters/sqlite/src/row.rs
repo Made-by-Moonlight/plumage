@@ -18,6 +18,8 @@ use plumage_kernel::{
 
 use crate::question::OpenQuestions;
 
+const FOR_CHECKS: &str = "checks";
+
 #[derive(Debug, sqlx::FromRow)]
 pub struct ItemRow {
     name: String,
@@ -49,6 +51,7 @@ pub struct ItemRow {
     revision: i64,
     given_up_by: String,
     paused_at: Option<i64>,
+    paused_for: Option<String>,
     built_by: String,
     needs_person: bool,
     failed_tries: i64,
@@ -233,6 +236,7 @@ pub struct Columns<'a> {
     pub done_at: Option<i64>,
     pub given_up_by: String,
     pub paused_at: Option<i64>,
+    pub paused_for: Option<&'static str>,
     pub built_by: String,
     pub needs_person: bool,
     pub failed_tries: i64,
@@ -308,6 +312,7 @@ impl<'a> Columns<'a> {
             design_project: links.design.as_ref().map(|wait| wait.project.as_str()),
             design_name: links.design.as_ref().map(|wait| wait.name.as_str()),
             paused_at: None,
+            paused_for: None,
             built_by: joined(item.built_by.iter().map(PlumeName::as_str), " "),
             needs_person: item.needs_person,
             failed_tries: 0,
@@ -317,9 +322,7 @@ impl<'a> Columns<'a> {
             withdrawn_reason: item.withdrawn.as_ref().map(|w| w.reason.as_str()),
             claimed_before: item.claimed_before,
             first_claimed_at: item.first_claimed_at.map(UnixMillis::get),
-            worked_ms: item
-                .worked
-                .map(|spent| i64::try_from(spent.as_millis()).unwrap_or(i64::MAX)),
+            worked_ms: item.worked.map(whole_ms),
             merge_why: item.merge_wait.as_ref().map(|wait| wait.why.as_str()),
             merge_gate: held_at(item),
             project: links.project.as_ref().map(ProjectId::as_str),
@@ -345,6 +348,7 @@ impl<'a> Columns<'a> {
                     Term::Leased { .. } => None,
                     Term::Paused { since, .. } => Some(since.get()),
                 },
+                paused_for: (!claim.keeps_from_other_work()).then_some(FOR_CHECKS),
                 failed_tries: i64::from(claim.failed_tries),
                 harness: claim.craft.as_ref().map(|craft| craft.harness.as_str()),
                 model: claim
@@ -375,6 +379,10 @@ impl<'a> Columns<'a> {
             },
         }
     }
+}
+
+fn whole_ms(spent: Duration) -> i64 {
+    i64::try_from(spent.as_millis()).unwrap_or(i64::MAX)
 }
 
 pub fn craft_of(
@@ -701,6 +709,7 @@ impl ItemRow {
                         Some(since) => Term::Paused {
                             since,
                             until: lapses_at,
+                            for_checks: self.paused_for.as_deref() == Some(FOR_CHECKS),
                         },
                     }
                 },

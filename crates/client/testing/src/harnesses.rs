@@ -76,6 +76,7 @@ struct World {
     only_in: Option<PathBuf>,
     stop_failures: VecDeque<StopSessionError>,
     start_takes: Duration,
+    stop_takes: Duration,
     launches: Vec<SessionLaunch>,
     prompts: Vec<String>,
     answers: Vec<String>,
@@ -139,6 +140,10 @@ impl FakeHarnesses {
 
     pub fn start_after(&self, delay: Duration) {
         lock(&self.0).start_takes = delay;
+    }
+
+    pub fn stop_after(&self, delay: Duration) {
+        lock(&self.0).stop_takes = delay;
     }
 
     pub fn set_missing(&self, missing: bool) {
@@ -341,11 +346,13 @@ impl Harnesses for FakeHarnesses {
         started
     }
 
-    fn end_traced(
-        &self,
-        trace: &SessionTrace,
-    ) -> impl Future<Output = Result<(), StopSessionError>> {
-        ready(self.end_traced_now(trace))
+    async fn end_traced(&self, trace: &SessionTrace) -> Result<(), StopSessionError> {
+        let (clock, delay) = {
+            let world = lock(&self.0);
+            (world.clock.clone(), world.stop_takes)
+        };
+        clock.sleep(delay).await;
+        self.end_traced_now(trace)
     }
 }
 

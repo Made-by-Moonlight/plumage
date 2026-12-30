@@ -93,6 +93,7 @@ impl<P: RoostPorts> Keeper<P> {
                 self.note(format!("work left on {}: {what}{place}", leftovers.item))?;
             }
         }
+        self.pass_on_merges().await?;
         self.give_everything_back(packed.as_deref()).await?;
         if let Some(why) = lost {
             self.note(format!(
@@ -163,6 +164,7 @@ impl<P: RoostPorts> Keeper<P> {
         }
         self.ledger.change(|record| {
             record.duty = Duty::Free;
+            record.waiting.clear();
             record.conversation = None;
         })?;
         Ok(())
@@ -189,7 +191,13 @@ impl<P: RoostPorts> Keeper<P> {
             Duty::Free | Duty::Merging { .. } => None,
             Duty::Working { item, .. } | Duty::Submitted { item, .. } => Some(item),
         };
-        if written_down.is_none() && !self.may_hold {
+        let handed_in: Vec<ItemName> = record
+            .waiting
+            .iter()
+            .filter(|one| one.is_claimed())
+            .map(|one| one.item.clone())
+            .collect();
+        if written_down.is_none() && handed_in.is_empty() && !self.may_hold {
             return Ok(BTreeSet::new());
         }
         let board = self.board().load().await;
@@ -198,7 +206,11 @@ impl<P: RoostPorts> Keeper<P> {
         let claimed = cards.filter(|card| {
             matches!(&card.state, CardState::Claimed { plume, .. } if *plume == record.setup.plume)
         });
-        Ok(claimed.map(|card| card.name).chain(written_down).collect())
+        Ok(claimed
+            .map(|card| card.name)
+            .chain(written_down)
+            .chain(handed_in)
+            .collect())
     }
 
     /// A copy that cannot be looked at or deleted stays, and a person hears why. It holds up

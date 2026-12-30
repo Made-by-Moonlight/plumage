@@ -104,6 +104,7 @@ impl MergeRequest {
         merge_commit: Option<CommitId>,
     ) -> Result<PullRequest, GitlabFault> {
         let merged = self.is_merged();
+        let closed = !merged && !self.is_open();
         let branch = BranchName::parse(&self.source_branch).map_err(|source| {
             GitlabFault::BadBranchName {
                 raw: self.source_branch,
@@ -116,6 +117,7 @@ impl MergeRequest {
             branch,
             head,
             merged,
+            closed,
             merge_commit,
             url: self.web_url.unwrap_or_default(),
         })
