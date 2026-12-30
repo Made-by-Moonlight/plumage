@@ -1,12 +1,14 @@
 use std::sync::{Arc, Mutex, PoisonError};
 
-use plumage_kernel::{PlumeName, UnixMillis};
+use plumage_kernel::{PlumeName, RepoName, UnixMillis};
 
 use super::pace::Backoff;
 use super::roster::Known;
 use super::signal::{Asks, Order, race};
+use crate::repo_check::missing_in;
 use crate::{
-    Clock as _, Freshness, Place, Reading, ReadingOrder, RemoteAddress, RoostPorts, Workspaces as _,
+    Clock as _, Freshness, Place, Reading, ReadingOrder, RemoteAddress, RepoProblem, RoostPorts,
+    Workspaces as _,
 };
 
 const WATCHER: &str = "remote-watch";
@@ -19,12 +21,16 @@ struct Try {
 
 /// Looks after the remotes plumes were refused by, whether or not any plume is idle: each one is
 /// tried again after a growing wait, and taken off the roost's list of cut-off remotes once it
-/// answers. Nothing else takes one off. Run it beside the keepers.
+/// answers. Nothing else takes one off. It also looks at every repo of the roost, at the longest
+/// wait between tries, and keeps what is missing in each so that a repo that stopped being usable
+/// is said once in the roost's advice and gone from it when it is usable again. Run it beside the
+/// keepers.
 pub struct Watcher<P: RoostPorts> {
     ports: Arc<P>,
     known: Arc<Mutex<Known<P>>>,
     asks: Arc<Asks>,
     tries: Vec<Try>,
+    next_look_at_repos: UnixMillis,
 }
 
 impl<P: RoostPorts> Watcher<P> {
@@ -34,6 +40,7 @@ impl<P: RoostPorts> Watcher<P> {
             known,
             asks,
             tries: Vec::new(),
+            next_look_at_repos: UnixMillis::new(0),
         }
     }
 
@@ -42,6 +49,7 @@ impl<P: RoostPorts> Watcher<P> {
         let look = self.ports.pace().ask.0;
         while self.asks.order() != Order::Stop {
             self.try_the_due().await;
+            self.look_at_repos().await;
             let asked = self.asks.anything_asked(Order::Run);
             race(self.ports.clock().sleep(look), asked).await;
         }
@@ -64,6 +72,32 @@ impl<P: RoostPorts> Watcher<P> {
                 self.tries.retain(|one| one.remote != remote);
             } else if let Some(one) = self.tries.iter_mut().find(|one| one.remote == remote) {
                 one.due = now.plus(one.waits.step());
+            }
+        }
+    }
+
+    async fn look_at_repos(&mut self) {
+        let now = self.ports.clock().now();
+        if now < self.next_look_at_repos {
+            return;
+        }
+        self.next_look_at_repos = now.plus(self.ports.pace().retry.1);
+        let repos = {
+            let mut known = self.known.lock().unwrap_or_else(PoisonError::into_inner);
+            let kept: Vec<RepoName> = known.repos.iter().map(|one| one.name.clone()).collect();
+            known.unusable.retain(|name, _| kept.contains(name));
+            known.repos.clone()
+        };
+        for repo in repos {
+            let Ok(found) = missing_in(&*self.ports, &repo, None).await else {
+                continue;
+            };
+            let lines: Vec<String> = found.iter().map(RepoProblem::line).collect();
+            let mut known = self.known.lock().unwrap_or_else(PoisonError::into_inner);
+            if lines.is_empty() {
+                known.unusable.remove(&repo.name);
+            } else {
+                known.unusable.insert(repo.name.clone(), lines);
             }
         }
     }
