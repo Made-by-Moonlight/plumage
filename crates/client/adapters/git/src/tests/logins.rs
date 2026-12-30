@@ -10,16 +10,16 @@ use super::bench::{Bench, LIMITS, identity, item, order_at, plume, repo_at};
 use super::server::{Rules, Server};
 use crate::GitWorkspaces;
 
-const PASSWORD: &str = "sesame";
-const KIT_WITH_SESAME: &str = "Basic a2l0OnNlc2FtZQ==";
+pub const PASSWORD: &str = "sesame";
+pub const KIT_WITH_SESAME: &str = "Basic a2l0OnNlc2FtZQ==";
 const KIT_WITH_TREACLE: &str = "Basic a2l0OnRyZWFjbGU=";
 
-struct Helpers {
-    folder: PathBuf,
+pub struct Helpers {
+    pub folder: PathBuf,
 }
 
 impl Helpers {
-    fn new(bench: &Bench) -> Self {
+    pub fn new(bench: &Bench) -> Self {
         let folder = bench.folder.path().join("tools");
         fs::create_dir(&folder).unwrap();
         let helpers = Self { folder };
@@ -28,7 +28,7 @@ impl Helpers {
         helpers
     }
 
-    fn logged_in(&self, program: &str, host: &str, password: &str) {
+    pub fn logged_in(&self, program: &str, host: &str, password: &str) {
         let file = self.folder.join(program);
         let script = format!(
             "#!/bin/sh\necho \"{program} $* in $PWD\" >> '{log}'\n\
@@ -57,11 +57,11 @@ fn private_server(bench: &Bench, accepts: &'static str) -> Server {
     Server::start(Rules {
         root: bench.folder.path().to_owned(),
         accepts: Some(accepts),
-        sends_on_to: None,
+        ..Rules::default()
     })
 }
 
-fn workspaces_with(folder: &Path, tools: &Path) -> GitWorkspaces {
+pub fn workspaces_with(folder: &Path, tools: &Path) -> GitWorkspaces {
     let mut workspaces = GitWorkspaces::new(&folder.join("roost"), identity(), LIMITS).unwrap();
     workspaces.git.logins.scheme = "http";
     let toolchain = Toolchain::new([tools.to_owned()]).unwrap();
@@ -144,8 +144,8 @@ async fn a_login_is_not_given_to_another_host_that_the_remote_sends_git_on_to() 
     let other = private_server(&bench, KIT_WITH_SESAME);
     let first = Server::start(Rules {
         root: bench.folder.path().to_owned(),
-        accepts: None,
         sends_on_to: Some(other.host.clone()),
+        ..Rules::default()
     });
     let helpers = Helpers::new(&bench);
     helpers.logged_in("gh", "", PASSWORD);

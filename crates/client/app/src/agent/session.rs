@@ -161,13 +161,17 @@ pub enum WorkspaceProblem {
 }
 
 impl WorkspaceProblem {
-    /// What the repo's server said, if that is all that was in the way.
+    /// Why the item's files could not be fetched, if that is all that was in the way.
     pub fn unreachable_remote(&self) -> Option<&str> {
         match self {
-            Self::NotPrepared(PrepareError::RemoteUnreachable(why))
-            | Self::NotReviewable(ReviewError::RemoteUnreachable(why))
+            Self::NotPrepared(
+                PrepareError::RemoteUnreachable(why) | PrepareError::LargeFiles(why),
+            )
+            | Self::NotReviewable(
+                ReviewError::RemoteUnreachable(why) | ReviewError::LargeFiles(why),
+            )
             | Self::NotReadable {
-                source: CheckoutError::RemoteUnreachable(why),
+                source: CheckoutError::RemoteUnreachable(why) | CheckoutError::LargeFiles(why),
                 ..
             } => Some(why),
             Self::NotPrepared(_)
@@ -1135,6 +1139,7 @@ impl<B: BoardApi, W: Workspaces> AgentSession<B, W> {
                     Err(
                         error @ (PrepareError::NotSaved(_)
                         | PrepareError::RemoteUnreachable(_)
+                        | PrepareError::LargeFiles(_)
                         | PrepareError::NoDefaultBranch
                         | PrepareError::UnknownCommit(_)
                         | PrepareError::Busy

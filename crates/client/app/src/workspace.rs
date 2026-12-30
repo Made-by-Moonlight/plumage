@@ -337,6 +337,10 @@ pub enum PrepareError {
     NotSaved(#[source] SaveError),
     #[error("the remote could not be reached: {0}")]
     RemoteUnreachable(String),
+    /// Files the repo keeps with Git LFS are not all here, or git-lfs is not. Nobody gets to work
+    /// with pointers in their place.
+    #[error("large files are missing: {0}")]
+    LargeFiles(String),
     #[error("the remote has no default branch")]
     NoDefaultBranch,
     #[error("the repo has no commit {0}")]
@@ -469,6 +473,10 @@ pub enum ReviewError {
     UnknownCommit(CommitId),
     #[error("the remote could not be reached: {0}")]
     RemoteUnreachable(String),
+    /// Files the repo keeps with Git LFS are not all here, or git-lfs is not. Nobody gets to work
+    /// with pointers in their place.
+    #[error("large files are missing: {0}")]
+    LargeFiles(String),
     #[error("another operation is still using the workspace or repo")]
     Busy,
     #[error("the checkout could not be opened")]
@@ -643,6 +651,10 @@ pub enum CheckoutError {
     UnknownCommit(CommitId),
     #[error("the remote could not be reached: {0}")]
     RemoteUnreachable(String),
+    /// Files the repo keeps with Git LFS are not all here, or git-lfs is not. Nobody gets to work
+    /// with pointers in their place.
+    #[error("large files are missing: {0}")]
+    LargeFiles(String),
     #[error("another operation is still using the workspace or repo")]
     Busy,
     #[error("the checkout could not be made or removed")]

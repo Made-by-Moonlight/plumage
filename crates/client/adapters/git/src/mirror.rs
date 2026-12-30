@@ -6,6 +6,7 @@ use plumage_kernel::{BranchName, CommitId, PlumeName, RepoName};
 
 use crate::command::{Answer, Call, Git, REMOTE};
 use crate::disk::{self, Lock};
+use crate::large::STORE;
 use crate::trouble::{Trouble, at};
 
 const REMOTE_BRANCHES: &str = "refs/remotes/origin";
@@ -18,16 +19,16 @@ const SHA1_LENGTH: usize = 40;
 
 #[derive(Debug)]
 pub struct Mirror<'a> {
-    git: &'a Git,
+    pub git: &'a Git,
     dir: PathBuf,
     doomed: PathBuf,
-    lock: Lock,
+    pub lock: Lock,
 }
 
 #[derive(Debug)]
 enum Push {
-    Create,
-    Replace(Option<CommitId>),
+    Create(CommitId),
+    Replace(CommitId, Option<CommitId>),
     Delete(CommitId),
 }
 
@@ -65,7 +66,7 @@ impl<'a> Mirror<'a> {
         &self.dir
     }
 
-    fn call<'c>(&'c self, args: &[&str]) -> Call<'c> {
+    pub fn call<'c>(&'c self, args: &[&str]) -> Call<'c> {
         Call::new(&self.lock, args)
             .in_repo(&self.dir)
             .configured("core.fsync", "all")
@@ -130,6 +131,11 @@ impl<'a> Mirror<'a> {
         }
         let (branch, tip) = default_branch(&heads)?;
         self.create(tip.as_ref().map_or("sha1", format_of)).await?;
+        let known = if disk::exists(&self.dir.join(STORE))? {
+            self.default_tip().await?
+        } else {
+            tip
+        };
 
         let fetch = self
             .call(&["fetch", "--quiet", "--prune", "--no-tags"])
@@ -152,6 +158,11 @@ impl<'a> Mirror<'a> {
             self.git
                 .run(self.call(&["symbolic-ref", DEFAULT_BRANCH, &target]))
                 .await?;
+        }
+        if let Some(tip) = tip.as_ref().filter(|tip| known.as_ref() != Some(*tip)) {
+            match self.bring_large_files(remote, &[tip]).await {
+                Ok(()) | Err(_) => {}
+            }
         }
         Ok(tip)
     }
@@ -553,7 +564,7 @@ impl<'a> Mirror<'a> {
             remote,
             branch,
             &format!("{commit}:refs/heads/{branch}"),
-            &Push::Create,
+            &Push::Create(commit.clone()),
         )
         .await?;
         for name in [
@@ -579,7 +590,7 @@ impl<'a> Mirror<'a> {
             remote,
             branch,
             &format!("{commit}:refs/heads/{branch}"),
-            &Push::Replace(there),
+            &Push::Replace(commit.clone(), there),
         )
         .await?;
         for name in [
@@ -621,16 +632,23 @@ impl<'a> Mirror<'a> {
         change: &str,
         push: &Push,
     ) -> Result<(), Trouble> {
+        match push {
+            Push::Create(commit) | Push::Replace(commit, _) => {
+                let known = format!("--glob={PUBLISHED}/*");
+                self.push_large_files(remote, commit, &known).await?;
+            }
+            Push::Delete(_) => {}
+        }
         let mut call = self.call(&["push", "--porcelain", "--no-verify", "--no-follow-tags"]);
         match push {
             Push::Delete(at) => {
                 call = call.arg(format!("--force-with-lease=refs/heads/{branch}:{at}"));
             }
-            Push::Replace(there) => {
+            Push::Replace(_, there) => {
                 let at = there.as_ref().map_or("", CommitId::as_str);
                 call = call.arg(format!("--force-with-lease=refs/heads/{branch}:{at}"));
             }
-            Push::Create => {}
+            Push::Create(_) => {}
         }
         let call = call
             .arg("--recurse-submodules=no")
