@@ -150,14 +150,23 @@ impl<'a> Snapshot<'a> {
         let merge_open = !found.unfinished.is_empty() || self.has_conflicts(&view).await?;
         if merge_open {
             return Ok(Submitted {
-                commit: None,
                 merge_open: true,
+                ..Submitted::default()
             });
         }
         let files = self.files(&view, &indexed, &repos).await?;
-        let commit = self
-            .submitted_work(&view, &head, &files.tree, subject)
-            .await?;
+        let (tree, date) = self.about(&view, &head).await?;
+        let commit = if files.tree == tree {
+            head
+        } else if let Some(subject) = subject {
+            self.submitted_work(&view, &head, &files.tree, &date, subject)
+                .await?
+        } else {
+            return Ok(Submitted {
+                uncommitted: self.changed_between(&view, &tree, &files.tree).await?,
+                ..Submitted::default()
+            });
+        };
         view.offer(&commit).await?;
         view.hand_over(self.mirror, self.plume).await?;
         if !self.mirror.is_on_remote(&commit).await? {
@@ -165,7 +174,7 @@ impl<'a> Snapshot<'a> {
         }
         Ok(Submitted {
             commit: Some(commit),
-            merge_open: false,
+            ..Submitted::default()
         })
     }
 
@@ -235,8 +244,12 @@ impl<'a> Snapshot<'a> {
         } else {
             self.held.start.clone()
         };
-        let own = self.changed_between(view, &base, work).await?;
-        let main = self.changed_between(view, &base, default).await?;
+        let own = self
+            .changed_between(view, base.as_str(), work.as_str())
+            .await?;
+        let main = self
+            .changed_between(view, base.as_str(), default.as_str())
+            .await?;
         Ok(Reach {
             own,
             main,
@@ -247,13 +260,20 @@ impl<'a> Snapshot<'a> {
     async fn changed_between(
         &self,
         view: &View<'a>,
-        from: &CommitId,
-        to: &CommitId,
+        from: &str,
+        to: &str,
     ) -> Result<Vec<String>, Trouble> {
         let listed = view
-            .call(&["diff", "--name-only", "--no-renames", "--no-ext-diff", "-z"])
-            .arg(from.as_str())
-            .arg(to.as_str());
+            .call(&[
+                "diff",
+                "--name-only",
+                "--no-renames",
+                "--no-ext-diff",
+                "--ignore-submodules=none",
+                "-z",
+            ])
+            .arg(from)
+            .arg(to);
         let listed = self.git.run(listed).await?;
         let mut files: Vec<String> = paths(&listed.output)
             .iter()
@@ -486,29 +506,24 @@ impl<'a> Snapshot<'a> {
         view: &View<'a>,
         head: &CommitId,
         files: &str,
-        subject: Option<&Line>,
+        date: &str,
+        subject: &Line,
     ) -> Result<CommitId, Trouble> {
-        let about = view.call(&["show", "--no-patch", "--format=%T %ct", head.as_str()]);
-        let about = self.git.run(about).await?;
-        let text = about.text();
-        let Some((tree, seconds)) = text.split_once(' ') else {
-            return Err(about.strange());
-        };
-        if files == tree {
-            return Ok(head.clone());
-        }
-        let date = format!("@{seconds} +0000");
-        let item = &self.held.item;
         let plume = self.plume;
-        let subject = match subject {
-            Some(subject) => subject.as_str().to_owned(),
-            None => format!("Submitted work on {item}"),
-        };
         let message = format!("{subject}\n\nCommitted from the workspace of {plume}.");
         let commit = view
             .call(&["commit-tree", files, "-p", head.as_str(), "-m", &message])
-            .dated(&date);
+            .dated(date);
         commit_in(self.git.run(commit).await?)
+    }
+
+    async fn about(&self, view: &View<'a>, commit: &CommitId) -> Result<(String, String), Trouble> {
+        let about = view.call(&["show", "--no-patch", "--format=%T %ct", commit.as_str()]);
+        let about = self.git.run(about).await?;
+        match about.text().split_once(' ') {
+            Some((tree, seconds)) => Ok((tree.to_owned(), format!("@{seconds} +0000"))),
+            None => Err(about.strange()),
+        }
     }
 
     async fn matches_submitted(
@@ -552,13 +567,7 @@ impl<'a> Snapshot<'a> {
         files: &str,
         unfinished: bool,
     ) -> Result<CommitId, Trouble> {
-        let about = view.call(&["show", "--no-patch", "--format=%T %ct", head.as_str()]);
-        let about = self.git.run(about).await?;
-        let text = about.text();
-        let Some((tree, seconds)) = text.split_once(' ') else {
-            return Err(about.strange());
-        };
-        let date = format!("@{seconds} +0000");
+        let (tree, date) = self.about(view, head).await?;
         let item = &self.held.item;
         let plume = self.plume;
         let middle = if unfinished {
@@ -567,7 +576,7 @@ impl<'a> Snapshot<'a> {
             ""
         };
         let mut tip = head.clone();
-        let mut last = tree;
+        let mut last = tree.as_str();
         for (next, title) in [(staged, "Staged work on"), (files, "Unfinished work on")] {
             let worth_its_own = next == files || staged != files;
             if next == last || !worth_its_own {

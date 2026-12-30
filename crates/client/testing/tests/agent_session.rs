@@ -6,12 +6,12 @@ mod agent_session {
         AssignItemError, Assignee, Assignment, Beginning, BoardApi, BoardApiError, BrainApiError,
         BrainCallError, BrainLearn, CheckoutError, ClaimAction, Crossing, Division, Draft,
         FilesKept, GiveBackError, Handoff, Inquiry, IssueReading, IssueText, Job, JudgeItemError,
-        LinkedIssue, LoadBoardError, OpenSessionError, Overlap, PointAnswer, PrepareError,
+        LinkedIssue, LoadBoardError, OpenSessionError, Overlap, Place, PointAnswer, PrepareError,
         ProgressNote, ReachError, RemoteAddress, RepoSource, ReportStatusError, ResumeError,
         ReviewError, SaveError, SaveHandoffError, SaveProgressError, SayStatusError, Seat,
         ShowItemError, SplitItemError, SplitWorkError, Standing, StatusSaid, Submission,
         SubmitItemError, SubmitWorkError, SuggestWorkError, UnreadIssue, Weight, Whoami,
-        WhoamiError, WithdrawError, WithdrawQuestionError, WorkspaceProblem,
+        WhoamiError, WithdrawError, WithdrawQuestionError, WorkspaceProblem, Workspaces,
     };
     use std::time::Duration;
 
@@ -289,7 +289,7 @@ mod agent_session {
             Err(SaveHandoffError::SessionOver)
         ));
         assert!(matches!(
-            block_on(session.submit(prose("x"), None, None)),
+            block_on(session.submit(prose("x"), None, Some(&subject()))),
             Err(SubmitWorkError::SessionOver)
         ));
         assert!(matches!(
@@ -558,7 +558,7 @@ mod agent_session {
             Err(SaveHandoffError::NoItemYet)
         ));
         assert!(matches!(
-            block_on(session.submit(prose("x"), None, None)),
+            block_on(session.submit(prose("x"), None, Some(&subject()))),
             Err(SubmitWorkError::NoItemYet)
         ));
         assert!(matches!(
@@ -724,7 +724,7 @@ mod agent_session {
         let mut session = world.working("tawny");
         world.files.write(session.folder(), "feature", "done");
 
-        block_on(session.submit(prose("Done."), None, None)).unwrap();
+        block_on(session.submit(prose("Done."), None, Some(&subject()))).unwrap();
 
         assert_eq!(world.board.submissions(), 1);
     }
@@ -813,11 +813,15 @@ mod agent_session {
         (world, session)
     }
 
+    fn subject() -> Line {
+        Line::parse("feat: rotate tokens").unwrap()
+    }
+
     fn submitting(summary: &str, verdict: Option<Verdict>) -> AgentCall {
         AgentCall::Submit {
             summary: prose(summary),
             verdict,
-            commit: None,
+            commit: Some(subject()),
             evidence: None,
             points: Vec::new(),
             results: None,
@@ -834,7 +838,7 @@ mod agent_session {
             answer.text
         );
         assert!(matches!(
-            block_on(session.submit(prose("PASS"), None, None)),
+            block_on(session.submit(prose("PASS"), None, Some(&subject()))),
             Err(SubmitWorkError::VerdictMissing)
         ));
         assert!(world.is_held("verify-a", "tawny"));
@@ -921,7 +925,7 @@ mod agent_session {
             answer.text
         );
         assert!(matches!(
-            block_on(session.submit(prose("Done."), None, None)),
+            block_on(session.submit(prose("Done."), None, Some(&subject()))),
             Err(SubmitWorkError::MainMoved { files, default })
                 if files == ["readme"] && default == tip
         ));
@@ -932,8 +936,110 @@ mod agent_session {
             .files
             .merge_default(session.folder(), &world.repo)
             .unwrap();
-        block_on(session.submit(prose("Done."), None, None)).unwrap();
+        block_on(session.submit(prose("Done."), None, Some(&subject()))).unwrap();
         assert_eq!(world.board.submissions(), 1);
+    }
+
+    fn committed_beside(others: &[&str]) -> (World, Session, CommitId) {
+        let world = World::with_item("a");
+        let mut session = world.working("tawny");
+        world.files.write(session.folder(), "feature", "done");
+        let own = world.files.commit(session.folder()).unwrap();
+        for file in others {
+            world.files.write(session.folder(), file, "by a tool");
+        }
+        assigned(&mut session);
+        (world, session, own)
+    }
+
+    fn handing_in(commit: Option<Line>) -> AgentCall {
+        AgentCall::Submit {
+            summary: prose("Done."),
+            verdict: None,
+            commit,
+            evidence: None,
+            points: Vec::new(),
+            results: None,
+        }
+    }
+
+    #[test]
+    fn files_the_agent_did_not_commit_are_named_and_not_handed_in() {
+        let (world, mut session, _own) = committed_beside(&["readme", "new"]);
+
+        let answer = say(&mut session, handing_in(None));
+
+        assert!(answer.failed, "{}", answer.text);
+        for part in [
+            "2 files are changed or new",
+            "not committed: new, readme. Nothing was committed or handed in",
+            "`git status`",
+            "`git restore --source=HEAD --staged --worktree -- <files>`",
+            "`git archive HEAD -- <files> | tar -x`",
+            "call `submit` again, with `commit`",
+        ] {
+            assert!(answer.text.contains(part), "{part:?}: {}", answer.text);
+        }
+        assert!(matches!(
+            block_on(session.submit(prose("Done."), None, None)),
+            Err(SubmitWorkError::Uncommitted { files }) if files == ["new", "readme"]
+        ));
+        assert_eq!(world.board.submissions(), 0);
+        assert!(matches!(session.standing(), Standing::Working { .. }));
+        assert_eq!(world.count("publish_work"), 0);
+    }
+
+    #[test]
+    fn files_the_agent_did_not_commit_are_all_handed_in_under_its_subject() {
+        let (world, mut session, own) = committed_beside(&["readme", "new"]);
+
+        let answer = say(&mut session, handing_in(Some(subject())));
+
+        assert!(!answer.failed, "{}", answer.text);
+        let commit = world.item("a").result.unwrap().final_commit.unwrap();
+        assert_ne!(commit, own);
+        let left = block_on(world.files.save_submitted(
+            &Place {
+                plume: plume("tawny"),
+                repo: world.repo.clone(),
+            },
+            Some(&subject()),
+        ));
+        assert_eq!(left.unwrap().commit, Some(commit));
+    }
+
+    #[test]
+    fn only_the_agents_commit_is_handed_in_once_the_other_files_are_put_back() {
+        let (world, mut session, own) = committed_beside(&["readme"]);
+        assert!(say(&mut session, handing_in(None)).failed);
+
+        world.files.write(session.folder(), "readme", "hello");
+        let answer = say(&mut session, handing_in(None));
+
+        assert!(!answer.failed, "{}", answer.text);
+        assert_eq!(world.item("a").result.unwrap().final_commit, Some(own));
+    }
+
+    #[test]
+    fn a_long_list_of_files_nobody_committed_is_cut_short() {
+        let files: Vec<String> = (10..35).map(|number| format!("import-{number}")).collect();
+        let names: Vec<&str> = files.iter().map(String::as_str).collect();
+        let (_world, mut session, _own) = committed_beside(&names);
+
+        let text = say(&mut session, handing_in(None)).text;
+
+        assert!(text.contains("25 files are"), "{text}");
+        assert!(text.contains("import-19, and 15 more."), "{text}");
+        assert!(!text.contains("import-20"), "{text}");
+    }
+
+    #[test]
+    fn a_builder_is_told_that_tools_change_files_and_to_look_before_it_submits() {
+        let world = World::with_item("a");
+        let text = say(&mut world.open("tawny"), AgentCall::Whoami).text;
+        assert!(text.contains(
+            "Look at `git status`: running tools can change files that are not part of the work."
+        ));
     }
 
     #[test]
@@ -948,14 +1054,14 @@ mod agent_session {
             answer.text
         );
         assert!(matches!(
-            block_on(session.submit(prose("Done."), None, None)),
+            block_on(session.submit(prose("Done."), None, Some(&subject()))),
             Err(SubmitWorkError::NothingChanged)
         ));
         assert_eq!(world.board.submissions(), 0);
         assert!(matches!(session.standing(), Standing::Working { .. }));
 
         world.files.write(session.folder(), "feature", "done");
-        block_on(session.submit(prose("Done."), None, None)).unwrap();
+        block_on(session.submit(prose("Done."), None, Some(&subject()))).unwrap();
         assert_eq!(world.board.submissions(), 1);
     }
 
@@ -1057,7 +1163,7 @@ mod agent_session {
         world.files.write(session.folder(), "feature", "done");
         world.land("elsewhere", "x");
 
-        block_on(session.submit(prose("Done."), None, None)).unwrap();
+        block_on(session.submit(prose("Done."), None, Some(&subject()))).unwrap();
     }
 
     #[test]
@@ -1073,7 +1179,7 @@ mod agent_session {
             world.files.write(session.folder(), "feature", "done");
             world.files.fail_next_reach(error);
             assert!(matches!(
-                block_on(session.submit(prose("Done."), None, None)),
+                block_on(session.submit(prose("Done."), None, Some(&subject()))),
                 Err(SubmitWorkError::NotReached(_))
             ));
             world.files.fail_next_reach(ReachError::Busy);
@@ -1085,7 +1191,7 @@ mod agent_session {
                 answer.text
             );
             assert!(matches!(
-                block_on(session.submit(prose("Done."), None, None)),
+                block_on(session.submit(prose("Done."), None, Some(&subject()))),
                 Ok(())
             ));
         }
@@ -1170,7 +1276,7 @@ mod agent_session {
             answer.text
         );
         assert!(matches!(
-            block_on(session.submit(prose("Done."), None, None)),
+            block_on(session.submit(prose("Done."), None, Some(&subject()))),
             Err(SubmitWorkError::MergeOpen)
         ));
         assert_eq!(world.board.submissions(), 0);
@@ -1178,7 +1284,7 @@ mod agent_session {
 
         world.files.write(session.folder(), "readme", "both");
         world.files.commit(session.folder()).unwrap();
-        block_on(session.submit(prose("Done."), None, None)).unwrap();
+        block_on(session.submit(prose("Done."), None, Some(&subject()))).unwrap();
     }
 
     #[test]
@@ -1186,7 +1292,7 @@ mod agent_session {
         let world = World::with_item("a");
         let mut first = world.working("barn");
         world.files.write(first.folder(), "feature", "half right");
-        block_on(first.submit(prose("Done."), None, None)).unwrap();
+        block_on(first.submit(prose("Done."), None, Some(&subject()))).unwrap();
         world.board.finish(&name("a"));
         let failed = world.item("a").result.unwrap().final_commit.unwrap();
         let links = Links {
@@ -1205,7 +1311,7 @@ mod agent_session {
         let world = World::with_item("a");
         let mut first = world.working("barn");
         world.files.write(first.folder(), "feature", "half right");
-        block_on(first.submit(prose("Done."), None, None)).unwrap();
+        block_on(first.submit(prose("Done."), None, Some(&subject()))).unwrap();
         world.board.finish(&name("a"));
         let failed = world.item("a").result.unwrap().final_commit.unwrap();
         let links = Links {
@@ -1261,7 +1367,7 @@ mod agent_session {
         session: &mut Session,
         points: &[PointAnswer],
     ) -> Result<(), SubmitWorkError> {
-        block_on(session.submit_answering(prose("Done."), None, None, None, points))
+        block_on(session.submit_answering(prose("Done."), None, Some(&subject()), None, points))
     }
 
     #[test]
@@ -1690,7 +1796,7 @@ mod agent_session {
         let world = World::with_item("a");
         let mut builder = world.working("barn");
         world.files.write(builder.folder(), "feature", "done");
-        block_on(builder.submit(prose("Done."), None, None)).unwrap();
+        block_on(builder.submit(prose("Done."), None, Some(&subject()))).unwrap();
         world.board.finish(&name("a"));
         world.add("verify-a", Some("a"), Links::default());
 
@@ -1705,7 +1811,7 @@ mod agent_session {
         let world = World::with_item("a");
         let mut first = world.working("barn");
         world.files.write(first.folder(), "feature", "half right");
-        block_on(first.submit(prose("Done."), None, None)).unwrap();
+        block_on(first.submit(prose("Done."), None, Some(&subject()))).unwrap();
         world.board.finish(&name("a"));
         let failed = world.item("a").result.unwrap().final_commit.unwrap();
         world.land("news", "since then");
@@ -1744,7 +1850,7 @@ mod agent_session {
         world.add(raw, None, Links::default());
         let mut session = world.working(who);
         world.files.write(session.folder(), file, text);
-        block_on(session.submit(prose("Done."), None, None)).unwrap();
+        block_on(session.submit(prose("Done."), None, Some(&subject()))).unwrap();
         world.board.finish(&name(raw));
         world.item(raw).result.unwrap().final_commit.unwrap()
     }
@@ -1801,7 +1907,7 @@ mod agent_session {
             world.add_from(rework, links, Some(failed.clone()));
             let mut session = world.working("snowy");
             world.files.write(session.folder(), "clock", text);
-            block_on(session.submit(prose("Put right."), None, None)).unwrap();
+            block_on(session.submit(prose("Put right."), None, Some(&subject()))).unwrap();
             world.board.finish(&name(rework));
         }
         world.add("token-rotation", None, needing(&["clock-port"]));
@@ -2145,6 +2251,7 @@ mod agent_session {
         );
         assigned(&mut session);
         world.files.write(session.folder(), "feature", "done");
+        world.files.commit(session.folder()).unwrap();
 
         for call in [
             AgentCall::Whoami,
@@ -2342,7 +2449,7 @@ mod agent_session {
             world.files.write(session.folder(), "feature", "done");
             world.board.fail_next(lost());
             assert!(matches!(
-                block_on(session.submit(prose("x"), None, None)),
+                block_on(session.submit(prose("x"), None, Some(&subject()))),
                 Err(SubmitWorkError::ClaimLost)
             ));
             assert!(matches!(session.standing(), Standing::ClaimLost { .. }));
@@ -2374,7 +2481,7 @@ mod agent_session {
         ));
         world.board.fail_next(unreachable());
         assert!(matches!(
-            block_on(session.submit(prose("x"), None, None)),
+            block_on(session.submit(prose("x"), None, Some(&subject()))),
             Err(SubmitWorkError::NotRecorded(
                 SubmitItemError::ServerUnreachable(_)
             ))
@@ -2383,7 +2490,7 @@ mod agent_session {
             .files
             .fail_next_save_submitted(SaveError::InUse(vec![7]));
         assert!(matches!(
-            block_on(session.submit(prose("x"), None, None)),
+            block_on(session.submit(prose("x"), None, Some(&subject()))),
             Err(SubmitWorkError::FilesNotSaved(SaveError::InUse(_)))
         ));
         world.board.fail_next(BoardApiError::BoardUnavailable);
@@ -2403,7 +2510,7 @@ mod agent_session {
 
         assert!(matches!(session.standing(), Standing::Working { .. }));
         assert!(world.is_held("a", "tawny"));
-        block_on(session.submit(prose("Done."), None, None)).unwrap();
+        block_on(session.submit(prose("Done."), None, Some(&subject()))).unwrap();
     }
 
     #[test]
@@ -2438,7 +2545,7 @@ mod agent_session {
         let world = World::with_item("a");
         let mut old = world.working("tawny");
         world.files.write(old.folder(), "feature", "done");
-        block_on(old.submit(prose("Done."), None, None)).unwrap();
+        block_on(old.submit(prose("Done."), None, Some(&subject()))).unwrap();
         world.files.write(old.folder(), "late", "precious");
         world.board.finish(&name("a"));
         world.add("b", None, Links::default());
@@ -3261,7 +3368,7 @@ mod agent_session {
             block_on(session.withdraw_question("x".parse().unwrap())),
             Err(WithdrawError::NothingToExplain)
         ));
-        block_on(session.submit(prose("It greets."), None, None)).unwrap();
+        block_on(session.submit(prose("It greets."), None, Some(&subject()))).unwrap();
         assert_eq!(world.item("greeting").questions[0].later.len(), 2);
     }
 
@@ -3287,7 +3394,7 @@ mod agent_session {
         assert!(told.contains("You are snowy, a builder"), "{told}");
         assert!(told.contains("| barn answered, 0 s ago: Hello."), "{told}");
         assert_eq!(world.item("greeting").questions.len(), 1);
-        block_on(session.submit(prose("It greets."), None, None)).unwrap();
+        block_on(session.submit(prose("It greets."), None, Some(&subject()))).unwrap();
     }
 
     #[test]

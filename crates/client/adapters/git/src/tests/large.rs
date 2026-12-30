@@ -14,7 +14,7 @@ use plumage_kernel::CommitId;
 use tempfile::TempDir;
 
 use super::bench::{
-    Bench, LIMITS, git, identity, item, only, order_at, plume, raw_git, repo_at, status,
+    Bench, LIMITS, git, identity, item, only, order_at, plume, raw_git, repo_at, status, subject,
 };
 use super::logins::{Helpers, KIT_WITH_SESAME, PASSWORD, workspaces_with};
 use super::recovery::{stopped_at, stopping_after};
@@ -199,7 +199,7 @@ async fn work_that_was_never_committed_is_saved_and_submitted_with_its_large_fil
     let bench = with_large_file();
     let path = bench.prepare("first").await.path;
     bench.write(&path, BIG, SECOND);
-    let submitted = Workspaces::save_submitted(&bench.workspaces, &bench.place(), None)
+    let submitted = Workspaces::save_submitted(&bench.workspaces, &bench.place(), Some(&subject()))
         .await
         .unwrap();
     let commit = submitted.commit.unwrap();
@@ -365,7 +365,8 @@ async fn programs_planted_as_git_lfs_settings_never_run() {
     ] {
         git(&path, &["config", key, value]);
     }
-    let submitted = Workspaces::save_submitted(&bench.workspaces, &bench.place(), None).await;
+    let submitted =
+        Workspaces::save_submitted(&bench.workspaces, &bench.place(), Some(&subject())).await;
     bench
         .review("snowy", &submitted.unwrap().commit.unwrap())
         .await;
@@ -758,7 +759,8 @@ async fn a_file_taken_out_of_git_beside_a_large_one_stays_out() {
     let path = bench.prepare("first").await.path;
     git(&path, &["rm", "-q", "--cached", "readme"]);
     bench.write(&path, ".gitignore", "build/\nreadme\n");
-    let submitted = Workspaces::save_submitted(&bench.workspaces, &bench.place(), None).await;
+    let submitted =
+        Workspaces::save_submitted(&bench.workspaces, &bench.place(), Some(&subject())).await;
     let commit = submitted.unwrap().commit.unwrap();
     let files = git(
         &bench.mirror(),

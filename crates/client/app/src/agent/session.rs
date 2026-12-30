@@ -329,6 +329,9 @@ pub enum SubmitWorkError {
     /// What is on the disk may be half of a merge, which nobody can check.
     #[error("a merge is still open in the workspace")]
     MergeOpen,
+    /// The files may not belong to the work, and the plume did not say that they do.
+    #[error("{} files are not committed", files.len())]
+    Uncommitted { files: Vec<String> },
     /// The default branch changed files that the work changes too, and the work does not have
     /// them yet, so merging the work there would conflict.
     #[error("the default branch changed {} of the files you changed", files.len())]
@@ -1454,6 +1457,11 @@ impl<B: BoardApi, W: Workspaces> AgentSession<B, W> {
         let captured = captured.map_err(SubmitWorkError::FilesNotSaved)?;
         if captured.merge_open {
             return Err(SubmitWorkError::MergeOpen);
+        }
+        if !captured.uncommitted.is_empty() {
+            return Err(SubmitWorkError::Uncommitted {
+                files: captured.uncommitted,
+            });
         }
         let reach = self
             .workspaces

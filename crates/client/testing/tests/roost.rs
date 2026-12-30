@@ -91,7 +91,7 @@ mod roost {
         FakeStep::Call(AgentCall::Submit {
             summary: prose("Done."),
             verdict: None,
-            commit: None,
+            commit: Some("feat: finish it".parse().unwrap()),
             evidence: None,
             points: Vec::new(),
             results: None,
