@@ -109,6 +109,7 @@ mod planned_actions {
         block_on(screen.projects.connect_ideas(
             &person(),
             &id,
+            plumage_kernel::IdeaTracker::GitHub,
             &TrackerName::parse("made").unwrap(),
             &TrackerName::parse("plumage").unwrap(),
             &[TrackerName::parse("slievr").unwrap()],
