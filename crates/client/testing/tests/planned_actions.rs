@@ -143,6 +143,45 @@ mod planned_actions {
     }
 
     #[test]
+    fn linear_ideas_are_labelled_as_linear() {
+        let screen = Screen::new();
+        let id = ProjectId::parse("plumage").unwrap();
+        screen.projects.start(Project {
+            id: id.clone(),
+            title: Title::parse("Plumage").unwrap(),
+            created_at: NOW,
+            suspended: None,
+        });
+        block_on(screen.projects.connect_ideas(
+            &person(),
+            &id,
+            plumage_kernel::IdeaTracker::Linear,
+            &TrackerName::parse("plu").unwrap(),
+            &TrackerName::parse("all").unwrap(),
+            &[TrackerName::parse("slievr").unwrap()],
+        ))
+        .unwrap();
+        let idea = |number: u64, title: &str, held: bool| IdeaView {
+            number,
+            level: IdeaLevel::WorkItOut,
+            title: title.to_owned(),
+            held,
+            work: None,
+            told: Told::Nothing,
+            blocked_by: Vec::new(),
+            url: format!("https://github.com/made/plumage/issues/{number}"),
+        };
+        screen
+            .projects
+            .add_idea(&id, idea(122, "A designer around", false));
+        screen
+            .projects
+            .add_idea(&id, idea(9, "A stranger's text", true));
+        let planned = block_on(screen.actions().load(None, None)).unwrap();
+        assert_eq!(planned.ideas[0].source, "Linear PLU-122");
+    }
+
+    #[test]
     fn an_idea_level_is_set_for_a_person_only() {
         let screen = Screen::new();
         let id = ProjectId::parse("plumage").unwrap();
