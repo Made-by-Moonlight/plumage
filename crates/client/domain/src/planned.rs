@@ -101,18 +101,12 @@ impl Planned {
         for name in facts.keys() {
             depth_of(name, &facts, &needs, &mut depths, &mut BTreeSet::new());
         }
-        let alone: BTreeSet<&ItemName> = facts
-            .iter()
-            .filter(|(name, fact)| {
-                !fact.under_way
-                    && fact.card.level == ItemLevel::Light
-                    && needs.get(*name).is_none_or(BTreeSet::is_empty)
-                    && down.get(*name).is_none_or(BTreeSet::is_empty)
-            })
-            .map(|(name, _fact)| name)
+        let (alone, unrelated) = set_aside(&facts, &needs, &down);
+        let graph: Vec<&ItemName> = facts
+            .keys()
+            .filter(|name| !alone.contains(*name) && !unrelated.contains(*name))
             .collect();
-        let graph: Vec<&ItemName> = facts.keys().filter(|name| !alone.contains(*name)).collect();
-        let projects = project_titles(&facts);
+        let projects = project_titles(&facts, &unrelated);
         let only = input
             .only
             .filter(|title| projects.iter().any(|one| one == title));
@@ -408,10 +402,40 @@ fn depth_of(
     depth
 }
 
-fn project_titles(facts: &BTreeMap<ItemName, Facts<'_>>) -> Vec<String> {
+type Aside<'a> = (BTreeSet<&'a ItemName>, BTreeSet<&'a ItemName>);
+
+fn set_aside<'a>(
+    facts: &'a BTreeMap<ItemName, Facts<'_>>,
+    needs: &BTreeMap<ItemName, BTreeSet<ItemName>>,
+    down: &BTreeMap<ItemName, BTreeSet<ItemName>>,
+) -> Aside<'a> {
+    let nothing_waits = |name: &ItemName| down.get(name).is_none_or(BTreeSet::is_empty);
+    let alone = facts
+        .iter()
+        .filter(|(name, fact)| {
+            !fact.under_way
+                && fact.card.level == ItemLevel::Light
+                && needs.get(*name).is_none_or(BTreeSet::is_empty)
+                && nothing_waits(name)
+        })
+        .map(|(name, _fact)| name)
+        .collect();
+    let unrelated = facts
+        .iter()
+        .filter(|(name, fact)| fact.under_way && nothing_waits(name))
+        .map(|(name, _fact)| name)
+        .collect();
+    (alone, unrelated)
+}
+
+fn project_titles(
+    facts: &BTreeMap<ItemName, Facts<'_>>,
+    unrelated: &BTreeSet<&ItemName>,
+) -> Vec<String> {
     let titles: BTreeSet<&String> = facts
-        .values()
-        .filter_map(|fact| fact.project.as_ref())
+        .iter()
+        .filter(|(name, _fact)| !unrelated.contains(*name))
+        .filter_map(|(_name, fact)| fact.project.as_ref())
         .collect();
     titles.into_iter().cloned().collect()
 }
@@ -796,9 +820,14 @@ mod tests {
     fn a_feature_that_needs_a_person_is_said_to() {
         let mut asking = claimed("asks");
         asking.needs_person = true;
-        let planned = plan(&[asking], None, None);
-        assert_eq!(planned.features[0].standing, PlannedStanding::NeedsYou);
-        assert_eq!(planned.features[0].note, "needs you");
+        let planned = plan(&[asking, card("later", &["asks"])], None, None);
+        let asks = planned
+            .features
+            .iter()
+            .find(|feature| feature.name.as_str() == "asks")
+            .unwrap();
+        assert_eq!(asks.standing, PlannedStanding::NeedsYou);
+        assert_eq!(asks.note, "needs you");
     }
 
     #[test]
@@ -843,6 +872,15 @@ mod tests {
         assert_eq!(work("after"), vec!["free", "then", "after"]);
         assert_eq!(work("base"), Vec::<String>::new());
         assert_eq!(work("nope"), Vec::<String>::new());
+    }
+
+    #[test]
+    fn work_under_way_that_nothing_waits_on_is_left_to_the_under_way_view() {
+        let busy = claimed("busy");
+        let planned = plan(&[busy], None, None);
+        assert_eq!(planned.features.len(), 0);
+        assert_eq!(planned.projects, Vec::<String>::new());
+        assert_eq!(planned.head, "Nothing is planned");
     }
 
     #[test]

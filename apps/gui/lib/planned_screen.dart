@@ -272,16 +272,21 @@ class _PlannedViewState extends State<PlannedView> {
                 style: TextStyle(color: colors.textMuted),
               ),
             ),
+          if (current == null && message != null)
+            Text(message!, style: TextStyle(color: colors.attention)),
           const SizedBox(height: 20),
           Container(
             decoration: BoxDecoration(
               border: Border(top: BorderSide(color: colors.line)),
             ),
             padding: const EdgeInsets.only(top: 20),
-            child: Wrap(
+            child: _Split(
               spacing: 56,
               runSpacing: 28,
-              children: [_alone(colors, shown), _ideas(colors, shown)],
+              parts: [
+                _Part(flex: 1, minWidth: 280, child: _alone(colors, shown)),
+                _Part(flex: 2, minWidth: 300, child: _ideas(colors, shown)),
+              ],
             ),
           ),
         ],
@@ -329,68 +334,13 @@ class _PlannedViewState extends State<PlannedView> {
   Widget _alone(PlumageColors colors, PlannedDto shown) {
     final all = shown.onTheirOwn;
     final listed = showAllAlone ? all : all.take(aloneShown).toList();
-    return ConstrainedBox(
-      constraints: const BoxConstraints(minWidth: 280, maxWidth: 520),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Semantics(
-            header: true,
-            child: Text(
-              'On their own',
-              style: TextStyle(
-                color: colors.text,
-                fontSize: 16,
-                fontWeight: FontWeight.w600,
-              ),
-            ),
-          ),
-          Padding(
-            padding: const EdgeInsets.only(bottom: 6),
-            child: Text(
-              'Small fixes. Nothing waits on them, so a free plume takes the '
-              'next one.',
-              style: TextStyle(color: colors.textMuted, fontSize: 13),
-            ),
-          ),
-          if (all.isEmpty)
-            Text(
-              'No small fixes are waiting.',
-              style: TextStyle(color: colors.textMuted, fontSize: 14),
-            ),
-          for (final one in listed)
-            _Line(
-              label: one.title,
-              onTap: () => showItem(
-                context,
-                widget.desk,
-                one.name,
-                isPaused: widget.isPaused,
-              ),
-            ),
-          if (all.length > aloneShown)
-            TextButton(
-              onPressed: () => setState(() => showAllAlone = !showAllAlone),
-              child: Text(
-                showAllAlone
-                    ? 'Show fewer'
-                    : 'Show ${all.length - aloneShown} more',
-              ),
-            ),
-        ],
-      ),
-    );
-  }
-
-  Widget _ideas(PlumageColors colors, PlannedDto shown) => ConstrainedBox(
-    constraints: const BoxConstraints(minWidth: 300, maxWidth: 760),
-    child: Column(
+    return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         Semantics(
           header: true,
           child: Text(
-            'Ideas',
+            'On their own',
             style: TextStyle(
               color: colors.text,
               fontSize: 16,
@@ -401,20 +351,126 @@ class _PlannedViewState extends State<PlannedView> {
         Padding(
           padding: const EdgeInsets.only(bottom: 6),
           child: Text(
-            'Pulled from each project’s own tracker. The choice on the right '
-            'is how far an idea goes without you.',
+            'Small fixes. Nothing waits on them, so a free plume takes the '
+            'next one.',
             style: TextStyle(color: colors.textMuted, fontSize: 13),
           ),
         ),
-        if (shown.ideas.isEmpty)
+        if (all.isEmpty)
           Text(
-            'No project has ideas coming in.',
+            'No small fixes are waiting.',
             style: TextStyle(color: colors.textMuted, fontSize: 14),
           ),
-        for (final idea in shown.ideas)
-          _Idea(idea: idea, onLevel: (level) => setLevel(idea, level)),
+        for (final one in listed)
+          _Line(
+            label: one.title,
+            onTap: () => showItem(
+              context,
+              widget.desk,
+              one.name,
+              isPaused: widget.isPaused,
+            ),
+          ),
+        if (all.length > aloneShown)
+          TextButton(
+            onPressed: () => setState(() => showAllAlone = !showAllAlone),
+            child: Text(
+              showAllAlone
+                  ? 'Show fewer'
+                  : 'Show ${all.length - aloneShown} more',
+            ),
+          ),
       ],
-    ),
+    );
+  }
+
+  Widget _ideas(PlumageColors colors, PlannedDto shown) => Column(
+    crossAxisAlignment: CrossAxisAlignment.stretch,
+    children: [
+      Semantics(
+        header: true,
+        child: Text(
+          'Ideas',
+          style: TextStyle(
+            color: colors.text,
+            fontSize: 16,
+            fontWeight: FontWeight.w600,
+          ),
+        ),
+      ),
+      Padding(
+        padding: const EdgeInsets.only(bottom: 6),
+        child: Text(
+          'Pulled from each project’s own tracker. The choice on the right '
+          'is how far an idea goes without you.',
+          style: TextStyle(color: colors.textMuted, fontSize: 13),
+        ),
+      ),
+      if (shown.ideas.isEmpty)
+        Text(
+          'No project has ideas coming in.',
+          style: TextStyle(color: colors.textMuted, fontSize: 14),
+        ),
+      for (final idea in shown.ideas)
+        _Idea(idea: idea, onLevel: (level) => setLevel(idea, level)),
+    ],
+  );
+}
+
+class _Part {
+  const _Part({
+    required this.flex,
+    required this.minWidth,
+    required this.child,
+  });
+
+  final int flex;
+  final double minWidth;
+  final Widget child;
+}
+
+class _Split extends StatelessWidget {
+  const _Split({
+    required this.parts,
+    required this.spacing,
+    required this.runSpacing,
+  });
+
+  final List<_Part> parts;
+  final double spacing;
+  final double runSpacing;
+
+  @override
+  Widget build(BuildContext context) => LayoutBuilder(
+    builder: (context, box) {
+      final needed =
+          parts.fold<double>(0, (sum, part) => sum + part.minWidth) +
+          spacing * (parts.length - 1);
+      if (box.maxWidth >= needed) {
+        return Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            for (final (index, part) in parts.indexed) ...[
+              if (index > 0) SizedBox(width: spacing),
+              Expanded(flex: part.flex, child: part.child),
+            ],
+          ],
+        );
+      }
+      return Wrap(
+        spacing: spacing,
+        runSpacing: runSpacing,
+        children: [
+          for (final part in parts)
+            SizedBox(
+              width: box.maxWidth < part.minWidth
+                  ? box.maxWidth
+                  : box.maxWidth.clamp(part.minWidth, 620.0),
+              child: part.child,
+            ),
+        ],
+      );
+    },
   );
 }
 
@@ -447,13 +503,15 @@ class _Choice extends StatelessWidget {
           child: Container(
             constraints: const BoxConstraints(minHeight: 44),
             padding: const EdgeInsets.symmetric(horizontal: 16),
-            alignment: Alignment.center,
-            child: Text(
-              label,
-              style: TextStyle(
-                color: colors.text,
-                fontSize: 14,
-                fontWeight: FontWeight.w500,
+            child: Center(
+              widthFactor: 1,
+              child: Text(
+                label,
+                style: TextStyle(
+                  color: colors.text,
+                  fontSize: 14,
+                  fontWeight: FontWeight.w500,
+                ),
               ),
             ),
           ),
@@ -598,13 +656,15 @@ class _LevelButton extends StatelessWidget {
           child: Container(
             constraints: const BoxConstraints(minHeight: 44),
             padding: const EdgeInsets.symmetric(horizontal: 12),
-            alignment: Alignment.center,
-            child: Text(
-              label,
-              style: TextStyle(
-                color: isSelected ? colors.text : colors.textMuted,
-                fontSize: 13,
-                fontWeight: FontWeight.w500,
+            child: Center(
+              widthFactor: 1,
+              child: Text(
+                label,
+                style: TextStyle(
+                  color: isSelected ? colors.text : colors.textMuted,
+                  fontSize: 13,
+                  fontWeight: FontWeight.w500,
+                ),
               ),
             ),
           ),
@@ -641,12 +701,13 @@ class _Chosen extends StatelessWidget {
         color: colors.panel,
         borderRadius: BorderRadius.circular(16),
       ),
-      child: Wrap(
+      child: _Split(
         spacing: 40,
         runSpacing: 20,
-        children: [
-          ConstrainedBox(
-            constraints: const BoxConstraints(minWidth: 340, maxWidth: 620),
+        parts: [
+          _Part(
+            flex: 2,
+            minWidth: 340,
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
@@ -683,12 +744,14 @@ class _Chosen extends StatelessWidget {
                     child: Container(
                       constraints: const BoxConstraints(minHeight: 44),
                       padding: const EdgeInsets.symmetric(horizontal: 18),
-                      alignment: Alignment.center,
-                      child: Text(
-                        aimWords(feature, aiming),
-                        style: TextStyle(
-                          color: aiming ? colors.text : colors.onAccent,
-                          fontWeight: FontWeight.w600,
+                      child: Center(
+                        widthFactor: 1,
+                        child: Text(
+                          aimWords(feature, aiming),
+                          style: TextStyle(
+                            color: aiming ? colors.text : colors.onAccent,
+                            fontWeight: FontWeight.w600,
+                          ),
                         ),
                       ),
                     ),
@@ -705,23 +768,31 @@ class _Chosen extends StatelessWidget {
               ],
             ),
           ),
-          _Related(
-            heading: feature.first.isEmpty
-                ? 'Nothing has to happen first'
-                : 'What has to happen first',
-            items: feature.first,
-            numbered: true,
-            from: feature.project,
-            onPick: onPick,
+          _Part(
+            flex: 1,
+            minWidth: 260,
+            child: _Related(
+              heading: feature.first.isEmpty
+                  ? 'Nothing has to happen first'
+                  : 'What has to happen first',
+              items: feature.first,
+              numbered: true,
+              from: feature.project,
+              onPick: onPick,
+            ),
           ),
-          _Related(
-            heading: feature.frees.isEmpty
-                ? 'Nothing waits on it'
-                : 'What it frees',
-            items: feature.frees,
-            numbered: false,
-            from: feature.project,
-            onPick: onPick,
+          _Part(
+            flex: 1,
+            minWidth: 260,
+            child: _Related(
+              heading: feature.frees.isEmpty
+                  ? 'Nothing waits on it'
+                  : 'What it frees',
+              items: feature.frees,
+              numbered: false,
+              from: feature.project,
+              onPick: onPick,
+            ),
           ),
         ],
       ),
@@ -747,78 +818,74 @@ class _Related extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final colors = PlumageTheme.of(context);
-    return ConstrainedBox(
-      constraints: const BoxConstraints(minWidth: 260, maxWidth: 340),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Semantics(
-            header: true,
-            child: Text(
-              heading,
-              style: TextStyle(
-                color: colors.text,
-                fontSize: 14,
-                fontWeight: FontWeight.w600,
-              ),
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Semantics(
+          header: true,
+          child: Text(
+            heading,
+            style: TextStyle(
+              color: colors.text,
+              fontSize: 14,
+              fontWeight: FontWeight.w600,
             ),
           ),
-          const SizedBox(height: 6),
-          for (final (index, item) in items.indexed)
-            Semantics(
-              button: true,
-              label:
-                  '${numbered ? '${index + 1}. ' : ''}${item.title}, '
-                  '${numbered ? item.note : item.project ?? item.note}',
-              excludeSemantics: true,
+        ),
+        const SizedBox(height: 6),
+        for (final (index, item) in items.indexed)
+          Semantics(
+            button: true,
+            label:
+                '${numbered ? '${index + 1}. ' : ''}${item.title}, '
+                '${numbered ? item.note : item.project ?? item.note}',
+            excludeSemantics: true,
+            onTap: () => onPick(item.name),
+            child: InkWell(
               onTap: () => onPick(item.name),
-              child: InkWell(
-                onTap: () => onPick(item.name),
-                child: Container(
-                  constraints: const BoxConstraints(minHeight: 32),
-                  padding: const EdgeInsets.symmetric(vertical: 5),
-                  child: Row(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      if (numbered)
-                        SizedBox(
-                          width: 28,
-                          child: Text(
-                            '${index + 1}',
-                            style: TextStyle(color: colors.textMuted),
-                          ),
-                        ),
-                      Expanded(
-                        child: Text.rich(
-                          TextSpan(
-                            children: [
-                              TextSpan(text: item.title),
-                              TextSpan(
-                                text: numbered
-                                    ? ' ${item.note}'
-                                    : item.project != null &&
-                                          item.project != from
-                                    ? ' ${item.project}'
-                                    : '',
-                                style: TextStyle(
-                                  color: numbered
-                                      ? noteColor(colors, item.standing)
-                                      : colors.textMuted,
-                                  fontSize: 13,
-                                ),
-                              ),
-                            ],
-                          ),
-                          style: TextStyle(color: colors.text, fontSize: 14),
+              child: Container(
+                constraints: const BoxConstraints(minHeight: 32),
+                padding: const EdgeInsets.symmetric(vertical: 5),
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    if (numbered)
+                      SizedBox(
+                        width: 28,
+                        child: Text(
+                          '${index + 1}',
+                          style: TextStyle(color: colors.textMuted),
                         ),
                       ),
-                    ],
-                  ),
+                    Expanded(
+                      child: Text.rich(
+                        TextSpan(
+                          children: [
+                            TextSpan(text: item.title),
+                            TextSpan(
+                              text: numbered
+                                  ? ' ${item.note}'
+                                  : item.project != null && item.project != from
+                                  ? ' ${item.project}'
+                                  : '',
+                              style: TextStyle(
+                                color: numbered
+                                    ? noteColor(colors, item.standing)
+                                    : colors.textMuted,
+                                fontSize: 13,
+                              ),
+                            ),
+                          ],
+                        ),
+                        style: TextStyle(color: colors.text, fontSize: 14),
+                      ),
+                    ),
+                  ],
                 ),
               ),
             ),
-        ],
-      ),
+          ),
+      ],
     );
   }
 }

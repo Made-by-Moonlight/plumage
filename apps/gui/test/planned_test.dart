@@ -313,4 +313,47 @@ void main() {
     expect(find.text('25 features planned, 7 can start now'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
+
+  testWidgets('buttons hug their words and sit side by side at 1440', (
+    tester,
+  ) async {
+    await shown(tester);
+    final all = tester.getSize(find.text('All projects').hitTestable().first);
+    expect(all.width, lessThan(300));
+
+    final aim = tester.getRect(
+      find.ancestor(
+        of: find.text('Finish this first'),
+        matching: find.byType(InkWell),
+      ),
+    );
+    expect(aim.width, lessThan(300));
+
+    await tester.ensureVisible(find.text('Ideas'));
+    await tester.pumpAndSettle();
+    final keep = tester.getRect(find.text('Keep').first);
+    final build = tester.getRect(find.text('Build it').first);
+    expect(keep.top, build.top);
+    expect(keep.left, lessThan(build.left));
+  });
+
+  testWidgets('the chosen panel has three columns and ideas sit beside the '
+      'small fixes at 1440', (tester) async {
+    await shown(tester);
+    final first = tester.getTopLeft(
+      find.textContaining(RegExp('happen first')).first,
+    );
+    final frees = tester.getTopLeft(
+      find.textContaining(RegExp('What it frees|Nothing waits on it')).first,
+    );
+    expect(first.dy, frees.dy);
+    expect(first.dx, lessThan(frees.dx));
+
+    await tester.ensureVisible(find.text('Ideas'));
+    await tester.pumpAndSettle();
+    final alone = tester.getTopLeft(find.text('On their own'));
+    final ideas = tester.getTopLeft(find.text('Ideas'));
+    expect(alone.dy, ideas.dy);
+    expect(alone.dx, lessThan(ideas.dx));
+  });
 }
