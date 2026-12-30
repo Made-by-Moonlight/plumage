@@ -161,31 +161,37 @@ impl<S: ItemStore + UsageStore + ChatStore, C: Clock> SubmitItem<'_, S, C> {
         let mut changes = Vec::new();
         let mut rework = None;
         if judgement.verdict == Verdict::Fail {
-            let earlier = match backlog
-                .reworked_by(verified)
-                .and_then(|before| backlog.latest_verification_of(before))
-            {
-                Some(before) => self
+            let mut before = Vec::new();
+            let mut judged_before = verified;
+            while let Some(put_right) = backlog.reworked_by(judged_before) {
+                judged_before = put_right;
+                let Some(verification) = backlog.latest_verification_of(put_right) else {
+                    continue;
+                };
+                let detail = self
                     .store
-                    .detail(before)
+                    .detail(verification)
                     .await
                     .map_err(unavailable)?
                     .filter(|detail| match &detail.item.state {
                         ItemState::Done(completion) => completion.verdict == Some(Verdict::Fail),
                         ItemState::Open | ItemState::Waiting(_) | ItemState::Claimed(_) => false,
                     })
-                    .and_then(|detail| detail.result)
-                    .map(|result| (before.clone(), result.summary, result.results)),
-                None => None,
-            };
-            let earlier = earlier
-                .as_ref()
+                    .and_then(|detail| detail.result);
+                if let Some(result) = detail {
+                    before.push((verification.clone(), result.summary, result.results));
+                }
+            }
+            before.reverse();
+            let earlier: Vec<FailedVerdict<'_>> = before
+                .iter()
                 .map(|(verification, reasons, results)| FailedVerdict {
                     verification,
                     reasons,
                     results: results.as_ref(),
-                });
-            let (item, entry) = backlog.rework_for(&work.item, name, earlier, &result, plume);
+                })
+                .collect();
+            let (item, entry) = backlog.rework_for(&work.item, name, &earlier, &result, plume);
             rework = Some(item.name.clone());
             let revision = find(&all, &item.name).map(|stored| stored.revision);
             let question = match revision {
