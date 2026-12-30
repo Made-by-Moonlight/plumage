@@ -3,11 +3,11 @@ use std::collections::BTreeSet;
 use plumage_backend_app::{ChatStore, ChatWriteError, IdeasWrite, ItemStore};
 use plumage_backend_domain::Task;
 use plumage_kernel::{
-    Awaited, ChatImage, ChatMessage, ChatProposal, Decision, DecisionId, Design, DesignPreview,
-    DraftItem, GateChange, GateKind, GateRecord, Handled, ItemName, Line, MergeGates, Outcome,
-    PlumeName, Preview, PreviewFailure, Previewed, Project, ProjectId, Prose, QuestionId, Recorded,
-    ReplyHold, RepoName, Ruling, SentItem, SignOff, Title, UnixMillis, Work, WorkId, WorkIdeas,
-    WorkState,
+    Awaited, ChatImage, ChatMessage, ChatProposal, CheckCommand, Decision, DecisionId, Design,
+    DesignPreview, DraftItem, Gate, GateChange, GateKind, GateRecord, Handled, ItemName, Line,
+    MergeGates, Micros, Outcome, PlumeName, Preview, PreviewFailure, Previewed, Project, ProjectId,
+    Prose, QuestionId, Recorded, ReplyHold, RepoName, Ruling, SentItem, SignOff, Title, UnixMillis,
+    Work, WorkId, WorkIdeas, WorkState,
 };
 
 pub use crate::item_store_contract::Breach;
@@ -334,7 +334,7 @@ async fn keeps_the_gates_of_a_project_with_each_change<S: ChatStore>(
 
     let without = valid(standard.changed(GateChange::Remove(GateKind::DesignSignOff)))?;
     let record = GateRecord::of(
-        GateChange::Remove(GateKind::DesignSignOff),
+        &GateChange::Remove(GateKind::DesignSignOff),
         valid(PlumeName::parse("sam"))?,
         UnixMillis::new(9),
     );
@@ -350,6 +350,35 @@ async fn keeps_the_gates_of_a_project_with_each_change<S: ChatStore>(
     ensure(untouched.as_ref() == Some(&standard), check, &untouched)?;
     let changes = must(store.merge_gate_changes(&gated).await, check)?;
     ensure(changes == vec![record.clone()], check, &changes)?;
+
+    let added = GateChange::Add {
+        gate: Gate::RunCommand(valid(CheckCommand::parse("just test: all"))?),
+        place: Some(4),
+    };
+    let with_command = valid(without.changed(added.clone()))?;
+    let with_limit = valid(with_command.changed(GateChange::Add {
+        gate: Gate::CostLimit(Micros(2_500_000)),
+        place: None,
+    }))?;
+    let added_record = GateRecord::of(&added, valid(PlumeName::parse("sam"))?, UnixMillis::new(10));
+    must(
+        store
+            .change_merge_gates(&gated, &without, &with_limit, &added_record)
+            .await,
+        check,
+    )?;
+    let kept_with_settings = must(store.merge_gates(&gated).await, check)?;
+    ensure(
+        kept_with_settings.as_ref() == Some(&with_limit),
+        check,
+        &kept_with_settings,
+    )?;
+    must(
+        store
+            .change_merge_gates(&gated, &with_limit, &without, &record)
+            .await,
+        check,
+    )?;
 
     let stale = store
         .change_merge_gates(&gated, &standard, &standard, &record)

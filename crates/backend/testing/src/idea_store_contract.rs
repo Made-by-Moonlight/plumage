@@ -68,7 +68,12 @@ async fn keeps_a_source_for_a_known_project_only<S: IdeaStore + ChatStore>(
         check,
         "ghost",
     )?;
-    let expected = source(&shop)?;
+    let expected = IdeaSource {
+        host: IdeaHost::Linear,
+        owner: valid(TrackerName::parse("eng"))?,
+        repo: valid(TrackerName::parse("all"))?,
+        ..source(&shop)?
+    };
     ensure(
         must(store.keep_idea_source(&expected).await, check)?,
         check,
@@ -77,10 +82,9 @@ async fn keeps_a_source_for_a_known_project_only<S: IdeaStore + ChatStore>(
     must(store.keep_idea_tag(&shop, Some("\"v1\"")).await, check)?;
     let sources = must(store.idea_sources().await, check)?;
     ensure(
-        sources.iter().any(|(kept, tag)| {
-            kept == &source(&shop).unwrap_or_else(|_| kept.clone())
-                && tag.as_deref() == Some("\"v1\"")
-        }),
+        sources
+            .iter()
+            .any(|(kept, tag)| kept == &expected && tag.as_deref() == Some("\"v1\"")),
         check,
         &sources,
     )

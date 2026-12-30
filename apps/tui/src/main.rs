@@ -562,26 +562,28 @@ enum IdeasCommand {
     )]
     Show { project: ProjectId },
     #[command(
-        about = "Name the GitHub repo or GitLab project a project's ideas come from. Only issues \
-                 written or approved with a level label by the people named come in, and issues \
-                 open now come in as Keep."
+        about = "Name the GitHub repo, GitLab project or Linear team or project a project's \
+                 ideas come from. Only issues written or approved with a level label by the \
+                 people named come in, and issues open now come in as Keep."
     )]
     Connect {
         project: ProjectId,
         #[arg(
-            help = "The repo, as OWNER/REPO; on GitLab, GROUP/PROJECT or GROUP/SUBGROUP/PROJECT"
+            help = "The repo, as OWNER/REPO; on GitLab, GROUP/PROJECT or GROUP/SUBGROUP/PROJECT; \
+                    on Linear a team's key, or TEAM/PROJECT with the slug of one of its projects"
         )]
         repo: String,
         #[arg(
             long = "on",
             default_value = "github",
-            help = "Where the issues are: github or gitlab (gitlab.com)"
+            help = "Where the issues are: github, gitlab (gitlab.com) or linear"
         )]
         host: IdeaHost,
         #[arg(
             long = "person",
             help = "A login whose issues and labels count; repeat for more. The repo's owner if \
-                    left out, which on GitLab names a person only when the project is theirs"
+                    left out, which on GitLab names a person only when the project is theirs. \
+                    On Linear the display name of a person; required"
         )]
         people: Vec<TrackerName>,
         #[arg(long = "as", help = AS_PERSON)]
@@ -617,13 +619,24 @@ enum GatesCommand {
     List { project: ProjectId },
     #[command(
         about = "Add a gate, at a place counted from 1 or last. The first three places are always \
-                 fits-on-main, checks-are-green and matches-its-spec."
+                 fits-on-main, checks-are-green and matches-its-spec. Run a command and Cost \
+                 limit take a setting after a colon: run-command:just test, cost-limit:5.00."
     )]
     Add {
         project: ProjectId,
         gate: String,
         #[arg(long, help = "The place to put it at; last if left out")]
         place: Option<usize>,
+        #[arg(long = "as", help = AS_PERSON)]
+        person: Option<PlumeName>,
+    },
+    #[command(
+        about = "Change the setting of a gate the project has, where it is: the command of \
+                 run-command:COMMAND or the dollars of cost-limit:DOLLARS."
+    )]
+    Set {
+        project: ProjectId,
+        gate: String,
         #[arg(long = "as", help = AS_PERSON)]
         person: Option<PlumeName>,
     },
@@ -737,7 +750,8 @@ enum ProjectCommand {
         subcommand,
         about = "Show or change a project's merge gates: what work must pass before it merges by \
                  itself. The gates are fits-on-main, checks-are-green, matches-its-spec, \
-                 design-sign-off and your-approval."
+                 design-sign-off and your-approval, and the ones a project adds: run-command and \
+                 cost-limit."
     )]
     Gates(GatesCommand),
     #[command(

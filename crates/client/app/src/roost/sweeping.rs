@@ -1,4 +1,4 @@
-use super::keeper::Keeper;
+use super::keeper::{Desk, Keeper};
 use super::trouble::Trouble;
 use crate::{
     Duty, Place, ResourceLimit, RoostPorts, Toolchain, ToolchainVariable, Workspaces as _,
@@ -33,7 +33,7 @@ pub(super) fn with_build_jobs(toolchain: Toolchain, limit: Option<ResourceLimit>
     }])
 }
 
-impl<P: RoostPorts> Keeper<P> {
+impl<P: RoostPorts> Desk<P> {
     /// Adds the shared compiler cache to what a person set, which wins where both name a variable.
     pub(super) fn with_shared_cache(&self, toolchain: Toolchain) -> Toolchain {
         let Some(folder) = self.ports.pace().disk.compiler_cache.as_ref() else {
@@ -53,7 +53,9 @@ impl<P: RoostPorts> Keeper<P> {
             .collect();
         toolchain.with_variables(missing)
     }
+}
 
+impl<P: RoostPorts> Keeper<P> {
     /// Once the plume holds no item, removes the build output its item left, and then the build
     /// output of the oldest workspaces while all of them take more than the limit. A failure is
     /// told to a person and tried again with the next item.

@@ -1223,6 +1223,22 @@ mod project {
             api.disconnect_ideas(&sam(), &project()).await,
             Err(ProjectApiError::InvalidFields(_))
         ));
+
+        api.connect_ideas(
+            &sam(),
+            &project(),
+            IdeaHost::Linear,
+            &login("eng"),
+            &login("all"),
+            &[login("ada")],
+        )
+        .await
+        .unwrap();
+        let linear = api.read_ideas(&project()).await.unwrap().source.unwrap();
+        assert_eq!(
+            (linear.host, linear.owner, linear.repo),
+            (IdeaHost::Linear, login("eng"), login("all"))
+        );
     }
 
     #[tokio::test]
@@ -1262,6 +1278,57 @@ mod project {
             .await
             .unwrap();
         assert_eq!(loose.in_order(), plumage_kernel::GateKind::ALL);
+    }
+
+    #[tokio::test]
+    async fn run_a_command_and_cost_limit_are_added_set_moved_and_removed_over_the_wire() {
+        use plumage_kernel::{Gate, GateChange, GateKind, Micros};
+        let (_chat, api) = designer_chat().await;
+        let sam = PlumeName::parse("sam").unwrap();
+        let command = Gate::parse("run-command:just gate").unwrap();
+        let limit = Gate::CostLimit(Micros(5_000_000));
+
+        for gate in [command.clone(), limit] {
+            api.change_merge_gates(&project(), GateChange::Add { gate, place: None }, &sam)
+                .await
+                .unwrap();
+        }
+        let set = api
+            .change_merge_gates(
+                &project(),
+                GateChange::Set(Gate::CostLimit(Micros(7_500_000))),
+                &sam,
+            )
+            .await
+            .unwrap();
+        assert_eq!(
+            set.gates.gates().last(),
+            Some(&Gate::CostLimit(Micros(7_500_000)))
+        );
+        let moved = api
+            .change_merge_gates(
+                &project(),
+                GateChange::Move {
+                    gate: GateKind::CostLimit,
+                    place: 4,
+                },
+                &sam,
+            )
+            .await
+            .unwrap();
+        assert_eq!(moved.gates.in_order()[3], GateKind::CostLimit);
+        assert_eq!(api.merge_gates(&project()).await.unwrap(), moved);
+        assert!(moved.gates.gates().contains(&command));
+        assert_eq!(moved.changes.len(), 4);
+
+        for kind in [GateKind::RunCommand, GateKind::CostLimit] {
+            api.change_merge_gates(&project(), GateChange::Remove(kind), &sam)
+                .await
+                .unwrap();
+        }
+        let left = api.merge_gates(&project()).await.unwrap();
+        assert!(!left.gates.has(GateKind::RunCommand));
+        assert!(!left.gates.has(GateKind::CostLimit));
     }
 
     #[tokio::test]

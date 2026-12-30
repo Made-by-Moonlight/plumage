@@ -147,6 +147,7 @@ mod planned_actions {
         for (host, owner, label) in [
             (IdeaHost::GitHub, "made", "GitHub made/plumage #5"),
             (IdeaHost::GitLab, "made/sub", "GitLab made/sub/plumage #5"),
+            (IdeaHost::Linear, "plu", "Linear PLU-5"),
         ] {
             let screen = Screen::new();
             let id = ProjectId::parse("plumage").unwrap();

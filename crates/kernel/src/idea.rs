@@ -74,10 +74,11 @@ impl FromStr for IdeaLevel {
 pub enum IdeaHost {
     GitHub,
     GitLab,
+    Linear,
 }
 
 impl IdeaHost {
-    pub const ALL: [IdeaHost; 2] = [IdeaHost::GitHub, IdeaHost::GitLab];
+    pub const ALL: [IdeaHost; 3] = [IdeaHost::GitHub, IdeaHost::GitLab, IdeaHost::Linear];
 }
 
 impl fmt::Display for IdeaHost {
@@ -85,13 +86,14 @@ impl fmt::Display for IdeaHost {
         f.write_str(match self {
             IdeaHost::GitHub => "github",
             IdeaHost::GitLab => "gitlab",
+            IdeaHost::Linear => "linear",
         })
     }
 }
 
 /// Why a word is not a tracker.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
-#[error("{0:?} is not a tracker for ideas; use github or gitlab")]
+#[error("{0:?} is not a tracker for ideas; use github, gitlab or linear")]
 pub struct IdeaHostError(String);
 
 impl FromStr for IdeaHost {
@@ -177,9 +179,13 @@ impl fmt::Display for TrackerName {
     }
 }
 
-/// A GitHub repo or GitLab project a project's ideas come from, and the people whose word counts
-/// there. Only an issue one of them wrote, or approved with a level label, is ever read by an
-/// agent.
+/// The `repo` of a Linear source that takes in a whole team and not one of its projects.
+pub const WHOLE_TEAM: &str = "all";
+
+/// Where a project's ideas come from, and the people whose word counts there. On GitHub and GitLab
+/// it is a repo or project, `owner` and `repo`. On Linear `owner` is a team's key and `repo` is
+/// the slug of one of its projects, or `WHOLE_TEAM`. Only an issue one of them wrote, or approved
+/// with a level label, is ever read by an agent.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct IdeaSource {
     pub project: ProjectId,
@@ -205,7 +211,12 @@ impl IdeaSource {
                 "https://gitlab.com/{}/{}/-/issues/{number}",
                 self.owner, self.repo
             ),
+            IdeaHost::Linear => format!("https://linear.app/issue/{}-{number}", self.owner),
         }
+    }
+
+    pub fn is_whole_team(&self) -> bool {
+        self.repo.as_str() == WHOLE_TEAM
     }
 }
 
@@ -319,6 +330,11 @@ mod tests {
             source(IdeaHost::GitLab).issue_url(7),
             "https://gitlab.com/acme/tools/widgets/-/issues/7"
         );
+        assert_eq!(
+            source(IdeaHost::Linear).issue_url(7),
+            "https://linear.app/issue/acme/tools-7"
+        );
+        assert_eq!(" Linear ".parse(), Ok(IdeaHost::Linear));
         assert_eq!("GitLab".parse(), Ok(IdeaHost::GitLab));
         assert!("bitbucket".parse::<IdeaHost>().is_err());
     }

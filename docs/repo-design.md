@@ -347,9 +347,11 @@ So prose is fixed and small, and enforced by `just check`:
   against the base commit. If any path under `[guarded]` in
   `tools/rules.toml` changed (the checker, its rules, lint and toolchain
   config, CI, agent settings, the allowed prose), it mentions the owners and
-  shows the diff: as one updated comment on a pull request, or as a new issue
-  for a direct push to `main`. It doesn't block anything; it makes sure a
-  loosened rule can't land unnoticed. `just guarded-diff` previews it locally.
+  shows the diff as one updated comment on a pull request. A push to `main`
+  opens no issue: Plumage holds work that changes guarded files at the gate
+  Your approval before it merges. The workflow doesn't block anything; it
+  makes sure a loosened rule can't land unnoticed. `just guarded-diff`
+  previews it locally.
 
 ## 11. Open questions
 

@@ -19,6 +19,7 @@ mod planned;
 mod question;
 mod semantic;
 mod standing;
+mod stored_data;
 mod under_way;
 
 pub use age::{age_label, span_label};
@@ -64,6 +65,7 @@ pub use semantic::{is_semantic, pull_title};
 pub use standing::{
     BoardWork, CONTEXT_LIMIT, KnownFact, OpenThread, clipped, knowing, standing_line,
 };
+pub use stored_data::StoredData;
 pub use under_way::{
     Attention, BUCKETS, Feature, GateStop, Home, ProjectFeatures, SignOff, Stretch, Thread,
     UnderWay, family_names,

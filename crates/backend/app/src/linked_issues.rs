@@ -77,8 +77,8 @@ impl<S: ItemStore + IdeaStore, T: Tracker> ReadLinkedIssues<'_, S, T> {
                 .collect()
         };
         for issue in issues {
-            let outcome = match idea_source_of(&issue, &sources) {
-                Some((source, number)) => self.vouched(source, number).await?,
+            let outcome = match idea_sources_of(&issue, &sources) {
+                Some((found, number)) => self.vouched(&found, number).await?,
                 None => self.tracker.read(&issue).await,
             };
             read.push(LinkedIssue {
@@ -90,52 +90,72 @@ impl<S: ItemStore + IdeaStore, T: Tracker> ReadLinkedIssues<'_, S, T> {
     }
 }
 
-fn idea_source_of<'a>(
+fn idea_sources_of<'a>(
     issue: &IssueRef,
     sources: &'a [IdeaSource],
-) -> Option<(&'a IdeaSource, u64)> {
-    match issue {
+) -> Option<(Vec<&'a IdeaSource>, u64)> {
+    let (found, number): (Vec<&IdeaSource>, u64) = match issue {
         IssueRef::GitHub {
             owner,
             repo,
             number,
-        } => sources
-            .iter()
-            .find(|source| {
-                source.host == IdeaHost::GitHub
-                    && source.owner.as_str().eq_ignore_ascii_case(owner)
-                    && source.repo.as_str().eq_ignore_ascii_case(repo)
-            })
-            .map(|source| (source, *number)),
-        IssueRef::GitLab { project, number } => sources
-            .iter()
-            .find(|source| {
-                source.host == IdeaHost::GitLab
-                    && format!("{}/{}", source.owner, source.repo).eq_ignore_ascii_case(project)
-            })
-            .map(|source| (source, *number)),
-        IssueRef::Linear { .. } => None,
-    }
+        } => (
+            sources
+                .iter()
+                .filter(|source| {
+                    source.host == IdeaHost::GitHub
+                        && source.owner.as_str().eq_ignore_ascii_case(owner)
+                        && source.repo.as_str().eq_ignore_ascii_case(repo)
+                })
+                .collect(),
+            *number,
+        ),
+        IssueRef::GitLab { project, number } => (
+            sources
+                .iter()
+                .filter(|source| {
+                    source.host == IdeaHost::GitLab
+                        && format!("{}/{}", source.owner, source.repo).eq_ignore_ascii_case(project)
+                })
+                .collect(),
+            *number,
+        ),
+        IssueRef::Linear { team, number, .. } => (
+            sources
+                .iter()
+                .filter(|source| {
+                    source.host == IdeaHost::Linear
+                        && source.owner.as_str().eq_ignore_ascii_case(team)
+                })
+                .collect(),
+            *number,
+        ),
+    };
+    (!found.is_empty()).then_some((found, number))
 }
 
 impl<S: ItemStore + IdeaStore, T: Tracker> ReadLinkedIssues<'_, S, T> {
     async fn vouched(
         &self,
-        source: &IdeaSource,
+        sources: &[&IdeaSource],
         number: u64,
     ) -> Result<Result<TrackedIssue, TrackerError>, ReadLinkedIssuesError> {
-        let ideas = self.store.ideas(&source.project).await.map_err(
-            |ItemStoreError::Unavailable(fault)| ReadLinkedIssuesError::Unavailable(fault),
-        )?;
-        Ok(ideas
-            .into_iter()
-            .find(|idea| idea.number == number)
-            .and_then(|idea| idea.vouched)
-            .map(|text| TrackedIssue {
-                title: text.title,
-                body: text.body,
-                state: "open".to_owned(),
-            })
-            .ok_or(TrackerError::NoAccess))
+        for source in sources {
+            let ideas = self.store.ideas(&source.project).await.map_err(
+                |ItemStoreError::Unavailable(fault)| ReadLinkedIssuesError::Unavailable(fault),
+            )?;
+            let text = ideas
+                .into_iter()
+                .find(|idea| idea.number == number)
+                .and_then(|idea| idea.vouched);
+            if let Some(text) = text {
+                return Ok(Ok(TrackedIssue {
+                    title: text.title,
+                    body: text.body,
+                    state: "open".to_owned(),
+                }));
+            }
+        }
+        Ok(Err(TrackerError::NoAccess))
     }
 }

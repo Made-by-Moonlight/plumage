@@ -40,11 +40,11 @@ fn gate_records(sent: &[pb::GateChangeRecord]) -> Result<Vec<GateRecord>, WireEr
 }
 
 fn gates_of(sent: &[String]) -> Result<MergeGates, WireError> {
-    let kinds = sent
+    let gates = sent
         .iter()
-        .map(|slug| wire::gate("gates", slug))
+        .map(|text| wire::gate_with_setting("gates", text))
         .collect::<Result<Vec<_>, _>>()?;
-    MergeGates::parse(kinds).map_err(|source| WireError::BadGates { source })
+    MergeGates::parse(gates).map_err(|source| WireError::BadGates { source })
 }
 
 fn project_gates(
@@ -59,20 +59,21 @@ fn project_gates(
 
 fn gate_change_request(
     project: &ProjectId,
-    change: GateChange,
+    change: &GateChange,
     by: &PlumeName,
 ) -> pb::ChangeMergeGatesRequest {
     use pb::change_merge_gates_request::Operation;
     let (operation, gate, place) = match change {
-        GateChange::Add { gate, place } => (Operation::Add, gate, place),
-        GateChange::Remove(gate) => (Operation::Remove, gate, None),
-        GateChange::Move { gate, place } => (Operation::Move, gate, Some(place)),
+        GateChange::Add { gate, place } => (Operation::Add, gate.text(), *place),
+        GateChange::Set(gate) => (Operation::Set, gate.text(), None),
+        GateChange::Remove(gate) => (Operation::Remove, gate.slug().to_owned(), None),
+        GateChange::Move { gate, place } => (Operation::Move, gate.slug().to_owned(), Some(*place)),
     };
     pb::ChangeMergeGatesRequest {
         project: project.to_string(),
         by: by.to_string(),
         operation: operation.into(),
-        gate: gate.slug().to_owned(),
+        gate,
         place: place.map_or(0, |place| u32::try_from(place).unwrap_or(u32::MAX)),
     }
 }
@@ -112,6 +113,7 @@ fn wire_idea_host(host: IdeaHost) -> pb::IdeaHost {
     match host {
         IdeaHost::GitHub => pb::IdeaHost::Github,
         IdeaHost::GitLab => pb::IdeaHost::Gitlab,
+        IdeaHost::Linear => pb::IdeaHost::Linear,
     }
 }
 
@@ -119,6 +121,7 @@ fn idea_host(host: pb::IdeaHost) -> IdeaHost {
     match host {
         pb::IdeaHost::Unspecified | pb::IdeaHost::Github => IdeaHost::GitHub,
         pb::IdeaHost::Gitlab => IdeaHost::GitLab,
+        pb::IdeaHost::Linear => IdeaHost::Linear,
     }
 }
 
@@ -1305,7 +1308,7 @@ impl ProjectApi for GrpcBoardApi {
         let response = self
             .project
             .clone()
-            .change_merge_gates(gate_change_request(project, change, by))
+            .change_merge_gates(gate_change_request(project, &change, by))
             .await
             .map_err(into_project_error)?
             .into_inner();
