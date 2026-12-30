@@ -94,6 +94,7 @@ mod roost {
             commit: None,
             evidence: None,
             points: Vec::new(),
+            results: None,
         })
     }
 
@@ -588,6 +589,7 @@ mod roost {
             commit: None,
             evidence: None,
             points: Vec::new(),
+            results: None,
         });
         agent([WHOAMI, verdict])
     }
@@ -775,6 +777,7 @@ mod roost {
                 commit: None,
                 evidence: None,
                 points: Vec::new(),
+                results: None,
             });
             world.0.harnesses.next_agent(agent([WHOAMI, judge]));
             world.0.harnesses.next_agent(agent([
