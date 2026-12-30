@@ -29,9 +29,9 @@ mod workspace;
 pub use agent::{
     AgentAnswer, AgentCall, AgentSession, AskPersonError, Assignment, Beginning, BrainCallError,
     BrainLearn, ChatJob, Division, FilesKept, Finished, GiveBackError, Handoff, Inquiry, Job,
-    OpenSessionError, Parent, ReadCheckout, ReadRepoError, SaveHandoffError, SayStatusError, Seat,
-    SignedDesign, SplitWorkError, Standing, SubmitWorkError, SuggestWorkError, Whoami, WhoamiError,
-    WithdrawError, WorkspaceProblem, WriteReplyError,
+    OpenSessionError, Parent, PointAnswer, ReadCheckout, ReadRepoError, SaveHandoffError,
+    SayStatusError, Seat, SignedDesign, SplitWorkError, Standing, SubmitWorkError,
+    SuggestWorkError, Whoami, WhoamiError, WithdrawError, WorkspaceProblem, WriteReplyError,
 };
 pub use atlas::{
     AreaFocus, AtlasActions, Clusters, LoadClustersError, LoadFocusError, LoadLineageError,

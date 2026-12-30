@@ -18,8 +18,8 @@ use super::chat::ChatJob;
 use super::reply::{ReadRepoError, WriteReplyError};
 use super::session::{
     AgentSession, AskPersonError, Division, FilesKept, GiveBackError, Handoff, Inquiry,
-    SaveHandoffError, SayStatusError, SplitWorkError, SubmitWorkError, SuggestWorkError, Whoami,
-    WhoamiError, WithdrawError,
+    PointAnswer, SaveHandoffError, SayStatusError, SplitWorkError, SubmitWorkError,
+    SuggestWorkError, Whoami, WhoamiError, WithdrawError,
 };
 use crate::PICTURES_FOLDER;
 use crate::check::last_of;
@@ -63,6 +63,8 @@ pub enum AgentCall {
         /// How a builder knows that the default branch already makes the outcome true, when it
         /// changed nothing.
         evidence: Option<Prose>,
+        /// A builder's answer for each point its work will be judged on.
+        points: Vec<PointAnswer>,
     },
     Ask(Inquiry),
     /// The question this session was to explain needs no answer.
@@ -252,8 +254,9 @@ impl<B: BoardApi + BrainApi, W: Workspaces> AgentSession<B, W> {
                 verdict,
                 commit,
                 evidence,
+                points,
             } => match self
-                .submit_or_deliver(summary, verdict, commit.as_ref(), evidence)
+                .submit_answering(summary, verdict, commit.as_ref(), evidence, &points)
                 .await
             {
                 Ok(()) if verdict.is_some() => {
@@ -494,6 +497,20 @@ fn submission_refused(error: &SubmitWorkError) -> String {
         ),
         SubmitWorkError::NotRecorded(why) => because("Not submitted", why),
         SubmitWorkError::NotJudged(why) => because("Your verdict was not recorded", why),
+        SubmitWorkError::PointsMissing { points } => {
+            let listed: Vec<String> = points
+                .iter()
+                .map(|(number, point)| format!("{number}: {point}"))
+                .collect();
+            format!(
+                "Not submitted, because you gave no answer for these points the verifier will \
+                 judge: {}. Nothing is lost. Look for each in your code as it is now, then call \
+                 `submit` again with `points` holding an answer for every point, listed or not: \
+                 its `point` number, how it is `met`, and the `test` that shows it or why there \
+                 is none.",
+                listed.join("; ")
+            )
+        }
         SubmitWorkError::Unchecked => "Not submitted, because the work names no checks, so none \
              of the checks its repo expects ever ran on it, and nothing shows they pass. Do not \
              pass it: call `submit` again with `verdict` set to `fail`, and say in `summary` that \
@@ -928,7 +945,12 @@ impl Content {
         self.list("Where to look", &brief.paths);
         self.list("Out of scope", &brief.out_of_scope);
         self.list("Checks that must pass", &brief.checks);
-        self.list("The verifier will judge", &brief.judge);
+        if !brief.judge.is_empty() {
+            self.line("The verifier will judge:");
+            for (index, point) in brief.judge.iter().enumerate() {
+                self.line(format_args!("- {}. {point}", index + 1));
+            }
+        }
         self.field("Verified after merge because", brief.verify.reason());
     }
 
@@ -1367,6 +1389,11 @@ fn brief(assignment: &Assignment) -> String {
                  merged: a failed verdict puts it right with a rework.",
             );
         }
+        if let Some(verdict) = last_verdict(work) {
+            content.line("");
+            content.line("The last verdict, on the work this one puts right:");
+            content.line(verdict);
+        }
         if let Some(checked) = checked {
             content.ran(checked, commit.as_str(), item);
         }
@@ -1378,6 +1405,19 @@ fn brief(assignment: &Assignment) -> String {
     text.push_str("\n\n");
     text.push_str(&content.0);
     text
+}
+
+fn last_verdict(work: &ItemDetail) -> Option<&Prose> {
+    work.links.reworks.as_ref()?;
+    work.progress
+        .iter()
+        .rev()
+        .filter(|entry| {
+            entry.branch.is_none()
+                && entry.commit == work.brief.base_commit
+                && entry.done.is_failed_verdict()
+        })
+        .find_map(|entry| entry.learned.as_ref())
 }
 
 fn crossings_text(crossings: &[Crossing]) -> String {
@@ -1505,13 +1545,21 @@ fn build_steps(
         "\n{LOOK_FIRST}\n\nDo this:\n\
          1. Work only in that folder, and make the item's outcome true. Nothing more.\n\
          2. Run the item's checks until they pass.\n\
-         3. Commit on that branch. If you are not allowed to write to `.git`, leave the files as \
+         3. Check your own work. Read the outcome, every point under `The verifier will judge` and \
+         every point of the linked issues, and look for each in the code as it is now, not from \
+         memory. Look for what would make it false: other callers, the failure path, an empty or \
+         older record, two things at once, the other database, the fakes. Give each point that \
+         can have one a test, and make sure the test fails without your change. Fix what you \
+         find, and run the checks again.\n\
+         4. Commit on that branch. If you are not allowed to write to `.git`, leave the files as \
          they are and give `submit` a `commit`, the subject line for them: Plumage commits them \
          when you submit. Word it as this repo words its commits. Do not push, merge or open a pull \
          request.\n\
-         4. {WRITE_BRAIN}\n\
-         5. Call `submit` and say what is now true. Then end your turn. Plumage runs the checks \
-         again, in a clean copy without the files git ignores.\n\n\
+         5. {WRITE_BRAIN}\n\
+         6. Call `submit` and say what is now true. Give `points`: for each numbered point under \
+         `The verifier will judge`, how it is met and the test that shows it, or why there is \
+         none. A submit that leaves one out is refused. Then end your turn. Plumage runs the \
+         checks again, in a clean copy without the files git ignores.\n\n\
          Call `status` with your phase and one line each time you start something new, and with \
          an `issue` when something is in your way. It tells people how you are doing, and it \
          does not keep your claim alive.\n\
@@ -1556,6 +1604,10 @@ fn explain_steps(assignment: &Assignment, question: &Question) -> String {
         folder = assignment.workspace.display(),
     )
 }
+
+const LAST_VERDICT: &str = "This work puts right what an earlier verdict faulted, given below under \
+     `The last verdict`. A point that verdict did not fault passed then. If you fail one now, say \
+     what changed since.\n";
 
 const CHECKS_RAN: &str = "Checks Plumage ran";
 
@@ -1618,6 +1670,10 @@ fn review_steps(
     } else {
         &[]
     };
+    let rework = match last_verdict(work) {
+        Some(_) => LAST_VERDICT,
+        None => "",
+    };
     let work = work.card.name.as_str();
     let against = "its outcome and every point listed for the verifier";
     let checks = checks_step(work, against, checked, unchecked);
@@ -1632,12 +1688,15 @@ fn review_steps(
          {LOOK_FIRST}\n\n\
          Do this:\n\
          1. Find out for yourself whether the outcome of {work} is true. Do not rely on what its \
-         builder says.\n\
+         builder says. Where it answers each point, take every answer as a claim to test, not as \
+         proof: find the test it names, and see that it fails without the change.\n\
          2. {checks}\n\
          3. Do not fix anything.\n\
          4. Call `submit`. Set `verdict` to `pass` only if the outcome is true, no check failed \
          and every point holds, and to `fail` otherwise. In `summary`, give your reason for each \
-         point: if it is a fail, the next builder has only that to go by. Then end your turn.\n\n\
+         point: if it is a fail, the next builder has only that to go by. Go through every point \
+         even after one has failed, so that the next builder gets the whole list at once. Then \
+         end your turn.\n\n\
          {work} was built from {sources}. Judge whether its own outcome is true, and read the rest \
          as context for that. Never fail the work for something listed under `Out of scope`, or \
          for something that belongs to another item.\n\
@@ -1645,7 +1704,7 @@ fn review_steps(
          did not get it wrong, so do not fail it. Call `ask` instead and name the disagreement: \
          what each source says, and which one the work follows. Then end your turn. Fail the work \
          only when it misses what the sources agree on.\n\n\
-         {SANDBOXED}\n\
+         {rework}{SANDBOXED}\n\
          If your verdict depends on what was meant, and neither the repo nor the items tell you, call \
          `ask`. {HOW_TO_ASK} A person answers, and the item goes on \
          later. Then end your turn.\n\

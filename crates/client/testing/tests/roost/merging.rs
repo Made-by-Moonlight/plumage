@@ -22,6 +22,7 @@ pub(super) fn judges(verdict: Verdict) -> FakeAgent {
         verdict: Some(verdict),
         commit: None,
         evidence: None,
+        points: Vec::new(),
     });
     agent([WHOAMI, judge])
 }

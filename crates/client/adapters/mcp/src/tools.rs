@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
 use plumage_client_app::{
-    AgentCall, BrainLearn, Division, Draft, Handoff, Inquiry, Reply, StatusSaid,
+    AgentCall, BrainLearn, Division, Draft, Handoff, Inquiry, PointAnswer, Reply, StatusSaid,
 };
 use plumage_client_domain::{Brief, Links};
 use plumage_kernel::{
@@ -43,6 +43,7 @@ const DRAFTS: &str = "drafts";
 const FILE_UNDER: &str = "file_under";
 const VERDICT: &str = "verdict";
 const CHOICES: &str = "choices";
+const POINTS: &str = "points";
 
 const DEFAULT_RECALL_LIMIT: usize = 10;
 const MAX_RECALL_LIMIT: usize = 50;
@@ -110,6 +111,15 @@ struct SubmitArguments {
     verdict: Option<VerdictArgument>,
     commit: Option<String>,
     evidence: Option<String>,
+    points: Option<Vec<PointArgument>>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PointArgument {
+    point: usize,
+    met: String,
+    test: String,
 }
 
 #[derive(Deserialize)]
@@ -427,26 +437,7 @@ pub(crate) fn parse(tool: &str, arguments: Map<String, Value>) -> Result<AgentCa
             }))
         }
         STATUS => Ok(AgentCall::Status(reported(read(arguments)?)?)),
-        SUBMIT => {
-            let SubmitArguments {
-                summary,
-                verdict,
-                commit,
-                evidence,
-            } = read(arguments)?;
-            Ok(AgentCall::Submit {
-                evidence: optional("evidence", evidence)?,
-                summary: prose("summary", &summary)?,
-                verdict: verdict.map(|verdict| match verdict {
-                    VerdictArgument::Pass => Verdict::Pass,
-                    VerdictArgument::Fail => Verdict::Fail,
-                }),
-                commit: commit
-                    .filter(|commit| !commit.trim().is_empty())
-                    .map(|commit| text("commit", Line::parse(&commit)))
-                    .transpose()?,
-            })
-        }
+        SUBMIT => submit_call(arguments),
         ASK => {
             let AskArguments {
                 question,
@@ -606,6 +597,40 @@ fn status_tool() -> Tool {
     )
 }
 
+fn submit_call(arguments: Map<String, Value>) -> Result<AgentCall, CallProblem> {
+    let SubmitArguments {
+        summary,
+        verdict,
+        commit,
+        evidence,
+        points,
+    } = read(arguments)?;
+    let points = points
+        .unwrap_or_default()
+        .iter()
+        .map(|given| {
+            Ok(PointAnswer {
+                point: given.point,
+                met: prose("met", &given.met)?,
+                test: prose("test", &given.test)?,
+            })
+        })
+        .collect::<Result<_, _>>()?;
+    Ok(AgentCall::Submit {
+        points,
+        evidence: optional("evidence", evidence)?,
+        summary: prose("summary", &summary)?,
+        verdict: verdict.map(|verdict| match verdict {
+            VerdictArgument::Pass => Verdict::Pass,
+            VerdictArgument::Fail => Verdict::Fail,
+        }),
+        commit: commit
+            .filter(|commit| !commit.trim().is_empty())
+            .map(|commit| text("commit", Line::parse(&commit)))
+            .transpose()?,
+    })
+}
+
 fn submit_tool() -> Tool {
     tool(
         SUBMIT,
@@ -631,6 +656,11 @@ fn submit_tool() -> Tool {
                 "Builder only, when the default branch already makes the outcome true and you \
                      changed nothing: how you know, point by point. Without it, work that \
                      changes nothing is refused.",
+            ),
+            (
+                POINTS,
+                "Builder only, when the item lists points the verifier will judge: an answer for \
+                     each, by its number. A submit that leaves one out is refused.",
             ),
         ],
     )
@@ -1023,6 +1053,22 @@ fn field_schema(field: &str, meaning: &str) -> Value {
                     "leads_to": {"type": "string", "description": "What happens then."},
                 },
                 "required": ["choice", "leads_to"],
+                "additionalProperties": false,
+            });
+            json!({"type": "array", "items": items, "description": meaning})
+        }
+        POINTS => {
+            let items = json!({
+                "type": "object",
+                "properties": {
+                    "point": {"type": "integer", "description": "The point's number."},
+                    "met": {"type": "string", "description": "How the work meets it."},
+                    "test": {
+                        "type": "string",
+                        "description": "The test that shows it, or why there is none.",
+                    },
+                },
+                "required": ["point", "met", "test"],
                 "additionalProperties": false,
             });
             json!({"type": "array", "items": items, "description": meaning})
@@ -1425,6 +1471,60 @@ mod tests {
                 AgentCall::Submit { evidence, .. }
                     if evidence.as_ref().map(plumage_kernel::Prose::as_str) == expected
             ));
+        }
+    }
+
+    #[test]
+    fn a_submit_carries_an_answer_for_each_point() {
+        let arguments = json!({
+            "summary": "x",
+            "points": [
+                {"point": 2, "met": "It lasts.", "test": "token_lasts"},
+                {"point": 1, "met": "Revoked.", "test": "none: nothing to run"},
+            ],
+        });
+        let AgentCall::Submit { points, .. } = parse("submit", object(arguments)).unwrap() else {
+            panic!("expected a submit");
+        };
+        let points: Vec<_> = points
+            .iter()
+            .map(|answer| (answer.point, answer.met.as_str(), answer.test.as_str()))
+            .collect();
+        assert_eq!(
+            points,
+            [
+                (2, "It lasts.", "token_lasts"),
+                (1, "Revoked.", "none: nothing to run")
+            ]
+        );
+        let AgentCall::Submit { points, .. } =
+            parse("submit", object(json!({"summary": "x"}))).unwrap()
+        else {
+            panic!("expected a submit");
+        };
+        assert_eq!(points.len(), 0);
+    }
+
+    #[test]
+    fn a_wrong_answer_for_a_point_says_what_is_wrong() {
+        for (point, part) in [
+            (json!({"point": 1, "met": "x"}), "missing field `test`"),
+            (
+                json!({"point": 1, "met": " ", "test": "x"}),
+                "`met` is wrong",
+            ),
+            (
+                json!({"point": 1, "met": "x", "test": ""}),
+                "`test` is wrong",
+            ),
+            (
+                json!({"point": "one", "met": "x", "test": "y"}),
+                "invalid type",
+            ),
+        ] {
+            let arguments = json!({"summary": "x", "points": [point]});
+            let problem = parse("submit", object(arguments)).unwrap_err().to_string();
+            assert!(problem.contains(part), "{problem}");
         }
     }
 
