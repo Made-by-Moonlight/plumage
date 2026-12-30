@@ -2,12 +2,13 @@ use plumage_client_app::RemoteAddress;
 
 use crate::programs::Programs;
 
-const NO_LOGIN: [&str; 5] = [
+const NO_LOGIN: [&str; 6] = [
     "could not read Username",
     "could not read Password",
     "unable to get password from user",
     "Authentication failed",
     "terminal prompts disabled",
+    "Git credentials for ",
 ];
 
 const HELPERS: [&str; 2] = ["gh", "glab"];
