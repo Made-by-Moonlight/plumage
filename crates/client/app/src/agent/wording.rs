@@ -1377,7 +1377,11 @@ fn last_verdict(work: &ItemDetail) -> Option<&Prose> {
     work.progress
         .iter()
         .rev()
-        .filter(|entry| entry.branch.is_none() && entry.commit == work.brief.base_commit)
+        .filter(|entry| {
+            entry.branch.is_none()
+                && entry.commit == work.brief.base_commit
+                && entry.done.is_failed_verdict()
+        })
         .find_map(|entry| entry.learned.as_ref())
 }
 

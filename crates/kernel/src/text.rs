@@ -430,6 +430,21 @@ impl Prose {
 }
 
 impl Prose {
+    /// For the progress log of work a verifier judged and failed, which is how a rework's checker
+    /// finds the last verdict.
+    pub fn judged_and_failed(
+        by: &impl fmt::Display,
+        judged: &impl fmt::Display,
+        verification: &impl fmt::Display,
+    ) -> String {
+        format!("{by} judged {judged} for {verification}{FAILED_VERDICT_ENDING}")
+    }
+
+    /// Whether this is the note of a failed verdict, as `judged_and_failed` words it.
+    pub fn is_failed_verdict(&self) -> bool {
+        self.0.ends_with(FAILED_VERDICT_ENDING)
+    }
+
     /// For the progress log of a rework opened on work that was already verified.
     pub fn rework_opened(reason: ReworkReason) -> Self {
         Self(match reason {
@@ -452,6 +467,7 @@ impl Prose {
     }
 }
 
+const FAILED_VERDICT_ENDING: &str = ", and it failed.";
 const MOST_OF_EACH_VERDICT: usize = 450;
 const MOST_OF_EACH_DELIVERY: usize = 4_800;
 const MOST_OF_A_SUMMARY: usize = 2_000;
@@ -655,6 +671,31 @@ mod tests {
         Outcome, Prose, QuestionText, Remark, RepoName, TextError,
     };
     use crate::{DecisionId, ItemName, QuestionId, ReworkStuck};
+
+    #[test]
+    fn a_failed_verdict_note_is_known_and_others_are_not() {
+        let item = ItemName::parse("a").unwrap();
+        let note = Prose::judged_and_failed(&"snowy", &item, &"verify-a");
+
+        assert!(Prose::parse(&note).unwrap().is_failed_verdict());
+        assert!(
+            !Prose::parse("Asked a person, as q1: why?")
+                .unwrap()
+                .is_failed_verdict()
+        );
+    }
+
+    #[test]
+    fn answers_for_many_long_points_still_fit_in_a_summary() {
+        let summary = Prose::parse("Done.").unwrap();
+        let point = Line::parse(&"é".repeat(200)).unwrap();
+        let text = Prose::parse(&"é".repeat(3_000)).unwrap();
+        let answers: Vec<_> = (0..120).map(|_| (&point, &text, &text)).collect();
+
+        let out = Prose::answered_point_by_point(&summary, &answers);
+
+        assert_eq!(Prose::parse(out.as_str()), Ok(out));
+    }
 
     #[test]
     fn the_longest_question_and_answer_still_fit_in_the_log() {

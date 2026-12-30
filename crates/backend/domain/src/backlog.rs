@@ -494,10 +494,7 @@ impl<'a> Backlog<'a> {
         judged: &WorkResult,
         by: &PlumeName,
     ) -> (Item, ProgressEntry) {
-        let judged_what = format!(
-            "{by} judged {} for {verification}, and it failed.",
-            failed.name
-        );
+        let judged_what = Prose::judged_and_failed(by, &failed.name, verification);
         let entry = ProgressEntry {
             by: by.clone(),
             at: self.now,

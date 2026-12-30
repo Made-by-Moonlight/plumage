@@ -1375,6 +1375,86 @@ mod agent_session {
         }
     }
 
+    fn checker_brief_of_rework_noted(notes: &[(&str, &str)]) -> String {
+        let world = World::new();
+        world.add_judging("a", &POINTS);
+        let mut first = world.working("barn");
+        world.files.write(first.folder(), "feature", "half right");
+        submit_answering(
+            &mut first,
+            &[answer(1, "Yes.", "one"), answer(2, "Yes.", "two")],
+        )
+        .unwrap();
+        world.board.finish(&name("a"));
+        let failed = world.item("a").result.unwrap().final_commit.unwrap();
+        let links = Links {
+            reworks: Some(name("a")),
+            ..Links::default()
+        };
+        world.add_from("a-rework-1", links, Some(failed.clone()));
+        block_on(world.board.claim(&name("a-rework-1"), &plume("snowy"))).unwrap();
+        for (done, learned) in notes {
+            let note = ProgressNote {
+                done: prose(done),
+                learned: Some(prose(learned)),
+                left: None,
+                branch: None,
+                commit: Some(failed.clone()),
+            };
+            block_on(
+                world
+                    .board
+                    .save_progress(&name("a-rework-1"), &plume("snowy"), &note),
+            )
+            .unwrap();
+        }
+        block_on(world.board.act(
+            &name("a-rework-1"),
+            &plume("snowy"),
+            ClaimAction::Release(plumage_kernel::ReleaseReason::GaveUp),
+        ))
+        .unwrap();
+        let mut second = world.working("barn");
+        world.files.write(second.folder(), "feature", "all right");
+        submit_answering(
+            &mut second,
+            &[answer(1, "Yes.", "one"), answer(2, "Yes.", "two")],
+        )
+        .unwrap();
+        world.board.finish(&name("a-rework-1"));
+        world.add("verify-a-rework-1", Some("a-rework-1"), Links::default());
+        let mut checker = world.open("tawny");
+        say(&mut checker, AgentCall::Whoami).text
+    }
+
+    #[test]
+    fn a_later_note_that_is_no_verdict_does_not_replace_the_last_verdict() {
+        let brief = checker_brief_of_rework_noted(&[
+            (
+                "snowy judged a for verify-a, and it failed.",
+                "Point 2 fails: the expiry ignores the clock.",
+            ),
+            (
+                "Asked a person, as q1: is this fine?",
+                "The builder's own summary.",
+            ),
+        ]);
+
+        assert!(brief.contains("| Point 2 fails: the expiry ignores the clock."));
+        assert!(!brief.contains("| The builder's own summary."));
+    }
+
+    #[test]
+    fn a_rework_opened_for_a_conflict_is_given_no_last_verdict() {
+        let brief = checker_brief_of_rework_noted(&[(
+            "Opened because the verified work no longer merges cleanly into the default branch.",
+            "CONFLICT in feature",
+        )]);
+
+        assert!(!brief.contains("The last verdict"));
+        assert!(!brief.contains("CONFLICT in feature"));
+    }
+
     #[test]
     fn the_checker_of_first_work_is_given_no_last_verdict() {
         let world = World::with_item("a");
