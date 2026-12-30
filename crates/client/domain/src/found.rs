@@ -71,7 +71,7 @@ pub fn read_in_full_hint(lines: &[String]) -> Option<&'static str> {
         None
     } else {
         Some(
-            "Read one in full: `plumage project PROJECT --work WORK`, with the two ids before the colon.",
+            "Read one in full: `plumage project PROJECT --work WORK`, with PROJECT and WORK from the start of its line, written project/work.",
         )
     }
 }

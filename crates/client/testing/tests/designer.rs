@@ -8,20 +8,21 @@ mod designer {
 
     use futures_executor::block_on;
     use plumage_client_app::{
-        AgentAnswer, AgentCall, AgentSession, Assignee, BrainCallError, CheckRunner as _,
-        CheckoutError, Clock as _, CommandAccess, DesignerContext, DrawError, Freshness, Keeper,
-        Place, PlumageCommand, PlumeSetup, ProjectApi as _, REMOTE_CUT_OFF, ReadRepoError,
-        ReadingOrder, RemoteAddress, Reply, RepoSource, Role, Roost, Seat, Standing, Toolchain,
-        Workspaces, WriteReplyError,
+        AgentAnswer, AgentCall, AgentSession, Assignee, BoardApi as _, BrainCallError, BrainLearn,
+        CheckRunner as _, CheckoutError, Clock as _, CommandAccess, DesignerContext, DesignerKnows,
+        Draft, DrawError, Freshness, Keeper, Place, PlumageCommand, PlumeSetup, ProjectApi as _,
+        REMOTE_CUT_OFF, ReadRepoError, ReadingOrder, RemoteAddress, Reply, RepoSource, Role, Roost,
+        Seat, Standing, Toolchain, Workspaces, WriteReplyError,
     };
+    use plumage_client_domain::{Brief, Card, CardState, Links};
     use plumage_client_testing::workspace_contract::{DEFAULT_BRANCH, Hands as _};
     use plumage_client_testing::{
         FakeAgent, FakeBoardApi, FakeClock, FakeEnding, FakeRoostPorts, FakeStep, FakeWorkspaces,
     };
     use plumage_kernel::{
-        BrainEntry, ChatFiling, ChatImage, DecisionId, DraftItem, EntryKind, EntryName, ItemName,
-        PlumeName, Preview, Project, ProjectId, Prose, RepoName, Ruling, Title, TokenUsage,
-        UnixMillis, Work, WorkId, WorkState,
+        BrainEntry, ChatFiling, ChatImage, CommitId, DecisionId, DraftItem, EntryKind, EntryName,
+        ItemLevel, ItemName, Outcome, PlumeName, Preview, Project, ProjectId, Prose, RepoName,
+        Ruling, Title, TokenUsage, UnixMillis, Work, WorkId, WorkState,
     };
 
     const HOUR: Duration = Duration::from_hours(1);
@@ -417,7 +418,7 @@ mod designer {
         block_on(session.answer(AgentCall::Whoami)).text
     }
 
-    fn known_for(ports: &FakeRoostPorts) -> String {
+    fn known_with_entries(ports: &FakeRoostPorts) -> DesignerKnows {
         let brief = block_on(
             ports
                 .projects
@@ -431,6 +432,42 @@ mod designer {
             }
             .run(&brief, &[repo()]),
         )
+    }
+
+    fn known_for(ports: &FakeRoostPorts) -> String {
+        known_with_entries(ports).text
+    }
+
+    fn on_the_board(ports: &FakeRoostPorts, raw: &str, change: impl FnOnce(&mut Card)) {
+        let name = ItemName::parse(raw).unwrap();
+        block_on(ports.board.add(&Draft {
+            name: name.clone(),
+            title: Title::parse(&format!("Work {raw}")).unwrap(),
+            verifies: None,
+            level: ItemLevel::Standard,
+            tags: Vec::new(),
+            brief: Brief {
+                outcome: Some(Outcome::parse("The piece exists.").unwrap()),
+                repo: Some(repo()),
+                ..Brief::default()
+            },
+            links: Links {
+                project: Some(project()),
+                ..Links::default()
+            },
+        }))
+        .unwrap();
+        ports.board.change_card(&name, change);
+    }
+
+    fn under_way(card: &mut Card) {
+        card.state = CardState::Claimed {
+            plume: owl(),
+            renewed_at: UnixMillis::new(1),
+            paused: None,
+            failed_tries: 0,
+            craft: None,
+        };
     }
 
     #[test]
@@ -447,7 +484,9 @@ mod designer {
             "{known}"
         );
         assert!(
-            known.contains("How things stand: 2 open. Waiting for the person: none."),
+            known.contains(
+                "How things stand: 2 open. 0 under way on the board. Waiting for the person: none."
+            ),
             "{known}"
         );
         assert!(known.contains("`plumage find WORDS`"), "{known}");
@@ -463,10 +502,60 @@ mod designer {
         waiting.waiting = Some(plumage_kernel::QuestionId::parse("login-q1").unwrap());
         ports.projects = ports.projects.clone().with_work(waiting);
         said(&ports, "store");
+        on_the_board(&ports, "search", under_way);
+        on_the_board(&ports, "billing", |card| card.needs_person = true);
+        on_the_board(&ports, "export", |card| {
+            card.repo_gap = Some(plumage_client_domain::RepoGap::NamesNone);
+        });
         let known = known_for(&ports);
         assert!(
-            known.contains("3 open. Waiting for the person (1): \"The login\"."),
+            known.contains("3 open. 1 under way on the board. Waiting for the person (2): \"The login\", \"Work billing\"."),
             "{known}"
+        );
+        assert!(known.contains("Stuck (1): \"Work export\"."), "{known}");
+    }
+
+    #[test]
+    fn a_fact_written_under_the_name_of_one_a_designer_was_given_replaces_it() {
+        let ports = chat_ports();
+        ports.board.put_brain_entry(fact(
+            "likes-short-answers",
+            "The person wants short answers and no lists.",
+        ));
+        said(&ports, "store");
+        let knows = known_with_entries(&ports);
+        let brief = block_on(
+            ports
+                .projects
+                .read_work_brief(&project(), &WorkId::parse("store").unwrap()),
+        )
+        .unwrap();
+        let mut session = AgentSession::chatting(
+            ports.board.clone(),
+            FakeWorkspaces::new(),
+            seat(),
+            "/checks/owl/plumage".into(),
+            brief,
+        )
+        .seeing(knows.seen);
+        block_on(session.learn(BrainLearn {
+            name: EntryName::parse("likes-short-answers").unwrap(),
+            kind: EntryKind::Feature,
+            text: Prose::parse("The person now wants long, detailed answers.").unwrap(),
+            repos: vec![repo()],
+            paths: Vec::new(),
+            tags: Vec::new(),
+            links: Vec::new(),
+            confirmed_by: Some(CommitId::parse(&"b".repeat(40)).unwrap()),
+        }))
+        .unwrap();
+        let kept = ports
+            .board
+            .brain_entry(&EntryName::parse("likes-short-answers").unwrap())
+            .unwrap();
+        assert_eq!(
+            kept.text.as_str(),
+            "The person now wants long, detailed answers."
         );
     }
 
@@ -482,6 +571,13 @@ mod designer {
                 .projects
                 .clone()
                 .with_work(work_named(&format!("thread-{number}-{}", "long".repeat(5))));
+            on_the_board(&ports, &format!("under-way-{number}"), under_way);
+            on_the_board(&ports, &format!("waiting-{number}"), |card| {
+                card.needs_person = true;
+            });
+            on_the_board(&ports, &format!("stuck-{number}"), |card| {
+                card.repo_gap = Some(plumage_client_domain::RepoGap::NamesNone);
+            });
         }
         said(&ports, "store");
         let known = known_for(&ports);
@@ -490,6 +586,9 @@ mod designer {
             "{known}"
         );
         assert!(known.contains("| - fact-"), "{known}");
+        assert!(known.contains("60 under way on the board."), "{known}");
+        assert!(known.contains("Waiting for the person (60)"), "{known}");
+        assert!(known.contains("Stuck (60)"), "{known}");
         let without = chatting_with(&ports, "");
         let with = chatting_with(&ports, &known);
         assert!(

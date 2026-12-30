@@ -140,7 +140,8 @@ impl<P: RoostPorts> Keeper<P> {
         .await;
         let session =
             AgentSession::chatting(board, workspaces, seat, folder.clone(), brief.clone())
-                .knowing(known)
+                .knowing(known.text)
+                .seeing(known.seen)
                 .reading(freshness.clone())
                 .checking_with(self.ports.checks().programs(&self.toolchain()));
         let admitted = self.ports.door().admit(session)?;

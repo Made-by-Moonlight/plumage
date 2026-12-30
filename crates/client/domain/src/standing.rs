@@ -1,6 +1,9 @@
+use crate::{Card, CardState};
+
 pub const CONTEXT_LIMIT: usize = 2_000;
 
 const STUCK_AFTER_MS: i64 = 3_600_000;
+const FAILED_TRIES_STUCK: u32 = 2;
 const NAMED_AT_MOST: usize = 4;
 const TITLE_AT_MOST: usize = 50;
 const HOW_TO_LOOK_FOR_MORE: &str = "More: `plumage find WORDS` searches the chat, decisions and \
@@ -14,16 +17,52 @@ pub struct OpenThread {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BoardWork {
+    pub title: String,
+    pub under_way: bool,
+    pub waits_for_person: bool,
+    pub stuck: bool,
+}
+
+impl BoardWork {
+    pub fn of(card: &Card) -> Option<Self> {
+        let finished = matches!(card.state, CardState::Done { .. }) && card.merge_wait.is_none();
+        if card.withdrawn.is_some() || finished {
+            return None;
+        }
+        let failed_often = matches!(
+            card.state,
+            CardState::Claimed { failed_tries, .. } if failed_tries >= FAILED_TRIES_STUCK
+        );
+        Some(Self {
+            title: card.title.as_str().to_owned(),
+            under_way: matches!(card.state, CardState::Claimed { .. }),
+            waits_for_person: card.reason_for_person().is_some(),
+            stuck: failed_often
+                || card.repo_gap.is_some()
+                || !card.given_up.is_empty()
+                || !card.waits_on_withdrawn.is_empty(),
+        })
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct KnownFact {
     pub name: String,
     pub text: String,
 }
 
-pub fn standing_line(threads: &[OpenThread]) -> String {
+pub fn standing_line(threads: &[OpenThread], board: &[BoardWork]) -> String {
     let waiting: Vec<&str> = threads
         .iter()
         .filter(|thread| thread.waits_for_person)
         .map(|thread| thread.title.as_str())
+        .chain(
+            board
+                .iter()
+                .filter(|work| work.waits_for_person)
+                .map(|work| work.title.as_str()),
+        )
         .collect();
     let stuck: Vec<&str> = threads
         .iter()
@@ -33,10 +72,20 @@ pub fn standing_line(threads: &[OpenThread]) -> String {
                 .is_some_and(|waited| waited >= STUCK_AFTER_MS)
         })
         .map(|thread| thread.title.as_str())
+        .chain(
+            board
+                .iter()
+                .filter(|work| work.stuck)
+                .map(|work| work.title.as_str()),
+        )
         .collect();
-    let mut line = format!("How things stand: {} open.", threads.len());
+    let under_way = board.iter().filter(|work| work.under_way).count();
+    let mut line = format!(
+        "How things stand: {} open. {under_way} under way on the board.",
+        threads.len()
+    );
     line.push_str(&named(" Waiting for the person", &waiting));
-    line.push_str(&named(" Stuck, with no answer for an hour or more", &stuck));
+    line.push_str(&named(" Stuck", &stuck));
     line
 }
 
@@ -118,24 +167,25 @@ mod tests {
 
     #[test]
     fn standing_counts_open_names_waiting_and_stuck() {
-        let line = standing_line(&[
-            thread("Login", true, None),
-            thread("Billing", false, Some(2 * STUCK_AFTER_MS)),
-            thread("Search", false, Some(1_000)),
-        ]);
+        let line = standing_line(
+            &[
+                thread("Login", true, None),
+                thread("Billing", false, Some(2 * STUCK_AFTER_MS)),
+                thread("Search", false, Some(1_000)),
+            ],
+            &[],
+        );
         assert_eq!(
             line,
-            "How things stand: 3 open. Waiting for the person (1): \"Login\". Stuck, with no \
-             answer for an hour or more (1): \"Billing\"."
+            "How things stand: 3 open. 0 under way on the board. Waiting for the person (1): \"Login\". Stuck (1): \"Billing\"."
         );
     }
 
     #[test]
     fn standing_of_nothing_says_none() {
         assert_eq!(
-            standing_line(&[]),
-            "How things stand: 0 open. Waiting for the person: none. Stuck, with no answer for \
-             an hour or more: none."
+            standing_line(&[], &[]),
+            "How things stand: 0 open. 0 under way on the board. Waiting for the person: none. Stuck: none."
         );
     }
 
@@ -144,7 +194,7 @@ mod tests {
         let many: Vec<OpenThread> = (0..9)
             .map(|number| thread(&format!("OpenThread {number}"), true, None))
             .collect();
-        assert!(standing_line(&many).contains("(9): \"OpenThread 0\", \"OpenThread 1\", \"OpenThread 2\", \"OpenThread 3\" and 5 more."));
+        assert!(standing_line(&many, &[]).contains("(9): \"OpenThread 0\", \"OpenThread 1\", \"OpenThread 2\", \"OpenThread 3\" and 5 more."));
     }
 
     #[test]
@@ -158,7 +208,7 @@ mod tests {
         let threads: Vec<OpenThread> = (0..500)
             .map(|number| thread(&"x".repeat(400 + number), true, Some(STUCK_AFTER_MS)))
             .collect();
-        let text = knowing(&facts, &standing_line(&threads));
+        let text = knowing(&facts, &standing_line(&threads, &[]));
         assert!(text.chars().count() <= CONTEXT_LIMIT);
         assert!(text.ends_with(HOW_TO_LOOK_FOR_MORE));
         assert!(text.lines().all(|line| line.starts_with("| ")));
@@ -201,6 +251,29 @@ mod tests {
                 "| How things stand: 1 open.\n| What is known that fits this message, best match \
                  first:\n| - likes-short-answers: The person wants short answers.\n| {HOW_TO_LOOK_FOR_MORE}"
             )
+        );
+    }
+
+    #[test]
+    fn standing_counts_the_board_work_under_way_waiting_and_stuck() {
+        let work = |title: &str, under_way, waits_for_person, stuck| BoardWork {
+            title: title.to_owned(),
+            under_way,
+            waits_for_person,
+            stuck,
+        };
+        let line = standing_line(
+            &[],
+            &[
+                work("Search", true, false, false),
+                work("Billing", false, true, false),
+                work("Export", false, false, true),
+            ],
+        );
+        assert_eq!(
+            line,
+            "How things stand: 0 open. 1 under way on the board. Waiting for the person (1): \
+             \"Billing\". Stuck (1): \"Export\"."
         );
     }
 }

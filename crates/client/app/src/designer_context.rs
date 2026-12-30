@@ -1,7 +1,7 @@
-use plumage_client_domain::{KnownFact, OpenThread, knowing, standing_line};
-use plumage_kernel::RepoName;
+use plumage_client_domain::{BoardWork, Card, KnownFact, OpenThread, knowing, standing_line};
+use plumage_kernel::{BrainEntry, RepoName};
 
-use crate::{BrainApi, BrainBriefQuery, OpenWork, ProjectApi, WorkBrief};
+use crate::{BoardApi, BrainApi, BrainBriefQuery, OpenWork, ProjectApi, WorkBrief};
 
 const FACTS_ASKED_FOR: usize = 6;
 
@@ -14,14 +14,31 @@ pub struct DesignerContext<'a, B, P> {
     pub projects: &'a P,
 }
 
-impl<B: BrainApi, P: ProjectApi> DesignerContext<'_, B, P> {
-    pub async fn run(&self, brief: &WorkBrief, repos: &[RepoName]) -> String {
-        let facts = self.facts(brief, repos).await;
+/// What a designer is told, and the brain entries it was told of, which its session keeps so that
+/// a fact it writes under one of their names replaces that entry.
+pub struct DesignerKnows {
+    pub text: String,
+    pub seen: Vec<BrainEntry>,
+}
+
+impl<B: BrainApi + BoardApi, P: ProjectApi> DesignerContext<'_, B, P> {
+    pub async fn run(&self, brief: &WorkBrief, repos: &[RepoName]) -> DesignerKnows {
+        let seen = self.entries(brief, repos).await;
+        let facts: Vec<KnownFact> = seen
+            .iter()
+            .map(|entry| KnownFact {
+                name: entry.name.to_string(),
+                text: entry.text.as_str().to_owned(),
+            })
+            .collect();
         let standing = self.standing(brief).await;
-        knowing(&facts, &standing)
+        DesignerKnows {
+            text: knowing(&facts, &standing),
+            seen,
+        }
     }
 
-    async fn facts(&self, brief: &WorkBrief, repos: &[RepoName]) -> Vec<KnownFact> {
+    async fn entries(&self, brief: &WorkBrief, repos: &[RepoName]) -> Vec<BrainEntry> {
         let mut parts = vec![
             brief.project.title.as_str().to_owned(),
             brief.work.label.as_str().to_owned(),
@@ -40,11 +57,8 @@ impl<B: BrainApi, P: ProjectApi> DesignerContext<'_, B, P> {
             Ok(found) => found
                 .entries
                 .into_iter()
-                .filter(|matched| !matched.entry.retired)
-                .map(|matched| KnownFact {
-                    name: matched.entry.name.to_string(),
-                    text: matched.entry.text.as_str().to_owned(),
-                })
+                .map(|matched| matched.entry)
+                .filter(|entry| !entry.retired)
                 .collect(),
             Err(_) => Vec::new(),
         }
@@ -63,9 +77,21 @@ impl<B: BrainApi, P: ProjectApi> DesignerContext<'_, B, P> {
                     .filter(|open| !open.work.id.is_unfiled())
                     .map(|open| thread_of(open, view.now))
                     .collect();
-                standing_line(&threads)
+                standing_line(&threads, &self.board_work(&brief.project.id).await)
             }
             Err(_) => String::new(),
+        }
+    }
+
+    async fn board_work(&self, project: &plumage_kernel::ProjectId) -> Vec<BoardWork> {
+        match self.brain.snapshot().await {
+            Ok(snapshot) => snapshot
+                .cards
+                .iter()
+                .filter(|card: &&Card| card.project.as_ref() == Some(project))
+                .filter_map(BoardWork::of)
+                .collect(),
+            Err(_) => Vec::new(),
         }
     }
 }

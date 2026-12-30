@@ -753,8 +753,9 @@ const CHAT_BRAIN: &str = "Look in the brain first: before you search this machin
      such as a preference or how projects relate, the same way. A decision you record is kept \
      already: do not copy it. One fact per entry, in a sentence or two, named for that fact and \
      linked to the entries it goes with, never a summary. Update the entry that already holds a \
-     fact instead of adding another. Do not write what the code or git history already says, or \
-     a rule a check can enforce.";
+     fact instead of adding another: when what the person says now contradicts an entry you were \
+     given or recalled, `learn` it under that entry's name so it replaces the old one. Do not \
+     write what the code or git history already says, or a rule a check can enforce.";
 
 const CHAT_PROPOSE: &str = "When the person and you have agreed on a decision, do not wait: in \
      the same answer put it in `decision` and the work items that carry it out in `drafts`, each \

@@ -1171,6 +1171,36 @@ mod tests {
     }
 
     #[test]
+    fn find_looks_through_the_decisions_of_a_thread_too() {
+        let mut shown = view();
+        shown.ideas.push(WorkIdeas {
+            work: "tokens".parse().unwrap(),
+            decisions: vec![plumage_kernel::Decision {
+                id: "tokens-d1".parse().unwrap(),
+                answers: None,
+                first: plumage_kernel::Recorded {
+                    by: "heron".parse().unwrap(),
+                    at: UnixMillis::new(100_000),
+                    ruling: Ruling {
+                        decided: Line::parse("Rotate daily").unwrap(),
+                        why: "Old tokens leak.".parse().unwrap(),
+                        considered: Vec::new(),
+                    },
+                },
+                edits: Vec::new(),
+            }],
+            proposals: Vec::new(),
+            sent: Vec::new(),
+        });
+        let found = plumage_client_app::find_lines(&["leak".to_owned()], &searchable_in(&shown));
+        assert_eq!(found.len(), 1, "{found:?}");
+        assert!(
+            found[0].starts_with("plumage/tokens decision heron:"),
+            "{found:?}"
+        );
+    }
+
+    #[test]
     fn labels_each_message_with_its_work_and_shows_a_question_in_one_line() {
         let text = view_text(&view(), &[], None, false);
         assert!(text.contains("heron on Token rotation, "));

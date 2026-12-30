@@ -590,6 +590,16 @@ impl<B: BoardApi, W: Workspaces> AgentSession<B, W> {
         self
     }
 
+    /// Records the brain entries a designer was told of, so that a fact it writes under one of
+    /// their names replaces that entry instead of being merged with it.
+    #[must_use]
+    pub fn seeing(mut self, entries: Vec<BrainEntry>) -> Self {
+        for entry in entries {
+            self.seen_entries.insert(entry.name.clone(), entry);
+        }
+        self
+    }
+
     /// Tells a designer's session that its folder is not the latest default branch.
     #[must_use]
     pub fn reading(mut self, freshness: Freshness) -> Self {

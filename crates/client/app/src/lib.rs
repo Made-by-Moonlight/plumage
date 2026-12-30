@@ -52,7 +52,7 @@ pub use brain::{
 };
 pub use check::{CheckEnd, CheckOrder, CheckOutcome, CheckRunner, ProgramFinder, RunCheckError};
 pub use crossing::{Crossing, crossings};
-pub use designer_context::DesignerContext;
+pub use designer_context::{DesignerContext, DesignerKnows};
 pub use designs_shown::{ShownDesign, show_designs};
 pub use feature_page::{FeaturePageActions, LoadFeatureError};
 pub use folds::{ThreadFolds, ThreadFoldsError};

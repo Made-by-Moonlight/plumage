@@ -51,7 +51,9 @@ pub use lineage::{
 pub use overlap::{Footprint, Overlap, Weight, overlap};
 pub use question::{AskedQuestion, QuestionsView};
 pub use semantic::{is_semantic, pull_title};
-pub use standing::{CONTEXT_LIMIT, KnownFact, OpenThread, clipped, knowing, standing_line};
+pub use standing::{
+    BoardWork, CONTEXT_LIMIT, KnownFact, OpenThread, clipped, knowing, standing_line,
+};
 pub use under_way::{
     Attention, BUCKETS, Feature, GateStop, Home, ProjectFeatures, SignOff, Stretch, Thread,
     UnderWay, family_names,
