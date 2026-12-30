@@ -44,7 +44,8 @@ pub use design::{
 pub use fault::Fault;
 pub use gate::{GateChange, GateError, GateKind, GateRecord, MergeGates};
 pub use idea::{
-    Idea, IdeaLevel, IdeaLevelError, IdeaSource, IdeaText, Told, TrackerName, TrackerNameError,
+    Idea, IdeaLevel, IdeaLevelError, IdeaSource, IdeaText, IdeaTracker, IdeaTrackerError, Told,
+    TrackerName, TrackerNameError, WHOLE_TEAM,
 };
 pub use issue_ref::{IssueRef, IssueRefError, Tracker};
 pub use item_kind::ItemKind;

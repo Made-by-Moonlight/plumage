@@ -20,7 +20,7 @@ use plumage_kernel::{
     ProposalId, Prose, QuestionId, RepoName, SentItem, SignOff, Tag, TextError, Title, Work,
     WorkId, WorkIdeas, WorkRef, WorkState, WorkWait,
 };
-use plumage_kernel::{Idea, IdeaLevel, IdeaSource, Told, TrackerName};
+use plumage_kernel::{Idea, IdeaLevel, IdeaSource, IdeaTracker, Told, TrackerName};
 use plumage_protocol::project::v1 as pb;
 use plumage_protocol::project::v1::project_service_server::ProjectService;
 use tonic::{Request, Response, Status};
@@ -1305,7 +1305,17 @@ where
             .iter()
             .filter_map(|login| reader.one("people", TrackerName::parse(login)))
             .collect();
-        let (Some(id), Some(by), Some(owner), Some(repo)) = (id, by, owner, repo) else {
+        let tracker = match pb::IdeaTracker::try_from(request.tracker) {
+            Ok(pb::IdeaTracker::Unspecified | pb::IdeaTracker::Github) => Some(IdeaTracker::GitHub),
+            Ok(pb::IdeaTracker::Linear) => Some(IdeaTracker::Linear),
+            Err(_) => {
+                reader.one("tracker", Err::<IdeaTracker, _>(request.tracker));
+                None
+            }
+        };
+        let (Some(id), Some(by), Some(owner), Some(repo), Some(tracker)) =
+            (id, by, owner, repo, tracker)
+        else {
             return Err(invalid(&reader));
         };
         if !reader.violations.is_empty() {
@@ -1315,7 +1325,7 @@ where
             store: &*self.store,
             clock: &*self.clock,
         }
-        .run(&by, &id, &owner, &repo, &people)
+        .run(&by, &id, tracker, &owner, &repo, &people)
         .await
         .map_err(|error| status::connect_ideas(&error))?;
         Ok(Response::new(pb::ConnectIdeasResponse {}))
@@ -1497,6 +1507,11 @@ fn wire_level(level: IdeaLevel) -> pb::IdeaLevel {
 
 fn wire_idea_source(source: &IdeaSource) -> pb::IdeaSource {
     pb::IdeaSource {
+        tracker: match source.tracker {
+            IdeaTracker::GitHub => pb::IdeaTracker::Github,
+            IdeaTracker::Linear => pb::IdeaTracker::Linear,
+        }
+        .into(),
         owner: source.owner.to_string(),
         repo: source.repo.to_string(),
         people: source.people.iter().map(ToString::to_string).collect(),

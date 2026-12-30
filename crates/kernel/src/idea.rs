@@ -122,11 +122,53 @@ impl fmt::Display for TrackerName {
     }
 }
 
-/// A GitHub repo a project's ideas come from, and the people whose word counts there. Only an
-/// issue one of them wrote, or approved with a level label, is ever read by an agent.
+/// Which tracker a project's ideas come from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum IdeaTracker {
+    GitHub,
+    Linear,
+}
+
+impl IdeaTracker {
+    pub const ALL: [IdeaTracker; 2] = [IdeaTracker::GitHub, IdeaTracker::Linear];
+}
+
+impl fmt::Display for IdeaTracker {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            IdeaTracker::GitHub => "github",
+            IdeaTracker::Linear => "linear",
+        })
+    }
+}
+
+/// Why a word is not a tracker.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[error("{0:?} is not a tracker; use github or linear")]
+pub struct IdeaTrackerError(String);
+
+impl FromStr for IdeaTracker {
+    type Err = IdeaTrackerError;
+
+    fn from_str(raw: &str) -> Result<Self, Self::Err> {
+        Self::ALL
+            .into_iter()
+            .find(|tracker| tracker.to_string() == raw.trim().to_ascii_lowercase())
+            .ok_or_else(|| IdeaTrackerError(raw.to_owned()))
+    }
+}
+
+/// The `repo` of a Linear source that takes in a whole team and not one of its projects.
+pub const WHOLE_TEAM: &str = "all";
+
+/// Where a project's ideas come from, and the people whose word counts there. On GitHub it is a
+/// repo, `owner` and `repo`. On Linear `owner` is a team's key and `repo` is the slug of one of
+/// its projects, or `WHOLE_TEAM`. Only an issue one of them wrote, or approved with a level
+/// label, is ever read by an agent.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct IdeaSource {
     pub project: ProjectId,
+    pub tracker: IdeaTracker,
     pub owner: TrackerName,
     pub repo: TrackerName,
     pub people: Vec<TrackerName>,
@@ -139,10 +181,19 @@ impl IdeaSource {
     }
 
     pub fn issue_url(&self, number: u64) -> String {
-        format!(
-            "https://github.com/{}/{}/issues/{number}",
-            self.owner, self.repo
-        )
+        match self.tracker {
+            IdeaTracker::GitHub => format!(
+                "https://github.com/{}/{}/issues/{number}",
+                self.owner, self.repo
+            ),
+            IdeaTracker::Linear => {
+                format!("https://linear.app/issue/{}-{number}", self.owner)
+            }
+        }
+    }
+
+    pub fn is_whole_team(&self) -> bool {
+        self.repo.as_str() == WHOLE_TEAM
     }
 }
 
@@ -183,7 +234,9 @@ pub struct Idea {
 
 #[cfg(test)]
 mod tests {
-    use super::{IdeaLevel, IdeaLevelError, TrackerName, TrackerNameError};
+    use super::{
+        IdeaLevel, IdeaLevelError, IdeaTracker, IdeaTrackerError, TrackerName, TrackerNameError,
+    };
 
     #[test]
     fn levels_are_read_from_labels_and_words() {
@@ -199,6 +252,16 @@ mod tests {
         );
         assert!(IdeaLevel::BuildIt.is_worked_out());
         assert!(!IdeaLevel::Keep.is_worked_out());
+    }
+
+    #[test]
+    fn trackers_are_read_from_words() {
+        assert_eq!(" Linear ".parse(), Ok(IdeaTracker::Linear));
+        assert_eq!("github".parse(), Ok(IdeaTracker::GitHub));
+        assert_eq!(
+            "gitlab".parse::<IdeaTracker>(),
+            Err(IdeaTrackerError("gitlab".into()))
+        );
     }
 
     #[test]

@@ -6,10 +6,10 @@ use plumage_client_app::{
     age_label, chat_notice, find_lines, read_in_full_hint, show_designs,
 };
 use plumage_kernel::{
-    BuiltDifferently, ChatMessage, ChatProposal, GateChange, GateKind, Given, Line, NamedWork,
-    PlumeName, Preview, Project, ProjectId, ProposalId, Prose, SentItem, Settlement, Spec,
-    SpecCause, SpecLine, SpecLineId, Title, Told, TrackerName, UnixMillis, WorkId, WorkIdeas,
-    WorkRef, WorkState, WorkWait, WorkWaits,
+    BuiltDifferently, ChatMessage, ChatProposal, GateChange, GateKind, Given, IdeaTracker, Line,
+    NamedWork, PlumeName, Preview, Project, ProjectId, ProposalId, Prose, SentItem, Settlement,
+    Spec, SpecCause, SpecLine, SpecLineId, Title, Told, TrackerName, TrackerNameError, UnixMillis,
+    WHOLE_TEAM, WorkId, WorkIdeas, WorkRef, WorkState, WorkWait, WorkWaits,
 };
 
 use crate::commands::{named, print, say};
@@ -179,15 +179,44 @@ fn age_stamp(at: UnixMillis) -> String {
     )
 }
 
+#[derive(Debug, thiserror::Error)]
+enum PlaceError {
+    #[error("{0:?} is not OWNER/REPO")]
+    NotOwnerRepo(String),
+    #[error("{0}")]
+    Name(TrackerNameError),
+}
+
+fn place_of(tracker: IdeaTracker, raw: &str) -> Result<(TrackerName, TrackerName), PlaceError> {
+    let (owner, name) = match (tracker, raw.split_once('/')) {
+        (IdeaTracker::Linear, None) => (raw, WHOLE_TEAM),
+        (IdeaTracker::GitHub, None) => {
+            return Err(PlaceError::NotOwnerRepo(raw.to_owned()));
+        }
+        (_, Some((owner, name))) => (owner, name),
+    };
+    match (TrackerName::parse(owner), TrackerName::parse(name)) {
+        (Ok(owner), Ok(name)) => Ok((owner, name)),
+        (Err(error), _) | (_, Err(error)) => Err(PlaceError::Name(error)),
+    }
+}
+
+fn place_text(tracker: IdeaTracker, owner: &TrackerName, repo: &TrackerName) -> String {
+    match tracker {
+        IdeaTracker::GitHub => format!("github.com/{owner}/{repo}"),
+        IdeaTracker::Linear if repo.as_str() == WHOLE_TEAM => format!("Linear team {owner}"),
+        IdeaTracker::Linear => format!("Linear team {owner}, project {repo}"),
+    }
+}
+
 fn ideas_text(project: &ProjectId, shown: &ProjectIdeas) -> String {
     let Some(source) = &shown.source else {
         return format!("{project} takes no ideas in\n");
     };
     let people: Vec<&str> = source.people.iter().map(TrackerName::as_str).collect();
     let mut text = format!(
-        "{project} takes its ideas from github.com/{}/{}, counting {}\n",
-        source.owner,
-        source.repo,
+        "{project} takes its ideas from {}, counting {}\n",
+        place_text(source.tracker, &source.owner, &source.repo),
         people.join(", ")
     );
     let lines: Vec<String> = shown
@@ -233,29 +262,35 @@ async fn ideas_command<A: ProjectApi>(api: &A, command: IdeasCommand) -> ExitCod
         IdeasCommand::Connect {
             project,
             repo,
+            tracker,
             people,
             person,
         } => {
-            let Some((owner, name)) = repo.split_once('/') else {
-                eprintln!("plumage: repo: {repo:?} is not OWNER/REPO");
-                return ExitCode::FAILURE;
-            };
-            let (owner, name) = match (TrackerName::parse(owner), TrackerName::parse(name)) {
-                (Ok(owner), Ok(name)) => (owner, name),
-                (Err(error), _) | (_, Err(error)) => {
+            let place = match place_of(tracker, &repo) {
+                Ok(place) => place,
+                Err(error) => {
                     eprintln!("plumage: repo: {error}");
                     return ExitCode::FAILURE;
                 }
             };
-            let people = if people.is_empty() {
-                vec![owner.clone()]
-            } else {
-                people
+            let (owner, name) = place;
+            let people = match (people.is_empty(), tracker) {
+                (false, _) => people,
+                (true, IdeaTracker::GitHub) => vec![owner.clone()],
+                (true, IdeaTracker::Linear) => {
+                    eprintln!("plumage: name at least one person with --person");
+                    return ExitCode::FAILURE;
+                }
             };
             say(api
-                .connect_ideas(&named(person), &project, &owner, &name, &people)
+                .connect_ideas(&named(person), &project, tracker, &owner, &name, &people)
                 .await
-                .map(|()| format!("{project} takes its ideas from github.com/{owner}/{name}\n")))
+                .map(|()| {
+                    format!(
+                        "{project} takes its ideas from {}\n",
+                        place_text(tracker, &owner, &name)
+                    )
+                }))
         }
         IdeasCommand::Disconnect { project, person } => say(api
             .disconnect_ideas(&named(person), &project)
@@ -1577,6 +1612,7 @@ mod tests {
         let name = |raw: &str| TrackerName::parse(raw).unwrap();
         let shown = ProjectIdeas {
             source: Some(IdeaSourceView {
+                tracker: plumage_kernel::IdeaTracker::GitHub,
                 owner: name("moon"),
                 repo: name("shop"),
                 people: vec![name("ada")],

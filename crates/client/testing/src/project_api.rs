@@ -11,10 +11,10 @@ use plumage_client_app::{
 use plumage_kernel::{
     Awaited, BuiltDifferently, ChatFiling, ChatImage, ChatMessage, ChatProposal, Decision,
     DesignPreview, DesignVersion, DraftItem, Fault, GateChange, GateRecord, Handled, IdeaLevel,
-    ItemName, KeptDesign, Line, MergeGates, NamedWork, PlumeName, Previewed, Project, ProjectId,
-    ProposalId, Prose, Recorded, ReplyHold, SentItem, Settlement, SignOff, Spec, SpecCause,
-    SpecLine, SpecLineId, SpecWording, Suspension, Title, TrackerName, Work, WorkId, WorkIdeas,
-    WorkRef, WorkState, WorkWait, WorkWaits,
+    IdeaTracker, ItemName, KeptDesign, Line, MergeGates, NamedWork, PlumeName, Previewed, Project,
+    ProjectId, ProposalId, Prose, Recorded, ReplyHold, SentItem, Settlement, SignOff, Spec,
+    SpecCause, SpecLine, SpecLineId, SpecWording, Suspension, Title, TrackerName, Work, WorkId,
+    WorkIdeas, WorkRef, WorkState, WorkWait, WorkWaits,
 };
 
 use crate::FakeClock;
@@ -1331,6 +1331,7 @@ impl ProjectApi for FakeProjectApi {
         &self,
         by: &PlumeName,
         project: &ProjectId,
+        tracker: IdeaTracker,
         owner: &TrackerName,
         repo: &TrackerName,
         people: &[TrackerName],
@@ -1347,6 +1348,7 @@ impl ProjectApi for FakeProjectApi {
         });
         if connected.is_ok() {
             let source = IdeaSourceView {
+                tracker,
                 owner: owner.clone(),
                 repo: repo.clone(),
                 people: people.to_vec(),

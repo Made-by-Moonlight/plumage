@@ -1052,6 +1052,7 @@ mod project {
         .run(
             &sam(),
             &project(),
+            plumage_kernel::IdeaTracker::GitHub,
             &login("moon"),
             &login("plumage"),
             &[login("sam")],
@@ -1151,6 +1152,7 @@ mod project {
             api.connect_ideas(
                 &designer,
                 &project(),
+                plumage_kernel::IdeaTracker::GitHub,
                 &login("moon"),
                 &login("x"),
                 &[login("eve")]
@@ -1163,8 +1165,15 @@ mod project {
             Err(ProjectApiError::NotAPerson { .. })
         ));
         assert!(matches!(
-            api.connect_ideas(&sam(), &project(), &login("moon"), &login("x"), &[])
-                .await,
+            api.connect_ideas(
+                &sam(),
+                &project(),
+                plumage_kernel::IdeaTracker::GitHub,
+                &login("moon"),
+                &login("x"),
+                &[]
+            )
+            .await,
             Err(ProjectApiError::InvalidFields(_))
         ));
         let kept = api.read_ideas(&project()).await.unwrap();
@@ -1178,6 +1187,26 @@ mod project {
             api.disconnect_ideas(&sam(), &project()).await,
             Err(ProjectApiError::InvalidFields(_))
         ));
+
+        api.connect_ideas(
+            &sam(),
+            &project(),
+            plumage_kernel::IdeaTracker::Linear,
+            &login("eng"),
+            &login("all"),
+            &[login("ada")],
+        )
+        .await
+        .unwrap();
+        let linear = api.read_ideas(&project()).await.unwrap().source.unwrap();
+        assert_eq!(
+            (linear.tracker, linear.owner, linear.repo),
+            (
+                plumage_kernel::IdeaTracker::Linear,
+                login("eng"),
+                login("all")
+            )
+        );
     }
 
     #[tokio::test]

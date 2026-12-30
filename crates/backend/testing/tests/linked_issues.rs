@@ -84,6 +84,7 @@ mod linked_issues {
         let login = |raw: &str| -> TrackerName { raw.parse().unwrap() };
         block_on(store.keep_idea_source(&IdeaSource {
             project: shop.clone(),
+            tracker: plumage_kernel::IdeaTracker::GitHub,
             owner: login("acme"),
             repo: login("widgets"),
             people: vec![login("ada")],

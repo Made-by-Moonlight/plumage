@@ -2716,6 +2716,7 @@ version = "0.0.0"
 dependencies = [
  "axum",
  "plumage-backend-app",
+ "plumage-backend-domain",
  "plumage-kernel",
  "reqwest",
  "serde",
@@ -3029,6 +3030,7 @@ dependencies = [
  "plumage-backend-domain",
  "plumage-backend-github",
  "plumage-backend-gitlab",
+ "plumage-backend-linear",
  "plumage-backend-postgres",
  "plumage-backend-sqlite",
  "plumage-backend-testing",

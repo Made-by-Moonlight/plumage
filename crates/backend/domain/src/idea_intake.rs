@@ -140,6 +140,7 @@ mod tests {
     fn source() -> IdeaSource {
         IdeaSource {
             project: "shop".parse().unwrap(),
+            tracker: plumage_kernel::IdeaTracker::GitHub,
             owner: name("moon"),
             repo: name("shop"),
             people: vec![name("ada")],

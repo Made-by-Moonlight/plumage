@@ -22,9 +22,9 @@ use plumage_client_api::GrpcBoardApi;
 use plumage_client_app::{ASKED_BY_VARIABLE, DESIGNER_VARIABLE, parse_dollars};
 use plumage_client_control::{RoostSocket, default_home};
 use plumage_kernel::{
-    AnswerText, CheckCommand, CommitId, DecisionId, IdeaLevel, ItemLevel, ItemName, Line, Micros,
-    Outcome, PlumeName, ProjectId, ProposalId, Prose, QuestionId, ReleaseReason, Remark, RepoName,
-    SpecCause, SpecLineId, Tag, TrackerName, Verdict, WorkId,
+    AnswerText, CheckCommand, CommitId, DecisionId, IdeaLevel, IdeaTracker, ItemLevel, ItemName,
+    Line, Micros, Outcome, PlumeName, ProjectId, ProposalId, Prose, QuestionId, ReleaseReason,
+    Remark, RepoName, SpecCause, SpecLineId, Tag, TrackerName, Verdict, WorkId,
 };
 
 #[derive(Debug, Parser)]
@@ -543,12 +543,21 @@ enum IdeasCommand {
     )]
     Connect {
         project: ProjectId,
-        #[arg(help = "The repo, as OWNER/REPO")]
+        #[arg(
+            help = "On GitHub the repo, as OWNER/REPO. On Linear a team's key, or TEAM/PROJECT \
+                    with the slug of one of its projects"
+        )]
         repo: String,
         #[arg(
+            long,
+            default_value = "github",
+            help = "Where the ideas live: github or linear"
+        )]
+        tracker: IdeaTracker,
+        #[arg(
             long = "person",
-            help = "A GitHub login whose issues and labels count; repeat for more. The repo's \
-                    owner if left out"
+            help = "A login whose issues and labels count; repeat for more. On GitHub the \
+                    repo's owner if left out. On Linear the display name of a person; required"
         )]
         people: Vec<TrackerName>,
         #[arg(long = "as", help = AS_PERSON)]

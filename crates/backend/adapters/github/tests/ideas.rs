@@ -96,6 +96,7 @@ mod ideas {
     fn source() -> IdeaSource {
         IdeaSource {
             project: "shop".parse().unwrap(),
+            tracker: plumage_kernel::IdeaTracker::GitHub,
             owner: name("Moon"),
             repo: name("shop"),
             people: vec![name("ada")],

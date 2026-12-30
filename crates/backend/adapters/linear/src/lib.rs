@@ -1,10 +1,15 @@
 use std::time::Duration;
 
-use plumage_backend_app::{TrackedIssue, Tracker, TrackerError};
-use plumage_kernel::IssueRef;
+mod ideas;
+mod time;
+
+use plumage_backend_app::{SeenIdeas, TrackedIssue, Tracker, TrackerError};
+use plumage_kernel::{IdeaSource, IssueRef};
 use reqwest::StatusCode;
 use serde::Deserialize;
 use serde_json::json;
+
+pub const LINEAR_API: &str = "https://api.linear.app/graphql";
 
 const QUERY: &str = "query($id: String!) { issue(id: $id) { title description state { name } } }";
 
@@ -137,6 +142,65 @@ impl Tracker for LinearTracker {
         match serde_json::from_slice::<Reply>(&body) {
             Ok(reply) if status.is_success() || reply.errors.is_some() => into_issue(reply),
             Ok(_) | Err(_) => Err(status_error(status).unwrap_or(TrackerError::Unavailable)),
+        }
+    }
+
+    async fn ideas(
+        &self,
+        source: &IdeaSource,
+        tag: Option<&str>,
+    ) -> Result<SeenIdeas, TrackerError> {
+        self.open_ideas(source, tag).await
+    }
+
+    async fn comment(
+        &self,
+        source: &IdeaSource,
+        number: u64,
+        text: &str,
+    ) -> Result<(), TrackerError> {
+        self.write_comment(source, number, text).await
+    }
+
+    async fn close(&self, source: &IdeaSource, number: u64) -> Result<(), TrackerError> {
+        self.close_issue(source, number).await
+    }
+}
+
+impl LinearTracker {
+    pub(crate) async fn ask<T: serde::de::DeserializeOwned>(
+        &self,
+        query: &str,
+        variables: serde_json::Value,
+    ) -> Result<T, TrackerError> {
+        #[derive(Deserialize)]
+        struct Envelope<T> {
+            data: Option<T>,
+            errors: Option<Vec<GraphqlError>>,
+        }
+        let response = self
+            .client
+            .post(&self.endpoint)
+            .header("Authorization", &self.key)
+            .json(&json!({ "query": query, "variables": variables }))
+            .send()
+            .await
+            .map_err(unreachable_tracker)?;
+        let status = response.status();
+        let body = response.bytes().await.map_err(unreachable_tracker)?;
+        let envelope = serde_json::from_slice::<Envelope<T>>(&body);
+        match envelope {
+            Ok(envelope) => {
+                if let Some(first) = envelope.errors.as_deref().and_then(<[_]>::first) {
+                    return Err(graphql_error(first));
+                }
+                match (status_error(status), envelope.data) {
+                    (None, Some(data)) => Ok(data),
+                    (None, None) => Err(TrackerError::NotFound),
+                    (Some(error), _) => Err(error),
+                }
+            }
+            Err(_unreadable) => Err(status_error(status).unwrap_or(TrackerError::Unavailable)),
         }
     }
 }

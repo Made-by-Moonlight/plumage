@@ -6,8 +6,8 @@ use plumage_client_app::{
 use plumage_kernel::{
     AnswerText, BuiltDifferently, ChatFiling, ChatImage, ChatMessage, ChatProposal, CheckCommand,
     DesignPreview, DesignVersion, DraftItem, Fault, FeatureItem, GateChange, GateRecord, Given,
-    Giver, Handled, IdeaLevel, ItemName, KeptDesign, Line, MergeGates, NamedWork, Outcome,
-    PlumeName, Preview, PreviewFailure, Previewed, Project, ProjectId, ProposalId, Prose,
+    Giver, Handled, IdeaLevel, IdeaTracker, ItemName, KeptDesign, Line, MergeGates, NamedWork,
+    Outcome, PlumeName, Preview, PreviewFailure, Previewed, Project, ProjectId, ProposalId, Prose,
     QuestionId, RepoName, SentItem, Settlement, SignOff, Spec, SpecCause, SpecLine, SpecLineId,
     SpecWording, Suspension, Title, Told, TrackerName, UnixMillis, Work, WorkId, WorkIdeas,
     WorkRef, WorkState, WorkWait, WorkWaits,
@@ -110,6 +110,12 @@ fn idea_told(raw: i32) -> Result<Told, WireError> {
 
 fn idea_source(sent: &pb::IdeaSource) -> Result<IdeaSourceView, WireError> {
     Ok(IdeaSourceView {
+        tracker: match pb::IdeaTracker::try_from(sent.tracker) {
+            Ok(pb::IdeaTracker::Linear) => IdeaTracker::Linear,
+            Ok(pb::IdeaTracker::Unspecified | pb::IdeaTracker::Github) | Err(_) => {
+                IdeaTracker::GitHub
+            }
+        },
         owner: tracker_name("source.owner", &sent.owner)?,
         repo: tracker_name("source.repo", &sent.repo)?,
         people: sent
@@ -722,6 +728,7 @@ impl ProjectApi for GrpcBoardApi {
         &self,
         by: &PlumeName,
         project: &ProjectId,
+        tracker: IdeaTracker,
         owner: &TrackerName,
         repo: &TrackerName,
         people: &[TrackerName],
@@ -734,6 +741,11 @@ impl ProjectApi for GrpcBoardApi {
                 owner: owner.to_string(),
                 repo: repo.to_string(),
                 people: people.iter().map(ToString::to_string).collect(),
+                tracker: match tracker {
+                    IdeaTracker::GitHub => pb::IdeaTracker::Github,
+                    IdeaTracker::Linear => pb::IdeaTracker::Linear,
+                }
+                .into(),
             })
             .await
             .map_err(into_project_error)?;

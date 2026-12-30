@@ -1,7 +1,7 @@
 use std::collections::BTreeSet;
 
 use plumage_backend_domain::{Item, Task};
-use plumage_kernel::{Fault, IdeaSource, IssueRef};
+use plumage_kernel::{Fault, IdeaSource, IdeaTracker, IssueRef};
 
 use crate::{IdeaStore, ItemStore, ItemStoreError, TrackedIssue, Tracker, TrackerError};
 
@@ -105,7 +105,8 @@ fn idea_source_of<'a>(
     sources
         .iter()
         .find(|source| {
-            source.owner.as_str().eq_ignore_ascii_case(owner)
+            source.tracker == IdeaTracker::GitHub
+                && source.owner.as_str().eq_ignore_ascii_case(owner)
                 && source.repo.as_str().eq_ignore_ascii_case(repo)
         })
         .map(|source| (source, *number))
