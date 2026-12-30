@@ -13,6 +13,8 @@ use tokio::process::{Child, Command};
 use tokio::time::timeout;
 
 use crate::disk::{self, Lock};
+use crate::logins::{GITHUB_TOKENS, Host, Logins, TOKENS_OF_ANY_HOST, wants_a_login};
+use crate::programs::shell_quoted;
 use crate::steps::Steps;
 use crate::trouble::{Broken, Trouble};
 use crate::{Identity, Limits};
@@ -21,10 +23,6 @@ pub const REMOTE: &str = "plumage-upstream";
 
 const TRAILER_HOOKS: &str = "plumage-hooks";
 const TRAILER_HOOK: &str = "prepare-commit-msg";
-
-fn shell_quoted(raw: &str) -> String {
-    format!("'{}'", raw.replace('\'', "'\\''"))
-}
 
 fn trailer_hook(craft: &Craft) -> String {
     let trailers: Vec<String> = craft
@@ -83,6 +81,7 @@ pub struct Git {
     pub identity: Identity,
     pub limits: Limits,
     pub steps: Steps,
+    pub logins: Logins,
 }
 
 #[derive(Debug, Clone)]
@@ -93,6 +92,7 @@ pub struct Call<'a> {
     config: Vec<(String, OsString)>,
     input: Option<Vec<u8>>,
     remote: Option<&'a RemoteAddress>,
+    login_for: Option<Host>,
     brief: bool,
 }
 
@@ -141,6 +141,7 @@ impl<'a> Call<'a> {
             config: Vec::new(),
             input: None,
             remote: None,
+            login_for: None,
             brief: false,
         }
     }
@@ -185,6 +186,16 @@ impl<'a> Call<'a> {
         self.config
             .push((format!("remote.{REMOTE}.url"), remote.as_str().into()));
         self.remote = Some(remote);
+        self
+    }
+
+    fn with_login(mut self, host: Host, settings: Vec<(String, String)>) -> Self {
+        self.login_for = Some(host);
+        self.config.extend(
+            settings
+                .into_iter()
+                .map(|(key, value)| (key, OsString::from(value))),
+        );
         self
     }
 
@@ -311,6 +322,34 @@ impl Git {
 
     pub async fn ask(&self, call: Call<'_>) -> Result<Answer, Trouble> {
         self.steps.next().await;
+        let answer = Box::pin(self.attempt(&call)).await?;
+        if answer.success || !wants_a_login(&answer.errors) {
+            return Ok(answer);
+        }
+        let Some((remote, host)) = call
+            .remote
+            .and_then(|remote| Some((remote, self.logins.host_of(remote)?)))
+        else {
+            return Ok(answer);
+        };
+        let settings = self.logins.settings_for(&host);
+        let answer = if settings.is_empty() {
+            answer
+        } else {
+            let call = call.with_login(host.clone(), settings);
+            Box::pin(self.attempt(&call)).await?
+        };
+        if answer.success || !wants_a_login(&answer.errors) {
+            return Ok(answer);
+        }
+        let advice = self.logins.advice(&host, remote);
+        Ok(Answer {
+            errors: format!("{advice}\n{}", answer.errors),
+            ..answer
+        })
+    }
+
+    async fn attempt(&self, call: &Call<'_>) -> Result<Answer, Trouble> {
         let command = call.name();
         let limit = if call.brief {
             self.limits.first_answer
@@ -319,7 +358,7 @@ impl Git {
         } else {
             self.limits.local
         };
-        match timeout(limit, self.launch(&call, &command)).await {
+        match timeout(limit, self.launch(call, &command)).await {
             Ok(answer) => answer,
             Err(_elapsed) if call.remote.is_some() => Err(Trouble::Remote(format!(
                 "git {command} had no answer within {limit:?}; the server may be down, or the login may be \
@@ -426,6 +465,9 @@ impl Git {
                 .env("GIT_CONFIG_NOSYSTEM", "1")
                 .env("GIT_CONFIG_GLOBAL", "/dev/null");
         }
+        if let Some(host) = &call.login_for {
+            keep_tokens_to_their_host(command, host);
+        }
         for (name, value) in &call.env {
             command.env(name, value);
         }
@@ -447,6 +489,22 @@ impl Git {
         }
         command.env("GIT_CONFIG_COUNT", count.to_string());
     }
+}
+
+fn keep_tokens_to_their_host(command: &mut Command, host: &Host) {
+    for name in TOKENS_OF_ANY_HOST {
+        command.env_remove(name);
+    }
+    if !host.is_github() {
+        for name in GITHUB_TOKENS {
+            command.env_remove(name);
+        }
+    }
+    command
+        .env("GH_PROMPT_DISABLED", "1")
+        .env("GH_NO_UPDATE_NOTIFIER", "1")
+        .env("NO_PROMPT", "1")
+        .env("GLAB_CHECK_UPDATE", "false");
 }
 
 async fn gather(mut pipe: impl AsyncRead + Unpin, into: Arc<Mutex<Vec<u8>>>) {
