@@ -1441,6 +1441,52 @@ mod agent_session {
     }
 
     #[test]
+    fn a_builder_is_told_to_draw_its_screens_and_open_them_beside_the_designs_pictures() {
+        let world = World::new();
+        world
+            .files
+            .push_from_elsewhere(&design(), DEFAULT_BRANCH, "spec", "tokens live a day")
+            .unwrap();
+        world.add_reading("a", &[design()]);
+        let mut session = world.open("tawny");
+
+        let text = say(&mut session, AgentCall::Whoami).text;
+
+        for part in [
+            "draw the ones you changed, open each beside the design's picture",
+            "put right what differs before you submit. Say what still differs.",
+        ] {
+            assert!(text.contains(part), "{part:?} is not in {text}");
+        }
+        assert!(!text.contains("open the kept pictures"), "{text}");
+    }
+
+    #[test]
+    fn a_checker_is_told_to_open_the_kept_pictures_beside_the_designs_and_go_by_them() {
+        let world = World::with_item("a");
+        world
+            .files
+            .push_from_elsewhere(&design(), DEFAULT_BRANCH, "spec", "tokens live a day")
+            .unwrap();
+        let commit = world.land("feature", "done");
+        world.finish("a", "Tokens rotate.", Some(commit));
+        let mut check = world.draft("verify-a", Some("a"), Links::default());
+        check.brief.reads = vec![design()];
+        block_on(world.board.add(&check)).unwrap();
+        let mut session = world.working("tawny");
+
+        let text = say(&mut session, AgentCall::Whoami).text;
+
+        for part in [
+            "open the kept pictures of the work's screens beside the design's pictures",
+            "go by what they show, not by reading the code",
+        ] {
+            assert!(text.contains(part), "{part:?} is not in {text}");
+        }
+        assert!(!text.contains("draw the ones you changed"), "{text}");
+    }
+
+    #[test]
     fn an_item_in_another_repo_or_one_to_read_that_fails_is_given_back() {
         let world = World::new();
         let mut draft = world.draft("a", None, Links::default());
