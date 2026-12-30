@@ -1225,7 +1225,15 @@ fn unread_reason(why: UnreadIssue) -> &'static str {
     }
 }
 
-fn reads_text(reads: &[ReadCheckout]) -> String {
+const BUILDER_LOOKS: &str = " If your work changes what a person sees and the repo can draw \
+     its screens, draw the ones you changed, open each beside the design's picture, and put right \
+     what differs before you submit. Say what still differs.";
+
+const CHECKER_LOOKS: &str = " Before you judge a screen, open the kept pictures of the work's \
+     screens beside the design's pictures, and go by what they show, not by reading the code. A \
+     difference in a picture is a reason to fail the work.";
+
+fn reads_text(reads: &[ReadCheckout], verifying: bool) -> String {
     if reads.is_empty() {
         return String::new();
     }
@@ -1246,6 +1254,11 @@ fn reads_text(reads: &[ReadCheckout]) -> String {
          its `screen-notes` and judge your work against it before you submit; say in what you \
          submit how it matches.",
     );
+    text.push_str(if verifying {
+        CHECKER_LOOKS
+    } else {
+        BUILDER_LOOKS
+    });
     text
 }
 
@@ -1305,7 +1318,8 @@ fn brief(assignment: &Assignment) -> String {
             repo_checks,
         ),
     };
-    text.push_str(&reads_text(&assignment.reads));
+    let verifying = matches!(assignment.job, Job::Verify { .. }) && to_explain.is_none();
+    text.push_str(&reads_text(&assignment.reads, verifying));
     text.push_str(&design_text(assignment));
     text.push_str(&crossings_text(&assignment.crossings));
     append_brief_guidance(&mut text, assignment, to_explain.is_some());
