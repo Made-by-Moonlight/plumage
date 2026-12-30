@@ -294,9 +294,15 @@ impl ItemDetail {
                 let gate = wait
                     .gate
                     .map_or_else(String::new, |gate| format!(" at the gate {}", gate.title()));
+                let link = wait.pull_request.as_str();
+                let what = if link.contains("/-/merge_requests/") {
+                    "merge request"
+                } else {
+                    "pull request"
+                };
                 format!(
-                    "waits{gate} for a person to merge its pull request, {}: {}",
-                    wait.pull_request, wait.why
+                    "waits{gate} for a person to merge its {what}, {link}: {}",
+                    wait.why
                 )
             }),
             CardState::Open | CardState::Claimed { .. } => None,
@@ -532,6 +538,18 @@ mod tests {
             Some(
                 "waits at the gate Your approval for a person to merge its pull request, \
                  https://forge.test/pull/7: it changes guarded files: Cargo.toml"
+            )
+        );
+        unmerged.card.merge_wait = Some(plumage_kernel::MergeWait {
+            why: Line::parse("it is a draft").unwrap(),
+            pull_request: Line::parse("https://gitlab.test/a/b/-/merge_requests/7").unwrap(),
+            gate: None,
+        });
+        assert_eq!(
+            unmerged.needs_person_reason().as_deref(),
+            Some(
+                "waits for a person to merge its merge request, \
+                 https://gitlab.test/a/b/-/merge_requests/7: it is a draft"
             )
         );
         assert_eq!(

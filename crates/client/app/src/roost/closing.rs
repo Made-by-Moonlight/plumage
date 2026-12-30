@@ -46,7 +46,7 @@ impl<P: RoostPorts> Keeper<P> {
         let Some(source) = self.source_of(work).await? else {
             return Ok(());
         };
-        let comment = format!("Plumage closed this pull request because {work} was withdrawn.");
+        let comment = format!("Plumage closed this because {work} was withdrawn.");
         self.close_pull(&source, work, &comment).await?;
         self.pulls_swept.insert(work.clone());
         Ok(())
@@ -71,7 +71,7 @@ impl<P: RoostPorts> Keeper<P> {
             PullState::Closed => {}
             PullState::Merged => {
                 let comment = format!(
-                    "Plumage closed this pull request because {} replaces it and was merged.",
+                    "Plumage closed this because {} replaces it and was merged.",
                     rework.name
                 );
                 let mut attempt = rework.reworks.clone();

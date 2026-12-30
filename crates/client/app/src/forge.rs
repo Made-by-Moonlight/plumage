@@ -8,6 +8,8 @@ use crate::RepoSource;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PullRequest {
     pub number: u64,
+    /// What its forge calls it, such as `pull request #7` or `merge request !7`.
+    pub name: String,
     pub branch: BranchName,
     /// The commit the branch is at.
     pub head: CommitId,
@@ -64,7 +66,8 @@ pub enum OpenPullRequestError {
     Unavailable(#[source] Fault),
 }
 
-/// How a pull request is merged. Never with a merge commit, so the default branch stays linear.
+/// How a pull request is merged. Without a merge commit, so the default branch stays linear, unless
+/// the repo's own rules put one on every merge.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MergeMethod {
     /// Puts the verified commits on the default branch as they are.
@@ -113,8 +116,9 @@ pub enum MergeError {
     Unavailable(#[source] Fault),
 }
 
-/// The forge a repo's pull requests live on. Implemented in `client/adapters/github`. Every call
-/// asks the forge what is true now, so a roost that restarts mid-way can go on.
+/// The forge a repo's pull requests live on. Implemented in `client/adapters/github` and
+/// `client/adapters/gitlab`, where a pull request is a merge request. Every call asks the forge
+/// what is true now, so a roost that restarts mid-way can go on.
 pub trait Forge: Send + Sync {
     /// The pull request for a pushed branch, which is opened if there is none. Calling it again
     /// returns the same pull request. An open one gets this title if the title is a semantic commit
@@ -142,7 +146,8 @@ pub trait Forge: Send + Sync {
         comment: &str,
     ) -> impl Future<Output = Result<(), OpenPullRequestError>> + Send;
 
-    /// What the checks say about exactly this commit, whatever else the branch holds.
+    /// What the checks say about exactly this commit, whatever else the branch holds. Checks that
+    /// go on only once a person starts them are [`ReadCiError::Unavailable`], which says so.
     fn ci_at(
         &self,
         repo: &RepoSource,
@@ -164,8 +169,8 @@ pub trait Forge: Send + Sync {
         commit: &CommitId,
     ) -> impl Future<Output = Result<(), ReadCiError>> + Send;
 
-    /// Merges the pull request by `method`, never with a merge commit. Only if the branch is
-    /// still at `head`. Returns the commit the default branch is now at.
+    /// Merges the pull request by `method`, with a merge commit only where the repo makes one of
+    /// every merge. Only if the branch is still at `head`. Returns the commit the default branch is now at.
     fn merge(
         &self,
         repo: &RepoSource,
