@@ -249,6 +249,24 @@ impl<'a> Mirror<'a> {
         Ok(true)
     }
 
+    pub async fn has_same_own_changes(
+        &self,
+        tip: &CommitId,
+        verified: &CommitId,
+        head: &CommitId,
+    ) -> Result<bool, Trouble> {
+        let Some(base) = self.fork_point(tip, head).await? else {
+            return Ok(false);
+        };
+        let Some(old_base) = self.fork_point(tip, verified).await? else {
+            return Ok(false);
+        };
+        if &base == head || !self.is_ancestor(&old_base, &base).await? {
+            return Ok(false);
+        }
+        self.is_merge_of(head, verified, &base).await
+    }
+
     async fn is_merge_of(
         &self,
         merge: &CommitId,
