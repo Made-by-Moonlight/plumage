@@ -371,6 +371,7 @@ mod split {
             summary: Prose::parse("Done.").unwrap(),
             final_commit: Some(CommitId::parse(&"a".repeat(40)).unwrap()),
             verdict: None,
+            results: None,
         };
         block_on(submit.run(&name("big"), &plume("tawny"), &submission)).unwrap();
         let report = ReportChecks {

@@ -116,23 +116,6 @@ void main() {
     }
   }
 
-  CardDto waitingCard(String name, String text, String questionId) => CardDto(
-    name: name,
-    title: name,
-    subtitle: text,
-    kind: CardKind.work,
-    level: CardLevel.standard,
-    priority: false,
-    status: CardStatus.waiting,
-    when: 'asked 4 min ago',
-    tags: const [],
-    questionId: questionId,
-    withdrawn: false,
-    projectSuspended: false,
-    linkLines: const [],
-    chain: const [],
-  );
-
   testWidgets('the count on Design leads to the oldest waiting question', (
     tester,
   ) async {
@@ -152,40 +135,6 @@ void main() {
     await tester.pumpAndSettle();
 
     expectInFull(footer);
-    expect(shownQuestion('greeting-q1'), findsNothing);
-  });
-
-  testWidgets('a waiting row on the board leads to the question clicked', (
-    tester,
-  ) async {
-    await sized(tester);
-    final board = BoardDto(
-      decisions: const [],
-      waiting: ColumnDto(
-        id: ColumnId.waiting,
-        heading: 'Waiting on a design decision',
-        cards: [
-          waitingCard('greeting', 'Hello or hi?', 'greeting-q1'),
-          waitingCard('rejoin-replay', 'Keep a rotated token?', 'rejoin-q1'),
-        ],
-      ),
-      columns: const [],
-    );
-    await tester.pumpWidget(
-      app(
-        projectDesk: desk(),
-        board: board,
-        questions: waitingOn([
-          asked('greeting-q1', 'Hello or hi?'),
-          asked('rejoin-q1', 'Should a rejoining plume keep a rotated token?'),
-        ]),
-      ),
-    );
-
-    await tester.tap(find.text('Keep a rotated token?'));
-    await tester.pumpAndSettle();
-
-    expectInFull(rejoin);
     expect(shownQuestion('greeting-q1'), findsNothing);
   });
 
@@ -244,38 +193,6 @@ void main() {
     expect(shownQuestion('rejoin-q1'), findsNothing);
   });
 
-  testWidgets('a question on an item no thread sent is found and shown', (
-    tester,
-  ) async {
-    await sized(tester);
-    final board = BoardDto(
-      decisions: const [],
-      waiting: ColumnDto(
-        id: ColumnId.waiting,
-        heading: 'Waiting on a design decision',
-        cards: [
-          waitingCard('stray', 'Which branch holds the fix?', 'stray-q1'),
-        ],
-      ),
-      columns: const [],
-    );
-    await tester.pumpWidget(
-      app(
-        projectDesk: desk(),
-        board: board,
-        questions: waitingOn([
-          asked('stray-q1', 'Which branch holds the fix?'),
-        ]),
-      ),
-    );
-
-    await tester.tap(find.text('Which branch holds the fix?').first);
-    await tester.pumpAndSettle();
-
-    expectInFull(stray);
-    expect(find.text('Reply to answer the question'), findsOneWidget);
-  });
-
   testWidgets('the count on Design leads to a question while Design is open', (
     tester,
   ) async {
@@ -316,56 +233,6 @@ void main() {
     await tester.pumpAndSettle();
 
     expectInFull(greeting);
-  });
-
-  testWidgets('a reply answers the question that was clicked', (tester) async {
-    await sized(tester);
-    final shared = threadOn('other-questions', 'Other questions', [
-      stray,
-      footer,
-    ]);
-    final sharing = FakeProjectDesk(
-      projects: [
-        ProjectSummaryDto(id: 'plumage', title: 'Plumage', open: [shared]),
-      ],
-      chat: ProjectDto(
-        id: 'plumage',
-        title: 'Plumage',
-        open: [shared],
-        messages: const [],
-      ),
-    );
-    final board = BoardDto(
-      decisions: const [],
-      waiting: ColumnDto(
-        id: ColumnId.waiting,
-        heading: 'Waiting on a design decision',
-        cards: [waitingCard('footer', 'Is a footer wanted?', 'footer-q1')],
-      ),
-      columns: const [],
-    );
-    await tester.pumpWidget(
-      app(
-        projectDesk: sharing,
-        board: board,
-        questions: waitingOn([
-          asked('stray-q1', 'Which branch holds the fix?'),
-          asked('footer-q1', 'Is a footer wanted?'),
-        ]),
-      ),
-    );
-    await tester.tap(find.text('Is a footer wanted?').first);
-    await tester.pumpAndSettle();
-    expectInFull(footer);
-
-    await tester.enterText(find.byKey(const Key('thread-message')), 'Yes.');
-    await tester.tap(find.byKey(const Key('thread-send')));
-    await tester.pumpAndSettle();
-
-    expect(
-      sharing.calls,
-      contains('say plumage other-questions [footer-q1] Yes.'),
-    );
   });
 
   testWidgets('the thread for other questions cannot be archived', (

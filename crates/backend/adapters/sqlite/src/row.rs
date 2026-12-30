@@ -9,8 +9,8 @@ use plumage_backend_domain::{
 use plumage_kernel::{
     CheckCommand, ChoicesError, CommitId, CommitIdError, DecisionId, DesignWait, ImageError,
     IssueRef, IssueRefError, ItemLevel, ItemName, Line, NameError, Outcome, PlumeName, ProjectId,
-    Prose, Remark, RepoName, Suspension, Tag, TextError, Title, TitleError, UnixMillis, Verdict,
-    VerifyWhen,
+    Prose, Remark, RepoName, ResultsError, Suspension, Tag, TextError, Title, TitleError,
+    UnixMillis, Verdict, VerifyWhen,
 };
 use plumage_kernel::{
     Craft, EffortLevel, GateKind, MergeWait, ModelName, PlumePresence, PlumeRole, Withdrawal,
@@ -180,6 +180,20 @@ pub enum CorruptRow {
         #[source]
         source: CheckRunsError,
     },
+    #[error("stored item {row:?} has impossible results for its points")]
+    PointResults {
+        row: String,
+        #[source]
+        source: ResultsError,
+    },
+    #[error("stored item {row:?} has a result for a point that is not a number")]
+    PointNumber {
+        row: String,
+        #[source]
+        source: TryFromIntError,
+    },
+    #[error("stored item {row:?} has a point that failed with nothing said about it")]
+    PointFailedBlank { row: String },
     #[error("stored item {row:?} has an edit to an unknown field {field:?}")]
     EditField { row: String, field: String },
     #[error("stored item {row:?} has a question with an unknown kind of turn {kind:?}")]

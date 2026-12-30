@@ -326,8 +326,11 @@ fn handed_in(request: &pb::SubmitItemRequest) -> Result<HandedIn, Status> {
     let summary = reader.one("summary", Prose::parse(&request.summary));
     let final_commit = reader.optional("final_commit", &request.final_commit, CommitId::parse);
     let verdict = reader.one("verdict", wire::verdict(request.verdict));
-    match (item, plume, summary, verdict) {
-        (Some(item), Some(plume), Some(summary), Some(verdict)) if reader.violations.is_empty() => {
+    let results = reader.one("results", wire::results(request.results.as_ref()));
+    match (item, plume, summary, verdict, results) {
+        (Some(item), Some(plume), Some(summary), Some(verdict), Some(results))
+            if reader.violations.is_empty() =>
+        {
             Ok(HandedIn {
                 item,
                 plume,
@@ -335,6 +338,7 @@ fn handed_in(request: &pb::SubmitItemRequest) -> Result<HandedIn, Status> {
                     summary,
                     final_commit,
                     verdict,
+                    results,
                 },
             })
         }

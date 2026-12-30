@@ -9,6 +9,7 @@ import 'package:plumage_gui/project_screen.dart';
 import 'package:plumage_gui/failures.dart';
 import 'package:plumage_gui/main.dart';
 import 'package:plumage_gui/rail.dart';
+import 'package:plumage_gui/work_screen.dart';
 
 import 'samples.dart';
 
@@ -45,113 +46,37 @@ void main() {
     }
   });
 
-  testWidgets('renders every column and card', (tester) async {
-    await tester.pumpWidget(app());
-
-    expect(find.text('In progress'), findsOneWidget);
-    expect(find.text('Done in the last day'), findsOneWidget);
-    expect(find.text('Waiting on a design decision'), findsNothing);
-    expect(find.text('Rotate plume tokens daily'), findsOneWidget);
-    expect(find.text('in progress'), findsOneWidget);
-    expect(find.text('Checks token-rotation'), findsOneWidget);
-    expect(find.text('unclaimed'), findsOneWidget);
-    expect(mark, findsNothing);
-    expect(
-      find.byWidgetPredicate(
-        (widget) =>
-            widget is KindMark &&
-            widget.shape == MarkShape.openSquare &&
-            widget.label == 'Verification item',
-      ),
-      findsOneWidget,
-    );
-  });
-
-  testWidgets('a priority card carries a priority marker', (tester) async {
-    const urgent = CardDto(
-      name: 'token-renewal-frame',
-      title: 'Renew tokens in a frame',
-      subtitle: 'Rotate plume tokens daily',
-      kind: CardKind.work,
-      level: CardLevel.standard,
-      priority: true,
-      status: CardStatus.open,
-      when: 'added 2 min ago',
-      tags: [],
-      withdrawn: false,
-      projectSuspended: false,
-      linkLines: [],
-      chain: [],
-    );
-    await tester.pumpWidget(
-      app(
-        board: const BoardDto(
-          decisions: [],
-          waiting: ColumnDto(
-            id: ColumnId.waiting,
-            heading: 'Waiting on a design decision',
-            cards: [],
-          ),
-          columns: [
-            ColumnDto(id: ColumnId.open, heading: 'Open', cards: [urgent]),
-          ],
-        ),
-      ),
-    );
-
-    expect(find.text('priority'), findsOneWidget);
-  });
-
-  testWidgets('a card shows the craft its holder worked with', (tester) async {
-    const crafted = CardDto(
-      name: 'token-rotation',
-      title: 'Rotate plume tokens daily',
-      subtitle: 'Rotate plume tokens daily',
-      kind: CardKind.work,
-      level: CardLevel.standard,
-      priority: false,
-      status: CardStatus.inProgress,
-      holder: 'ethan-tawny',
-      holderCraft: 'claude opus (high)',
-      when: 'renewed 20 s ago',
-      tags: [],
-      withdrawn: false,
-      projectSuspended: false,
-      linkLines: [],
-      chain: [],
-    );
-    await tester.pumpWidget(
-      app(
-        board: const BoardDto(
-          decisions: [],
-          waiting: ColumnDto(
-            id: ColumnId.waiting,
-            heading: 'Waiting on a design decision',
-            cards: [],
-          ),
-          columns: [
-            ColumnDto(
-              id: ColumnId.inProgress,
-              heading: 'In progress',
-              cards: [crafted],
-            ),
-          ],
-        ),
-      ),
-    );
-
-    expect(find.text('in progress with claude opus (high)'), findsOneWidget);
-  });
-
   group('an item on the board', () {
     final card = find.text('Checks token-rotation');
+
+    Future<void> tapCard(WidgetTester tester) async {
+      await tester.pumpAndSettle();
+      await tester.ensureVisible(card);
+      await tester.pumpAndSettle();
+      await tester.tap(card);
+    }
 
     Future<FakeBoardDesk> openItem(
       WidgetTester tester, {
       CurateFailure? failure,
     }) async {
-      final desk = FakeBoardDesk(failure: failure);
+      final desk = FakeBoardDesk(
+        failure: failure,
+        planned: plannedOf(
+          const [],
+          onTheirOwn: const [
+            AloneDto(
+              name: 'verify-token-rotation',
+              title: 'Checks token-rotation',
+            ),
+          ],
+        ),
+      );
       await tester.pumpWidget(app(boardDesk: desk));
+      await tester.pumpAndSettle();
+      desk.calls.clear();
+      await tester.ensureVisible(card);
+      await tester.pumpAndSettle();
       await tester.tap(card);
       await tester.pumpAndSettle();
       return desk;
@@ -219,7 +144,7 @@ void main() {
         ),
       );
       await tester.pumpWidget(app(boardDesk: desk));
-      await tester.tap(card);
+      await tapCard(tester);
       await tester.pumpAndSettle();
       expect(find.text('Waiting'), findsOneWidget);
       expect(find.text('needs a person'), findsOneWidget);
@@ -344,7 +269,7 @@ void main() {
         ),
       );
       await tester.pumpWidget(app(boardDesk: desk));
-      await tester.tap(card);
+      await tapCard(tester);
       await tester.pumpAndSettle();
       expect(find.byTooltip('Remove design'), findsNothing);
       await moveTo(tester, 'ninox');
@@ -395,7 +320,7 @@ void main() {
         ),
       );
       await tester.pumpWidget(app(boardDesk: desk));
-      await tester.tap(card);
+      await tapCard(tester);
       await tester.pumpAndSettle();
       await tester.tap(find.text('deep'));
       await tester.pumpAndSettle();
@@ -424,416 +349,6 @@ void main() {
       expect(desk.calls.last, 'delete verify-token-rotation second');
       expect(find.text('Goal'), findsNothing);
     });
-
-    testWidgets('a withdrawn card says so on the board', (tester) async {
-      await tester.pumpWidget(
-        app(
-          board: BoardDto(
-            waiting: boardWith(const []).waiting,
-            columns: [
-              const ColumnDto(
-                id: ColumnId.open,
-                heading: 'Open',
-                cards: [
-                  CardDto(
-                    name: 'old-plan',
-                    title: 'Old plan',
-                    subtitle: 'Withdrawn: The plan changed.',
-                    kind: CardKind.work,
-                    level: CardLevel.standard,
-                    priority: false,
-                    status: CardStatus.open,
-                    when: 'withdrawn by kit 1 min ago',
-                    tags: [],
-                    withdrawn: true,
-                    projectSuspended: false,
-                    linkLines: [],
-                    chain: [],
-                  ),
-                ],
-              ),
-            ],
-            decisions: const [],
-          ),
-        ),
-      );
-      expect(find.text('withdrawn'), findsOneWidget);
-      expect(find.text('Withdrawn: The plan changed.'), findsOneWidget);
-    });
-
-    testWidgets('Planned leaves suspended projects out unless chosen', (
-      tester,
-    ) async {
-      CardDto card(String name, String subtitle, {bool suspended = false}) =>
-          CardDto(
-            name: name,
-            title: 'Title of $name',
-            subtitle: subtitle,
-            kind: CardKind.work,
-            level: CardLevel.standard,
-            priority: false,
-            status: CardStatus.open,
-            when: suspended
-                ? 'its project is suspended'
-                : 'waits on a suspended project',
-            tags: const [],
-            withdrawn: false,
-            projectSuspended: suspended,
-            linkLines: const [],
-            chain: const [],
-          );
-      await tester.pumpWidget(
-        app(
-          board: BoardDto(
-            waiting: boardWith(const []).waiting,
-            columns: [
-              ColumnDto(
-                id: ColumnId.open,
-                heading: 'Open',
-                cards: [
-                  card('song', 'finch was suspended by ana', suspended: true),
-                  card('tune', 'Waits on song in finch, which is suspended'),
-                ],
-              ),
-            ],
-            decisions: const [],
-          ),
-        ),
-      );
-
-      expect(find.text('Title of song'), findsNothing);
-      expect(find.text('Title of tune'), findsOneWidget);
-      expect(
-        find.text('Waits on song in finch, which is suspended'),
-        findsOneWidget,
-      );
-      expect(find.text('Suspended (1)'), findsOneWidget);
-
-      await tester.tap(find.text('Suspended (1)'));
-      await tester.pump();
-
-      expect(find.text('Title of song'), findsOneWidget);
-    });
-
-    testWidgets('By decision leaves a suspended project out with its heading', (
-      tester,
-    ) async {
-      CardDto card(String name, {required bool suspended}) => CardDto(
-        name: name,
-        title: 'Title of $name',
-        subtitle: 'Title of $name',
-        kind: CardKind.work,
-        level: CardLevel.standard,
-        priority: false,
-        status: CardStatus.open,
-        when: 'added 1 min ago',
-        tags: const [],
-        withdrawn: false,
-        projectSuspended: suspended,
-        linkLines: const [],
-        chain: const [],
-      );
-      await tester.pumpWidget(
-        app(
-          board: BoardDto(
-            waiting: boardWith(const []).waiting,
-            columns: [
-              ColumnDto(
-                id: ColumnId.open,
-                heading: 'Open',
-                cards: [
-                  card('song', suspended: true),
-                  card('tune', suspended: false),
-                ],
-              ),
-            ],
-            decisions: [
-              DecisionGroupDto(
-                heading: 'Sleeping decision',
-                decisionId: 'sleep-d1',
-                rows: [
-                  TreeRowDto(depth: 0, card: card('song', suspended: true)),
-                ],
-              ),
-              DecisionGroupDto(
-                heading: 'Awake decision',
-                decisionId: 'wake-d1',
-                rows: [
-                  TreeRowDto(depth: 0, card: card('tune', suspended: false)),
-                ],
-              ),
-            ],
-          ),
-        ),
-      );
-      await tester.tap(find.text('By decision'));
-      await tester.pump();
-
-      expect(find.textContaining('Sleeping decision'), findsNothing);
-      expect(find.textContaining('Awake decision'), findsOneWidget);
-
-      await tester.tap(find.text('Suspended (1)'));
-      await tester.pump();
-      expect(find.textContaining('Sleeping decision'), findsOneWidget);
-    });
-
-    testWidgets('a card shows non-standard levels on the board', (
-      tester,
-    ) async {
-      await tester.pumpWidget(
-        app(
-          board: BoardDto(
-            waiting: boardWith(const []).waiting,
-            decisions: const [],
-            columns: [
-              const ColumnDto(
-                id: ColumnId.open,
-                heading: 'Open',
-                cards: [
-                  CardDto(
-                    name: 'quick-fix',
-                    title: 'Small fix',
-                    subtitle: 'Small fix',
-                    kind: CardKind.work,
-                    level: CardLevel.light,
-                    priority: false,
-                    status: CardStatus.open,
-                    when: 'added 1 min ago',
-                    tags: [],
-                    withdrawn: false,
-                    projectSuspended: false,
-                    linkLines: [],
-                    chain: [],
-                  ),
-                  CardDto(
-                    name: 'normal-task',
-                    title: 'Normal task',
-                    subtitle: 'Normal task',
-                    kind: CardKind.work,
-                    level: CardLevel.standard,
-                    priority: false,
-                    status: CardStatus.open,
-                    when: 'added 1 min ago',
-                    tags: [],
-                    withdrawn: false,
-                    projectSuspended: false,
-                    linkLines: [],
-                    chain: [],
-                  ),
-                  CardDto(
-                    name: 'hard-plan',
-                    title: 'Think it through',
-                    subtitle: 'Think it through',
-                    kind: CardKind.work,
-                    level: CardLevel.deep,
-                    priority: false,
-                    status: CardStatus.open,
-                    when: 'added 1 min ago',
-                    tags: [],
-                    withdrawn: false,
-                    projectSuspended: false,
-                    linkLines: [],
-                    chain: [],
-                  ),
-                ],
-              ),
-            ],
-          ),
-        ),
-      );
-      expect(find.text('light'), findsOneWidget);
-      expect(find.text('deep'), findsOneWidget);
-      expect(find.text('standard'), findsNothing);
-    });
-  });
-
-  group('links on the board', () {
-    const port = CardDto(
-      name: 'port',
-      title: 'The forge port',
-      subtitle: 'The forge port',
-      kind: CardKind.work,
-      level: CardLevel.standard,
-      priority: false,
-      status: CardStatus.done,
-      holder: 'wren',
-      when: 'done 1 min ago',
-      tags: [],
-      withdrawn: false,
-      projectSuspended: false,
-      linkLines: ['holds up adapter'],
-      chain: ['adapter', 'budget', 'port'],
-    );
-    const adapter = CardDto(
-      name: 'adapter',
-      title: 'The forge adapter',
-      subtitle: 'The forge adapter',
-      kind: CardKind.work,
-      level: CardLevel.standard,
-      priority: false,
-      status: CardStatus.open,
-      when: 'added 2 min ago',
-      tags: [],
-      withdrawn: false,
-      projectSuspended: false,
-      linkLines: ['waits on port ✓', 'holds up budget'],
-      chain: ['adapter', 'budget', 'port'],
-    );
-    const budget = CardDto(
-      name: 'budget',
-      title: 'The CI budget',
-      subtitle: 'The CI budget',
-      kind: CardKind.work,
-      level: CardLevel.standard,
-      priority: false,
-      status: CardStatus.open,
-      when: 'added 1 min ago',
-      tags: [],
-      withdrawn: false,
-      projectSuspended: false,
-      linkLines: ['waits on adapter'],
-      waitsSummary: 'waits on 1 item',
-      chain: ['adapter', 'budget', 'port'],
-    );
-    const alone = CardDto(
-      name: 'alone',
-      title: 'Unrelated',
-      subtitle: 'Unrelated',
-      kind: CardKind.work,
-      level: CardLevel.standard,
-      priority: false,
-      status: CardStatus.open,
-      when: 'added 3 min ago',
-      tags: [],
-      withdrawn: false,
-      projectSuspended: false,
-      linkLines: [],
-      chain: ['alone'],
-    );
-    final linked = BoardDto(
-      waiting: boardWith(const []).waiting,
-      columns: const [
-        ColumnDto(
-          id: ColumnId.open,
-          heading: 'Open',
-          cards: [adapter, budget, alone],
-        ),
-        ColumnDto(
-          id: ColumnId.doneRecently,
-          heading: 'Done in the last day',
-          cards: [port],
-        ),
-      ],
-      decisions: const [
-        DecisionGroupDto(
-          heading: 'Merge verified work',
-          decisionId: 'merge-d1',
-          rows: [
-            TreeRowDto(depth: 0, card: port),
-            TreeRowDto(depth: 1, card: adapter),
-            TreeRowDto(depth: 2, card: budget),
-          ],
-        ),
-      ],
-    );
-
-    void roomy(WidgetTester tester) {
-      tester.view.physicalSize = const Size(1600, 1400);
-      tester.view.devicePixelRatio = 1;
-      addTearDown(tester.view.reset);
-    }
-
-    double opacityOf(WidgetTester tester, String name) => tester
-        .widget<Opacity>(
-          find
-              .ancestor(of: find.text(name), matching: find.byType(Opacity))
-              .last,
-        )
-        .opacity;
-
-    testWidgets('each card says what it waits on and holds up', (tester) async {
-      await tester.pumpWidget(app(board: linked));
-
-      expect(find.text('waits on port ✓'), findsOneWidget);
-      expect(find.text('holds up budget'), findsOneWidget);
-      expect(find.text('waits on 1 item'), findsOneWidget);
-    });
-
-    testWidgets('a key picks a chain, dims the rest and Escape clears it', (
-      tester,
-    ) async {
-      roomy(tester);
-      await tester.pumpWidget(app(board: linked));
-
-      Focus.of(tester.element(find.text('The forge adapter'))).requestFocus();
-      await tester.pump();
-      await tester.sendKeyEvent(LogicalKeyboardKey.keyC);
-      await tester.pump();
-
-      expect(find.textContaining('Chain of '), findsOneWidget);
-      final dimmed = [
-        for (final name in [
-          'The forge adapter',
-          'The CI budget',
-          'The forge port',
-          'Unrelated',
-        ])
-          opacityOf(tester, name),
-      ];
-      expect(dimmed.where((opacity) => opacity < 1), hasLength(1));
-
-      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
-      await tester.pump();
-
-      expect(find.textContaining('Chain of '), findsNothing);
-      expect(opacityOf(tester, 'Unrelated'), 1);
-    });
-
-    testWidgets('a button picks the chain and Clear drops it', (tester) async {
-      roomy(tester);
-      await tester.pumpWidget(app(board: linked));
-
-      await tester.tap(find.text('Show chain of adapter'));
-      await tester.pump();
-
-      expect(find.text('Chain of adapter'), findsOneWidget);
-      expect(opacityOf(tester, 'Unrelated'), lessThan(1));
-
-      await tester.tap(find.text('Clear'));
-      await tester.pump();
-
-      expect(find.text('Chain of adapter'), findsNothing);
-      expect(opacityOf(tester, 'Unrelated'), 1);
-    });
-
-    testWidgets('By decision lists each decision with its items below it', (
-      tester,
-    ) async {
-      await tester.pumpWidget(app(board: linked));
-
-      await tester.tap(find.text('By decision'));
-      await tester.pump();
-
-      expect(find.text('Merge verified work'), findsOneWidget);
-      expect(find.text('The forge port · done'), findsOneWidget);
-      expect(find.text('The forge adapter · unclaimed'), findsOneWidget);
-      expect(
-        find.text('The CI budget · unclaimed · waits on 1 item'),
-        findsOneWidget,
-      );
-      expect(find.text('Open'), findsNothing);
-    });
-  });
-
-  testWidgets('keeps the last board when the server is unreachable', (
-    tester,
-  ) async {
-    await tester.pumpWidget(app(boardFailure: BoardFailure.serverUnreachable));
-    expect(
-      find.text(failureMessage(BoardFailure.serverUnreachable)),
-      findsOneWidget,
-    );
-    expect(find.text('Rotate plume tokens daily'), findsOneWidget);
   });
 
   testWidgets('offers to start Plumage only where it is stopped', (
@@ -849,6 +364,16 @@ void main() {
       String? startFailure,
     }) => tester.pumpWidget(
       app(
+        workView: WorkView.underWay,
+        underWay: failure == null
+            ? const UnderWayDto(
+                projects: [],
+                features: 0,
+                needingYou: 0,
+                workingNow: 0,
+              )
+            : null,
+        underWayFailure: failure,
         boardFailure: failure,
         designFailure: failure,
         server: server,
@@ -885,23 +410,6 @@ void main() {
     expect(start, findsNothing);
   });
 
-  testWidgets('a waiting item leads to its question in the design chat', (
-    tester,
-  ) async {
-    tester.view.physicalSize = const Size(1440, 1200);
-    tester.view.devicePixelRatio = 1;
-    addTearDown(tester.view.reset);
-    await tester.pumpWidget(
-      app(board: boardWith([waitingCard]), questions: waitingOn([first])),
-    );
-    expect(find.text('Waiting on a design decision'), findsOneWidget);
-    expect(mark, findsOneWidget);
-    await tester.tap(find.text('Paused on: Hello or hi?'));
-    await tester.pump();
-
-    expect(designPage, findsOneWidget);
-  });
-
   testWidgets('the design count includes designs awaiting sign-off', (
     tester,
   ) async {
@@ -913,39 +421,6 @@ void main() {
 
     await tester.pumpWidget(app(designSignOffs: 0));
     expect(mark, findsNothing);
-  });
-
-  testWidgets('finished work waiting for a merge shows why and its link', (
-    tester,
-  ) async {
-    tester.view.physicalSize = const Size(1440, 1200);
-    tester.view.devicePixelRatio = 1;
-    addTearDown(tester.view.reset);
-    final opened = <String>[];
-    final desk = FakeBoardDesk();
-    await tester.pumpWidget(
-      app(
-        board: boardWith([mergeCard]),
-        boardDesk: desk,
-        linkOpener: (url) async => opened.add(url),
-      ),
-    );
-
-    expect(
-      find.text(
-        'Needs a person to merge it at the gate Your approval: It changes tools/rules.toml.',
-      ),
-      findsOneWidget,
-    );
-    expect(mark, findsNothing);
-
-    await tester.tap(find.text('https://forge.test/pull/1'));
-    await tester.pump();
-    expect(opened, ['https://forge.test/pull/1']);
-
-    await tester.tap(find.text('Rotate plume tokens daily').first);
-    await tester.pump();
-    expect(desk.calls, contains('open token-rotation'));
   });
 
   group('design', () {
@@ -3120,9 +2595,7 @@ void main() {
       return texts.length + boxes.length;
     }
 
-    testWidgets('the header says so, and the kept card is paused', (
-      tester,
-    ) async {
+    testWidgets('the header says so', (tester) async {
       await tester.pumpWidget(
         app(board: board, plumes: paused, onResume: () async => null),
       );
@@ -3132,26 +2605,19 @@ void main() {
         findsOneWidget,
       );
       expect(find.byKey(const Key('resume-all')), findsOneWidget);
-      expect(find.text('paused'), findsOneWidget);
-      expect(find.text('Paused'), findsOneWidget);
       expect(find.text('0 plumes paused'), findsOneWidget);
-      expect(find.text('in progress', skipOffstage: false), findsNothing);
-      expect(find.text('In progress', skipOffstage: false), findsNothing);
       expect(find.textContaining('present'), findsNothing);
       expect(workingColoured(tester), 0);
     });
 
-    testWidgets('the header and card go back once resumed', (tester) async {
+    testWidgets('the header goes back once resumed', (tester) async {
       await tester.pumpWidget(
         app(board: board, plumes: running, onResume: () async => null),
       );
 
       expect(find.byKey(const Key('paused-header')), findsNothing);
       expect(find.byKey(const Key('resume-all')), findsNothing);
-      expect(find.text('in progress'), findsOneWidget);
-      expect(find.text('In progress'), findsOneWidget);
       expect(find.text('0 plumes present'), findsOneWidget);
-      expect(workingColoured(tester), greaterThan(0));
     });
 
     testWidgets('resume asks to resume everything', (tester) async {

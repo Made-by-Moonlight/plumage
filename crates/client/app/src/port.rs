@@ -7,8 +7,8 @@ use plumage_client_domain::{
 use plumage_kernel::{
     AnswerText, BranchName, ChatFiling, CommitId, Craft, DraftItem, Fault, ItemCost, ItemLevel,
     ItemName, MergeWait, Micros, Phase, PlumeName, PlumePresence, ProjectId, Prose, Question,
-    QuestionId, ReleaseReason, Remark, RepoName, ReworkReason, Ruling, Statement, StatusSource,
-    Tag, Title, TokenUsage, UnixMillis, Verdict, VerifyAgainReason, WorkId,
+    QuestionId, ReleaseReason, Remark, RepoName, Results, ReworkReason, Ruling, Statement,
+    StatusSource, Tag, Title, TokenUsage, UnixMillis, Verdict, VerifyAgainReason, WorkId,
 };
 use plumage_kernel::{CheckCommand, DesignWait, ItemEdit, KeptDesign, Line, Outcome};
 
@@ -258,6 +258,9 @@ pub struct Judgement {
     pub reasons: Prose,
     /// The commit that was looked at. `None` takes the one the verification names.
     pub commit: Option<CommitId>,
+    /// What was found about each point to judge, and a fault that belongs to no point. Needed
+    /// when the work has points to judge.
+    pub results: Option<Results>,
 }
 
 /// What the board made of the results of an item's checks.
@@ -321,6 +324,10 @@ pub enum BoardApiError {
     WorkNotBuilt,
     #[error("that is not the commit in question")]
     OtherCommit,
+    /// The message is the server's, which says which points have no result or what the verdict
+    /// should have been.
+    #[error("{0}")]
+    ResultsRefused(String),
     #[error("a verification is finished by its verdict and has no checks")]
     ChecksOnVerification,
     #[error("the plume has not submitted this item")]

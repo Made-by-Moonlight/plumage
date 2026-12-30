@@ -376,6 +376,7 @@ impl BoardApi for GrpcBoardApi {
                 summary: submission.summary.to_string(),
                 final_commit: wire::sent(submission.final_commit.as_ref()),
                 verdict: pb::Verdict::Unspecified.into(),
+                results: None,
             })
             .await
             .map(|_recorded| ())
@@ -398,6 +399,7 @@ impl BoardApi for GrpcBoardApi {
                 summary: judgement.reasons.to_string(),
                 final_commit: wire::sent(judgement.commit.as_ref()),
                 verdict: wire::verdict_request(judgement.verdict).into(),
+                results: judgement.results.as_ref().map(wire::results_request),
             })
             .await
             .map_err(status::into_api_error)?;

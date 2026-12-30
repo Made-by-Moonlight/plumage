@@ -61,6 +61,7 @@ fn work_the_default_branch_already_delivered_is_verified_without_a_pull_request(
             commit: None,
             evidence: Some(prose("Both parts are merged.")),
             points: Vec::new(),
+            results: None,
         }),
     ]));
 

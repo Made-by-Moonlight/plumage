@@ -604,6 +604,7 @@ mod ideas {
                     summary: Prose::parse("Done.").unwrap(),
                     final_commit: Some(commit("a")),
                     verdict: None,
+                    results: None,
                 },
             ),
         )
@@ -637,6 +638,7 @@ mod ideas {
                     summary: Prose::parse("Matches.").unwrap(),
                     final_commit: Some(commit("a")),
                     verdict: Some(Verdict::Pass),
+                    results: None,
                 },
             ),
         )

@@ -399,19 +399,29 @@ void main() {
     expect(find.text('Plumes'), findsWidgets);
   });
 
-  testWidgets('Planned keeps what the board showed', (tester) async {
-    await shown(
-      tester,
-      underWayOf([
-        project('Plumage', [moving]),
-      ]),
+  testWidgets('Planned opens the map of what comes before what', (
+    tester,
+  ) async {
+    final desk = FakeBoardDesk();
+    await tester.pumpWidget(
+      app(
+        underWay: underWayOf([
+          project('Plumage', [moving]),
+        ]),
+        boardDesk: desk,
+        workView: WorkView.underWay,
+      ),
     );
-
-    await tester.tap(find.text('Planned'));
     await tester.pump();
+    await tester.tap(find.text('Planned'));
+    await tester.pumpAndSettle();
 
-    expect(find.text('In progress'), findsOneWidget);
-    expect(find.text('Columns'), findsOneWidget);
+    expect(desk.calls, contains('openPlanned - -'));
+    expect(find.text('4 features planned, 1 can start now'), findsOneWidget);
+    expect(find.text('Can start now'), findsOneWidget);
+    expect(find.text('waits on three or more'), findsOneWidget);
+    expect(find.text('Nothing has to happen first'), findsOneWidget);
+    expect(find.text('What it frees'), findsOneWidget);
   });
 
   testWidgets('a narrow window scrolls instead of overflowing', (tester) async {

@@ -266,6 +266,9 @@ pub enum JudgeItemError {
     WorkNotBuilt,
     #[error("that is not the commit in question")]
     OtherCommit,
+    /// The message is the server's.
+    #[error("{0}")]
+    ResultsRefused(String),
     #[error("{question} is still open")]
     QuestionOpen { question: QuestionId },
     #[error("other plumes kept changing this item; try again")]
@@ -699,6 +702,7 @@ impl<A: BoardApi> BoardActions<'_, A> {
             | BoardApiError::MissingCommit
             | BoardApiError::WorkNotBuilt
             | BoardApiError::OtherCommit
+            | BoardApiError::ResultsRefused(_)
             | BoardApiError::ChecksOnVerification
             | BoardApiError::NotSubmitted
             | BoardApiError::SplitRefused(_)
@@ -747,6 +751,7 @@ impl<A: BoardApi> BoardActions<'_, A> {
             | BoardApiError::MissingCommit
             | BoardApiError::WorkNotBuilt
             | BoardApiError::OtherCommit
+            | BoardApiError::ResultsRefused(_)
             | BoardApiError::ChecksOnVerification
             | BoardApiError::NotSubmitted
             | BoardApiError::SplitRefused(_)
@@ -823,6 +828,7 @@ impl<A: BoardApi> BoardActions<'_, A> {
                 | BoardApiError::MissingCommit
                 | BoardApiError::WorkNotBuilt
                 | BoardApiError::OtherCommit
+                | BoardApiError::ResultsRefused(_)
                 | BoardApiError::ChecksOnVerification
                 | BoardApiError::NotSubmitted
                 | BoardApiError::SplitRefused(_)
@@ -873,6 +879,7 @@ impl<A: BoardApi> BoardActions<'_, A> {
                 | BoardApiError::MissingCommit
                 | BoardApiError::WorkNotBuilt
                 | BoardApiError::OtherCommit
+                | BoardApiError::ResultsRefused(_)
                 | BoardApiError::ChecksOnVerification
                 | BoardApiError::NotSubmitted
                 | BoardApiError::SplitRefused(_)
@@ -928,6 +935,7 @@ impl<A: BoardApi> BoardActions<'_, A> {
                 | BoardApiError::MissingCommit
                 | BoardApiError::WorkNotBuilt
                 | BoardApiError::OtherCommit
+                | BoardApiError::ResultsRefused(_)
                 | BoardApiError::ChecksOnVerification
                 | BoardApiError::NotSubmitted
                 | BoardApiError::SplitRefused(_)
@@ -985,6 +993,7 @@ impl<A: BoardApi> BoardActions<'_, A> {
                 | BoardApiError::MissingCommit
                 | BoardApiError::WorkNotBuilt
                 | BoardApiError::OtherCommit
+                | BoardApiError::ResultsRefused(_)
                 | BoardApiError::ChecksOnVerification
                 | BoardApiError::NotSubmitted
                 | BoardApiError::SplitRefused(_)
@@ -1042,6 +1051,7 @@ impl<A: BoardApi> BoardActions<'_, A> {
                 | BoardApiError::MissingCommit
                 | BoardApiError::WorkNotBuilt
                 | BoardApiError::OtherCommit
+                | BoardApiError::ResultsRefused(_)
                 | BoardApiError::ChecksOnVerification
                 | BoardApiError::NotSubmitted
                 | BoardApiError::ChecksDiffer
@@ -1100,6 +1110,7 @@ impl<A: BoardApi> BoardActions<'_, A> {
                 | BoardApiError::VerdictOnWork
                 | BoardApiError::WorkNotBuilt
                 | BoardApiError::OtherCommit
+                | BoardApiError::ResultsRefused(_)
                 | BoardApiError::ChecksOnVerification
                 | BoardApiError::NotSubmitted
                 | BoardApiError::SplitRefused(_)
@@ -1143,6 +1154,7 @@ impl<A: BoardApi> BoardActions<'_, A> {
                 BoardApiError::VerdictOnWork => JudgeItemError::VerdictOnWork,
                 BoardApiError::WorkNotBuilt => JudgeItemError::WorkNotBuilt,
                 BoardApiError::OtherCommit => JudgeItemError::OtherCommit,
+                BoardApiError::ResultsRefused(message) => JudgeItemError::ResultsRefused(message),
                 BoardApiError::QuestionOpen { question } => {
                     JudgeItemError::QuestionOpen { question }
                 }
@@ -1307,6 +1319,7 @@ impl<A: BoardApi> BoardActions<'_, A> {
                 | BoardApiError::MissingCommit
                 | BoardApiError::WorkNotBuilt
                 | BoardApiError::OtherCommit
+                | BoardApiError::ResultsRefused(_)
                 | BoardApiError::ChecksOnVerification
                 | BoardApiError::NotSubmitted
                 | BoardApiError::Withdrawn { .. }
@@ -1364,6 +1377,7 @@ impl<A: BoardApi> BoardActions<'_, A> {
                 | BoardApiError::MissingCommit
                 | BoardApiError::WorkNotBuilt
                 | BoardApiError::OtherCommit
+                | BoardApiError::ResultsRefused(_)
                 | BoardApiError::ChecksOnVerification
                 | BoardApiError::NotSubmitted
                 | BoardApiError::SplitRefused(_)
@@ -1426,6 +1440,7 @@ impl<A: BoardApi> BoardActions<'_, A> {
                 | BoardApiError::MissingCommit
                 | BoardApiError::WorkNotBuilt
                 | BoardApiError::OtherCommit
+                | BoardApiError::ResultsRefused(_)
                 | BoardApiError::ChecksOnVerification
                 | BoardApiError::NotSubmitted
                 | BoardApiError::SplitRefused(_)
@@ -1494,6 +1509,7 @@ impl<A: BoardApi> BoardActions<'_, A> {
                 | BoardApiError::MissingCommit
                 | BoardApiError::WorkNotBuilt
                 | BoardApiError::OtherCommit
+                | BoardApiError::ResultsRefused(_)
                 | BoardApiError::ChecksOnVerification
                 | BoardApiError::NotSubmitted
                 | BoardApiError::Withdrawn { .. }
@@ -1537,6 +1553,7 @@ impl<A: BoardApi> BoardActions<'_, A> {
             | BoardApiError::MissingCommit
             | BoardApiError::WorkNotBuilt
             | BoardApiError::OtherCommit
+            | BoardApiError::ResultsRefused(_)
             | BoardApiError::ChecksOnVerification
             | BoardApiError::NotSubmitted
             | BoardApiError::SplitRefused(_)
@@ -1641,6 +1658,7 @@ impl<A: BoardApi> BoardActions<'_, A> {
             | BoardApiError::MissingCommit
             | BoardApiError::WorkNotBuilt
             | BoardApiError::OtherCommit
+            | BoardApiError::ResultsRefused(_)
             | BoardApiError::ChecksOnVerification
             | BoardApiError::NotSubmitted
             | BoardApiError::SplitRefused(_)
@@ -1689,6 +1707,7 @@ fn not_withdrawn(error: BoardApiError) -> WithdrawItemError {
         | BoardApiError::MissingCommit
         | BoardApiError::WorkNotBuilt
         | BoardApiError::OtherCommit
+        | BoardApiError::ResultsRefused(_)
         | BoardApiError::ChecksOnVerification
         | BoardApiError::NotSubmitted
         | BoardApiError::SplitRefused(_)
@@ -1741,6 +1760,7 @@ fn not_edited(error: BoardApiError) -> EditItemError {
         | BoardApiError::MissingCommit
         | BoardApiError::WorkNotBuilt
         | BoardApiError::OtherCommit
+        | BoardApiError::ResultsRefused(_)
         | BoardApiError::NotSubmitted
         | BoardApiError::SplitRefused(_)
         | BoardApiError::ChecksDiffer
@@ -1783,6 +1803,7 @@ fn not_deleted(error: BoardApiError) -> DeleteItemsError {
         | BoardApiError::MissingCommit
         | BoardApiError::WorkNotBuilt
         | BoardApiError::OtherCommit
+        | BoardApiError::ResultsRefused(_)
         | BoardApiError::ChecksOnVerification
         | BoardApiError::NotSubmitted
         | BoardApiError::SplitRefused(_)
@@ -1833,6 +1854,7 @@ fn plumes_not_listed(error: BoardApiError) -> ListPlumesError {
         | BoardApiError::MissingCommit
         | BoardApiError::WorkNotBuilt
         | BoardApiError::OtherCommit
+        | BoardApiError::ResultsRefused(_)
         | BoardApiError::ChecksOnVerification
         | BoardApiError::NotSubmitted
         | BoardApiError::SplitRefused(_)
@@ -1882,6 +1904,7 @@ fn not_offered_again(error: BoardApiError) -> OfferAgainError {
         | BoardApiError::MissingCommit
         | BoardApiError::WorkNotBuilt
         | BoardApiError::OtherCommit
+        | BoardApiError::ResultsRefused(_)
         | BoardApiError::ChecksOnVerification
         | BoardApiError::NotSubmitted
         | BoardApiError::SplitRefused(_)
@@ -1929,6 +1952,7 @@ fn prices_not_listed(error: BoardApiError) -> ListPricesError {
         | BoardApiError::MissingCommit
         | BoardApiError::WorkNotBuilt
         | BoardApiError::OtherCommit
+        | BoardApiError::ResultsRefused(_)
         | BoardApiError::ChecksOnVerification
         | BoardApiError::NotSubmitted
         | BoardApiError::SplitRefused(_)
@@ -1976,6 +2000,7 @@ fn price_not_set(error: BoardApiError) -> SetPriceError {
         | BoardApiError::MissingCommit
         | BoardApiError::WorkNotBuilt
         | BoardApiError::OtherCommit
+        | BoardApiError::ResultsRefused(_)
         | BoardApiError::ChecksOnVerification
         | BoardApiError::NotSubmitted
         | BoardApiError::SplitRefused(_)
@@ -2023,6 +2048,7 @@ fn item_not_added(error: BoardApiError) -> AddItemError {
         | BoardApiError::MissingCommit
         | BoardApiError::WorkNotBuilt
         | BoardApiError::OtherCommit
+        | BoardApiError::ResultsRefused(_)
         | BoardApiError::ChecksOnVerification
         | BoardApiError::NotSubmitted
         | BoardApiError::SplitRefused(_)
@@ -2069,6 +2095,7 @@ fn item_not_split(error: BoardApiError) -> SplitItemError {
         | BoardApiError::MissingCommit
         | BoardApiError::WorkNotBuilt
         | BoardApiError::OtherCommit
+        | BoardApiError::ResultsRefused(_)
         | BoardApiError::ChecksOnVerification
         | BoardApiError::NotSubmitted
         | BoardApiError::ChecksDiffer
@@ -2115,6 +2142,7 @@ fn merge_not_reported(error: BoardApiError) -> ReportMergeError {
         | BoardApiError::MissingCommit
         | BoardApiError::WorkNotBuilt
         | BoardApiError::OtherCommit
+        | BoardApiError::ResultsRefused(_)
         | BoardApiError::ChecksOnVerification
         | BoardApiError::NotSubmitted
         | BoardApiError::ChecksDiffer
@@ -2162,6 +2190,7 @@ fn not_verified_again(error: BoardApiError) -> VerifyAgainError {
         | BoardApiError::MissingCommit
         | BoardApiError::WorkNotBuilt
         | BoardApiError::OtherCommit
+        | BoardApiError::ResultsRefused(_)
         | BoardApiError::ChecksOnVerification
         | BoardApiError::NotSubmitted
         | BoardApiError::ChecksDiffer
@@ -2209,6 +2238,7 @@ fn not_reworked(error: BoardApiError) -> OpenReworkError {
         | BoardApiError::MissingCommit
         | BoardApiError::WorkNotBuilt
         | BoardApiError::OtherCommit
+        | BoardApiError::ResultsRefused(_)
         | BoardApiError::ChecksOnVerification
         | BoardApiError::NotSubmitted
         | BoardApiError::ChecksDiffer
@@ -2258,6 +2288,7 @@ fn checks_not_reported(error: BoardApiError) -> ReportChecksError {
         | BoardApiError::UnknownLinkedItem(_)
         | BoardApiError::NeedsPerson
         | BoardApiError::MissingVerdict
+        | BoardApiError::ResultsRefused(_)
         | BoardApiError::VerdictOnWork
         | BoardApiError::MissingCommit
         | BoardApiError::WorkNotBuilt

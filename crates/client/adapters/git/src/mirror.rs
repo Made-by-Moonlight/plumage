@@ -10,7 +10,7 @@ use crate::large::STORE;
 use crate::trouble::{Trouble, at};
 
 const REMOTE_BRANCHES: &str = "refs/remotes/origin";
-const DEFAULT_BRANCH: &str = "refs/plumage/default";
+pub const DEFAULT_BRANCH: &str = "refs/plumage/default";
 const INCOMING: &str = "refs/plumage/incoming";
 const PUBLISHED: &str = "refs/plumage/published";
 const SUBMITTED: &str = "refs/plumage/submitted";
