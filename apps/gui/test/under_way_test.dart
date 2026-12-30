@@ -9,6 +9,7 @@ import 'package:plumage_gui/project_screen.dart';
 import 'package:plumage_gui/rail.dart';
 import 'package:plumage_gui/work_screen.dart';
 
+import 'pictures.dart';
 import 'samples.dart';
 
 final asking = feature(
@@ -58,6 +59,8 @@ Future<void> shown(
 }
 
 void main() {
+  setUpAll(loadFonts);
+
   testWidgets('a design awaiting sign-off is signed off on its row', (
     tester,
   ) async {
@@ -318,24 +321,17 @@ void main() {
         ['All work', 'Needs you', 'Waiting'],
       ]) {
         final rows = {
-          for (final label in group) tester.getTopLeft(tabFor(label)).dy,
+          for (final label in group) tester.getRect(tabFor(label)).top,
         };
         expect(rows, hasLength(1));
         for (final label in group) {
-          expect(tester.getSize(tabFor(label)).width, lessThan(200));
-          expect(
-            tester.getSize(tabFor(label)).width,
-            tester
-                    .getSize(
-                      find.descendant(
-                        of: tabFor(label),
-                        matching: find.byType(Text),
-                      ),
-                    )
-                    .width +
-                32,
+          final tab = tester.getRect(tabFor(label));
+          final words = tester.getRect(
+            find.descendant(of: tabFor(label), matching: find.byType(Text)),
           );
-          expect(tester.getSize(tabFor(label)).height, 44);
+          expect(tab.width, lessThan(200));
+          expect(tab.width, closeTo(words.width + 32, 1));
+          expect(tab.height, 44);
         }
       }
     },
@@ -453,22 +449,52 @@ void main() {
     await tester.pump();
 
     expect(tester.takeException(), isNull);
+    expect(find.text('Find a plume, item or decision'), findsNothing);
     for (final label in ['Planned', 'Under way']) {
-      expect(tester.getSize(tabFor(label)).height, 44);
-      expect(
-        tester.getSize(tabFor(label)).width,
-        tester
-                .getSize(
-                  find.descendant(
-                    of: tabFor(label),
-                    matching: find.byType(Text),
-                  ),
-                )
-                .width +
-            32,
+      final tab = tester.getRect(tabFor(label));
+      final words = tester.getRect(
+        find.descendant(of: tabFor(label), matching: find.byType(Text)),
       );
+      expect(tab.height, 44);
+      expect(tab.width, closeTo(words.width + 32, 1));
     }
   });
+
+  for (final (width, working) in [
+    (1440.0, 0),
+    (1440.0, 3),
+    (800.0, 3),
+    (685.0, 0),
+  ]) {
+    testWidgets(
+      'at ${width.round()} px with $working working, nothing overflows and each tab keeps its height',
+      (tester) async {
+        tester.view.physicalSize = Size(width, 800);
+        tester.view.devicePixelRatio = 1;
+        addTearDown(tester.view.reset);
+        await tester.pumpWidget(
+          app(
+            underWay: underWayOf([
+              project('Plumage', [asking, moving, idle]),
+            ], working: working),
+            workView: WorkView.underWay,
+          ),
+        );
+        await tester.pump();
+
+        expect(tester.takeException(), isNull);
+        for (final label in [
+          'Planned',
+          'Under way',
+          'All work',
+          'Needs you',
+          'Waiting',
+        ]) {
+          expect(tester.getRect(tabFor(label)).height, 44);
+        }
+      },
+    );
+  }
 
   testWidgets('sixty features in five projects stay readable', (tester) async {
     final projects = [
