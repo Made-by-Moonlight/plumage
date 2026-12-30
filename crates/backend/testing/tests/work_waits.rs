@@ -23,6 +23,7 @@ mod work_waits {
                     id: project.clone(),
                     title: Title::parse(&project.to_string()).unwrap(),
                     created_at: UnixMillis::new(1),
+                    suspended: None,
                 }))
                 .unwrap();
             }

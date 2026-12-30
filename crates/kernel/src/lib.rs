@@ -6,6 +6,7 @@ mod decision;
 mod design;
 mod fault;
 mod gate;
+mod idea;
 mod issue_ref;
 mod item_kind;
 mod item_level;
@@ -42,6 +43,9 @@ pub use design::{
 };
 pub use fault::Fault;
 pub use gate::{GateChange, GateError, GateKind, GateRecord, MergeGates};
+pub use idea::{
+    Idea, IdeaLevel, IdeaLevelError, IdeaSource, IdeaText, Told, TrackerName, TrackerNameError,
+};
 pub use issue_ref::{IssueRef, IssueRefError, Tracker};
 pub use item_kind::ItemKind;
 pub use item_level::ItemLevel;
@@ -54,7 +58,7 @@ pub use phase::{Phase, StatusSource};
 pub use presence::{PlumePresence, PlumeRole};
 pub use project::{
     ChatFiling, ChatImage, ChatMessage, ChatProposal, ImageError, ImageKind, PICTURES_ONLY,
-    Project, Work, WorkIdeas, WorkState,
+    PastSuspension, Project, Suspension, Work, WorkIdeas, WorkState,
 };
 pub use question::{Opening, Question, Settled, Stage, Statement, Step, Turn};
 pub use release_reason::ReleaseReason;

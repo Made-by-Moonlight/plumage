@@ -12,6 +12,29 @@ mod project_api {
         Title, UnixMillis, Work, WorkId, WorkState,
     };
 
+    #[test]
+    fn a_suspended_project_keeps_who_suspended_it_until_it_is_taken_up_again() {
+        let clock = FakeClock::at(UnixMillis::new(5));
+        let api = FakeProjectApi::new(&clock, LEASE);
+        let (finch, ana) = (
+            block_on(api.start_project(&Title::parse("Finch").unwrap())),
+            plume("ana"),
+        );
+        let finch = finch.unwrap().id;
+        let first = block_on(api.suspend_project(&finch, &ana, false)).unwrap();
+        assert!(first.began);
+        let again = block_on(api.suspend_project(&finch, &plume("kit"), true)).unwrap();
+        assert!(!again.began && again.suspension.ends_sessions);
+        assert_eq!(again.suspension.by, ana);
+        let ended = block_on(api.unsuspend_project(&finch, &ana)).unwrap();
+        assert_eq!(ended, Some(again.suspension));
+        assert_eq!(block_on(api.unsuspend_project(&finch, &ana)).unwrap(), None);
+        assert!(matches!(
+            block_on(api.suspend_project(&project(), &ana, false)),
+            Err(ProjectApiError::UnknownProject)
+        ));
+    }
+
     const LEASE: Duration = Duration::from_mins(5);
 
     fn project() -> ProjectId {
@@ -58,6 +81,7 @@ mod project_api {
                 id: project(),
                 title: Title::parse("Plumage").unwrap(),
                 created_at: UnixMillis::new(0),
+                suspended: None,
             })
             .with_work(open("alpha"))
             .with_work(open("beta"));

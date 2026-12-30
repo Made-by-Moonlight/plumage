@@ -30,9 +30,9 @@ mod workspace;
 pub use agent::{
     AgentAnswer, AgentCall, AgentSession, AskPersonError, Assignment, Beginning, BrainCallError,
     BrainLearn, ChatJob, Division, FilesKept, Finished, GiveBackError, Handoff, Inquiry, Job,
-    OpenSessionError, Parent, ReadCheckout, ReadRepoError, SaveHandoffError, SayStatusError, Seat,
-    SignedDesign, SplitWorkError, Standing, SubmitWorkError, SuggestWorkError, Whoami, WhoamiError,
-    WithdrawError, WorkspaceProblem, WriteReplyError,
+    OpenSessionError, Parent, PointAnswer, ReadCheckout, ReadRepoError, SaveHandoffError,
+    SayStatusError, Seat, SignedDesign, SplitWorkError, Standing, SubmitWorkError,
+    SuggestWorkError, Whoami, WhoamiError, WithdrawError, WorkspaceProblem, WriteReplyError,
 };
 pub use atlas::{
     AreaFocus, AtlasActions, Clusters, LoadClustersError, LoadFocusError, LoadLineageError,
@@ -56,8 +56,8 @@ pub use designs_shown::{ShownDesign, show_designs};
 pub use feature_page::{FeaturePageActions, LoadFeatureError};
 pub use folds::{ThreadFolds, ThreadFoldsError};
 pub use forge::{
-    CiState, FailedCheck, Forge, MergeError, MergeMethod, OpenPullRequestError, PullRequest,
-    PullState, ReadCiError,
+    CiState, FailedCheck, Forge, HostLogin, MergeError, MergeMethod, OpenPullRequestError,
+    PullRequest, PullState, ReadCiError,
 };
 pub use harness::{
     ASKED_BY_VARIABLE, CommandAccess, DESIGNER_VARIABLE, EnvVar, HOME_VARIABLE, HarnessDefinition,
@@ -95,8 +95,9 @@ pub use port::{
 };
 pub use project::{
     Accepted, Archival, OpenWork, OtherWork, ProjectApi, ProjectApiError, ProjectGates,
-    ProjectList, ProjectOpen, ProjectView, Proposing, WorkBrief,
+    ProjectList, ProjectOpen, ProjectView, Proposing, Suspended, WorkBrief,
 };
+pub use project::{IdeaSourceView, IdeaView, ProjectIdeas};
 pub use reason::full_reason;
 pub use roost::{
     AdmitError, Admittance, AgentDoor, ChosenIdentity, Clock, Conversation, DiskPlan, Doing, Duty,

@@ -81,6 +81,16 @@ fn needed(info: &ErrorInfo) -> BoardApiError {
     }
 }
 
+fn bound_elsewhere(info: &ErrorInfo) -> BoardApiError {
+    match (
+        named(info, "item", wire::name),
+        named(info, "project", |_field, raw| wire::project_id(raw)),
+    ) {
+        (Ok(item), Ok(project)) => BoardApiError::BoundElsewhere { item, project },
+        (Err(error), _) | (_, Err(error)) => bad(error),
+    }
+}
+
 pub fn into_api_error(status: Status) -> BoardApiError {
     let details = status.get_error_details();
     let Some(info) = details.error_info() else {
@@ -161,7 +171,13 @@ fn board_reason(
             Ok(by) => BoardApiError::Withdrawn { by },
             Err(error) => bad(error),
         },
+        ErrorReason::ProjectSuspended => match named(info, "by", wire::plume) {
+            Ok(by) => BoardApiError::Suspended { by },
+            Err(error) => bad(error),
+        },
         ErrorReason::NeedsItself => BoardApiError::NeedsItself,
+        ErrorReason::ProjectNotFound => BoardApiError::UnknownProject,
+        ErrorReason::BoundElsewhere => bound_elsewhere(info),
         ErrorReason::OutcomeOnVerification => BoardApiError::OutcomeOnVerification,
         ErrorReason::ItemHasHistory => match named(info, "item", wire::name) {
             Ok(item) => BoardApiError::HasHistory { item },
@@ -184,8 +200,7 @@ fn board_reason(
         | ErrorReason::BrainNoRepo
         | ErrorReason::BrainBrokenPage
         | ErrorReason::NotAPerson
-        | ErrorReason::WorkWaitLoop
-        | ErrorReason::ProjectNotFound => bad(WireError::OtherReason(info.reason.clone())),
+        | ErrorReason::WorkWaitLoop => bad(WireError::OtherReason(info.reason.clone())),
     }
 }
 
@@ -269,7 +284,9 @@ pub fn into_project_error(status: Status) -> ProjectApiError {
         | ErrorReason::NotClaimed
         | ErrorReason::LeaseExpired
         | ErrorReason::ItemWithdrawn
+        | ErrorReason::ProjectSuspended
         | ErrorReason::NeedsItself
+        | ErrorReason::BoundElsewhere
         | ErrorReason::OutcomeOnVerification
         | ErrorReason::ItemHasHistory
         | ErrorReason::ItemNeeded
@@ -346,7 +363,9 @@ pub fn into_brain_error(status: Status) -> BrainApiError {
         | ErrorReason::LeaseExpired
         | ErrorReason::Contended
         | ErrorReason::ItemWithdrawn
+        | ErrorReason::ProjectSuspended
         | ErrorReason::NeedsItself
+        | ErrorReason::BoundElsewhere
         | ErrorReason::OutcomeOnVerification
         | ErrorReason::ItemHasHistory
         | ErrorReason::ItemNeeded
@@ -576,7 +595,28 @@ mod tests {
     #[test]
     fn reasons_of_the_other_service_are_bad_responses() {
         assert!(matches!(
-            into_api_error(with_reason(ErrorReason::ProjectNotFound.as_str_name(), &[])),
+            into_api_error(with_reason(
+                ErrorReason::ProposalNotFound.as_str_name(),
+                &[]
+            )),
+            BoardApiError::BadResponse(_)
+        ));
+    }
+
+    #[test]
+    fn reads_which_project_bound_work_belongs_to() {
+        let reason = ErrorReason::BoundElsewhere.as_str_name();
+        assert!(matches!(
+            into_api_error(with_reason(reason, &[("item", "song"), ("project", "finch")])),
+            BoardApiError::BoundElsewhere { item, project }
+                if item.as_str() == "song" && project.as_str() == "finch"
+        ));
+        assert!(matches!(
+            into_api_error(with_reason(reason, &[("item", "song")])),
+            BoardApiError::BadResponse(_)
+        ));
+        assert!(matches!(
+            into_api_error(with_reason(reason, &[("project", "finch")])),
             BoardApiError::BadResponse(_)
         ));
     }

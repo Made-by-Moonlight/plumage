@@ -21,14 +21,14 @@ use crate::steps::Steps;
 const SOON: Duration = Duration::from_mins(1);
 const MOST_STEPS: usize = 200;
 
-fn stopping_after(bench: &Bench, last: usize) -> (GitWorkspaces, Steps) {
+pub fn stopping_after(bench: &Bench, last: usize) -> (GitWorkspaces, Steps) {
     let steps = Steps::stopping_after(last);
     let mut workspaces = bench.workspaces.clone();
     workspaces.git.steps = steps.clone();
     (workspaces, steps)
 }
 
-async fn stopped_at<T>(steps: &Steps, work: impl Future<Output = T>) -> Option<T> {
+pub async fn stopped_at<T>(steps: &Steps, work: impl Future<Output = T>) -> Option<T> {
     let watch = async {
         while !steps.stopped() {
             tokio::time::sleep(Duration::from_millis(1)).await;

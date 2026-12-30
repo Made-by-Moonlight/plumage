@@ -18,6 +18,8 @@ pub enum ReleaseReason {
     /// It keeps the item from the plume for a while, but is not giving up: it never flags the item
     /// for a person.
     Overlapping,
+    /// Its project was suspended, and the sessions on its items ended.
+    ProjectSuspended,
 }
 
 impl ReleaseReason {
@@ -26,6 +28,7 @@ impl ReleaseReason {
             ReleaseReason::GaveUp => true,
             ReleaseReason::Overlapping
             | ReleaseReason::WorkspaceFailed
+            | ReleaseReason::ProjectSuspended
             | ReleaseReason::Split
             | ReleaseReason::AskedQuestion
             | ReleaseReason::PausedTooLong
@@ -38,6 +41,7 @@ impl ReleaseReason {
             ReleaseReason::Overlapping => true,
             ReleaseReason::GaveUp
             | ReleaseReason::WorkspaceFailed
+            | ReleaseReason::ProjectSuspended
             | ReleaseReason::Split
             | ReleaseReason::AskedQuestion
             | ReleaseReason::PausedTooLong

@@ -64,6 +64,7 @@ mod chat_ideas {
             id: project(),
             title: Title::parse("Plumage").unwrap(),
             created_at: UnixMillis::new(1),
+            suspended: None,
         }))
         .unwrap();
         block_on(store.add_work(&Work {
@@ -326,6 +327,7 @@ mod chat_ideas {
             id: earlier.clone(),
             title: Title::parse("Aardvark").unwrap(),
             created_at: UnixMillis::new(1),
+            suspended: None,
         }))
         .unwrap();
         block_on(store.add_work(&Work {
@@ -474,6 +476,7 @@ mod chat_ideas {
             first_claimed_at: None,
             worked: Some(std::time::Duration::ZERO),
             merge_wait: None,
+            suspended: None,
         };
         block_on(store.insert(&taken)).unwrap();
         assert!(matches!(

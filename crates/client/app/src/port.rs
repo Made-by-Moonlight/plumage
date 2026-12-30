@@ -6,9 +6,9 @@ use plumage_client_domain::{
 };
 use plumage_kernel::{
     AnswerText, BranchName, ChatFiling, CommitId, Craft, DraftItem, Fault, ItemCost, ItemLevel,
-    ItemName, MergeWait, Micros, Phase, PlumeName, PlumePresence, Prose, Question, QuestionId,
-    ReleaseReason, Remark, RepoName, ReworkReason, Ruling, Statement, StatusSource, Tag, Title,
-    TokenUsage, UnixMillis, Verdict, VerifyAgainReason, WorkId,
+    ItemName, MergeWait, Micros, Phase, PlumeName, PlumePresence, ProjectId, Prose, Question,
+    QuestionId, ReleaseReason, Remark, RepoName, ReworkReason, Ruling, Statement, StatusSource,
+    Tag, Title, TokenUsage, UnixMillis, Verdict, VerifyAgainReason, WorkId,
 };
 use plumage_kernel::{CheckCommand, DesignWait, ItemEdit, KeptDesign, Line, Outcome};
 
@@ -136,6 +136,8 @@ pub struct ItemChanges {
     pub level: Option<ItemLevel>,
     /// Whether the item is taken before others.
     pub priority: Option<bool>,
+    /// The project the item belongs to, with everything that checks, reworks or splits it.
+    pub project: Option<ProjectId>,
     /// The person was told a plume holds the item and goes on: it is given back, unfinished,
     /// and starts again as changed.
     pub give_back: bool,
@@ -327,8 +329,14 @@ pub enum BoardApiError {
     SplitRefused(String),
     #[error("{by} withdrew this item")]
     Withdrawn { by: PlumeName },
+    #[error("its project was suspended by {by}")]
+    Suspended { by: PlumeName },
     #[error("an item cannot need itself")]
     NeedsItself,
+    #[error("there is no project with this id")]
+    UnknownProject,
+    #[error("this is bound to {item}, which belongs to {project}, so it belongs there too")]
+    BoundElsewhere { item: ItemName, project: ProjectId },
     #[error("a verification's outcome comes from the work it verifies")]
     OutcomeOnVerification,
     #[error("a plume has claimed {item}, so it can only be withdrawn")]

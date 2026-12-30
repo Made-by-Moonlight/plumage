@@ -2,7 +2,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use plumage_kernel::{
     ChatProposal, Decision, DecisionId, DraftItem, Handled, ItemLevel, ItemName, PlumeName,
-    ProposalId, Recorded, Ruling, SentItem, UnixMillis, WorkIdeas,
+    ProjectId, ProposalId, Recorded, Ruling, SentItem, UnixMillis, WorkIdeas,
 };
 
 use crate::{Brief, DefaultChecks, Item, ItemState, Links, Task};
@@ -117,6 +117,7 @@ fn unhandled<'i>(
 }
 
 pub fn accept(
+    project: &ProjectId,
     ideas: &WorkIdeas,
     id: &ProposalId,
     by: &PlumeName,
@@ -158,7 +159,7 @@ pub fn accept(
                 .map_or_else(|| draft.decision.clone(), |it| it.id.clone()),
             ..draft.clone()
         };
-        items.push(item_from_draft(&carried_out, at, defaults));
+        items.push(item_from_draft(project, &carried_out, at, defaults));
         sent.push(SentItem {
             draft: carried_out,
             by: by.clone(),
@@ -191,7 +192,12 @@ pub fn discard(
     })
 }
 
-fn item_from_draft(draft: &DraftItem, at: UnixMillis, defaults: &DefaultChecks) -> Item {
+fn item_from_draft(
+    project: &ProjectId,
+    draft: &DraftItem,
+    at: UnixMillis,
+    defaults: &DefaultChecks,
+) -> Item {
     let brief = defaults.fill_besides(Brief {
         outcome: Some(draft.outcome.clone()),
         why: draft.why.clone(),
@@ -212,6 +218,7 @@ fn item_from_draft(draft: &DraftItem, at: UnixMillis, defaults: &DefaultChecks) 
         tags: draft.tags.clone(),
         brief,
         links: Links {
+            project: Some(project.clone()),
             needs: draft.needs.clone(),
             decided_in: Some(draft.decision.clone()),
             issues: draft.issues.clone(),
@@ -229,6 +236,7 @@ fn item_from_draft(draft: &DraftItem, at: UnixMillis, defaults: &DefaultChecks) 
         first_claimed_at: None,
         worked: Some(std::time::Duration::ZERO),
         merge_wait: None,
+        suspended: None,
     }
 }
 
@@ -237,8 +245,8 @@ mod tests {
     use std::collections::BTreeSet;
 
     use plumage_kernel::{
-        DecisionId, DraftItem, ItemName, Line, Outcome, PlumeName, Prose, RepoName, Ruling, Title,
-        UnixMillis, WorkId, WorkIdeas,
+        DecisionId, DraftItem, ItemName, Line, Outcome, PlumeName, ProjectId, Prose, RepoName,
+        Ruling, Title, UnixMillis, WorkId, WorkIdeas,
     };
 
     use super::{ChatProposalError, ChatProposed, ProposeError, accept, discard, propose};
@@ -262,6 +270,10 @@ mod tests {
 
     fn work() -> WorkId {
         WorkId::parse("tokens").unwrap()
+    }
+
+    fn project() -> ProjectId {
+        ProjectId::parse("finch").unwrap()
     }
 
     fn ruling() -> Ruling {
@@ -387,6 +399,7 @@ mod tests {
         let id = ideas.next_proposal();
         let id = plumage_kernel::ProposalId::of(id.work(), 1);
         let accepted = accept(
+            &project(),
             &ideas,
             &id,
             &ethan(),
@@ -401,7 +414,9 @@ mod tests {
         assert_eq!(accepted.items.len(), 2);
         assert_eq!(accepted.items[0].brief.judge.len(), 1);
         assert!(accepted.items.iter().all(|item| {
-            item.links.decided_in.as_ref() == Some(&decision.id) && item.task == Task::Work
+            item.links.decided_in.as_ref() == Some(&decision.id)
+                && item.links.project == Some(project())
+                && item.task == Task::Work
         }));
         assert_eq!(accepted.sent[0].by, ethan());
         assert!(accepted.handled.accepted);
@@ -414,6 +429,7 @@ mod tests {
         let taken: BTreeSet<ItemName> = [name("rotate")].into();
         let accept = |ideas: &WorkIdeas, on_board: &BTreeSet<ItemName>| {
             accept(
+                &project(),
                 ideas,
                 &id,
                 &ethan(),

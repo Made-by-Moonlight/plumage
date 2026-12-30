@@ -86,7 +86,7 @@ impl Updates {
             return;
         };
         match installed {
-            Ok(()) => {
+            Ok(release) => {
                 let words = format!(
                     "Plumage {} is installed and running. Its board was backed up first.",
                     release.version

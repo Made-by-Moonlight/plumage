@@ -2,13 +2,14 @@ use std::sync::Arc;
 
 use plumage_backend_app::{
     AcceptChatProposal, AddWorkWait, AnswerInChat, ArchiveWork, Archived, BrainStore,
-    ChangeMergeGates, ChatStore, Clock, DiscardChatProposal, ItemMergeGates, ItemStore, JoinWork,
-    KeepChatReply, KeepPreview, ListDesigns, ListPreviewed, ListProjects, ListSignOffs, OpenWork,
-    OtherWork, PresenceStore, ProjectGates, ProjectOpen, ProjectView, ReadDesign, ReadMergeGates,
-    ReadPreview, ReadProject, ReadSpec, ReadWorkBrief, ReadWorkWaits, RemoveProject, RemoveWork,
-    RemoveWorkWait, Reply, ReportBuiltDifferently, RestoreWork, RewriteSpecLine, SayInProject,
-    SignOffDesign, SpecStore, StartProject, TakeWork, UsageStore, WorkBrief, WorkWaitStore,
-    WriteSpecLine,
+    ChangeMergeGates, ChatStore, Clock, ConnectIdeas, DiscardChatProposal, DisconnectIdeas,
+    IdeaStore, ItemMergeGates, ItemStore, JoinWork, KeepChatReply, KeepPreview, ListDesigns,
+    ListPreviewed, ListProjects, ListSignOffs, OpenWork, OtherWork, PresenceStore, ProjectGates,
+    ProjectOpen, ProjectView, ReadDesign, ReadIdeas, ReadMergeGates, ReadPreview, ReadProject,
+    ReadSpec, ReadWorkBrief, ReadWorkWaits, RemoveProject, RemoveWork, RemoveWorkWait, Reply,
+    ReportBuiltDifferently, RestoreWork, RewriteSpecLine, SayInProject, SetIdeaLevel,
+    SignOffDesign, SpecStore, StartProject, SuspendProject, TakeWork, UnsuspendProject, UsageStore,
+    WorkBrief, WorkWaitStore, WriteSpecLine,
 };
 use plumage_backend_domain::{Assignee, ChatProposed, DefaultChecks, Lease};
 use plumage_kernel::MergeGates;
@@ -19,6 +20,7 @@ use plumage_kernel::{
     ProposalId, Prose, QuestionId, RepoName, SentItem, SignOff, Tag, TextError, Title, Work,
     WorkId, WorkIdeas, WorkRef, WorkState, WorkWait,
 };
+use plumage_kernel::{Idea, IdeaLevel, IdeaSource, Told, TrackerName};
 use plumage_protocol::project::v1 as pb;
 use plumage_protocol::project::v1::project_service_server::ProjectService;
 use tonic::{Request, Response, Status};
@@ -57,6 +59,7 @@ fn project(project: &Project) -> pb::Project {
         id: project.id.to_string(),
         title: project.title.as_str().to_owned(),
         created_at_ms: project.created_at.get(),
+        suspended: project.suspended.as_ref().map(wire::suspension),
     }
 }
 
@@ -511,7 +514,14 @@ fn invalid(reader: &Reader) -> Status {
 #[tonic::async_trait]
 impl<S, C, B> ProjectService for ProjectHandler<S, C, B>
 where
-    S: ChatStore + ItemStore + PresenceStore + SpecStore + UsageStore + WorkWaitStore + 'static,
+    S: ChatStore
+        + IdeaStore
+        + ItemStore
+        + PresenceStore
+        + SpecStore
+        + UsageStore
+        + WorkWaitStore
+        + 'static,
     C: Clock + 'static,
     B: BrainStore + 'static,
 {
@@ -1233,6 +1243,150 @@ where
         }))
     }
 
+    async fn suspend_project(
+        &self,
+        request: Request<pb::SuspendProjectRequest>,
+    ) -> Result<Response<pb::SuspendProjectResponse>, Status> {
+        let request = request.get_ref();
+        let mut reader = Reader::default();
+        let id = reader.one("project", ProjectId::parse(&request.project));
+        let by = reader.one("by", PlumeName::parse(&request.by));
+        let (Some(id), Some(by)) = (id, by) else {
+            return Err(invalid(&reader));
+        };
+        let suspended = SuspendProject {
+            store: &*self.store,
+            clock: &*self.clock,
+        }
+        .run(&id, &by, request.ends_sessions)
+        .await
+        .map_err(|error| status::suspend_project(&error))?;
+        Ok(Response::new(pb::SuspendProjectResponse {
+            suspension: Some(wire::suspension(&suspended.suspension)),
+            began: suspended.began,
+        }))
+    }
+
+    async fn unsuspend_project(
+        &self,
+        request: Request<pb::UnsuspendProjectRequest>,
+    ) -> Result<Response<pb::UnsuspendProjectResponse>, Status> {
+        let request = request.get_ref();
+        let mut reader = Reader::default();
+        let id = reader.one("project", ProjectId::parse(&request.project));
+        let by = reader.one("by", PlumeName::parse(&request.by));
+        let (Some(id), Some(by)) = (id, by) else {
+            return Err(invalid(&reader));
+        };
+        let ended = UnsuspendProject {
+            store: &*self.store,
+            clock: &*self.clock,
+        }
+        .run(&id, &by)
+        .await
+        .map_err(|error| status::unsuspend_project(&error))?;
+        Ok(Response::new(pb::UnsuspendProjectResponse {
+            ended: ended.as_ref().map(wire::suspension),
+        }))
+    }
+
+    async fn connect_ideas(
+        &self,
+        request: Request<pb::ConnectIdeasRequest>,
+    ) -> Result<Response<pb::ConnectIdeasResponse>, Status> {
+        let request = request.get_ref();
+        let mut reader = Reader::default();
+        let id = reader.one("project", ProjectId::parse(&request.project));
+        let by = reader.one("by", PlumeName::parse(&request.by));
+        let owner = reader.one("owner", TrackerName::parse(&request.owner));
+        let repo = reader.one("repo", TrackerName::parse(&request.repo));
+        let people: Vec<TrackerName> = request
+            .people
+            .iter()
+            .filter_map(|login| reader.one("people", TrackerName::parse(login)))
+            .collect();
+        let (Some(id), Some(by), Some(owner), Some(repo)) = (id, by, owner, repo) else {
+            return Err(invalid(&reader));
+        };
+        if !reader.violations.is_empty() {
+            return Err(invalid(&reader));
+        }
+        ConnectIdeas {
+            store: &*self.store,
+            clock: &*self.clock,
+        }
+        .run(&by, &id, &owner, &repo, &people)
+        .await
+        .map_err(|error| status::connect_ideas(&error))?;
+        Ok(Response::new(pb::ConnectIdeasResponse {}))
+    }
+
+    async fn disconnect_ideas(
+        &self,
+        request: Request<pb::DisconnectIdeasRequest>,
+    ) -> Result<Response<pb::DisconnectIdeasResponse>, Status> {
+        let request = request.get_ref();
+        let mut reader = Reader::default();
+        let id = reader.one("project", ProjectId::parse(&request.project));
+        let by = reader.one("by", PlumeName::parse(&request.by));
+        let (Some(id), Some(by)) = (id, by) else {
+            return Err(invalid(&reader));
+        };
+        DisconnectIdeas {
+            store: &*self.store,
+        }
+        .run(&by, &id)
+        .await
+        .map_err(|error| status::disconnect_ideas(&error))?;
+        Ok(Response::new(pb::DisconnectIdeasResponse {}))
+    }
+
+    async fn set_idea_level(
+        &self,
+        request: Request<pb::SetIdeaLevelRequest>,
+    ) -> Result<Response<pb::SetIdeaLevelResponse>, Status> {
+        let request = request.get_ref();
+        let mut reader = Reader::default();
+        let id = reader.one("project", ProjectId::parse(&request.project));
+        let by = reader.one("by", PlumeName::parse(&request.by));
+        let level = reader.one("level", idea_level(request.level()).ok_or("is not a level"));
+        let (Some(id), Some(by), Some(level)) = (id, by, level) else {
+            return Err(invalid(&reader));
+        };
+        SetIdeaLevel {
+            store: &*self.store,
+            clock: &*self.clock,
+        }
+        .run(&by, &id, request.number, level)
+        .await
+        .map_err(|error| status::set_idea_level(&error))?;
+        Ok(Response::new(pb::SetIdeaLevelResponse {}))
+    }
+
+    async fn read_ideas(
+        &self,
+        request: Request<pb::ReadIdeasRequest>,
+    ) -> Result<Response<pb::ReadIdeasResponse>, Status> {
+        let mut reader = Reader::default();
+        let id = reader.one("project", ProjectId::parse(&request.get_ref().project));
+        let Some(id) = id else {
+            return Err(invalid(&reader));
+        };
+        let (source, ideas) = ReadIdeas {
+            store: &*self.store,
+        }
+        .run(&id)
+        .await
+        .map_err(|error| status::read_ideas(&error))?;
+        Ok(Response::new(pb::ReadIdeasResponse {
+            ideas: source
+                .iter()
+                .flat_map(|source| ideas.iter().map(|idea| wire_idea(source, idea)))
+                .collect(),
+            source: source.as_ref().map(wire_idea_source),
+        }))
+    }
+
     async fn read_item_merge_gates(
         &self,
         request: Request<pb::ReadItemMergeGatesRequest>,
@@ -1321,5 +1475,56 @@ where
         .await
         .map_err(|error| status::discard_chat_proposal(&error))?;
         Ok(Response::new(pb::DiscardChatProposalResponse {}))
+    }
+}
+
+fn idea_level(level: pb::IdeaLevel) -> Option<IdeaLevel> {
+    match level {
+        pb::IdeaLevel::Unspecified => None,
+        pb::IdeaLevel::Keep => Some(IdeaLevel::Keep),
+        pb::IdeaLevel::WorkItOut => Some(IdeaLevel::WorkItOut),
+        pb::IdeaLevel::BuildIt => Some(IdeaLevel::BuildIt),
+    }
+}
+
+fn wire_level(level: IdeaLevel) -> pb::IdeaLevel {
+    match level {
+        IdeaLevel::Keep => pb::IdeaLevel::Keep,
+        IdeaLevel::WorkItOut => pb::IdeaLevel::WorkItOut,
+        IdeaLevel::BuildIt => pb::IdeaLevel::BuildIt,
+    }
+}
+
+fn wire_idea_source(source: &IdeaSource) -> pb::IdeaSource {
+    pb::IdeaSource {
+        owner: source.owner.to_string(),
+        repo: source.repo.to_string(),
+        people: source.people.iter().map(ToString::to_string).collect(),
+        connected_at_ms: source.connected_at.get(),
+    }
+}
+
+fn wire_idea(source: &IdeaSource, idea: &Idea) -> pb::Idea {
+    pb::Idea {
+        number: idea.number,
+        level: wire_level(idea.level).into(),
+        title: idea
+            .vouched
+            .as_ref()
+            .map_or_else(String::new, |text| text.title.clone()),
+        held: idea.held,
+        work: idea
+            .work
+            .as_ref()
+            .map_or_else(String::new, ToString::to_string),
+        told: match idea.told {
+            Told::Nothing => pb::IdeaTold::Nothing,
+            Told::Started => pb::IdeaTold::Started,
+            Told::NeedsPerson => pb::IdeaTold::NeedsPerson,
+            Told::Closed => pb::IdeaTold::Closed,
+        }
+        .into(),
+        blocked_by: idea.blocked_by.clone(),
+        url: source.issue_url(idea.number),
     }
 }

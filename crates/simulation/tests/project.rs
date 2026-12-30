@@ -178,6 +178,7 @@ mod project {
                 id: project(),
                 title: Title::parse("Plumage").unwrap(),
                 created_at: UnixMillis::new(1),
+                suspended: None,
             })
             .await
             .unwrap();
@@ -441,6 +442,7 @@ mod project {
                 id: project(),
                 title: Title::parse("Plumage").unwrap(),
                 created_at: UnixMillis::new(1),
+                suspended: None,
             })
             .await
             .unwrap();
@@ -628,6 +630,7 @@ mod project {
                 id: project(),
                 title: Title::parse("Plumage").unwrap(),
                 created_at: UnixMillis::new(1),
+                suspended: None,
             })
             .await
             .unwrap();
@@ -705,6 +708,7 @@ mod project {
                 id: project(),
                 title: Title::parse("Plumage").unwrap(),
                 created_at: UnixMillis::new(1),
+                suspended: None,
             })
             .await
             .unwrap();
@@ -761,6 +765,7 @@ mod project {
                 id: project(),
                 title: Title::parse("Plumage").unwrap(),
                 created_at: UnixMillis::new(1),
+                suspended: None,
             })
             .await
             .unwrap();
@@ -1025,6 +1030,156 @@ mod project {
         assert_eq!(offered.card.name.as_str(), "build-login");
     }
 
+    fn sam() -> PlumeName {
+        PlumeName::parse("sam").unwrap()
+    }
+
+    fn login(raw: &str) -> plumage_kernel::TrackerName {
+        plumage_kernel::TrackerName::parse(raw).unwrap()
+    }
+
+    async fn ideas_served() -> GrpcBoardApi {
+        use plumage_backend_app::{ConnectIdeas, SyncIdeas};
+        use plumage_backend_domain::SeenIdea;
+        use plumage_backend_testing::InMemoryTracker;
+
+        let store = stocked().await;
+        let clock = FixedClock::at(UnixMillis::new(10));
+        ConnectIdeas {
+            store: &store,
+            clock: &clock,
+        }
+        .run(
+            &sam(),
+            &project(),
+            &login("moon"),
+            &login("plumage"),
+            &[login("sam")],
+        )
+        .await
+        .unwrap();
+        let tracker = InMemoryTracker::new();
+        for (number, author) in [(1, "sam"), (2, "mallory")] {
+            tracker.set_open(SeenIdea {
+                number,
+                title: format!("Idea {number}"),
+                body: "Please.".into(),
+                author: Some(login(author)),
+                created_at: UnixMillis::new(20),
+                edits: Vec::new(),
+                labels: Vec::new(),
+                blocked_by: Vec::new(),
+            });
+        }
+        SyncIdeas {
+            store: &store,
+            tracker: &tracker,
+            clock: &clock,
+            default_checks: &DefaultChecks::default(),
+        }
+        .run()
+        .await
+        .unwrap();
+        serve(store)
+    }
+
+    #[tokio::test]
+    async fn ideas_come_in_from_the_tracker_and_a_person_reads_and_sets_them_over_the_wire() {
+        use plumage_kernel::IdeaLevel;
+
+        let api = ideas_served().await;
+
+        let read = api.read_ideas(&project()).await.unwrap();
+        let source = read.source.unwrap();
+        assert_eq!(
+            (source.owner.as_str(), source.repo.as_str()),
+            ("moon", "plumage")
+        );
+        let ideas: Vec<_> = read
+            .ideas
+            .iter()
+            .map(|idea| (idea.number, idea.level, idea.held, idea.title.as_str()))
+            .collect();
+        assert_eq!(
+            ideas,
+            [
+                (1, IdeaLevel::WorkItOut, false, "Idea 1"),
+                (2, IdeaLevel::WorkItOut, true, "")
+            ]
+        );
+        assert_eq!(
+            read.ideas[0].url,
+            "https://github.com/moon/plumage/issues/1"
+        );
+        assert_eq!(
+            read.ideas[0].work.as_ref().map(ToString::to_string),
+            Some("idea-1".to_owned())
+        );
+        assert_eq!(read.ideas[1].work, None);
+
+        api.set_idea_level(&sam(), &project(), 1, IdeaLevel::BuildIt)
+            .await
+            .unwrap();
+        assert_eq!(
+            api.read_ideas(&project()).await.unwrap().ideas[0].level,
+            IdeaLevel::BuildIt
+        );
+        assert!(matches!(
+            api.read_ideas(&ProjectId::parse("ghost").unwrap()).await,
+            Err(ProjectApiError::UnknownProject)
+        ));
+    }
+
+    #[tokio::test]
+    async fn only_a_person_changes_where_ideas_come_from_or_how_far_one_goes() {
+        use plumage_kernel::IdeaLevel;
+
+        let api = ideas_served().await;
+        let designer = PlumeName::parse("wren-for-sam").unwrap();
+
+        assert!(matches!(
+            api.set_idea_level(&sam(), &project(), 9, IdeaLevel::Keep)
+                .await,
+            Err(ProjectApiError::InvalidFields(_))
+        ));
+        assert!(matches!(
+            api.set_idea_level(&designer, &project(), 1, IdeaLevel::BuildIt)
+                .await,
+            Err(ProjectApiError::NotAPerson { .. })
+        ));
+        assert!(matches!(
+            api.connect_ideas(
+                &designer,
+                &project(),
+                &login("moon"),
+                &login("x"),
+                &[login("eve")]
+            )
+            .await,
+            Err(ProjectApiError::NotAPerson { .. })
+        ));
+        assert!(matches!(
+            api.disconnect_ideas(&designer, &project()).await,
+            Err(ProjectApiError::NotAPerson { .. })
+        ));
+        assert!(matches!(
+            api.connect_ideas(&sam(), &project(), &login("moon"), &login("x"), &[])
+                .await,
+            Err(ProjectApiError::InvalidFields(_))
+        ));
+        let kept = api.read_ideas(&project()).await.unwrap();
+        assert_eq!(kept.source.unwrap().people, [login("sam")]);
+        assert_eq!(kept.ideas[0].level, IdeaLevel::WorkItOut);
+
+        api.disconnect_ideas(&sam(), &project()).await.unwrap();
+        let gone = api.read_ideas(&project()).await.unwrap();
+        assert_eq!((gone.source, gone.ideas.len()), (None, 0));
+        assert!(matches!(
+            api.disconnect_ideas(&sam(), &project()).await,
+            Err(ProjectApiError::InvalidFields(_))
+        ));
+    }
+
     #[tokio::test]
     async fn a_person_changes_a_projects_gates_over_the_wire_and_each_change_is_kept() {
         let (_chat, api) = designer_chat().await;
@@ -1213,6 +1368,7 @@ mod project {
                     id: ProjectId::parse(id).unwrap(),
                     title: Title::parse(id).unwrap(),
                     created_at: UnixMillis::new(1),
+                    suspended: None,
                 })
                 .await
                 .unwrap();
@@ -1357,6 +1513,7 @@ mod project {
                         id: project.clone(),
                         title: Title::parse("A project").unwrap(),
                         created_at: UnixMillis::new(1),
+                        suspended: None,
                     })
                     .await
                     .unwrap();

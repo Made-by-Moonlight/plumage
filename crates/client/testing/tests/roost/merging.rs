@@ -22,6 +22,7 @@ fn judges(verdict: Verdict) -> FakeAgent {
         verdict: Some(verdict),
         commit: None,
         evidence: None,
+        points: Vec::new(),
     });
     agent([WHOAMI, judge])
 }
@@ -226,6 +227,25 @@ fn a_moved_branch_stops_the_merge() {
         "{:?}",
         world.record().notices
     );
+}
+
+#[test]
+fn verified_work_of_a_project_suspended_since_is_still_merged() {
+    let world = World::with_item("a");
+    let commit = world.built_by_someone_else();
+    world.0.forge.report_ci(&commit, CiState::Pending);
+    world.verify_with(Verdict::Pass);
+    assert_eq!(world.0.forge.merges(), []);
+
+    for raw in ["a", "verify-a"] {
+        world.suspend(raw, true);
+    }
+    world.0.forge.report_ci(&commit, CiState::Passed);
+    world.doing_after(HOUR);
+
+    assert_eq!(world.0.forge.merges().len(), 1);
+    assert_eq!(world.0.forge.merges()[0].head, commit);
+    assert_eq!(world.record().duty, Duty::Free);
 }
 
 #[test]
@@ -1040,6 +1060,11 @@ fn a_rework_that_merges_closes_the_pull_requests_of_every_attempt_it_replaces() 
     assert_eq!(world.0.forge.merges().len(), 1);
     assert!(!world.0.forge.is_open(&branch()));
     let comments = world.0.forge.closed_with_comment();
+    assert!(
+        comments
+            .iter()
+            .all(|(_, said)| !said.contains("pull request"))
+    );
     assert_eq!(comments.len(), 1);
     assert_eq!(comments[0].0, branch());
     assert!(comments[0].1.contains("a-rework-1"), "{}", comments[0].1);
@@ -1227,6 +1252,11 @@ fn withdrawing_an_item_closes_its_pull_request_and_keeps_its_branch() {
 
     assert!(!world.0.forge.is_open(&branch()));
     let comments = world.0.forge.closed_with_comment();
+    assert!(
+        comments
+            .iter()
+            .all(|(_, said)| !said.contains("pull request"))
+    );
     assert_eq!(comments.len(), 1);
     assert!(comments[0].1.contains("withdrawn"), "{}", comments[0].1);
     assert_eq!(world.0.forge.pulls().len(), 1);
@@ -1258,6 +1288,7 @@ fn in_project(world: &World, raw: &str, gates: &[GateChange]) -> ProjectId {
         id: project.clone(),
         title: Title::parse("A project").unwrap(),
         created_at: UnixMillis::new(1),
+        suspended: None,
     });
     for change in gates {
         block_on(

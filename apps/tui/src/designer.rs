@@ -1,6 +1,8 @@
 use plumage_kernel::{Line, PlumeName, TextError};
 
-use crate::{BoardCommand, Command, CurateCommand, GatesCommand, ProjectCommand, SpecCommand};
+use crate::{
+    BoardCommand, Command, CurateCommand, GatesCommand, IdeasCommand, ProjectCommand, SpecCommand,
+};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Designer {
@@ -85,6 +87,8 @@ impl Designer {
                 }
                 ProjectCommand::AcceptProposal { person, .. }
                 | ProjectCommand::DiscardProposal { person, .. }
+                | ProjectCommand::Suspend { person, .. }
+                | ProjectCommand::Unsuspend { person, .. }
                 | ProjectCommand::SignOff { person, .. } => fill(person),
                 ProjectCommand::Spec(spec) => match spec {
                     SpecCommand::Write { person, .. } | SpecCommand::Rewrite { person, .. } => {
@@ -98,6 +102,12 @@ impl Designer {
                     | GatesCommand::Remove { person, .. }
                     | GatesCommand::Move { person, .. } => fill(person),
                     GatesCommand::List { .. } => Ok(()),
+                },
+                ProjectCommand::Ideas(ideas) => match ideas {
+                    IdeasCommand::Show { .. } => Ok(()),
+                    IdeasCommand::Connect { .. }
+                    | IdeasCommand::Disconnect { .. }
+                    | IdeasCommand::Level { .. } => Err(Refusal::NotItsWork),
                 },
                 ProjectCommand::Projects { .. }
                 | ProjectCommand::StartProject { .. }
@@ -282,6 +292,24 @@ mod tests {
     }
 
     #[test]
+    fn a_designer_suspends_a_project_under_its_name_for_the_person_who_asked() {
+        for args in [
+            vec!["suspend", "finch", "--now"],
+            vec!["unsuspend", "finch"],
+        ] {
+            let mut change = command(&args);
+            kite().prepare(&mut change).unwrap();
+            let Command::Project(
+                ProjectCommand::Suspend { person, .. } | ProjectCommand::Unsuspend { person, .. },
+            ) = change
+            else {
+                panic!("{change:?}");
+            };
+            assert_eq!(person.unwrap().as_str(), "kite-for-tawny", "{args:?}");
+        }
+    }
+
+    #[test]
     fn a_designers_change_to_the_gates_is_recorded_under_its_name_for_the_person_who_asked() {
         for args in [
             vec!["gates", "add", "careful", "your-approval"],
@@ -300,6 +328,24 @@ mod tests {
             };
             assert_eq!(person.unwrap().as_str(), "kite-for-tawny", "{args:?}");
         }
+    }
+
+    #[test]
+    fn a_designer_cannot_say_whose_word_counts_or_how_far_an_idea_goes_and_may_read_them() {
+        for args in [
+            vec!["ideas", "connect", "shop", "moon/shop"],
+            vec!["ideas", "disconnect", "shop"],
+            vec!["ideas", "level", "shop", "7", "build-it"],
+        ] {
+            let mut change = command(&args);
+            assert_eq!(
+                kite().prepare(&mut change),
+                Err(Refusal::NotItsWork),
+                "{args:?}"
+            );
+        }
+        let mut show = command(&["ideas", "show", "shop"]);
+        assert_eq!(kite().prepare(&mut show), Ok(()));
     }
 
     #[test]

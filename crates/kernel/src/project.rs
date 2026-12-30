@@ -10,6 +10,25 @@ pub struct Project {
     pub id: ProjectId,
     pub title: Title,
     pub created_at: UnixMillis,
+    /// Set while a person has put the project aside, so that plumes do other projects' work.
+    pub suspended: Option<Suspension>,
+}
+
+/// A project put aside. Nothing of it starts until it is taken up again, and no clock of its items
+/// runs meanwhile.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Suspension {
+    pub by: PlumeName,
+    pub at: UnixMillis,
+    /// The sessions on its items end at once, their work saved, instead of finishing first.
+    pub ends_sessions: bool,
+}
+
+/// A time a project was put aside, and who took it up again and when, once somebody did.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PastSuspension {
+    pub suspension: Suspension,
+    pub ended: Option<(PlumeName, UnixMillis)>,
 }
 
 /// How far a piece of work has come.

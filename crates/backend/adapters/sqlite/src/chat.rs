@@ -1,16 +1,19 @@
 use std::collections::HashMap;
 
-use plumage_backend_app::{Change, ChatStore, ChatWriteError, IdeasWrite, ItemStoreError};
+use plumage_backend_app::{
+    Change, ChatStore, ChatWriteError, IdeasWrite, ItemStoreError, SuspensionWrite,
+};
 use plumage_kernel::{
     Awaited, ChatImage, ChatMessage, Design, DesignPreview, DesignVersion, Fault, GateKind,
-    GateRecord, ItemName, KeptDesign, Line, MergeGates, PlumeName, Preview, PreviewFailure,
-    Previewed, Project, ProjectId, Prose, QuestionId, ReplyHold, SignOff, TextError, Title,
-    UnixMillis, Work, WorkId, WorkIdeas, WorkState, WorkWait,
+    GateRecord, KeptDesign, Line, MergeGates, PastSuspension, PlumeName, Preview, PreviewFailure,
+    Previewed, Project, ProjectId, Prose, QuestionId, ReplyHold, SignOff, Suspension, TextError,
+    Title, UnixMillis, Work, WorkId, WorkIdeas, WorkState, WorkWait,
 };
 use sqlx::SqliteConnection;
 
 use crate::ideas;
 use crate::row::{CorruptRow, bad_image, bad_name, bad_text};
+use crate::suspension;
 use crate::work_waits;
 use crate::{SqliteItemStore, corrupt, fault, unreadable};
 
@@ -19,6 +22,9 @@ struct ProjectRow {
     id: String,
     title: String,
     created_at: i64,
+    suspended_by: Option<String>,
+    suspended_at: Option<i64>,
+    ends_sessions: Option<bool>,
 }
 
 #[derive(Debug, sqlx::FromRow)]
@@ -145,7 +151,16 @@ struct MessageRow {
 
 impl ProjectRow {
     fn into_project(self) -> Result<Project, CorruptRow> {
+        let suspended = match (&self.suspended_by, self.suspended_at) {
+            (Some(by), Some(at)) => Some(Suspension {
+                by: PlumeName::parse(by).map_err(bad_name(&self.id, "suspended_by"))?,
+                at: UnixMillis::new(at),
+                ends_sessions: self.ends_sessions.unwrap_or_default(),
+            }),
+            (_, None) | (None, _) => None,
+        };
         Ok(Project {
+            suspended,
             id: ProjectId::parse(&self.id).map_err(bad_name(&self.id, "id"))?,
             title: Title::parse(&self.title).map_err(|source| CorruptRow::Title {
                 row: self.id.clone(),
@@ -319,7 +334,7 @@ async fn insert_designs(
     Ok(kept)
 }
 
-async fn has_project(
+pub(crate) async fn has_project(
     connection: &mut SqliteConnection,
     project: &ProjectId,
 ) -> Result<bool, ChatWriteError> {
@@ -423,7 +438,7 @@ fn held(work: &Work) -> Option<&ReplyHold> {
     work.awaited.as_ref()?.hold.as_ref()
 }
 
-fn corrupt_chat(error: CorruptRow) -> ChatWriteError {
+pub(crate) fn corrupt_chat(error: CorruptRow) -> ChatWriteError {
     ChatWriteError::Unavailable(Fault::new(error))
 }
 
@@ -516,7 +531,10 @@ async fn move_spec(
 impl ChatStore for SqliteItemStore {
     async fn projects(&self) -> Result<Vec<Project>, ItemStoreError> {
         let rows: Vec<ProjectRow> =
-            sqlx::query_as("SELECT id, title, created_at FROM projects ORDER BY id")
+            sqlx::query_as("SELECT id, title, created_at, aside.by_name AS suspended_by, aside.at AS suspended_at, \
+                 aside.ends_sessions AS ends_sessions FROM projects \
+                 LEFT JOIN project_suspensions aside ON aside.project = id AND aside.ended_at IS NULL \
+                 ORDER BY id")
                 .fetch_all(&self.pool)
                 .await
                 .map_err(unreadable)?;
@@ -949,6 +967,23 @@ impl ChatStore for SqliteItemStore {
         transaction.commit().await.map_err(unwritable_chat)
     }
 
+    async fn suspensions(
+        &self,
+        project: &ProjectId,
+    ) -> Result<Vec<PastSuspension>, ItemStoreError> {
+        suspension::read(self, project).await
+    }
+
+    async fn write_suspension(
+        &self,
+        project: &ProjectId,
+        expected: Option<&Suspension>,
+        write: &SuspensionWrite,
+        items: &[Change],
+    ) -> Result<(), ChatWriteError> {
+        suspension::write(self, project, expected, write, items).await
+    }
+
     async fn merge_gate_changes(
         &self,
         project: &ProjectId,
@@ -970,20 +1005,6 @@ impl ChatStore for SqliteItemStore {
                 })
             })
             .collect::<Result<_, CorruptRow>>()
-            .map_err(corrupt)
-    }
-
-    async fn project_of_item(&self, item: &ItemName) -> Result<Option<ProjectId>, ItemStoreError> {
-        let found: Option<String> = sqlx::query_scalar(
-            "SELECT project FROM chat_drafts WHERE name = ?1 AND sent_at IS NOT NULL LIMIT 1",
-        )
-        .bind(item.as_str())
-        .fetch_optional(&self.pool)
-        .await
-        .map_err(unreadable)?;
-        found
-            .map(|project| ProjectId::parse(&project).map_err(bad_name(item.as_str(), "project")))
-            .transpose()
             .map_err(corrupt)
     }
 
@@ -1215,7 +1236,22 @@ impl ChatStore for SqliteItemStore {
             return Err(ChatWriteError::UnknownProject);
         }
         ideas::remove(&mut transaction, project, None).await?;
+        sqlx::query("DELETE FROM ideas WHERE project = ?1")
+            .bind(project.as_str())
+            .execute(&mut *transaction)
+            .await
+            .map_err(unwritable_chat)?;
+        sqlx::query("DELETE FROM idea_sources WHERE project = ?1")
+            .bind(project.as_str())
+            .execute(&mut *transaction)
+            .await
+            .map_err(unwritable_chat)?;
         sqlx::query("DELETE FROM work_waits WHERE project = ?1 OR needs_project = ?1")
+            .bind(project.as_str())
+            .execute(&mut *transaction)
+            .await
+            .map_err(unwritable_chat)?;
+        sqlx::query("DELETE FROM project_suspensions WHERE project = ?1")
             .bind(project.as_str())
             .execute(&mut *transaction)
             .await
@@ -1261,6 +1297,11 @@ impl ChatStore for SqliteItemStore {
             .await
             .map_err(unwritable_chat)?;
         sqlx::query("DELETE FROM chat_designs WHERE project = ?1")
+            .bind(project.as_str())
+            .execute(&mut *transaction)
+            .await
+            .map_err(unwritable_chat)?;
+        sqlx::query("UPDATE items SET project = NULL, revision = revision + 1 WHERE project = ?1")
             .bind(project.as_str())
             .execute(&mut *transaction)
             .await

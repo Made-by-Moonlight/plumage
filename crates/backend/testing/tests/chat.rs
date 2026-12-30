@@ -23,6 +23,7 @@ mod chat {
             id: ProjectId::parse("plumage").unwrap(),
             title: Title::parse("Plumage").unwrap(),
             created_at: UnixMillis::new(1),
+            suspended: None,
         };
 
         assert!(matches!(
@@ -43,6 +44,7 @@ mod chat {
             id: id.clone(),
             title: Title::parse("Plumage").unwrap(),
             created_at: UnixMillis::new(1),
+            suspended: None,
         };
         let work = Work {
             id: WorkId::parse("chat").unwrap(),

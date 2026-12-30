@@ -3,7 +3,7 @@ use std::time::Duration;
 
 use plumage_kernel::{ItemName, PlumeName, ReleaseReason, UnixMillis};
 
-use super::keeper::{Hold, Keeper, Rest};
+use super::keeper::{Hold, Keeper, Rest, suspended_because};
 use super::signal::{First, race};
 use super::trouble::Trouble;
 use crate::agent::{Files, given_back};
@@ -20,6 +20,8 @@ enum Claim {
     Kept(Duration),
     /// The pause has reached the server's limit.
     Overdue(Box<ItemDetail>),
+    /// Its project was suspended and its sessions are to end at once.
+    Suspended(Box<ItemDetail>),
 }
 
 impl<P: RoostPorts> Keeper<P> {
@@ -39,7 +41,17 @@ impl<P: RoostPorts> Keeper<P> {
         let looking = race(self.look_after_claim(), ledger.asks.resumed()).await;
         let minded = match looking {
             First::Right(()) => return Ok(Rest::No),
-            First::Left(Ok(Claim::Overdue(item))) => self.hand_back(&item).await,
+            First::Left(Ok(Claim::Overdue(item))) => {
+                let plume = self.ledger.record().setup.plume;
+                let because = format!("{plume} was paused for too long");
+                self.hand_back(&item, &because, ReleaseReason::PausedTooLong)
+                    .await
+            }
+            First::Left(Ok(Claim::Suspended(item))) => {
+                let because = suspended_because(&item.card);
+                self.hand_back(&item, &because, ReleaseReason::ProjectSuspended)
+                    .await
+            }
             First::Left(Ok(Claim::NotOurs)) => Ok(Rest::UntilAsked),
             First::Left(Ok(Claim::Kept(wait))) => Ok(Rest::For(wait)),
             First::Left(Err(trouble)) => Err(trouble),
@@ -87,6 +99,12 @@ impl<P: RoostPorts> Keeper<P> {
         };
         let (name, now) = (item.card.name.clone(), item.now);
         let plume = self.ledger.record().setup.plume;
+        if !submitted
+            && item.card.suspended_at_once().is_some()
+            && matches!(&item.card.state, CardState::Claimed { plume: by, .. } if *by == plume)
+        {
+            return Ok(Claim::Suspended(Box::new(item)));
+        }
         let pausing = match &item.card.state {
             CardState::Claimed {
                 plume: by,
@@ -162,7 +180,7 @@ impl<P: RoostPorts> Keeper<P> {
     /// must not offer it to another plume, who would do it again.
     async fn pause_anew(&self, item: &ItemName) -> Result<Option<Pausing>, Trouble> {
         match self.keep_hold(item).await? {
-            Hold::Ours => self.pause(item).await,
+            Hold::Ours | Hold::OursToEnd => self.pause(item).await,
             Hold::Done | Hold::Lost => Ok(None),
         }
     }
@@ -170,16 +188,17 @@ impl<P: RoostPorts> Keeper<P> {
     /// Saves the work and gives the item back, so that a paused machine does not block the board.
     /// No harness is started for it. It runs to its end even if the roost resumes meanwhile, so
     /// that the item's log never names a release that did not happen.
-    async fn hand_back(&self, item: &ItemDetail) -> Result<Rest, Trouble> {
+    async fn hand_back(
+        &self,
+        item: &ItemDetail,
+        because: &str,
+        reason: ReleaseReason,
+    ) -> Result<Rest, Trouble> {
         let name = &item.card.name;
-        if item.card.state == CardState::Open && self.keep_hold(name).await? != Hold::Ours {
+        if item.card.state == CardState::Open && !self.keep_hold(name).await?.is_ours() {
             return Ok(Rest::UntilAsked);
         }
-        let plume = self.ledger.record().setup.plume;
-        let because = format!("{plume} was paused for too long");
-        let unsaved = self
-            .part_with(item, &because, None, ReleaseReason::PausedTooLong)
-            .await?;
+        let unsaved = self.part_with(item, because, None, reason).await?;
         self.ledger.change(|record| {
             record.duty = Duty::Free;
             record.conversation = None;
@@ -247,7 +266,7 @@ impl<P: RoostPorts> Keeper<P> {
         {
             let mut logged = self.board().save_progress(name, &plume, &note).await;
             if let Err(SaveProgressError::LeaseExpired) = logged
-                && self.keep_hold(name).await? == Hold::Ours
+                && self.keep_hold(name).await?.is_ours()
             {
                 logged = self.board().save_progress(name, &plume, &note).await;
             }

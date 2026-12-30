@@ -5,9 +5,9 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use plumage_backend_app::{
-    Change, ChatStore, ChatWriteError, Detail, IdeasWrite, InsertError, ItemStore, ItemStoreError,
-    PresenceStore, Revision, SpecStore, Stored, TakeError, UpdateError, UsageStore, WorkAsked,
-    WorkWaitStore,
+    Change, ChatStore, ChatWriteError, Detail, IdeaStore, IdeasWrite, InsertError, ItemStore,
+    ItemStoreError, PresenceStore, Revision, SpecStore, Stored, SuspensionWrite, TakeError,
+    UpdateError, UsageStore, WorkAsked, WorkWaitStore,
 };
 use plumage_backend_domain::{
     DesignUsage, Item, ItemState, MarkedStep, ModelPrice, ProgressEntry, Question, SessionUsage,
@@ -15,9 +15,10 @@ use plumage_backend_domain::{
 };
 use plumage_kernel::{
     Awaited, BuiltDifferently, ChatMessage, DecisionId, Design, DesignPreview, DesignVersion,
-    Fault, GateRecord, ItemName, KeptDesign, Line, MergeGates, PlumeName, PlumePresence, Previewed,
-    Project, ProjectId, QuestionId, RepoName, Settlement, SignOff, SpecCause, SpecLine, SpecLineId,
-    SpecWording, UnixMillis, Work, WorkId, WorkIdeas, WorkRef, WorkWait,
+    Fault, GateRecord, Idea, IdeaSource, ItemName, KeptDesign, Line, MergeGates, PastSuspension,
+    PlumeName, PlumePresence, Previewed, Project, ProjectId, QuestionId, RepoName, Settlement,
+    SignOff, SpecCause, SpecLine, SpecLineId, SpecWording, Suspension, UnixMillis, Work, WorkId,
+    WorkIdeas, WorkRef, WorkWait,
 };
 use plumage_kernel::{ItemEdit, StepKind};
 
@@ -36,16 +37,16 @@ struct Entry {
 }
 
 impl Entry {
-    fn stored(&self) -> Stored {
+    fn stored(&self, chats: &Chats) -> Stored {
         Stored {
-            item: self.item.clone(),
+            item: chats.seen(&self.item),
             revision: self.revision,
         }
     }
 
-    fn detail(&self) -> Detail {
+    fn detail(&self, chats: &Chats) -> Detail {
         Detail {
-            item: self.item.clone(),
+            item: chats.seen(&self.item),
             progress: self.progress.clone(),
             status: self.status.clone(),
             observed: self.observed.clone(),
@@ -66,10 +67,26 @@ struct Chats {
     sign_offs: Vec<(ProjectId, SignOff)>,
     gates: BTreeMap<ProjectId, MergeGates>,
     gate_changes: Vec<(ProjectId, GateRecord)>,
+    suspensions: Vec<(ProjectId, PastSuspension)>,
     ideas: BTreeMap<(ProjectId, WorkId), WorkIdeas>,
 }
 
 impl Chats {
+    fn suspension(&self, project: &ProjectId) -> Option<&Suspension> {
+        self.suspensions
+            .iter()
+            .find(|(of, past)| of == project && past.ended.is_none())
+            .map(|(_, past)| &past.suspension)
+    }
+
+    fn seen(&self, item: &Item) -> Item {
+        let project = item.links.project.as_ref();
+        Item {
+            suspended: project.and_then(|id| self.suspension(id)).cloned(),
+            ..item.clone()
+        }
+    }
+
     fn has_work(&self, project: &ProjectId, work: &WorkId) -> bool {
         self.work
             .iter()
@@ -88,10 +105,13 @@ pub struct InMemoryItemStore {
     steps: Mutex<Vec<(ItemName, MarkedStep)>>,
     specs: Mutex<Vec<(ProjectId, SpecLine)>>,
     waits: Mutex<Vec<WorkWait>>,
+    idea_sources: Mutex<BTreeMap<ProjectId, (IdeaSource, Option<String>)>>,
+    ideas: Mutex<Vec<Idea>>,
     built: Mutex<Vec<(ProjectId, BuiltDifferently)>>,
     prices: Mutex<BTreeMap<String, ModelPrice>>,
     unavailable: AtomicBool,
     stale_updates: AtomicUsize,
+    stale_suspensions: AtomicUsize,
 }
 
 impl InMemoryItemStore {
@@ -105,6 +125,10 @@ impl InMemoryItemStore {
 
     pub fn lose_next_updates(&self, count: usize) {
         self.stale_updates.store(count, Ordering::SeqCst);
+    }
+
+    pub fn lose_next_suspensions(&self, count: usize) {
+        self.stale_suspensions.store(count, Ordering::SeqCst);
     }
 
     pub fn set_price(&self, price: ModelPrice) {
@@ -281,6 +305,61 @@ impl InMemoryItemStore {
         Ok(())
     }
 
+    fn write_suspension_now(
+        &self,
+        project: &ProjectId,
+        expected: Option<&Suspension>,
+        write: &SuspensionWrite,
+        changes: &[Change],
+    ) -> Result<(), ChatWriteError> {
+        if let Some(fault) = self.fault() {
+            return Err(ChatWriteError::Unavailable(fault));
+        }
+        let mut chats = self.chats();
+        if !chats.projects.contains_key(project) {
+            return Err(ChatWriteError::UnknownProject);
+        }
+        let lost = self
+            .stale_suspensions
+            .try_update(Ordering::SeqCst, Ordering::SeqCst, |left| {
+                left.checked_sub(1)
+            })
+            .is_ok();
+        if lost || chats.suspension(project) != expected {
+            return Err(ChatWriteError::Changed);
+        }
+        let mut items = self.items();
+        *items = applied(&items, changes).map_err(|error| match error {
+            UpdateError::Stale => ChatWriteError::Changed,
+            UpdateError::Unavailable(fault) => ChatWriteError::Unavailable(fault),
+        })?;
+        for entry in items.values_mut() {
+            if entry.item.links.project.as_ref() == Some(project) {
+                entry.revision = entry.revision.next();
+            }
+        }
+        let current = chats
+            .suspensions
+            .iter_mut()
+            .find(|(of, past)| of == project && past.ended.is_none())
+            .map(|(_, past)| past);
+        match (write, current) {
+            (SuspensionWrite::Begin(suspension), _) => chats.suspensions.push((
+                project.clone(),
+                PastSuspension {
+                    suspension: suspension.clone(),
+                    ended: None,
+                },
+            )),
+            (SuspensionWrite::EndSessions, Some(past)) => past.suspension.ends_sessions = true,
+            (SuspensionWrite::TakeUp { by, at }, Some(past)) => {
+                past.ended = Some((by.clone(), *at));
+            }
+            (SuspensionWrite::EndSessions | SuspensionWrite::TakeUp { .. }, None) => {}
+        }
+        Ok(())
+    }
+
     fn fault(&self) -> Option<Fault> {
         self.unavailable
             .load(Ordering::SeqCst)
@@ -301,21 +380,25 @@ impl InMemoryItemStore {
         if let Some(fault) = self.fault() {
             return Err(ItemStoreError::Unavailable(fault));
         }
-        Ok(self.items().get(name).map(Entry::stored))
+        let chats = self.chats();
+        Ok(self.items().get(name).map(|entry| entry.stored(&chats)))
     }
 
     fn detail_now(&self, name: &ItemName) -> Result<Option<Detail>, ItemStoreError> {
         if let Some(fault) = self.fault() {
             return Err(ItemStoreError::Unavailable(fault));
         }
-        Ok(self.items().get(name).map(Entry::detail))
+        let chats = self.chats();
+        Ok(self.items().get(name).map(|entry| entry.detail(&chats)))
     }
 
     fn list_now(&self) -> Result<Vec<Stored>, ItemStoreError> {
         if let Some(fault) = self.fault() {
             return Err(ItemStoreError::Unavailable(fault));
         }
-        Ok(self.items().values().map(Entry::stored).collect())
+        let chats = self.chats();
+        let items = self.items();
+        Ok(items.values().map(|entry| entry.stored(&chats)).collect())
     }
 
     fn questions_now(&self) -> Result<Vec<Question>, ItemStoreError> {
@@ -484,7 +567,16 @@ fn applied(
 
 impl ChatStore for InMemoryItemStore {
     fn projects(&self) -> impl Future<Output = Result<Vec<Project>, ItemStoreError>> {
-        ready(self.chat_read(|chats| chats.projects.values().cloned().collect()))
+        ready(self.chat_read(|chats| {
+            chats
+                .projects
+                .values()
+                .map(|project| Project {
+                    suspended: chats.suspension(&project.id).cloned(),
+                    ..project.clone()
+                })
+                .collect()
+        }))
     }
 
     fn project_work(
@@ -815,6 +907,30 @@ impl ChatStore for InMemoryItemStore {
         }))
     }
 
+    fn suspensions(
+        &self,
+        project: &ProjectId,
+    ) -> impl Future<Output = Result<Vec<PastSuspension>, ItemStoreError>> {
+        ready(self.chat_read(|chats| {
+            chats
+                .suspensions
+                .iter()
+                .filter(|(of, _)| of == project)
+                .map(|(_, past)| past.clone())
+                .collect()
+        }))
+    }
+
+    fn write_suspension(
+        &self,
+        project: &ProjectId,
+        expected: Option<&Suspension>,
+        write: &SuspensionWrite,
+        items: &[Change],
+    ) -> impl Future<Output = Result<(), ChatWriteError>> {
+        ready(self.write_suspension_now(project, expected, write, items))
+    }
+
     fn change_merge_gates(
         &self,
         project: &ProjectId,
@@ -851,19 +967,6 @@ impl ChatStore for InMemoryItemStore {
                 .filter(|(of, _)| of == project)
                 .map(|(_, record)| record.clone())
                 .collect()
-        }))
-    }
-
-    fn project_of_item(
-        &self,
-        item: &ItemName,
-    ) -> impl Future<Output = Result<Option<ProjectId>, ItemStoreError>> {
-        ready(self.chat_read(|chats| {
-            chats
-                .ideas
-                .iter()
-                .find(|(_, ideas)| ideas.sent.iter().any(|sent| &sent.draft.name == item))
-                .map(|((project, _), _)| project.clone())
         }))
     }
 
@@ -1019,6 +1122,13 @@ impl ChatStore for InMemoryItemStore {
                 .projects
                 .remove(project)
                 .ok_or(ChatWriteError::UnknownProject)?;
+            chats.suspensions.retain(|(of, _)| of != project);
+            for entry in self.items().values_mut() {
+                if entry.item.links.project.as_ref() == Some(project) {
+                    entry.item.links.project = None;
+                    entry.revision = entry.revision.next();
+                }
+            }
             chats.work.retain(|stored| &stored.project != project);
             chats.messages.retain(|(of, _)| of != project);
             chats.designs.retain(|(of, _)| of != project);
@@ -1028,6 +1138,14 @@ impl ChatStore for InMemoryItemStore {
             chats.gate_changes.retain(|(of, _)| of != project);
             chats.ideas.retain(|(of, _), _| of != project);
             self.drop_waits(|feature| &feature.project == project);
+            self.ideas
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .retain(|idea| &idea.project != project);
+            self.idea_sources
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .remove(project);
             self.specs
                 .lock()
                 .unwrap_or_else(PoisonError::into_inner)
@@ -1510,5 +1628,121 @@ impl ItemStore for InMemoryItemStore {
                 .collect()
         });
         ready(seen)
+    }
+}
+
+impl IdeaStore for InMemoryItemStore {
+    fn idea_sources(
+        &self,
+    ) -> impl Future<Output = Result<Vec<(IdeaSource, Option<String>)>, ItemStoreError>> {
+        ready(self.available().map(|()| {
+            self.idea_sources
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .values()
+                .cloned()
+                .collect()
+        }))
+    }
+
+    fn keep_idea_source(
+        &self,
+        source: &IdeaSource,
+    ) -> impl Future<Output = Result<bool, ItemStoreError>> {
+        ready(self.available().and_then(|()| {
+            let known = self.chat_read(|chats| chats.projects.contains_key(&source.project))?;
+            if known {
+                self.idea_sources
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .insert(source.project.clone(), (source.clone(), None));
+                self.ideas
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .retain(|idea| idea.project != source.project);
+            }
+            Ok(known)
+        }))
+    }
+
+    fn drop_idea_source(
+        &self,
+        project: &ProjectId,
+    ) -> impl Future<Output = Result<bool, ItemStoreError>> {
+        ready(self.available().map(|()| {
+            self.ideas
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .retain(|idea| &idea.project != project);
+            self.idea_sources
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .remove(project)
+                .is_some()
+        }))
+    }
+
+    fn keep_idea_tag(
+        &self,
+        project: &ProjectId,
+        tag: Option<&str>,
+    ) -> impl Future<Output = Result<(), ItemStoreError>> {
+        ready(self.available().map(|()| {
+            if let Some((_, kept)) = self
+                .idea_sources
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .get_mut(project)
+            {
+                *kept = tag.map(str::to_owned);
+            }
+        }))
+    }
+
+    fn ideas(
+        &self,
+        project: &ProjectId,
+    ) -> impl Future<Output = Result<Vec<Idea>, ItemStoreError>> {
+        ready(self.available().map(|()| {
+            let mut ideas: Vec<Idea> = self
+                .ideas
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .iter()
+                .filter(|idea| &idea.project == project)
+                .cloned()
+                .collect();
+            ideas.sort_by_key(|idea| idea.number);
+            ideas
+        }))
+    }
+
+    fn swap_idea(
+        &self,
+        previous: Option<&Idea>,
+        next: &Idea,
+    ) -> impl Future<Output = Result<(), UpdateError>> {
+        let result = match self.available() {
+            Err(ItemStoreError::Unavailable(fault)) => Err(UpdateError::Unavailable(fault)),
+            Ok(()) if self.take_stale() => Err(UpdateError::Stale),
+            Ok(()) => {
+                let mut ideas = self.ideas.lock().unwrap_or_else(PoisonError::into_inner);
+                let at = ideas
+                    .iter_mut()
+                    .find(|idea| idea.project == next.project && idea.number == next.number);
+                match (at, previous) {
+                    (None, None) => {
+                        ideas.push(next.clone());
+                        Ok(())
+                    }
+                    (Some(kept), Some(previous)) if &*kept == previous => {
+                        *kept = next.clone();
+                        Ok(())
+                    }
+                    (None | Some(_), Some(_)) | (Some(_), None) => Err(UpdateError::Stale),
+                }
+            }
+        };
+        ready(result)
     }
 }

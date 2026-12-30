@@ -161,13 +161,17 @@ pub enum WorkspaceProblem {
 }
 
 impl WorkspaceProblem {
-    /// What the repo's server said, if that is all that was in the way.
+    /// Why the item's files could not be fetched, if that is all that was in the way.
     pub fn unreachable_remote(&self) -> Option<&str> {
         match self {
-            Self::NotPrepared(PrepareError::RemoteUnreachable(why))
-            | Self::NotReviewable(ReviewError::RemoteUnreachable(why))
+            Self::NotPrepared(
+                PrepareError::RemoteUnreachable(why) | PrepareError::LargeFiles(why),
+            )
+            | Self::NotReviewable(
+                ReviewError::RemoteUnreachable(why) | ReviewError::LargeFiles(why),
+            )
             | Self::NotReadable {
-                source: CheckoutError::RemoteUnreachable(why),
+                source: CheckoutError::RemoteUnreachable(why) | CheckoutError::LargeFiles(why),
                 ..
             } => Some(why),
             Self::NotPrepared(_)
@@ -245,6 +249,17 @@ pub struct Handoff {
     pub done: Prose,
     pub learned: Option<Prose>,
     pub left: Option<Prose>,
+}
+
+/// A builder's answer for one point its work will be judged on.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PointAnswer {
+    /// The point's number in the list `The verifier will judge`, counted from 1.
+    pub point: usize,
+    /// How the work meets it.
+    pub met: Prose,
+    /// The test that shows it, or why there is none.
+    pub test: Prose,
 }
 
 /// How an agent breaks its item into smaller work items, and what it leaves for whoever carries on
@@ -340,6 +355,9 @@ pub enum SubmitWorkError {
     /// Trying again will not help.
     #[error("the verdict was refused")]
     VerdictRefused(#[source] JudgeItemError),
+    /// The item has points the verifier will judge, and the builder gave no answer for some.
+    #[error("{} points to be judged have no answer", points.len())]
+    PointsMissing { points: Vec<(usize, Line)> },
     /// The work names no checks, so none of those its repo expects ever ran on it.
     #[error("the work ran none of its repo's checks, so it cannot pass")]
     Unchecked,
@@ -1125,6 +1143,7 @@ impl<B: BoardApi, W: Workspaces> AgentSession<B, W> {
                     Err(
                         error @ (PrepareError::NotSaved(_)
                         | PrepareError::RemoteUnreachable(_)
+                        | PrepareError::LargeFiles(_)
                         | PrepareError::NoDefaultBranch
                         | PrepareError::UnknownCommit(_)
                         | PrepareError::Busy
@@ -1319,6 +1338,37 @@ impl<B: BoardApi, W: Workspaces> AgentSession<B, W> {
         verdict: Option<Verdict>,
         subject: Option<&Line>,
     ) -> Result<(), SubmitWorkError> {
+        self.submit_answering(summary, verdict, subject, None, &[])
+            .await
+    }
+
+    /// Like [`submit`](Self::submit), and a builder may add the evidence that the default branch
+    /// already makes the item's outcome true. Work that changes nothing is handed in with it, as
+    /// the default branch's latest commit, and is checked and verified there like any other work.
+    /// Without it, work that changes nothing is refused.
+    pub async fn submit_or_deliver(
+        &mut self,
+        summary: Prose,
+        verdict: Option<Verdict>,
+        subject: Option<&Line>,
+        evidence: Option<Prose>,
+    ) -> Result<(), SubmitWorkError> {
+        self.submit_answering(summary, verdict, subject, evidence, &[])
+            .await
+    }
+
+    /// Like [`submit_or_deliver`](Self::submit_or_deliver), and a builder gives an answer for each point its work will
+    /// be judged on, which goes to the verifier in the summary as claims to test. A builder who
+    /// leaves a point out is refused, with the missing points named. An item with no points to judge
+    /// needs no answers.
+    pub async fn submit_answering(
+        &mut self,
+        summary: Prose,
+        verdict: Option<Verdict>,
+        subject: Option<&Line>,
+        evidence: Option<Prose>,
+        points: &[PointAnswer],
+    ) -> Result<(), SubmitWorkError> {
         let assignment = self.assignment().map_err(|missing| match missing {
             NoItem::Yet => SubmitWorkError::NoItemYet,
             NoItem::Anymore => SubmitWorkError::SessionOver,
@@ -1343,33 +1393,10 @@ impl<B: BoardApi, W: Workspaces> AgentSession<B, W> {
             }
             (Job::Verify { .. }, None) => Err(SubmitWorkError::VerdictMissing),
             (Job::Build { .. }, Some(_)) => Err(SubmitWorkError::VerdictNotYours),
-            (Job::Build { .. }, None) => self.hand_in(item, summary, subject, None).await,
-        }
-    }
-
-    /// Like [`submit`](Self::submit), and a builder may add the evidence that the default branch
-    /// already makes the item's outcome true. Work that changes nothing is handed in with it, as
-    /// the default branch's latest commit, and is checked and verified there like any other work.
-    /// Without it, work that changes nothing is refused.
-    pub async fn submit_or_deliver(
-        &mut self,
-        summary: Prose,
-        verdict: Option<Verdict>,
-        subject: Option<&Line>,
-        evidence: Option<Prose>,
-    ) -> Result<(), SubmitWorkError> {
-        let Some(evidence) = evidence else {
-            return self.submit(summary, verdict, subject).await;
-        };
-        let assignment = self.assignment().map_err(|missing| match missing {
-            NoItem::Yet => SubmitWorkError::NoItemYet,
-            NoItem::Anymore => SubmitWorkError::SessionOver,
-        })?;
-        let item = assignment.item.card.name.clone();
-        match (&assignment.job, verdict) {
-            (Job::Verify { .. }, verdict) => self.submit(summary, verdict, subject).await,
-            (Job::Build { .. }, Some(_)) => Err(SubmitWorkError::VerdictNotYours),
-            (Job::Build { .. }, None) => self.hand_in(item, summary, subject, Some(evidence)).await,
+            (Job::Build { .. }, None) => {
+                let summary = answered(&assignment.item.brief.judge, summary, points)?;
+                self.hand_in(item, summary, subject, evidence).await
+            }
         }
     }
 
@@ -1639,11 +1666,14 @@ impl<B: BoardApi, W: Workspaces> AgentSession<B, W> {
 
     /// Puts an item on the board that no plume takes until a person allows it. The plume keeps its
     /// own item and goes on with it.
-    pub async fn suggest(&mut self, draft: Draft) -> Result<ItemName, SuggestWorkError> {
-        self.assignment().map_err(|missing| match missing {
+    ///
+    /// Left without a project, a suggestion in the item's own repo is in the item's project.
+    pub async fn suggest(&mut self, mut draft: Draft) -> Result<ItemName, SuggestWorkError> {
+        let assignment = self.assignment().map_err(|missing| match missing {
             NoItem::Yet => SuggestWorkError::NoItemYet,
             NoItem::Anymore => SuggestWorkError::SessionOver,
         })?;
+        place_beside(&assignment.item, &mut draft);
         let suggested = BoardActions { api: &self.board }.suggest(&draft).await;
         self.heard(
             suggested
@@ -1656,6 +1686,8 @@ impl<B: BoardApi, W: Workspaces> AgentSession<B, W> {
             Err(
                 error @ (AddItemError::MissingOutcome
                 | AddItemError::UnknownLinkedItem(_)
+                | AddItemError::UnknownProject
+                | AddItemError::BoundElsewhere { .. }
                 | AddItemError::AlreadyExists
                 | AddItemError::UnknownVerifiedItem
                 | AddItemError::VerifiesAVerification
@@ -1793,6 +1825,34 @@ fn repos_to_read(
     repos
 }
 
+fn answered(
+    judged: &[Line],
+    summary: Prose,
+    points: &[PointAnswer],
+) -> Result<Prose, SubmitWorkError> {
+    let missing: Vec<(usize, Line)> = judged
+        .iter()
+        .enumerate()
+        .map(|(index, point)| (index + 1, point.clone()))
+        .filter(|(number, _)| !points.iter().any(|answer| answer.point == *number))
+        .collect();
+    if !missing.is_empty() {
+        return Err(SubmitWorkError::PointsMissing { points: missing });
+    }
+    if judged.is_empty() {
+        return Ok(summary);
+    }
+    let given: Vec<(&Line, &Prose, &Prose)> = judged
+        .iter()
+        .enumerate()
+        .filter_map(|(index, point)| {
+            let answer = points.iter().find(|answer| answer.point == index + 1)?;
+            Some((point, &answer.met, &answer.test))
+        })
+        .collect();
+    Ok(Prose::answered_point_by_point(&summary, &given))
+}
+
 fn failed_commit(item: &ItemDetail) -> Option<&CommitId> {
     item.links
         .reworks
@@ -1903,6 +1963,15 @@ fn server_failed_a_split(error: &SplitItemError) -> bool {
     }
 }
 
+fn place_beside(held: &ItemDetail, draft: &mut Draft) {
+    let is_bound =
+        draft.verifies.is_some() || draft.links.reworks.is_some() || draft.links.parent.is_some();
+    let is_same_repo = draft.brief.repo.is_none() || draft.brief.repo == held.brief.repo;
+    if draft.links.project.is_none() && !is_bound && is_same_repo {
+        draft.links.project.clone_from(&held.card.project);
+    }
+}
+
 fn server_failed_a_suggestion(error: &AddItemError) -> bool {
     match error {
         AddItemError::ServerUnreachable(_)
@@ -1910,6 +1979,8 @@ fn server_failed_a_suggestion(error: &AddItemError) -> bool {
         | AddItemError::ServerMisbehaved(_) => true,
         AddItemError::MissingOutcome
         | AddItemError::UnknownLinkedItem(_)
+        | AddItemError::UnknownProject
+        | AddItemError::BoundElsewhere { .. }
         | AddItemError::AlreadyExists
         | AddItemError::UnknownVerifiedItem
         | AddItemError::VerifiesAVerification

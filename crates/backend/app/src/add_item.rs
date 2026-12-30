@@ -1,7 +1,9 @@
 use std::collections::BTreeSet;
 
-use plumage_backend_domain::{Brief, DefaultChecks, Item, Links, NewItemError, Task};
-use plumage_kernel::{Fault, ItemLevel, ItemName, Tag, Title};
+use plumage_backend_domain::{
+    BelongingError, Brief, DefaultChecks, Item, Links, NewItemError, Task, belongs_to,
+};
+use plumage_kernel::{Fault, ItemLevel, ItemName, ProjectId, Tag, Title};
 
 use crate::following::follow;
 use crate::{ChatStore, Clock, InsertError, ItemStore, ItemStoreError, UsageStore};
@@ -31,6 +33,11 @@ pub enum AddItemError {
     /// The parent, a prerequisite or the reworked item does not exist.
     #[error("there is no item named {0} to link to")]
     UnknownLinkedItem(ItemName),
+    #[error("there is no project {0}")]
+    UnknownProject(ProjectId),
+    /// Work that checks, reworks or is split from other work belongs to that work's project.
+    #[error("this is bound to {item}, which belongs to {project}, so it belongs there too")]
+    BoundElsewhere { item: ItemName, project: ProjectId },
     #[error("the board is unavailable")]
     Unavailable(#[source] Fault),
 }
@@ -39,6 +46,10 @@ pub enum AddItemError {
 ///
 /// Work that names a repo but no checks gets that repo's default checks, copied onto the item so
 /// later changes to the defaults leave it alone.
+///
+/// An item belongs to the project of the work it checks, reworks or is split from, else to the one
+/// named, else to the only project whose work uses its repo. If that cannot be told it belongs to
+/// none.
 pub struct AddItem<'a, S, C> {
     pub store: &'a S,
     pub clock: &'a C,
@@ -60,7 +71,7 @@ impl<S: ItemStore + UsageStore + ChatStore, C: Clock> AddItem<'_, S, C> {
             Task::Work => self.default_checks.fill(new.brief),
             Task::Verify(_) => new.brief,
         };
-        let item = Item::new(
+        let mut item = Item::new(
             new.name,
             new.title,
             new.task,
@@ -86,6 +97,19 @@ impl<S: ItemStore + UsageStore + ChatStore, C: Clock> AddItem<'_, S, C> {
                 return Err(AddItemError::UnknownLinkedItem(linked.clone()));
             }
         }
+        if let Some(named) = &item.links.project {
+            let projects = self.store.projects().await.map_err(unavailable)?;
+            if projects.iter().all(|known| &known.id != named) {
+                return Err(AddItemError::UnknownProject(named.clone()));
+            }
+        }
+        let board = self.store.list().await.map_err(unavailable)?;
+        item.links.project = belongs_to(&item, board.iter().map(|stored| &stored.item)).map_err(
+            |BelongingError::BoundElsewhere { item, project }| AddItemError::BoundElsewhere {
+                item,
+                project,
+            },
+        )?;
         Ok(item)
     }
 }
