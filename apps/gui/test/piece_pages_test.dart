@@ -371,6 +371,28 @@ void main() {
     }
   });
 
+  testWidgets('See its pieces on the feature is in the accent colour', (
+    tester,
+  ) async {
+    for (final colors in themes) {
+      await tester.pumpWidget(const SizedBox.shrink());
+      await under_way.shown(
+        tester,
+        underWayOf([
+          project('Plumage', [under_way.moving]),
+        ]),
+        colors: colors,
+      );
+      await tester.tap(find.byType(FeatureRow));
+      await tester.pumpAndSettle();
+      final button = tester.widget<TextButton>(
+        find.byKey(const Key('see-pieces')),
+      );
+      expect(button.style!.foregroundColor!.resolve({}), colors.accent);
+      expect(button.style!.textStyle!.resolve({})!.fontSize, 13);
+    }
+  });
+
   testWidgets('where the time went is drawn by hours, not all equal', (
     tester,
   ) async {

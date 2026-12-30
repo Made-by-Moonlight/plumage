@@ -37,9 +37,11 @@ impl<B: BoardApi, P: ProjectApi> PieceActions<'_, B, P> {
         if !is_work(&snapshot.cards, piece) {
             return Err(LoadFeatureError::NoSuchFeature);
         }
-        let details = self
-            .details_of(&snapshot.cards, std::slice::from_ref(piece))
-            .await?;
+        let mut roots = pieces_of(&snapshot.cards, feature);
+        if !roots.contains(piece) {
+            roots.push(piece.clone());
+        }
+        let details = self.details_of(&snapshot.cards, &roots).await?;
         let project = self.project_of(&snapshot.cards, feature).await;
         Piece::of(
             piece,

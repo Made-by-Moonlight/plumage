@@ -4,6 +4,7 @@ import 'package:core_bridge/core_bridge.dart';
 import 'package:design_system/design_system.dart';
 import 'package:material_ui/material_ui.dart';
 
+import 'piece_pages.dart' show linkStyle;
 import 'work_screen.dart';
 
 typedef FeatureOpened = ({FeaturePageDto? page, FeaturePageFailure? failure});
@@ -230,7 +231,7 @@ class FeatureBody extends StatelessWidget {
                 final VoidCallback open => TextButton(
                   key: const Key('see-pieces'),
                   onPressed: open,
-                  style: TextButton.styleFrom(minimumSize: const Size(0, 44)),
+                  style: linkStyle(context, PlumageTheme.of(context)),
                   child: const Text('See its pieces'),
                 ),
                 null => null,

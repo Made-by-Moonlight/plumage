@@ -4,9 +4,11 @@ mod piece_actions {
 
     use futures_executor::block_on;
     use plumage_client_app::{BoardActions, BoardApiError, Draft, LoadFeatureError, PieceActions};
-    use plumage_client_domain::{Brief, Links};
+    use plumage_client_domain::{Brief, ItemStep, Links};
     use plumage_client_testing::{FakeBoardApi, FakeClock, FakeProjectApi, InjectedFault};
-    use plumage_kernel::{Fault, ItemLevel, ItemName, Outcome, Title, UnixMillis};
+    use plumage_kernel::{
+        DecisionId, Fault, ItemLevel, ItemName, Outcome, StepKind, Title, UnixMillis, WorkId,
+    };
 
     const NOW: UnixMillis = UnixMillis::new(1_000_000);
 
@@ -70,6 +72,42 @@ mod piece_actions {
         let piece = block_on(screen.actions().piece(&tokens(), &tokens())).unwrap();
         assert_eq!(piece.name, tokens());
         assert_eq!(piece.feature, Some(tokens()));
+    }
+
+    fn step(kind: StepKind, from: i64, to: Option<i64>) -> ItemStep {
+        ItemStep {
+            kind,
+            started_at: UnixMillis::new(from),
+            ended_at: to.map(UnixMillis::new),
+        }
+    }
+
+    fn in_one_feature(screen: &Screen, raw: &str, steps: Vec<ItemStep>) -> ItemName {
+        screen.add(raw);
+        let name = ItemName::parse(raw).unwrap();
+        let decision = DecisionId::of(&WorkId::parse("rotation").unwrap(), 1);
+        screen
+            .board
+            .change_card(&name, |card| card.decided_in = Some(decision));
+        screen.board.set_steps(&name, steps);
+        name
+    }
+
+    #[test]
+    fn a_piece_says_how_many_other_pieces_came_first() {
+        let screen = Screen::new();
+        let own = in_one_feature(
+            &screen,
+            "own",
+            vec![
+                step(StepKind::Waiting, 0, Some(10)),
+                step(StepKind::Built, 10, Some(14)),
+            ],
+        );
+        in_one_feature(&screen, "first", vec![step(StepKind::Built, 1, Some(5))]);
+        in_one_feature(&screen, "second", vec![step(StepKind::Built, 2, Some(6))]);
+        let piece = block_on(screen.actions().piece(&own, &own)).unwrap();
+        assert_eq!(piece.steps[0].who, "two other pieces came first");
     }
 
     #[test]

@@ -615,7 +615,10 @@ fn mark_state(top: &ItemDetail, cards: &[Card], now: UnixMillis) -> (String, boo
     match top.steps.last() {
         Some(step) => {
             let since = span_label(now.since(step.started_at));
-            let at_work = matches!(top.card.state, CardState::Claimed { .. });
+            let at_work = matches!(
+                step.kind,
+                StepKind::Built | StepKind::Fixed | StepKind::Checked
+            );
             let words = match step.kind {
                 StepKind::Built => format!("being built, {since}"),
                 StepKind::Fixed => format!("being fixed, {since}"),
@@ -1464,5 +1467,42 @@ mod tests {
         )
         .unwrap();
         assert_eq!(alone.steps[0].who, "");
+    }
+
+    #[test]
+    fn a_piece_being_checked_or_fixed_is_at_work() {
+        for (kind, words) in [
+            (StepKind::Checked, "being checked"),
+            (StepKind::Fixed, "being fixed"),
+            (StepKind::Built, "being built"),
+        ] {
+            let one = detail("one", Some("designs"), vec![step(kind, 1, None)]);
+            let cards = vec![one.card.clone()];
+            let pieces = FeaturePieces::of(
+                &name("one"),
+                &cards,
+                &[one],
+                None,
+                UnixMillis::new(30 * HOUR),
+            )
+            .unwrap();
+            assert!(pieces.rows[0].state.starts_with(words));
+            assert!(pieces.rows[0].at_work, "{words}");
+        }
+        let waiting = detail(
+            "two",
+            Some("designs"),
+            vec![step(StepKind::Waiting, 1, None)],
+        );
+        let cards = vec![waiting.card.clone()];
+        let pieces = FeaturePieces::of(
+            &name("two"),
+            &cards,
+            &[waiting],
+            None,
+            UnixMillis::new(30 * HOUR),
+        )
+        .unwrap();
+        assert!(!pieces.rows[0].at_work);
     }
 }
