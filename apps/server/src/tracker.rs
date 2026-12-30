@@ -31,7 +31,10 @@ impl<G: Tracker, L: Tracker, N: Tracker> Tracker for IssueTrackers<G, L, N> {
                 Some(tracker) => tracker.read(issue).await,
                 None => Err(TrackerError::Unavailable),
             },
-            IssueRef::Linear { .. } => Err(TrackerError::Unavailable),
+            IssueRef::Linear { .. } => match &self.linear {
+                Some(tracker) => tracker.read(issue).await,
+                None => Err(TrackerError::Unavailable),
+            },
         }
     }
 

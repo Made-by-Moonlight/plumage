@@ -336,3 +336,30 @@ async fn an_unknown_issue_to_close_is_not_found() -> Result<(), Failed> {
     assert!(matches!(error, Err(TrackerError::NotFound)));
     Ok(())
 }
+
+#[tokio::test]
+async fn a_stranger_in_a_grouped_description_edit_holds_the_issue_back() -> Result<(), Failed> {
+    let mut reply = open();
+    reply["data"]["issues"]["nodes"][0]["history"]["nodes"] = json!([
+        {"createdAt": "2026-12-22T10:00:00.000Z", "actor": {"displayName": "ada"},
+         "updatedDescription": true,
+         "descriptionUpdatedBy": [{"displayName": "ada"}, {"displayName": "mallory"}],
+         "fromTitle": null, "toTitle": null, "addedLabels": [], "removedLabels": []}
+    ]);
+    let (tracker, _) = serve(vec![("issues(first: 1", latest()), ("nodes {", reply)]).await?;
+
+    let SeenIdeas::Fresh { ideas, .. } = tracker.ideas(&source("all")?, None).await? else {
+        return Err(Failed::NotFresh);
+    };
+
+    let editors: Vec<Option<String>> = ideas[0]
+        .edits
+        .iter()
+        .map(|edit| edit.by.as_ref().map(ToString::to_string))
+        .collect();
+    assert_eq!(
+        editors,
+        vec![Some("ada".to_owned()), Some("mallory".to_owned())]
+    );
+    Ok(())
+}

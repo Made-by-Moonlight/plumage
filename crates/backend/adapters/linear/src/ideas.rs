@@ -21,7 +21,8 @@ const OPEN: &str = "query($filter: IssueFilter!, $after: String) { \
         labels(first: 50) { nodes { name } } \
         history(first: 100) { \
           pageInfo { hasNextPage } \
-          nodes { createdAt actor { displayName } updatedDescription fromTitle toTitle \
+          nodes { createdAt actor { displayName } updatedDescription \
+                  descriptionUpdatedBy { displayName }  fromTitle toTitle \
                   addedLabels { name } removedLabels { name } } } \
         inverseRelations(first: 50) { nodes { type issue { number team { key } } } } \
       } } }";
@@ -115,6 +116,8 @@ struct Change {
     actor: Option<Person>,
     #[serde(default)]
     updated_description: Option<bool>,
+    #[serde(default)]
+    description_updated_by: Option<Vec<Person>>,
     from_title: Option<String>,
     to_title: Option<String>,
     added_labels: Option<Vec<Named>>,
@@ -193,9 +196,20 @@ impl Node {
         let mut labelled: Vec<(String, Option<SeenLabel>)> = Vec::new();
         for (at, change) in changes {
             let by = person(change.actor);
-            if change.updated_description == Some(true)
-                || change.from_title.is_some() && change.from_title != change.to_title
-            {
+            let describers: Vec<Option<TrackerName>> = change
+                .description_updated_by
+                .unwrap_or_default()
+                .into_iter()
+                .map(|editor| person(Some(editor)))
+                .collect();
+            if change.updated_description == Some(true) || !describers.is_empty() {
+                edits.push(SeenEdit { by: by.clone(), at });
+                for editor in describers {
+                    if editor != by {
+                        edits.push(SeenEdit { by: editor, at });
+                    }
+                }
+            } else if change.from_title.is_some() && change.from_title != change.to_title {
                 edits.push(SeenEdit { by: by.clone(), at });
             }
             for label in change.removed_labels.unwrap_or_default() {
