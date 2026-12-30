@@ -9,6 +9,7 @@ use crate::{PgItemStore, corrupt, unreadable, unwritable};
 #[derive(Debug, sqlx::FromRow)]
 struct SourceRow {
     project: String,
+    host: String,
     owner: String,
     repo: String,
     people: String,
@@ -46,6 +47,10 @@ fn tracker_name(row: &str, column: &'static str, value: &str) -> Result<TrackerN
 impl SourceRow {
     fn into_source(self) -> Result<(IdeaSource, Option<String>), CorruptRow> {
         let row = self.project.clone();
+        let host = self
+            .host
+            .parse()
+            .map_err(|_unreadable| unreadable_value(&row, "host", &self.host))?;
         let people = self
             .people
             .split(',')
@@ -55,7 +60,9 @@ impl SourceRow {
         Ok((
             IdeaSource {
                 project: ProjectId::parse(&self.project).map_err(bad_name(&row, "project"))?,
-                owner: tracker_name(&row, "owner", &self.owner)?,
+                host,
+                owner: TrackerName::parse_namespace(&self.owner)
+                    .map_err(|_unreadable| unreadable_value(&row, "owner", &self.owner))?,
                 repo: tracker_name(&row, "repo", &self.repo)?,
                 people,
                 connected_at: UnixMillis::new(self.connected_at),
@@ -158,7 +165,7 @@ async fn read(
 impl IdeaStore for PgItemStore {
     async fn idea_sources(&self) -> Result<Vec<(IdeaSource, Option<String>)>, ItemStoreError> {
         let rows = sqlx::query_as::<_, SourceRow>(
-            "SELECT project, owner, repo, people, connected_at, tag FROM idea_sources \
+            "SELECT project, host, owner, repo, people, connected_at, tag FROM idea_sources \
              ORDER BY project",
         )
         .fetch_all(&self.pool)
@@ -192,10 +199,11 @@ impl IdeaStore for PgItemStore {
             .map_err(unreadable)?;
         let people: Vec<&str> = source.people.iter().map(TrackerName::as_str).collect();
         sqlx::query(
-            "INSERT INTO idea_sources (project, owner, repo, people, connected_at, tag) \
-             VALUES ($1, $2, $3, $4, $5, NULL)",
+            "INSERT INTO idea_sources (project, host, owner, repo, people, connected_at, tag) \
+             VALUES ($1, $2, $3, $4, $5, $6, NULL)",
         )
         .bind(source.project.as_str())
+        .bind(source.host.to_string())
         .bind(source.owner.as_str())
         .bind(source.repo.as_str())
         .bind(people.join(","))

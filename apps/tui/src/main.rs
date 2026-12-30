@@ -22,9 +22,9 @@ use plumage_client_api::GrpcBoardApi;
 use plumage_client_app::{ASKED_BY_VARIABLE, DESIGNER_VARIABLE, parse_dollars};
 use plumage_client_control::{RoostSocket, default_home};
 use plumage_kernel::{
-    AnswerText, CheckCommand, CommitId, DecisionId, IdeaLevel, ItemLevel, ItemName, Line, Micros,
-    Outcome, PlumeName, ProjectId, ProposalId, Prose, QuestionId, ReleaseReason, Remark, RepoName,
-    SpecCause, SpecLineId, Tag, TrackerName, Verdict, WorkId,
+    AnswerText, CheckCommand, CommitId, DecisionId, IdeaHost, IdeaLevel, ItemLevel, ItemName, Line,
+    Micros, Outcome, PlumeName, ProjectId, ProposalId, Prose, QuestionId, ReleaseReason, Remark,
+    RepoName, SpecCause, SpecLineId, Tag, TrackerName, Verdict, WorkId,
 };
 
 #[derive(Debug, Parser)]
@@ -562,18 +562,26 @@ enum IdeasCommand {
     )]
     Show { project: ProjectId },
     #[command(
-        about = "Name the GitHub repo a project's ideas come from. Only issues written or \
-                 approved with a level label by the people named come in, and issues open now \
-                 come in as Keep."
+        about = "Name the GitHub repo or GitLab project a project's ideas come from. Only issues \
+                 written or approved with a level label by the people named come in, and issues \
+                 open now come in as Keep."
     )]
     Connect {
         project: ProjectId,
-        #[arg(help = "The repo, as OWNER/REPO")]
+        #[arg(
+            help = "The repo, as OWNER/REPO; on GitLab, GROUP/PROJECT or GROUP/SUBGROUP/PROJECT"
+        )]
         repo: String,
         #[arg(
+            long = "on",
+            default_value = "github",
+            help = "Where the issues are: github or gitlab (gitlab.com)"
+        )]
+        host: IdeaHost,
+        #[arg(
             long = "person",
-            help = "A GitHub login whose issues and labels count; repeat for more. The repo's \
-                    owner if left out"
+            help = "A login whose issues and labels count; repeat for more. The repo's owner if \
+                    left out, which on GitLab names a person only when the project is theirs"
         )]
         people: Vec<TrackerName>,
         #[arg(long = "as", help = AS_PERSON)]
@@ -746,7 +754,7 @@ enum ProjectCommand {
     Gates(GatesCommand),
     #[command(
         subcommand,
-        about = "Take a project's ideas in from the issues of a GitHub repo, and set how far each \
+        about = "Take a project's ideas in from the issues of a GitHub repo or GitLab project, and set how far each \
                  goes."
     )]
     Ideas(IdeasCommand),
