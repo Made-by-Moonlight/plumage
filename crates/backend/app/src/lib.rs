@@ -3,6 +3,7 @@
 mod accept_chat_proposal;
 mod act_on_claim;
 mod add_item;
+mod aerie;
 mod allow_item;
 mod answer_in_chat;
 mod answer_question;
@@ -65,6 +66,10 @@ pub use accept_chat_proposal::{
 };
 pub use act_on_claim::{ActOnClaim, ActOnClaimError, ClaimAction};
 pub use add_item::{AddItem, AddItemError, NewItem};
+pub use aerie::{
+    AerieLook, ReadAerie, ReadAerieError, RecordAerieAct, RecordAerieActError, SetAerieAllowed,
+    SetAerieAllowedError,
+};
 pub use allow_item::{AllowItem, AllowItemError};
 pub use answer_in_chat::{AnswerInChat, AnswerInChatError, Answered, Reply};
 pub use answer_question::{AnswerQuestion, AnswerQuestionError};
@@ -109,8 +114,8 @@ pub use offer_again::{OfferAgain, OfferAgainError};
 pub use open_rework::{OpenRework, OpenReworkError};
 pub use plume_costs::{ListPlumeCosts, ListPlumeCostsError};
 pub use ports::{
-    Change, ChatStore, ChatWriteError, Clock, Detail, IdeaStore, IdeasWrite, InsertError,
-    ItemStore, ItemStoreError, PresenceStore, Revision, SeenIdeas, SpecStore, Stored,
+    AerieStore, Change, ChatStore, ChatWriteError, Clock, Detail, IdeaStore, IdeasWrite,
+    InsertError, ItemStore, ItemStoreError, PresenceStore, Revision, SeenIdeas, SpecStore, Stored,
     SuspensionWrite, TakeError, TrackedIssue, Tracker, TrackerError, UpdateError, UsageStore,
     WorkAsked, WorkWaitStore,
 };

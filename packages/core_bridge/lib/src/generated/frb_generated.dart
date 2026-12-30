@@ -77,7 +77,7 @@ class RustLib extends BaseEntrypoint<RustLibApi, RustLibApiImpl, RustLibWire> {
   String get codegenVersion => '2.13.0';
 
   @override
-  int get rustContentHash => 1597340239;
+  int get rustContentHash => 973517515;
 
   static const kDefaultExternalLibraryLoaderConfig =
       ExternalLibraryLoaderConfig(
@@ -293,6 +293,13 @@ abstract class RustLibApi extends BaseApi {
   });
 
   Future<ServerHere> crateApiBoardClientServerHere({required BoardClient that});
+
+  Future<void> crateApiBoardClientSetAerieAllowed({
+    required BoardClient that,
+    required String project,
+    required String kind,
+    required bool allowed,
+  });
 
   Future<void> crateApiBoardClientSetIdeaLevel({
     required BoardClient that,
@@ -1950,6 +1957,48 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       );
 
   @override
+  Future<void> crateApiBoardClientSetAerieAllowed({
+    required BoardClient that,
+    required String project,
+    required String kind,
+    required bool allowed,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerBoardClient(
+            that,
+            serializer,
+          );
+          sse_encode_String(project, serializer);
+          sse_encode_String(kind, serializer);
+          sse_encode_bool(allowed, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 42,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_unit,
+          decodeErrorData: sse_decode_project_failure,
+        ),
+        constMeta: kCrateApiBoardClientSetAerieAllowedConstMeta,
+        argValues: [that, project, kind, allowed],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiBoardClientSetAerieAllowedConstMeta =>
+      const TaskConstMeta(
+        debugName: "BoardClient_set_aerie_allowed",
+        argNames: ["that", "project", "kind", "allowed"],
+      );
+
+  @override
   Future<void> crateApiBoardClientSetIdeaLevel({
     required BoardClient that,
     required String project,
@@ -1970,7 +2019,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 42,
+            funcId: 43,
             port: port_,
           );
         },
@@ -2008,7 +2057,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 43,
+            funcId: 44,
             port: port_,
           );
         },
@@ -2046,7 +2095,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 44,
+            funcId: 45,
             port: port_,
           );
         },
@@ -2088,7 +2137,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 45,
+            funcId: 46,
             port: port_,
           );
         },
@@ -2122,7 +2171,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 46,
+            funcId: 47,
             port: port_,
           );
         },
@@ -2160,7 +2209,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 47,
+            funcId: 48,
             port: port_,
           );
         },
@@ -2198,7 +2247,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 48,
+            funcId: 49,
             port: port_,
           );
         },
@@ -2232,7 +2281,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 49,
+            funcId: 50,
             port: port_,
           );
         },
@@ -2270,7 +2319,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 50,
+            funcId: 51,
             port: port_,
           );
         },
@@ -2307,7 +2356,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
             pdeCallFfi(
               generalizedFrbRustBinding,
               serializer,
-              funcId: 51,
+              funcId: 52,
               port: port_,
             );
           },
@@ -2344,7 +2393,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 52,
+            funcId: 53,
             port: port_,
           );
         },
@@ -2382,7 +2431,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 53,
+            funcId: 54,
             port: port_,
           );
         },
@@ -2422,7 +2471,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 54,
+            funcId: 55,
             port: port_,
           );
         },
@@ -2459,7 +2508,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 55,
+            funcId: 56,
             port: port_,
           );
         },
@@ -2489,7 +2538,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 56,
+            funcId: 57,
             port: port_,
           );
         },
@@ -2516,7 +2565,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 57,
+            funcId: 58,
             port: port_,
           );
         },
@@ -2544,7 +2593,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 58,
+            funcId: 59,
             port: port_,
           );
         },
@@ -2571,7 +2620,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 59,
+            funcId: 60,
             port: port_,
           );
         },
@@ -2599,7 +2648,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 60,
+            funcId: 61,
             port: port_,
           );
         },
@@ -2626,7 +2675,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 61,
+            funcId: 62,
             port: port_,
           );
         },
@@ -2697,6 +2746,47 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   String dco_decode_String(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return raw as String;
+  }
+
+  @protected
+  AerieDto dco_decode_aerie_dto(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 2)
+      throw Exception('unexpected arr length: expect 2 but see ${arr.length}');
+    return AerieDto(
+      rows: dco_decode_list_aerie_row_dto(arr[0]),
+      switches: dco_decode_list_aerie_switch_dto(arr[1]),
+    );
+  }
+
+  @protected
+  AerieRowDto dco_decode_aerie_row_dto(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 6)
+      throw Exception('unexpected arr length: expect 6 but see ${arr.length}');
+    return AerieRowDto(
+      kind: dco_decode_String(arr[0]),
+      title: dco_decode_String(arr[1]),
+      when: dco_decode_String(arr[2]),
+      wokenBy: dco_decode_String(arr[3]),
+      did: dco_decode_String(arr[4]),
+      why: dco_decode_String(arr[5]),
+    );
+  }
+
+  @protected
+  AerieSwitchDto dco_decode_aerie_switch_dto(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 3)
+      throw Exception('unexpected arr length: expect 3 but see ${arr.length}');
+    return AerieSwitchDto(
+      kind: dco_decode_String(arr[0]),
+      title: dco_decode_String(arr[1]),
+      allowed: dco_decode_bool(arr[2]),
+    );
   }
 
   @protected
@@ -2823,6 +2913,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   bool dco_decode_bool(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return raw as bool;
+  }
+
+  @protected
+  AerieDto dco_decode_box_autoadd_aerie_dto(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return dco_decode_aerie_dto(raw);
   }
 
   @protected
@@ -3739,6 +3835,18 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  List<AerieRowDto> dco_decode_list_aerie_row_dto(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return (raw as List<dynamic>).map(dco_decode_aerie_row_dto).toList();
+  }
+
+  @protected
+  List<AerieSwitchDto> dco_decode_list_aerie_switch_dto(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return (raw as List<dynamic>).map(dco_decode_aerie_switch_dto).toList();
+  }
+
+  @protected
   List<AloneDto> dco_decode_list_alone_dto(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return (raw as List<dynamic>).map(dco_decode_alone_dto).toList();
@@ -4126,6 +4234,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   String? dco_decode_opt_String(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return raw == null ? null : dco_decode_String(raw);
+  }
+
+  @protected
+  AerieDto? dco_decode_opt_box_autoadd_aerie_dto(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return raw == null ? null : dco_decode_box_autoadd_aerie_dto(raw);
   }
 
   @protected
@@ -4523,18 +4637,19 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   ProjectFeaturesDto dco_decode_project_features_dto(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 9)
-      throw Exception('unexpected arr length: expect 9 but see ${arr.length}');
+    if (arr.length != 10)
+      throw Exception('unexpected arr length: expect 10 but see ${arr.length}');
     return ProjectFeaturesDto(
       id: dco_decode_opt_String(arr[0]),
       title: dco_decode_opt_String(arr[1]),
       features: dco_decode_list_feature_dto(arr[2]),
       gates: dco_decode_list_gate_dto(arr[3]),
       addableGates: dco_decode_list_gate_add_dto(arr[4]),
-      needingYou: dco_decode_u_32(arr[5]),
-      waiting: dco_decode_u_32(arr[6]),
-      activity: dco_decode_list_prim_u_32_strict(arr[7]),
-      suspendedAt: dco_decode_opt_box_autoadd_i_64(arr[8]),
+      aerie: dco_decode_opt_box_autoadd_aerie_dto(arr[5]),
+      needingYou: dco_decode_u_32(arr[6]),
+      waiting: dco_decode_u_32(arr[7]),
+      activity: dco_decode_list_prim_u_32_strict(arr[8]),
+      suspendedAt: dco_decode_opt_box_autoadd_i_64(arr[9]),
     );
   }
 
@@ -5020,6 +5135,46 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  AerieDto sse_decode_aerie_dto(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_rows = sse_decode_list_aerie_row_dto(deserializer);
+    var var_switches = sse_decode_list_aerie_switch_dto(deserializer);
+    return AerieDto(rows: var_rows, switches: var_switches);
+  }
+
+  @protected
+  AerieRowDto sse_decode_aerie_row_dto(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_kind = sse_decode_String(deserializer);
+    var var_title = sse_decode_String(deserializer);
+    var var_when = sse_decode_String(deserializer);
+    var var_wokenBy = sse_decode_String(deserializer);
+    var var_did = sse_decode_String(deserializer);
+    var var_why = sse_decode_String(deserializer);
+    return AerieRowDto(
+      kind: var_kind,
+      title: var_title,
+      when: var_when,
+      wokenBy: var_wokenBy,
+      did: var_did,
+      why: var_why,
+    );
+  }
+
+  @protected
+  AerieSwitchDto sse_decode_aerie_switch_dto(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_kind = sse_decode_String(deserializer);
+    var var_title = sse_decode_String(deserializer);
+    var var_allowed = sse_decode_bool(deserializer);
+    return AerieSwitchDto(
+      kind: var_kind,
+      title: var_title,
+      allowed: var_allowed,
+    );
+  }
+
+  @protected
   AloneDto sse_decode_alone_dto(SseDeserializer deserializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     var var_name = sse_decode_String(deserializer);
@@ -5145,6 +5300,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   bool sse_decode_bool(SseDeserializer deserializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     return deserializer.buffer.getUint8() != 0;
+  }
+
+  @protected
+  AerieDto sse_decode_box_autoadd_aerie_dto(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    return (sse_decode_aerie_dto(deserializer));
   }
 
   @protected
@@ -6154,6 +6315,34 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  List<AerieRowDto> sse_decode_list_aerie_row_dto(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    var len_ = sse_decode_i_32(deserializer);
+    var ans_ = <AerieRowDto>[];
+    for (var idx_ = 0; idx_ < len_; ++idx_) {
+      ans_.add(sse_decode_aerie_row_dto(deserializer));
+    }
+    return ans_;
+  }
+
+  @protected
+  List<AerieSwitchDto> sse_decode_list_aerie_switch_dto(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    var len_ = sse_decode_i_32(deserializer);
+    var ans_ = <AerieSwitchDto>[];
+    for (var idx_ = 0; idx_ < len_; ++idx_) {
+      ans_.add(sse_decode_aerie_switch_dto(deserializer));
+    }
+    return ans_;
+  }
+
+  @protected
   List<AloneDto> sse_decode_list_alone_dto(SseDeserializer deserializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
 
@@ -6980,6 +7169,17 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  AerieDto? sse_decode_opt_box_autoadd_aerie_dto(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    if (sse_decode_bool(deserializer)) {
+      return (sse_decode_box_autoadd_aerie_dto(deserializer));
+    } else {
+      return null;
+    }
+  }
+
+  @protected
   CardLevel? sse_decode_opt_box_autoadd_card_level(
     SseDeserializer deserializer,
   ) {
@@ -7496,6 +7696,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_features = sse_decode_list_feature_dto(deserializer);
     var var_gates = sse_decode_list_gate_dto(deserializer);
     var var_addableGates = sse_decode_list_gate_add_dto(deserializer);
+    var var_aerie = sse_decode_opt_box_autoadd_aerie_dto(deserializer);
     var var_needingYou = sse_decode_u_32(deserializer);
     var var_waiting = sse_decode_u_32(deserializer);
     var var_activity = sse_decode_list_prim_u_32_strict(deserializer);
@@ -7506,6 +7707,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       features: var_features,
       gates: var_gates,
       addableGates: var_addableGates,
+      aerie: var_aerie,
       needingYou: var_needingYou,
       waiting: var_waiting,
       activity: var_activity,
@@ -8008,6 +8210,35 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  void sse_encode_aerie_dto(AerieDto self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_list_aerie_row_dto(self.rows, serializer);
+    sse_encode_list_aerie_switch_dto(self.switches, serializer);
+  }
+
+  @protected
+  void sse_encode_aerie_row_dto(AerieRowDto self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_String(self.kind, serializer);
+    sse_encode_String(self.title, serializer);
+    sse_encode_String(self.when, serializer);
+    sse_encode_String(self.wokenBy, serializer);
+    sse_encode_String(self.did, serializer);
+    sse_encode_String(self.why, serializer);
+  }
+
+  @protected
+  void sse_encode_aerie_switch_dto(
+    AerieSwitchDto self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_String(self.kind, serializer);
+    sse_encode_String(self.title, serializer);
+    sse_encode_bool(self.allowed, serializer);
+  }
+
+  @protected
   void sse_encode_alone_dto(AloneDto self, SseSerializer serializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_String(self.name, serializer);
@@ -8101,6 +8332,15 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   void sse_encode_bool(bool self, SseSerializer serializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     serializer.buffer.putUint8(self ? 1 : 0);
+  }
+
+  @protected
+  void sse_encode_box_autoadd_aerie_dto(
+    AerieDto self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_aerie_dto(self, serializer);
   }
 
   @protected
@@ -8901,6 +9141,30 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  void sse_encode_list_aerie_row_dto(
+    List<AerieRowDto> self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_i_32(self.length, serializer);
+    for (final item in self) {
+      sse_encode_aerie_row_dto(item, serializer);
+    }
+  }
+
+  @protected
+  void sse_encode_list_aerie_switch_dto(
+    List<AerieSwitchDto> self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_i_32(self.length, serializer);
+    for (final item in self) {
+      sse_encode_aerie_switch_dto(item, serializer);
+    }
+  }
+
+  @protected
   void sse_encode_list_alone_dto(
     List<AloneDto> self,
     SseSerializer serializer,
@@ -9638,6 +9902,19 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  void sse_encode_opt_box_autoadd_aerie_dto(
+    AerieDto? self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    sse_encode_bool(self != null, serializer);
+    if (self != null) {
+      sse_encode_box_autoadd_aerie_dto(self, serializer);
+    }
+  }
+
+  @protected
   void sse_encode_opt_box_autoadd_card_level(
     CardLevel? self,
     SseSerializer serializer,
@@ -10073,6 +10350,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_list_feature_dto(self.features, serializer);
     sse_encode_list_gate_dto(self.gates, serializer);
     sse_encode_list_gate_add_dto(self.addableGates, serializer);
+    sse_encode_opt_box_autoadd_aerie_dto(self.aerie, serializer);
     sse_encode_u_32(self.needingYou, serializer);
     sse_encode_u_32(self.waiting, serializer);
     sse_encode_list_prim_u_32_strict(self.activity, serializer);
@@ -10671,6 +10949,17 @@ class BoardClientImpl extends RustOpaque implements BoardClient {
 
   Future<ServerHere> serverHere() =>
       RustLib.instance.api.crateApiBoardClientServerHere(that: this);
+
+  Future<void> setAerieAllowed({
+    required String project,
+    required String kind,
+    required bool allowed,
+  }) => RustLib.instance.api.crateApiBoardClientSetAerieAllowed(
+    that: this,
+    project: project,
+    kind: kind,
+    allowed: allowed,
+  );
 
   Future<void> setIdeaLevel({
     required String project,

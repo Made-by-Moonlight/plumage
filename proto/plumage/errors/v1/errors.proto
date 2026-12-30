@@ -149,4 +149,7 @@ enum ErrorReason {
   // A verdict left a point out, gave a result for a point that is not there, or said otherwise
   // than its results do. The status message says which.
   ERROR_REASON_RESULTS_REFUSED = 66;
+  // Aerie may not do this kind of thing by itself in the project: a person turned it off.
+  // ErrorInfo.metadata["kind"] is the slug of the kind.
+  ERROR_REASON_AERIE_TURNED_OFF = 67;
 }

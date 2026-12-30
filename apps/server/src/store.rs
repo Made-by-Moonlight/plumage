@@ -1,16 +1,17 @@
 use plumage_backend_app::{
-    Change, ChatStore, ChatWriteError, Detail, IdeaStore, IdeasWrite, InsertError, ItemStore,
-    ItemStoreError, PresenceStore, Revision, SpecStore, Stored, SuspensionWrite, TakeError,
-    UpdateError, UsageStore, WorkAsked, WorkWaitStore,
+    AerieStore, Change, ChatStore, ChatWriteError, Detail, IdeaStore, IdeasWrite, InsertError,
+    ItemStore, ItemStoreError, PresenceStore, Revision, SpecStore, Stored, SuspensionWrite,
+    TakeError, UpdateError, UsageStore, WorkAsked, WorkWaitStore,
 };
 use plumage_backend_domain::{DesignUsage, Item, MarkedStep, ModelPrice, Question, SessionUsage};
 use plumage_backend_postgres::PgItemStore;
 use plumage_backend_sqlite::SqliteItemStore;
 use plumage_kernel::{
-    Awaited, BuiltDifferently, ChatMessage, Design, DesignPreview, DesignVersion, GateRecord, Idea,
-    IdeaSource, ItemName, KeptDesign, Line, MergeGates, PastSuspension, PlumeName, PlumePresence,
-    Previewed, Project, ProjectId, QuestionId, SignOff, SpecLine, SpecLineId, SpecWording,
-    StepKind, Suspension, UnixMillis, Work, WorkId, WorkIdeas, WorkWait,
+    AerieAct, AerieKind, AerieSwitches, Awaited, BuiltDifferently, ChatMessage, Design,
+    DesignPreview, DesignVersion, GateRecord, Idea, IdeaSource, ItemName, KeptDesign, Line,
+    MergeGates, PastSuspension, PlumeName, PlumePresence, Previewed, Project, ProjectId,
+    QuestionId, SignOff, SpecLine, SpecLineId, SpecWording, StepKind, Suspension, UnixMillis, Work,
+    WorkId, WorkIdeas, WorkWait,
 };
 
 pub enum AnyStore {
@@ -290,6 +291,49 @@ impl IdeaStore for AnyStore {
         match self {
             AnyStore::Sqlite(store) => store.swap_idea(previous, next).await,
             AnyStore::Postgres(store) => store.swap_idea(previous, next).await,
+        }
+    }
+}
+
+impl AerieStore for AnyStore {
+    async fn aerie_switches(&self, project: &ProjectId) -> Result<AerieSwitches, ItemStoreError> {
+        match self {
+            AnyStore::Sqlite(store) => store.aerie_switches(project).await,
+            AnyStore::Postgres(store) => store.aerie_switches(project).await,
+        }
+    }
+
+    async fn set_aerie_allowed(
+        &self,
+        project: &ProjectId,
+        kind: AerieKind,
+        allowed: bool,
+    ) -> Result<(), ItemStoreError> {
+        match self {
+            AnyStore::Sqlite(store) => store.set_aerie_allowed(project, kind, allowed).await,
+            AnyStore::Postgres(store) => store.set_aerie_allowed(project, kind, allowed).await,
+        }
+    }
+
+    async fn record_aerie_act(
+        &self,
+        project: &ProjectId,
+        act: &AerieAct,
+    ) -> Result<bool, ItemStoreError> {
+        match self {
+            AnyStore::Sqlite(store) => store.record_aerie_act(project, act).await,
+            AnyStore::Postgres(store) => store.record_aerie_act(project, act).await,
+        }
+    }
+
+    async fn aerie_acts(
+        &self,
+        project: &ProjectId,
+        most: usize,
+    ) -> Result<Vec<AerieAct>, ItemStoreError> {
+        match self {
+            AnyStore::Sqlite(store) => store.aerie_acts(project, most).await,
+            AnyStore::Postgres(store) => store.aerie_acts(project, most).await,
         }
     }
 }

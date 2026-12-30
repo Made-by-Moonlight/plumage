@@ -152,6 +152,12 @@ abstract class BoardClient implements RustOpaqueInterface {
 
   Future<ServerHere> serverHere();
 
+  Future<void> setAerieAllowed({
+    required String project,
+    required String kind,
+    required bool allowed,
+  });
+
   Future<void> setIdeaLevel({
     required String project,
     required int number,

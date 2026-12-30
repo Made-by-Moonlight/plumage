@@ -1,5 +1,6 @@
 use plumage_client_app::{
-    Attention, Feature, LoadUnderWayError, ProjectFeatures, UnderWay, UnderWayActions, age_label,
+    AerieView, Attention, Feature, LoadUnderWayError, ProjectFeatures, UnderWay, UnderWayActions,
+    age_label,
 };
 use plumage_kernel::{GateKind, MergeGates, StepKind, UnixMillis};
 
@@ -87,12 +88,33 @@ pub struct FeatureDto {
     pub gate: Option<GateStopDto>,
 }
 
+pub struct AerieRowDto {
+    pub kind: String,
+    pub title: String,
+    pub when: String,
+    pub woken_by: String,
+    pub did: String,
+    pub why: String,
+}
+
+pub struct AerieSwitchDto {
+    pub kind: String,
+    pub title: String,
+    pub allowed: bool,
+}
+
+pub struct AerieDto {
+    pub rows: Vec<AerieRowDto>,
+    pub switches: Vec<AerieSwitchDto>,
+}
+
 pub struct ProjectFeaturesDto {
     pub id: Option<String>,
     pub title: Option<String>,
     pub features: Vec<FeatureDto>,
     pub gates: Vec<GateDto>,
     pub addable_gates: Vec<GateAddDto>,
+    pub aerie: Option<AerieDto>,
     pub needing_you: u32,
     pub waiting: u32,
     pub activity: Vec<u32>,
@@ -229,6 +251,32 @@ fn feature_dto(
     }
 }
 
+fn aerie_dto(view: &AerieView) -> AerieDto {
+    AerieDto {
+        rows: view
+            .rows
+            .iter()
+            .map(|row| AerieRowDto {
+                kind: row.kind.slug().to_owned(),
+                title: row.kind.title().to_owned(),
+                when: row.when.clone(),
+                woken_by: row.woken_by.clone(),
+                did: row.did.clone(),
+                why: row.why.clone(),
+            })
+            .collect(),
+        switches: view
+            .switches
+            .iter()
+            .map(|switch| AerieSwitchDto {
+                kind: switch.kind.slug().to_owned(),
+                title: switch.kind.title().to_owned(),
+                allowed: switch.allowed,
+            })
+            .collect(),
+    }
+}
+
 fn project_dto(project: &ProjectFeatures, now: plumage_kernel::UnixMillis) -> ProjectFeaturesDto {
     ProjectFeaturesDto {
         id: project.home.as_ref().map(|home| home.id.to_string()),
@@ -240,6 +288,7 @@ fn project_dto(project: &ProjectFeatures, now: plumage_kernel::UnixMillis) -> Pr
             .collect(),
         gates: project.gates.as_ref().map_or_else(Vec::new, gates_dto),
         addable_gates: project.gates.as_ref().map_or_else(Vec::new, addable_dto),
+        aerie: project.aerie.as_ref().map(aerie_dto),
         needing_you: count(project.needing_you()),
         waiting: count(project.waiting()),
         activity: project.activity.iter().flatten().copied().collect(),
@@ -344,6 +393,7 @@ mod tests {
                     suspended_at: Some(UnixMillis::new(42)),
                 }),
                 gates: None,
+                aerie: None,
                 features: vec![asking],
                 activity: Vec::new(),
             },

@@ -40,7 +40,7 @@ flutter_rust_bridge::frb_generated_boilerplate!(
     default_rust_auto_opaque = RustAutoOpaqueMoi,
 );
 pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_VERSION: &str = "2.13.0";
-pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = 1597340239;
+pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = 973517515;
 
 // Section: executor
 
@@ -2198,6 +2198,63 @@ fn wire__crate__api__BoardClient_server_here_impl(
         },
     )
 }
+fn wire__crate__api__BoardClient_set_aerie_allowed_impl(
+    port_: flutter_rust_bridge::for_generated::MessagePort,
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_normal::<flutter_rust_bridge::for_generated::SseCodec, _, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "BoardClient_set_aerie_allowed",
+            port: Some(port_),
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_that = <RustOpaqueMoi<
+                flutter_rust_bridge::for_generated::RustAutoOpaqueInner<BoardClient>,
+            >>::sse_decode(&mut deserializer);
+            let api_project = <String>::sse_decode(&mut deserializer);
+            let api_kind = <String>::sse_decode(&mut deserializer);
+            let api_allowed = <bool>::sse_decode(&mut deserializer);
+            deserializer.end();
+            move |context| {
+                transform_result_sse::<_, crate::api::project::ProjectFailure>((move || {
+                    let mut api_that_guard = None;
+                    let decode_indices_ =
+                        flutter_rust_bridge::for_generated::lockable_compute_decode_order(vec![
+                            flutter_rust_bridge::for_generated::LockableOrderInfo::new(
+                                &api_that, 0, false,
+                            ),
+                        ]);
+                    for i in decode_indices_ {
+                        match i {
+                            0 => api_that_guard = Some(api_that.lockable_decode_sync_ref()),
+                            _ => unreachable!(),
+                        }
+                    }
+                    let api_that_guard = api_that_guard.unwrap();
+                    let output_ok = crate::api::BoardClient::set_aerie_allowed(
+                        &*api_that_guard,
+                        &api_project,
+                        &api_kind,
+                        api_allowed,
+                    )?;
+                    std::result::Result::Ok(output_ok)
+                })())
+            }
+        },
+    )
+}
 fn wire__crate__api__BoardClient_set_idea_level_impl(
     port_: flutter_rust_bridge::for_generated::MessagePort,
     ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
@@ -3159,6 +3216,53 @@ impl SseDecode for String {
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
         let mut inner = <Vec<u8>>::sse_decode(deserializer);
         return String::from_utf8(inner).unwrap();
+    }
+}
+
+impl SseDecode for crate::api::under_way::AerieDto {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut var_rows = <Vec<crate::api::under_way::AerieRowDto>>::sse_decode(deserializer);
+        let mut var_switches =
+            <Vec<crate::api::under_way::AerieSwitchDto>>::sse_decode(deserializer);
+        return crate::api::under_way::AerieDto {
+            rows: var_rows,
+            switches: var_switches,
+        };
+    }
+}
+
+impl SseDecode for crate::api::under_way::AerieRowDto {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut var_kind = <String>::sse_decode(deserializer);
+        let mut var_title = <String>::sse_decode(deserializer);
+        let mut var_when = <String>::sse_decode(deserializer);
+        let mut var_wokenBy = <String>::sse_decode(deserializer);
+        let mut var_did = <String>::sse_decode(deserializer);
+        let mut var_why = <String>::sse_decode(deserializer);
+        return crate::api::under_way::AerieRowDto {
+            kind: var_kind,
+            title: var_title,
+            when: var_when,
+            woken_by: var_wokenBy,
+            did: var_did,
+            why: var_why,
+        };
+    }
+}
+
+impl SseDecode for crate::api::under_way::AerieSwitchDto {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut var_kind = <String>::sse_decode(deserializer);
+        let mut var_title = <String>::sse_decode(deserializer);
+        let mut var_allowed = <bool>::sse_decode(deserializer);
+        return crate::api::under_way::AerieSwitchDto {
+            kind: var_kind,
+            title: var_title,
+            allowed: var_allowed,
+        };
     }
 }
 
@@ -4448,6 +4552,34 @@ impl SseDecode for Vec<String> {
     }
 }
 
+impl SseDecode for Vec<crate::api::under_way::AerieRowDto> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut len_ = <i32>::sse_decode(deserializer);
+        let mut ans_ = Vec::with_capacity(len_ as usize);
+        for idx_ in 0..len_ {
+            ans_.push(<crate::api::under_way::AerieRowDto>::sse_decode(
+                deserializer,
+            ));
+        }
+        return ans_;
+    }
+}
+
+impl SseDecode for Vec<crate::api::under_way::AerieSwitchDto> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut len_ = <i32>::sse_decode(deserializer);
+        let mut ans_ = Vec::with_capacity(len_ as usize);
+        for idx_ in 0..len_ {
+            ans_.push(<crate::api::under_way::AerieSwitchDto>::sse_decode(
+                deserializer,
+            ));
+        }
+        return ans_;
+    }
+}
+
 impl SseDecode for Vec<crate::api::planned::AloneDto> {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
@@ -5249,6 +5381,17 @@ impl SseDecode for Option<String> {
     }
 }
 
+impl SseDecode for Option<crate::api::under_way::AerieDto> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        if (<bool>::sse_decode(deserializer)) {
+            return Some(<crate::api::under_way::AerieDto>::sse_decode(deserializer));
+        } else {
+            return None;
+        }
+    }
+}
+
 impl SseDecode for Option<crate::api::CardLevel> {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
@@ -5812,6 +5955,7 @@ impl SseDecode for crate::api::under_way::ProjectFeaturesDto {
         let mut var_gates = <Vec<crate::api::under_way::GateDto>>::sse_decode(deserializer);
         let mut var_addableGates =
             <Vec<crate::api::under_way::GateAddDto>>::sse_decode(deserializer);
+        let mut var_aerie = <Option<crate::api::under_way::AerieDto>>::sse_decode(deserializer);
         let mut var_needingYou = <u32>::sse_decode(deserializer);
         let mut var_waiting = <u32>::sse_decode(deserializer);
         let mut var_activity = <Vec<u32>>::sse_decode(deserializer);
@@ -5822,6 +5966,7 @@ impl SseDecode for crate::api::under_way::ProjectFeaturesDto {
             features: var_features,
             gates: var_gates,
             addable_gates: var_addableGates,
+            aerie: var_aerie,
             needing_you: var_needingYou,
             waiting: var_waiting,
             activity: var_activity,
@@ -6471,28 +6616,31 @@ fn pde_ffi_dispatcher_primary_impl(
         39 => wire__crate__api__BoardClient_resume_roost_impl(port, ptr, rust_vec_len, data_len),
         40 => wire__crate__api__BoardClient_say_in_project_impl(port, ptr, rust_vec_len, data_len),
         41 => wire__crate__api__BoardClient_server_here_impl(port, ptr, rust_vec_len, data_len),
-        42 => wire__crate__api__BoardClient_set_idea_level_impl(port, ptr, rust_vec_len, data_len),
-        43 => wire__crate__api__BoardClient_set_plume_limit_impl(port, ptr, rust_vec_len, data_len),
-        44 => wire__crate__api__BoardClient_set_price_impl(port, ptr, rust_vec_len, data_len),
-        45 => wire__crate__api__BoardClient_sign_off_design_impl(port, ptr, rust_vec_len, data_len),
-        46 => wire__crate__api__BoardClient_start_plumage_impl(port, ptr, rust_vec_len, data_len),
-        47 => wire__crate__api__BoardClient_start_project_impl(port, ptr, rust_vec_len, data_len),
-        48 => wire__crate__api__BoardClient_suspend_project_impl(port, ptr, rust_vec_len, data_len),
-        49 => wire__crate__api__BoardClient_under_way_impl(port, ptr, rust_vec_len, data_len),
-        50 => {
+        42 => {
+            wire__crate__api__BoardClient_set_aerie_allowed_impl(port, ptr, rust_vec_len, data_len)
+        }
+        43 => wire__crate__api__BoardClient_set_idea_level_impl(port, ptr, rust_vec_len, data_len),
+        44 => wire__crate__api__BoardClient_set_plume_limit_impl(port, ptr, rust_vec_len, data_len),
+        45 => wire__crate__api__BoardClient_set_price_impl(port, ptr, rust_vec_len, data_len),
+        46 => wire__crate__api__BoardClient_sign_off_design_impl(port, ptr, rust_vec_len, data_len),
+        47 => wire__crate__api__BoardClient_start_plumage_impl(port, ptr, rust_vec_len, data_len),
+        48 => wire__crate__api__BoardClient_start_project_impl(port, ptr, rust_vec_len, data_len),
+        49 => wire__crate__api__BoardClient_suspend_project_impl(port, ptr, rust_vec_len, data_len),
+        50 => wire__crate__api__BoardClient_under_way_impl(port, ptr, rust_vec_len, data_len),
+        51 => {
             wire__crate__api__BoardClient_unsuspend_project_impl(port, ptr, rust_vec_len, data_len)
         }
-        51 => wire__crate__api__BoardClient_watch_impl(port, ptr, rust_vec_len, data_len),
-        52 => wire__crate__api__BoardClient_watch_list_impl(port, ptr, rust_vec_len, data_len),
-        53 => wire__crate__api__BoardClient_watch_plume_impl(port, ptr, rust_vec_len, data_len),
-        54 => wire__crate__api__BoardClient_withdraw_impl(port, ptr, rust_vec_len, data_len),
-        55 => wire__crate__api__folds__fold_thread_impl(port, ptr, rust_vec_len, data_len),
-        56 => wire__crate__api__folds__folded_threads_impl(port, ptr, rust_vec_len, data_len),
-        57 => wire__crate__api__init_app_impl(port, ptr, rust_vec_len, data_len),
-        58 => wire__crate__api__open_link_impl(port, ptr, rust_vec_len, data_len),
-        59 => wire__crate__api__updates__restart_app_impl(port, ptr, rust_vec_len, data_len),
-        60 => wire__crate__api__updates__set_updates_impl(port, ptr, rust_vec_len, data_len),
-        61 => wire__crate__api__updates__updates_impl(port, ptr, rust_vec_len, data_len),
+        52 => wire__crate__api__BoardClient_watch_impl(port, ptr, rust_vec_len, data_len),
+        53 => wire__crate__api__BoardClient_watch_list_impl(port, ptr, rust_vec_len, data_len),
+        54 => wire__crate__api__BoardClient_watch_plume_impl(port, ptr, rust_vec_len, data_len),
+        55 => wire__crate__api__BoardClient_withdraw_impl(port, ptr, rust_vec_len, data_len),
+        56 => wire__crate__api__folds__fold_thread_impl(port, ptr, rust_vec_len, data_len),
+        57 => wire__crate__api__folds__folded_threads_impl(port, ptr, rust_vec_len, data_len),
+        58 => wire__crate__api__init_app_impl(port, ptr, rust_vec_len, data_len),
+        59 => wire__crate__api__open_link_impl(port, ptr, rust_vec_len, data_len),
+        60 => wire__crate__api__updates__restart_app_impl(port, ptr, rust_vec_len, data_len),
+        61 => wire__crate__api__updates__set_updates_impl(port, ptr, rust_vec_len, data_len),
+        62 => wire__crate__api__updates__updates_impl(port, ptr, rust_vec_len, data_len),
         _ => unreachable!(),
     }
 }
@@ -6526,6 +6674,74 @@ impl flutter_rust_bridge::IntoIntoDart<FrbWrapper<BoardClient>> for BoardClient 
     }
 }
 
+// Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::api::under_way::AerieDto {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        [
+            self.rows.into_into_dart().into_dart(),
+            self.switches.into_into_dart().into_dart(),
+        ]
+        .into_dart()
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive
+    for crate::api::under_way::AerieDto
+{
+}
+impl flutter_rust_bridge::IntoIntoDart<crate::api::under_way::AerieDto>
+    for crate::api::under_way::AerieDto
+{
+    fn into_into_dart(self) -> crate::api::under_way::AerieDto {
+        self
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::api::under_way::AerieRowDto {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        [
+            self.kind.into_into_dart().into_dart(),
+            self.title.into_into_dart().into_dart(),
+            self.when.into_into_dart().into_dart(),
+            self.woken_by.into_into_dart().into_dart(),
+            self.did.into_into_dart().into_dart(),
+            self.why.into_into_dart().into_dart(),
+        ]
+        .into_dart()
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive
+    for crate::api::under_way::AerieRowDto
+{
+}
+impl flutter_rust_bridge::IntoIntoDart<crate::api::under_way::AerieRowDto>
+    for crate::api::under_way::AerieRowDto
+{
+    fn into_into_dart(self) -> crate::api::under_way::AerieRowDto {
+        self
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::api::under_way::AerieSwitchDto {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        [
+            self.kind.into_into_dart().into_dart(),
+            self.title.into_into_dart().into_dart(),
+            self.allowed.into_into_dart().into_dart(),
+        ]
+        .into_dart()
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive
+    for crate::api::under_way::AerieSwitchDto
+{
+}
+impl flutter_rust_bridge::IntoIntoDart<crate::api::under_way::AerieSwitchDto>
+    for crate::api::under_way::AerieSwitchDto
+{
+    fn into_into_dart(self) -> crate::api::under_way::AerieSwitchDto {
+        self
+    }
+}
 // Codec=Dco (DartCObject based), see doc to use other codecs
 impl flutter_rust_bridge::IntoDart for crate::api::planned::AloneDto {
     fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
@@ -8624,6 +8840,7 @@ impl flutter_rust_bridge::IntoDart for crate::api::under_way::ProjectFeaturesDto
             self.features.into_into_dart().into_dart(),
             self.gates.into_into_dart().into_dart(),
             self.addable_gates.into_into_dart().into_dart(),
+            self.aerie.into_into_dart().into_dart(),
             self.needing_you.into_into_dart().into_dart(),
             self.waiting.into_into_dart().into_dart(),
             self.activity.into_into_dart().into_dart(),
@@ -9385,6 +9602,35 @@ impl SseEncode for String {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
         <Vec<u8>>::sse_encode(self.into_bytes(), serializer);
+    }
+}
+
+impl SseEncode for crate::api::under_way::AerieDto {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <Vec<crate::api::under_way::AerieRowDto>>::sse_encode(self.rows, serializer);
+        <Vec<crate::api::under_way::AerieSwitchDto>>::sse_encode(self.switches, serializer);
+    }
+}
+
+impl SseEncode for crate::api::under_way::AerieRowDto {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <String>::sse_encode(self.kind, serializer);
+        <String>::sse_encode(self.title, serializer);
+        <String>::sse_encode(self.when, serializer);
+        <String>::sse_encode(self.woken_by, serializer);
+        <String>::sse_encode(self.did, serializer);
+        <String>::sse_encode(self.why, serializer);
+    }
+}
+
+impl SseEncode for crate::api::under_way::AerieSwitchDto {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <String>::sse_encode(self.kind, serializer);
+        <String>::sse_encode(self.title, serializer);
+        <bool>::sse_encode(self.allowed, serializer);
     }
 }
 
@@ -10369,6 +10615,26 @@ impl SseEncode for Vec<String> {
     }
 }
 
+impl SseEncode for Vec<crate::api::under_way::AerieRowDto> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <i32>::sse_encode(self.len() as _, serializer);
+        for item in self {
+            <crate::api::under_way::AerieRowDto>::sse_encode(item, serializer);
+        }
+    }
+}
+
+impl SseEncode for Vec<crate::api::under_way::AerieSwitchDto> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <i32>::sse_encode(self.len() as _, serializer);
+        for item in self {
+            <crate::api::under_way::AerieSwitchDto>::sse_encode(item, serializer);
+        }
+    }
+}
+
 impl SseEncode for Vec<crate::api::planned::AloneDto> {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
@@ -11007,6 +11273,16 @@ impl SseEncode for Option<String> {
     }
 }
 
+impl SseEncode for Option<crate::api::under_way::AerieDto> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <bool>::sse_encode(self.is_some(), serializer);
+        if let Some(value) = self {
+            <crate::api::under_way::AerieDto>::sse_encode(value, serializer);
+        }
+    }
+}
+
 impl SseEncode for Option<crate::api::CardLevel> {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
@@ -11430,6 +11706,7 @@ impl SseEncode for crate::api::under_way::ProjectFeaturesDto {
         <Vec<crate::api::under_way::FeatureDto>>::sse_encode(self.features, serializer);
         <Vec<crate::api::under_way::GateDto>>::sse_encode(self.gates, serializer);
         <Vec<crate::api::under_way::GateAddDto>>::sse_encode(self.addable_gates, serializer);
+        <Option<crate::api::under_way::AerieDto>>::sse_encode(self.aerie, serializer);
         <u32>::sse_encode(self.needing_you, serializer);
         <u32>::sse_encode(self.waiting, serializer);
         <Vec<u32>>::sse_encode(self.activity, serializer);

@@ -1,7 +1,8 @@
 use plumage_kernel::{Line, PlumeName, TextError};
 
 use crate::{
-    BoardCommand, Command, CurateCommand, GatesCommand, IdeasCommand, ProjectCommand, SpecCommand,
+    AerieCommand, BoardCommand, Command, CurateCommand, GatesCommand, IdeasCommand, ProjectCommand,
+    SpecCommand,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -96,6 +97,12 @@ impl Designer {
                     }
                     SpecCommand::BuiltDifferently { .. } => Err(Refusal::NotItsWork),
                     SpecCommand::Show { .. } => Ok(()),
+                },
+                ProjectCommand::Aerie(aerie) => match aerie {
+                    AerieCommand::Show { .. } => Ok(()),
+                    AerieCommand::Stop { .. } | AerieCommand::Allow { .. } => {
+                        Err(Refusal::NotItsWork)
+                    }
                 },
                 ProjectCommand::Gates(gates) => match gates {
                     GatesCommand::Add { person, .. }
@@ -346,6 +353,23 @@ mod tests {
             );
         }
         let mut show = command(&["ideas", "show", "shop"]);
+        assert_eq!(kite().prepare(&mut show), Ok(()));
+    }
+
+    #[test]
+    fn a_designer_cannot_turn_off_or_allow_what_aerie_does_and_may_read_it() {
+        for args in [
+            vec!["aerie", "stop", "shop", "answer-questions"],
+            vec!["aerie", "allow", "shop", "answer-questions"],
+        ] {
+            let mut change = command(&args);
+            assert_eq!(
+                kite().prepare(&mut change),
+                Err(Refusal::NotItsWork),
+                "{args:?}"
+            );
+        }
+        let mut show = command(&["aerie", "show", "shop"]);
         assert_eq!(kite().prepare(&mut show), Ok(()));
     }
 
