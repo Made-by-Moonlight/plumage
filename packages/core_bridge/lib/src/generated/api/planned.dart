@@ -35,6 +35,7 @@ class PlannedDto {
   final List<AloneDto> onTheirOwn;
   final List<PlannedIdeaDto> ideas;
   final List<String> projects;
+  final bool hasSuspended;
   final String? only;
   final String? aiming;
   final String head;
@@ -45,6 +46,7 @@ class PlannedDto {
     required this.onTheirOwn,
     required this.ideas,
     required this.projects,
+    required this.hasSuspended,
     this.only,
     this.aiming,
     required this.head,
@@ -57,6 +59,7 @@ class PlannedDto {
       onTheirOwn.hashCode ^
       ideas.hashCode ^
       projects.hashCode ^
+      hasSuspended.hashCode ^
       only.hashCode ^
       aiming.hashCode ^
       head.hashCode ^
@@ -71,6 +74,7 @@ class PlannedDto {
           onTheirOwn == other.onTheirOwn &&
           ideas == other.ideas &&
           projects == other.projects &&
+          hasSuspended == other.hasSuspended &&
           only == other.only &&
           aiming == other.aiming &&
           head == other.head &&
@@ -100,6 +104,7 @@ class PlannedFeatureDto {
   final String what;
   final PlannedStandingDto standing;
   final String note;
+  final bool held;
   final int column;
   final int row;
   final List<String> needs;
@@ -115,6 +120,7 @@ class PlannedFeatureDto {
     required this.what,
     required this.standing,
     required this.note,
+    required this.held,
     required this.column,
     required this.row,
     required this.needs,
@@ -132,6 +138,7 @@ class PlannedFeatureDto {
       what.hashCode ^
       standing.hashCode ^
       note.hashCode ^
+      held.hashCode ^
       column.hashCode ^
       row.hashCode ^
       needs.hashCode ^
@@ -151,6 +158,7 @@ class PlannedFeatureDto {
           what == other.what &&
           standing == other.standing &&
           note == other.note &&
+          held == other.held &&
           column == other.column &&
           row == other.row &&
           needs == other.needs &&
@@ -218,6 +226,7 @@ class RelatedDto {
   final String? project;
   final PlannedStandingDto standing;
   final String note;
+  final bool suspended;
 
   const RelatedDto({
     required this.name,
@@ -225,6 +234,7 @@ class RelatedDto {
     this.project,
     required this.standing,
     required this.note,
+    required this.suspended,
   });
 
   @override
@@ -233,7 +243,8 @@ class RelatedDto {
       title.hashCode ^
       project.hashCode ^
       standing.hashCode ^
-      note.hashCode;
+      note.hashCode ^
+      suspended.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -244,5 +255,6 @@ class RelatedDto {
           title == other.title &&
           project == other.project &&
           standing == other.standing &&
-          note == other.note;
+          note == other.note &&
+          suspended == other.suspended;
 }

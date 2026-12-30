@@ -770,4 +770,185 @@ void main() {
     await tester.pump();
     expect(find.text('Add a gate'), findsNothing);
   });
+
+  group('suspending a project', () {
+    final since = DateTime(2026, 12, 28, 12).millisecondsSinceEpoch;
+
+    testWidgets('a project row offers Suspend and asks to suspend it', (
+      tester,
+    ) async {
+      final desk = FakeProjectDesk();
+      await shown(
+        tester,
+        underWayOf([
+          project('Plumage', [moving]),
+        ]),
+        projectDesk: desk,
+      );
+
+      expect(find.text('Resume'), findsNothing);
+      await tester.tap(find.text('Suspend'));
+      await tester.pump();
+
+      expect(desk.calls, ['suspend plumage']);
+    });
+
+    testWidgets('a suspended project comes last, folded, and says since when', (
+      tester,
+    ) async {
+      final desk = FakeProjectDesk();
+      await shown(
+        tester,
+        underWayOf([
+          project('Murmur', [moving]),
+          project('Finch', [asking], suspendedAt: since),
+        ]),
+        projectDesk: desk,
+      );
+
+      expect(find.text('Suspended since 28 Dec'), findsOneWidget);
+      expect(
+        tester.getTopLeft(find.text('Finch')).dy,
+        greaterThan(tester.getTopLeft(find.text('Murmur')).dy),
+      );
+      expect(
+        find.textContaining('Title of asking', findRichText: true),
+        findsNothing,
+      );
+      expect(
+        find.textContaining('Title of moving', findRichText: true),
+        findsOneWidget,
+      );
+      expect(find.text('Resume'), findsOneWidget);
+      expect(find.text('Suspend'), findsOneWidget);
+
+      await tester.tap(find.text('Resume'));
+      await tester.pump();
+      expect(desk.calls, ['resume finch']);
+    });
+
+    testWidgets('what waits for you inside is shown but not counted', (
+      tester,
+    ) async {
+      await shown(
+        tester,
+        underWayOf([
+          project('Finch', [asking], suspendedAt: since),
+        ]),
+      );
+
+      expect(find.text('1 feature under way, 0 need you'), findsOneWidget);
+      expect(find.text('1 needs you'), findsNothing);
+      await tester.tap(find.text('Finch'));
+      await tester.pump();
+      expect(
+        find.textContaining('Title of asking', findRichText: true),
+        findsOneWidget,
+      );
+      expect(
+        find.textContaining('Should withdrawn items have a Remove button?'),
+        findsOneWidget,
+      );
+    });
+
+    testWidgets('a suspended project with nothing under way can be resumed', (
+      tester,
+    ) async {
+      final desk = FakeProjectDesk();
+      await shown(
+        tester,
+        underWayOf([project('Finch', [], suspendedAt: since)]),
+        projectDesk: desk,
+      );
+
+      await tester.tap(find.text('Resume'));
+      await tester.pump();
+      expect(desk.calls, ['resume finch']);
+    });
+
+    testWidgets('the Needs you filter leaves suspended projects out', (
+      tester,
+    ) async {
+      await shown(
+        tester,
+        underWayOf([
+          project('Murmur', [asking]),
+          project('Finch', [asking], suspendedAt: since),
+        ]),
+      );
+
+      await tester.tap(find.text('Needs you'));
+      await tester.pump();
+
+      expect(find.text('Murmur'), findsOneWidget);
+      expect(find.text('Finch'), findsNothing);
+    });
+
+    testWidgets('the Waiting filter does not open a suspended project', (
+      tester,
+    ) async {
+      await shown(
+        tester,
+        underWayOf([
+          project('Finch', [idle], suspendedAt: since),
+        ]),
+      );
+
+      await tester.tap(find.text('Waiting').first);
+      await tester.pump();
+
+      expect(find.text('Finch'), findsOneWidget);
+      expect(
+        find.textContaining('Title of idle', findRichText: true),
+        findsNothing,
+      );
+    });
+
+    testWidgets('every project row keeps one right-hand column', (
+      tester,
+    ) async {
+      await shown(
+        tester,
+        underWayOf([
+          project('Murmur', [moving]),
+          project('Finch', [asking], suspendedAt: since),
+          project(null, [idle]),
+        ]),
+      );
+
+      final now = tester.getRect(find.text('Now')).left;
+      expect(tester.getRect(find.text('Suspended since 28 Dec')).left, now);
+      expect(tester.getRect(find.text('0 waiting')).left, now);
+      final bars = find.byType(ActivityBars);
+      expect(bars, findsNWidgets(3));
+      final right = tester.getRect(bars.first).right;
+      for (var at = 1; at < 3; at++) {
+        expect(tester.getRect(bars.at(at)).right, right);
+      }
+    });
+
+    testWidgets('Suspend is reachable as a button of its own', (tester) async {
+      final handle = tester.ensureSemantics();
+      await shown(
+        tester,
+        underWayOf([
+          project('Plumage', [moving]),
+        ]),
+      );
+
+      expect(
+        tester.getSemantics(find.text('Suspend')),
+        matchesSemantics(
+          label: 'Suspend',
+          isButton: true,
+          isEnabled: true,
+          hasEnabledState: true,
+          isFocusable: true,
+          hasTapAction: true,
+          hasFocusAction: true,
+        ),
+      );
+      handle.dispose();
+    });
+  });
 }
