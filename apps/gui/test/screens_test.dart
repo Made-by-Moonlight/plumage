@@ -24,7 +24,7 @@ void main() {
   screen('Planned', const Size(1440, 1421), (tester, colors) async {
     await tester.pumpWidget(
       app(
-        boardDesk: FakeBoardDesk(planned: samplePlanned),
+        boardDesk: FakeBoardDesk(planned: designPlanned()),
         colors: colors,
       ),
     );

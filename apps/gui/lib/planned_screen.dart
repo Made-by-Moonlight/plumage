@@ -228,6 +228,9 @@ class _PlannedViewState extends State<PlannedView> {
 
   Future<void> toggleAim(PlannedFeatureDto feature) async {
     final stopping = aim == feature.name;
+    if (!stopping) {
+      await stopAiming();
+    }
     final refused = await widget.desk.aimFor(feature.name, !stopping);
     if (!mounted) {
       return;

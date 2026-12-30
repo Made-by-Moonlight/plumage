@@ -1,3 +1,4 @@
+import 'dart:math' as math;
 import 'dart:typed_data';
 
 import 'package:core_bridge/core_bridge.dart';
@@ -538,3 +539,369 @@ final watchDesign = WatchDto(
     ),
   ],
 );
+
+typedef _Idea = (String, String, String, String);
+
+const _plumage = 'Plumage';
+const _murmur = 'Murmur';
+
+const _planned = <String, (String, String, String, List<String>, String?)>{
+  'designs': (
+    'Designs drawn in the chat',
+    _plumage,
+    'You see and change a design in the chat, and nothing is built until you sign it off.',
+    [],
+    '3 of 8 in',
+  ),
+  'overlap': (
+    'Work put off when files overlap',
+    _plumage,
+    'Work put aside because it touches the same files starts again by itself.',
+    [],
+    'needs you',
+  ),
+  'asks': (
+    'Questions answered in the app',
+    _plumage,
+    'Waiting questions can be found and answered in the app.',
+    [],
+    'being built',
+  ),
+  'missing': (
+    'Missing repos',
+    _murmur,
+    'Finds the repos Murmur needs, and offers to add the ones that are not there.',
+    [],
+    'last check',
+  ),
+  'history': (
+    'Record every step',
+    _plumage,
+    'Keeps when each step of a piece of work began and ended, and who did it.',
+    [],
+    null,
+  ),
+  'ci': (
+    'Watch checks on GitHub and GitLab',
+    _plumage,
+    'Plumage sees whether a pull request is green and can merge, without spending tokens.',
+    [],
+    null,
+  ),
+  'chain': (
+    'Any harness, any model',
+    _plumage,
+    'Each piece of work runs on the first harness and model in its list that has room.',
+    [],
+    null,
+  ),
+  'tray': (
+    'Tray on macOS',
+    _plumage,
+    'The tray icon works on a Mac.',
+    [],
+    null,
+  ),
+  'sandbox': (
+    'Agents run in a sandbox',
+    _plumage,
+    'Sessions and checks can only touch what their work needs.',
+    [],
+    null,
+  ),
+  'repo': (
+    'Shared design repo',
+    _plumage,
+    'Every plume can read and write the designs.',
+    [],
+    null,
+  ),
+  'spec': (
+    'Answers rewrite the spec',
+    _plumage,
+    'When an answer changes what is being built, the spec changes with it and says why.',
+    ['asks'],
+    null,
+  ),
+  'timeline': (
+    'Work timeline',
+    _plumage,
+    'One row per feature, showing what it has been through.',
+    ['history', 'designs'],
+    null,
+  ),
+  'reply': (
+    'Redesign the reply view',
+    _plumage,
+    'An easier way to answer from the chat.',
+    ['designs'],
+    null,
+  ),
+  'green': (
+    'Green before it is checked',
+    _plumage,
+    'A pull request is green and can merge before anyone verifies it.',
+    ['ci'],
+    null,
+  ),
+  'issues': (
+    'Read linked issues',
+    _plumage,
+    'Work linked to an issue always reads the latest version of it.',
+    ['ci'],
+    null,
+  ),
+  'who': (
+    'Record who did what',
+    _plumage,
+    'Keeps the harness and model behind each piece of work.',
+    ['chain'],
+    null,
+  ),
+  'together': (
+    'Overlapping work coordinates',
+    _plumage,
+    'Plumes changing the same code hear about each other.',
+    ['overlap'],
+    null,
+  ),
+  'mactray': (
+    'Ship the tray in the Mac release',
+    _plumage,
+    'The Mac download includes the tray.',
+    ['tray'],
+    null,
+  ),
+  'start': (
+    'Start Murmur work',
+    _murmur,
+    'Agree what the first version of Murmur does.',
+    ['missing'],
+    null,
+  ),
+  'page': (
+    'Spec page',
+    _plumage,
+    'What a feature is, how that changed, and what changed it.',
+    ['spec', 'timeline'],
+    null,
+  ),
+  'cost': (
+    'Count the cost of each feature',
+    _plumage,
+    'What a feature cost, across every session.',
+    ['who', 'history'],
+    null,
+  ),
+  'main': (
+    'Never break main',
+    _plumage,
+    'Nothing merges unless it passed on top of the latest main.',
+    ['green'],
+    null,
+  ),
+  'threads': (
+    'Threads in the main chat',
+    _plumage,
+    'Talk about one thing without losing the main chat.',
+    ['reply'],
+    null,
+  ),
+  'screens': (
+    'Murmur screens',
+    _murmur,
+    'Draw the first screens and sign them off.',
+    ['start', 'designs'],
+    null,
+  ),
+  'step': (
+    'Step by step page',
+    _plumage,
+    'Everything one piece went through, down to the session.',
+    ['page'],
+    null,
+  ),
+  'first': (
+    'Murmur first version',
+    _murmur,
+    'The first version you can use every day.',
+    ['screens'],
+    null,
+  ),
+};
+
+const _alone = [
+  'Tests leave temp folders behind',
+  'Handing in work with no changes is accepted',
+  'Drafts with no checks are refused',
+  'A second proposal replaces drafts with the same name',
+  'Codex sessions end without handing in',
+  'Antigravity limits are not recognised',
+  'Change a repo address in place',
+  'Show clearly that everything is paused',
+];
+
+const List<_Idea> _ideas = [
+  (
+    'Always have a designer around',
+    _plumage,
+    'GitHub #122',
+    'https://github.com/Made-by-Moonlight/plumage/issues/122',
+  ),
+  (
+    'Build output is cleaned up',
+    _plumage,
+    'GitHub #162',
+    'https://github.com/Made-by-Moonlight/plumage/issues/162',
+  ),
+  (
+    'Find old messages by what they were about',
+    _murmur,
+    'Linear, example',
+    'https://linear.app',
+  ),
+  (
+    'A page for each release',
+    'Website',
+    'GitLab, example',
+    'https://gitlab.com',
+  ),
+];
+
+const _ideaLevels = [
+  IdeaLevelDto.workItOut,
+  IdeaLevelDto.buildIt,
+  IdeaLevelDto.workItOut,
+  IdeaLevelDto.keep,
+];
+
+PlannedDto designPlanned() {
+  final ids = _planned.keys.toList();
+  List<String> needsOf(String id) => _planned[id]!.$4;
+  final up = <String, Set<String>>{};
+  Set<String> reach(String id) => up.putIfAbsent(id, () {
+    final found = <String>{};
+    for (final need in needsOf(id)) {
+      found
+        ..add(need)
+        ..addAll(reach(need));
+    }
+    return found;
+  });
+  final down = {
+    for (final id in ids)
+      id: ids.where((one) => reach(one).contains(id)).toList(),
+  };
+  final depths = <String, int>{};
+  int depth(String id) {
+    if (_planned[id]!.$5 != null) {
+      return 0;
+    }
+    final needs = needsOf(id);
+    return depths[id] ??= needs.isEmpty
+        ? 1
+        : math.max(2, 1 + needs.map(depth).reduce(math.max));
+  }
+
+  ids.forEach(depth);
+  final rows = <String, int>{};
+  final columns = <String, int>{};
+  for (var column = 0; column < 5; column++) {
+    final members = ids.where((id) => depth(id).clamp(0, 4) == column).toList();
+    double mean(String id) {
+      final placed = needsOf(id).where(rows.containsKey).toList();
+      return placed.fold<int>(0, (sum, one) => sum + rows[one]!) /
+          (placed.isEmpty ? 1 : placed.length);
+    }
+
+    members.sort((a, b) {
+      final order = column < 2
+          ? down[b]!.length.compareTo(down[a]!.length)
+          : mean(a).compareTo(mean(b));
+      return order != 0 ? order : ids.indexOf(a).compareTo(ids.indexOf(b));
+    });
+    for (var row = 0; row < members.length; row++) {
+      rows[members[row]] = row;
+      columns[members[row]] = column;
+    }
+  }
+  PlannedStandingDto standing(String id) {
+    final note = _planned[id]!.$5;
+    if (note == 'needs you') {
+      return PlannedStandingDto.needsYou;
+    }
+    if (note != null) {
+      return PlannedStandingDto.underWay;
+    }
+    return depth(id) == 1
+        ? PlannedStandingDto.canStart
+        : PlannedStandingDto.waiting;
+  }
+
+  String note(String id) =>
+      _planned[id]!.$5 ??
+      (standing(id) == PlannedStandingDto.canStart
+          ? 'can start now'
+          : 'waiting');
+  RelatedDto relation(String id, String home) => related(
+    id,
+    _planned[id]!.$1,
+    project: _planned[id]!.$2 == home ? null : _planned[id]!.$2,
+    standing: standing(id),
+    note: note(id),
+  );
+  final features = [
+    for (final id in ids)
+      PlannedFeatureDto(
+        name: id,
+        title: _planned[id]!.$1,
+        project: _planned[id]!.$2,
+        what: _planned[id]!.$3,
+        standing: standing(id),
+        note: note(id),
+        column: columns[id]!,
+        row: rows[id]!,
+        needs: needsOf(id),
+        first: [
+          for (final one
+              in reach(id).toList()..sort((a, b) {
+                final order = depth(a).compareTo(depth(b));
+                return order != 0
+                    ? order
+                    : down[b]!.length.compareTo(down[a]!.length);
+              }))
+            relation(one, _planned[id]!.$2),
+        ],
+        frees: [
+          for (final one
+              in down[id]!.toList()
+                ..sort((a, b) => depth(a).compareTo(depth(b))))
+            relation(one, _planned[id]!.$2),
+        ],
+        freesCount: down[id]!.length,
+      ),
+  ];
+  final planned = ids.where((id) => depth(id) > 0).length;
+  final ready = ids.where((id) => depth(id) == 1).length;
+  return plannedOf(
+    features,
+    head: '$planned features planned, $ready can start now',
+    projects: const [_plumage, _murmur],
+    onTheirOwn: [
+      for (final title in _alone)
+        AloneDto(name: title.toLowerCase().replaceAll(' ', '-'), title: title),
+    ],
+    ideas: [
+      for (var one = 0; one < _ideas.length; one++)
+        PlannedIdeaDto(
+          project: _ideas[one].$2,
+          projectId: _ideas[one].$2.toLowerCase(),
+          number: one + 1,
+          title: _ideas[one].$1,
+          level: _ideaLevels[one],
+          url: _ideas[one].$4,
+          source: _ideas[one].$3,
+        ),
+    ],
+  );
+}

@@ -52,6 +52,7 @@ pub use lineage::{
 pub use overlap::{Footprint, Overlap, Weight, overlap};
 pub use planned::{
     Alone, Planned, PlannedFeature, PlannedIdea, PlannedInput, PlannedStanding, Related,
+    features_under_way,
 };
 pub use question::{AskedQuestion, QuestionsView};
 pub use semantic::{is_semantic, pull_title};

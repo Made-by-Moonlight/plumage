@@ -1,11 +1,9 @@
 use std::collections::BTreeMap;
 
 use plumage_client_domain::{
-    Card, CardState, Home, ItemDetail, Planned, PlannedIdea, PlannedInput,
+    Card, Home, ItemDetail, Planned, PlannedIdea, PlannedInput, features_under_way,
 };
-use plumage_kernel::{
-    Fault, IdeaLevel, ItemKind, ItemName, PlumeName, ProjectId, WorkRef, WorkWait,
-};
+use plumage_kernel::{Fault, IdeaLevel, ItemName, PlumeName, ProjectId, WorkRef, WorkWait};
 
 use crate::atlas::{Trouble, board_trouble};
 use crate::{
@@ -161,20 +159,11 @@ impl<B: BoardApi, P: ProjectApi> PlannedActions<'_, B, P> {
         cards: &[Card],
     ) -> Result<BTreeMap<ItemName, String>, LoadPlannedError> {
         let mut outcomes = BTreeMap::new();
-        for card in cards {
-            let finished =
-                matches!(card.state, CardState::Done { .. }) && card.merge_wait.is_none();
-            if card.kind != ItemKind::Work
-                || card.reworks.is_some()
-                || card.withdrawn.is_some()
-                || finished
-            {
-                continue;
-            }
-            match self.board.detail(&card.name).await {
+        for name in features_under_way(cards) {
+            match self.board.detail(name).await {
                 Ok(detail) => {
                     if let Some(outcome) = what_it_is(&detail) {
-                        outcomes.insert(card.name.clone(), outcome);
+                        outcomes.insert(name.clone(), outcome);
                     }
                 }
                 Err(BoardApiError::NotFound) => {}

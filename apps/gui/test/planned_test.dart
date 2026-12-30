@@ -203,6 +203,46 @@ void main() {
     );
   });
 
+  testWidgets('aiming at another feature first stops the aim before it', (
+    tester,
+  ) async {
+    final desk = FakeBoardDesk();
+    desk.planned = plannedOf(
+      [
+        plannedFeature(
+          'designs',
+          'Designs drawn in the chat',
+          standing: PlannedStandingDto.underWay,
+          note: 'being built',
+          column: 0,
+          row: 0,
+        ),
+        plannedFeature(
+          'history',
+          'Record every step',
+          standing: PlannedStandingDto.canStart,
+          note: 'can start now',
+          column: 1,
+          row: 0,
+        ),
+      ],
+      head: '0 to finish before Designs drawn in the chat',
+      aiming: 'designs',
+    );
+    await shown(tester, desk: desk);
+    await tester.tap(find.text('Record every step').first);
+    await tester.pumpAndSettle();
+    desk.calls.clear();
+
+    await tester.tap(find.text('Aim for this'));
+    await tester.pumpAndSettle();
+
+    expect(
+      desk.calls,
+      containsAllInOrder(['aimFor designs false', 'aimFor history true']),
+    );
+  });
+
   testWidgets('a refused aim says why', (tester) async {
     final desk = FakeBoardDesk();
     await shown(tester, desk: desk);

@@ -239,6 +239,21 @@ impl Sorter<'_> {
     }
 }
 
+pub fn features_under_way(cards: &[Card]) -> Vec<&ItemName> {
+    let by_name: BTreeMap<&ItemName, &Card> = cards.iter().map(|card| (&card.name, card)).collect();
+    cards
+        .iter()
+        .filter(|card| {
+            card.kind == ItemKind::Work
+                && card.reworks.is_none()
+                && card.verifies.is_none()
+                && root_of(card, &by_name) == &card.name
+                && is_under_way(card, &family_of(cards, &card.name))
+        })
+        .map(|card| &card.name)
+        .collect()
+}
+
 fn facts_of<'a>(input: &PlannedInput<'a>) -> BTreeMap<ItemName, Facts<'a>> {
     let by_name: BTreeMap<&ItemName, &Card> =
         input.cards.iter().map(|card| (&card.name, card)).collect();
@@ -312,15 +327,19 @@ fn needs_of(
     }
     let features = features_by_work(input, facts);
     for wait in input.work_waits {
-        let (Some(work), Some(needed)) = (features.get(&wait.work), features.get(&wait.needs))
+        let (Some(works), Some(neededs)) = (features.get(&wait.work), features.get(&wait.needs))
         else {
             continue;
         };
-        if work != needed {
-            needs
-                .entry((*work).clone())
-                .or_default()
-                .insert((*needed).clone());
+        for work in works {
+            for needed in neededs {
+                if work != needed {
+                    needs
+                        .entry((*work).clone())
+                        .or_default()
+                        .insert((*needed).clone());
+                }
+            }
         }
     }
     needs
@@ -329,14 +348,17 @@ fn needs_of(
 fn features_by_work<'a>(
     input: &PlannedInput<'_>,
     facts: &'a BTreeMap<ItemName, Facts<'_>>,
-) -> BTreeMap<WorkRef, &'a ItemName> {
-    let mut found = BTreeMap::new();
+) -> BTreeMap<WorkRef, Vec<&'a ItemName>> {
+    let mut found: BTreeMap<WorkRef, Vec<&ItemName>> = BTreeMap::new();
     for (name, fact) in facts {
         let Some(thread) = Thread::of(fact.card) else {
             continue;
         };
         if input.homes.contains_key(&thread.project) {
-            found.insert(WorkRef::new(&thread.project, &thread.work), name);
+            found
+                .entry(WorkRef::new(&thread.project, &thread.work))
+                .or_default()
+                .push(name);
         }
     }
     found
@@ -1145,5 +1167,55 @@ mod tests {
         let planned = plan(&[done, card("waits", &["done"])], None, None);
         assert_eq!(names(&planned), vec!["waits"]);
         assert_eq!(column_of(&planned, "waits"), 1);
+    }
+
+    #[test]
+    fn a_feature_of_two_pieces_keeps_every_wait_on_both_sides() {
+        let mut cards = [
+            card("a-one", &[]),
+            card("a-two", &[]),
+            card("b-one", &[]),
+            card("b-two", &[]),
+        ];
+        at(&mut cards[0], "wa", "accounts");
+        at(&mut cards[1], "wa", "accounts");
+        at(&mut cards[2], "wb", "shop");
+        at(&mut cards[3], "wb", "shop");
+        let homes = homes_of(&[("accounts", "Accounts"), ("shop", "Shop")]);
+        let wait = WorkWait {
+            work: WorkRef::new(
+                &ProjectId::parse("shop").unwrap(),
+                &WorkId::parse("wb").unwrap(),
+            ),
+            needs: WorkRef::new(
+                &ProjectId::parse("accounts").unwrap(),
+                &WorkId::parse("wa").unwrap(),
+            ),
+        };
+        let planned = plan_with(&cards, &homes, &[wait], None, None);
+        assert_eq!(column_of(&planned, "a-one"), 1);
+        assert_eq!(column_of(&planned, "a-two"), 1);
+        assert_eq!(column_of(&planned, "b-one"), 2);
+        assert_eq!(column_of(&planned, "b-two"), 2);
+    }
+
+    #[test]
+    fn a_finished_feature_with_a_live_rework_is_still_under_way() {
+        let mut root = card("root", &[]);
+        root.state = CardState::Done {
+            plume: PlumeName::parse("wren").unwrap(),
+            at: UnixMillis::new(2),
+            verdict: None,
+            craft: None,
+        };
+        let mut rework = card("root-rework", &[]);
+        rework.reworks = Some(ItemName::parse("root").unwrap());
+        let finished = [root.clone()];
+        let live = [root, rework];
+        assert_eq!(super::features_under_way(&finished).len(), 0);
+        assert_eq!(
+            super::features_under_way(&live),
+            vec![&ItemName::parse("root").unwrap()]
+        );
     }
 }
