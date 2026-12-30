@@ -1,3 +1,4 @@
+use std::collections::BTreeSet;
 use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
@@ -589,7 +590,13 @@ fn reason(errors: &[u8], remote: Option<&RemoteAddress>) -> String {
         Some(remote) if !remote.as_str().is_empty() => text.replace(remote.as_str(), "the remote"),
         Some(_) | None => text.into_owned(),
     };
-    let text = text.trim();
+    let mut said = BTreeSet::new();
+    let text: Vec<&str> = text
+        .trim()
+        .lines()
+        .filter(|line| said.insert(*line))
+        .collect();
+    let text = text.join("\n");
     let skipped = text.chars().count().saturating_sub(LONGEST_REASON);
     text.chars().skip(skipped).collect()
 }
@@ -598,4 +605,39 @@ pub fn join(folder: &Path, parts: &[&str]) -> PathBuf {
     parts
         .iter()
         .fold(folder.to_owned(), |path, part| path.join(part))
+}
+
+#[cfg(test)]
+mod tests {
+    use plumage_client_app::RemoteAddress;
+
+    use super::{LONGEST_REASON, reason};
+    use crate::logins::wants_a_login;
+
+    const REMOTE: &str = "https://git.test/x.git";
+    const ASKED: &str = "fatal: could not read Username for 'https://git.test'";
+
+    #[test]
+    fn a_complaint_made_for_every_batch_of_large_files_is_told_once() {
+        let refused = format!("batch response: Git credentials for {REMOTE} not found.\n");
+        let errors = format!("{ASKED}\n{}", refused.repeat(100));
+        let remote = RemoteAddress::new(REMOTE);
+        let told = reason(errors.as_bytes(), Some(&remote));
+        assert_eq!(
+            told,
+            format!("{ASKED}\nbatch response: Git credentials for the remote not found.")
+        );
+    }
+
+    #[test]
+    fn a_login_is_wanted_even_if_only_the_end_of_the_complaints_is_left() {
+        let others: Vec<String> = (0..LONGEST_REASON).map(|one| one.to_string()).collect();
+        let errors = format!(
+            "{ASKED}\n{}\nbatch response: Git credentials for {REMOTE} not found.",
+            others.join("\n")
+        );
+        let told = reason(errors.as_bytes(), Some(&RemoteAddress::new(REMOTE)));
+        assert!(!told.contains(ASKED));
+        assert!(wants_a_login(&told), "{told}");
+    }
 }

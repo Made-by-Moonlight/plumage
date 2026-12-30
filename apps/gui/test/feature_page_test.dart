@@ -6,7 +6,9 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:plumage_gui/feature_page.dart';
+import 'package:plumage_gui/work_screen.dart';
 
+import 'pictures.dart';
 import 'samples.dart';
 
 int closed = 0;
@@ -37,6 +39,8 @@ Future<void> shown(
 }
 
 void main() {
+  setUpAll(loadFonts);
+
   testWidgets('a feature says what it is, why, and what changed its spec', (
     tester,
   ) async {
@@ -58,6 +62,49 @@ void main() {
     expect(find.text('Withdrawn work is not listed.'), findsOneWidget);
     expect(find.textContaining('Built differently'), findsOneWidget);
     expect(find.text('Left out on purpose'), findsOneWidget);
+  });
+
+  testWidgets('the spec views share a row and are as wide as their words', (
+    tester,
+  ) async {
+    await shown(tester, sampleFeaturePage);
+
+    final labels = ['What changed', 'As it is now', 'As first agreed'];
+    final rows = {
+      for (final label in labels)
+        tester
+            .getTopLeft(
+              find.ancestor(
+                of: find.text(label),
+                matching: find.byType(ViewTab),
+              ),
+            )
+            .dy,
+    };
+    expect(rows, hasLength(1));
+    for (final label in labels) {
+      final tab = find.ancestor(
+        of: find.text(label),
+        matching: find.byType(ViewTab),
+      );
+      expect(tester.getSize(tab).width, lessThan(200));
+      expect(tester.getSize(tab).height, 44);
+      expect(
+        tester.getSize(tab).width,
+        tester
+                .getSize(
+                  find.descendant(
+                    of: find.ancestor(
+                      of: find.text(label),
+                      matching: find.byType(ViewTab),
+                    ),
+                    matching: find.byType(Text),
+                  ),
+                )
+                .width +
+            32,
+      );
+    }
   });
 
   testWidgets('the question beside a line shows who answered it', (

@@ -713,6 +713,7 @@ fn a_verifier_without_a_verdict_is_asked_and_then_bounded() {
         commit: None,
         evidence: None,
         points: Vec::new(),
+        results: None,
     });
     for answer in [Some(judge), None] {
         let world = World::with_item("a");

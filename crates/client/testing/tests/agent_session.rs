@@ -20,9 +20,10 @@ mod agent_session {
     use plumage_client_testing::{FakeBoardApi, FakeClock, FakeWorkspaces, InjectedFault};
     use plumage_kernel::{
         BrainEntry, BrainFreshness, BranchName, CheckCommand, Choice, Choices, CommitId, Decision,
-        DecisionId, DesignVersion, DesignWait, EntryKind, EntryName, Fault, IssueRef, ItemName,
-        KeptDesign, Line, Outcome, Phase, PlumeName, ProjectId, Prose, Recorded, Remark, RepoName,
-        Ruling, Statement, StatusSource, Tag, Title, UnixMillis, Verdict,
+        DecisionId, DesignVersion, DesignWait, EntryKind, EntryName, Fault, Finding, IssueRef,
+        ItemName, KeptDesign, Line, Outcome, Phase, PlumeName, PointResult, ProjectId, Prose,
+        Recorded, Remark, RepoName, Results, ResultsError, Ruling, Statement, StatusSource, Tag,
+        Title, UnixMillis, Verdict,
     };
 
     type Session = AgentSession<FakeBoardApi, FakeWorkspaces>;
@@ -320,6 +321,7 @@ mod agent_session {
                 commit: None,
                 evidence: None,
                 points: Vec::new(),
+                results: None,
             },
             AgentCall::Ask(inquiry()),
             withdrawal(),
@@ -571,6 +573,7 @@ mod agent_session {
                 commit: None,
                 evidence: None,
                 points: Vec::new(),
+                results: None,
             },
         );
         assert!(answer.failed && answer.text.contains("`whoami`"));
@@ -593,6 +596,7 @@ mod agent_session {
                 commit: None,
                 evidence: None,
                 points: Vec::new(),
+                results: None,
             },
         );
 
@@ -773,7 +777,16 @@ mod agent_session {
             block_on(session.save_handoff(handoff("Halfway."))),
             Ok(FilesKept::ThrownAway)
         ));
-        block_on(session.submit(prose("Seen it."), Some(Verdict::Pass), None)).unwrap();
+        let results = Results::new(vec![point_passed(1)], None).unwrap();
+        block_on(session.submit_with_results(
+            prose("Seen it."),
+            Some(Verdict::Pass),
+            None,
+            None,
+            &[],
+            Some(results),
+        ))
+        .unwrap();
         let result = world.item("verify-a").result.unwrap();
         assert_eq!(result.final_commit, Some(reviewed));
         assert_eq!(world.count("save"), 0);
@@ -807,6 +820,7 @@ mod agent_session {
             commit: None,
             evidence: None,
             points: Vec::new(),
+            results: None,
         }
     }
 
@@ -1302,6 +1316,7 @@ mod agent_session {
                 commit: None,
                 evidence: None,
                 points: Vec::new(),
+                results: None,
             },
         );
         assert!(text.failed);
@@ -1355,6 +1370,168 @@ mod agent_session {
         ] {
             assert!(brief.contains(part), "{part:?} is not in {brief}");
         }
+    }
+
+    fn point_passed(point: usize) -> PointResult {
+        PointResult {
+            point,
+            finding: Finding::Passed,
+        }
+    }
+
+    fn point_failed(point: usize) -> PointResult {
+        PointResult {
+            point,
+            finding: Finding::Failed {
+                wrong: prose("The expiry ignores the clock."),
+                to_do: prose("Read the clock."),
+            },
+        }
+    }
+
+    fn checking_two_points() -> (World, Session) {
+        let world = World::new();
+        world.add_judging("a", &POINTS);
+        let reviewed = world.land("feature", "done");
+        world.finish("a", "Tokens rotate.", Some(reviewed));
+        world.add("verify-a", Some("a"), Links::default());
+        let session = world.working("tawny");
+        (world, session)
+    }
+
+    fn judge_by_points(
+        session: &mut Session,
+        verdict: Verdict,
+        points: Vec<PointResult>,
+        other: Option<&str>,
+    ) -> Result<(), SubmitWorkError> {
+        let results = Results::new(points, other.map(prose)).unwrap();
+        block_on(session.submit_with_results(
+            prose("Seen it."),
+            Some(verdict),
+            None,
+            None,
+            &[],
+            Some(results),
+        ))
+    }
+
+    #[test]
+    fn a_checker_that_leaves_a_point_out_is_refused_and_nothing_is_recorded() {
+        let (world, mut session) = checking_two_points();
+
+        let refused = judge_by_points(&mut session, Verdict::Pass, vec![point_passed(2)], None);
+
+        assert!(matches!(
+            refused,
+            Err(SubmitWorkError::ResultsRefused(ResultsError::PointsMissing { missing }))
+                if missing == [1]
+        ));
+        assert!(world.is_held("verify-a", "tawny"));
+        assert_eq!(world.item("verify-a").result, None);
+        let told = say(
+            &mut session,
+            AgentCall::Submit {
+                summary: prose("Seen it."),
+                verdict: Some(Verdict::Pass),
+                commit: None,
+                evidence: None,
+                points: Vec::new(),
+                results: None,
+            },
+        );
+        assert!(told.failed);
+        assert!(
+            told.text.contains("no result for points 1, 2"),
+            "{}",
+            told.text
+        );
+        assert!(told.text.contains("Nothing is lost"));
+    }
+
+    #[test]
+    fn a_verdict_against_its_results_is_refused() {
+        let (world, mut session) = checking_two_points();
+
+        let passing_a_failure = judge_by_points(
+            &mut session,
+            Verdict::Pass,
+            vec![point_passed(1), point_failed(2)],
+            None,
+        );
+        let failing_every_point_passed = judge_by_points(
+            &mut session,
+            Verdict::Fail,
+            vec![point_passed(1), point_passed(2)],
+            None,
+        );
+        let passing_with_another_fault = judge_by_points(
+            &mut session,
+            Verdict::Pass,
+            vec![point_passed(1), point_passed(2)],
+            Some("The docs are stale."),
+        );
+
+        for refused in [
+            passing_a_failure,
+            failing_every_point_passed,
+            passing_with_another_fault,
+        ] {
+            assert!(matches!(
+                refused,
+                Err(SubmitWorkError::ResultsRefused(
+                    ResultsError::VerdictAgainst { .. }
+                ))
+            ));
+        }
+        assert_eq!(world.item("verify-a").result, None);
+    }
+
+    #[test]
+    fn a_result_for_a_point_that_is_not_there_is_refused() {
+        let (_world, mut session) = checking_two_points();
+
+        let refused = judge_by_points(
+            &mut session,
+            Verdict::Pass,
+            vec![point_passed(1), point_passed(2), point_passed(3)],
+            None,
+        );
+
+        assert!(matches!(
+            refused,
+            Err(SubmitWorkError::ResultsRefused(
+                ResultsError::PointUnknown { point: 3 }
+            ))
+        ));
+    }
+
+    #[test]
+    fn a_verdict_that_follows_from_its_results_is_recorded() {
+        let (world, mut session) = checking_two_points();
+
+        judge_by_points(
+            &mut session,
+            Verdict::Fail,
+            vec![point_passed(1), point_failed(2)],
+            None,
+        )
+        .unwrap();
+
+        assert!(matches!(
+            session.standing(),
+            Standing::Judged {
+                verdict: Verdict::Fail,
+                ..
+            }
+        ));
+        assert!(matches!(
+            world.item("verify-a").card.state,
+            CardState::Done {
+                verdict: Some(Verdict::Fail),
+                ..
+            }
+        ));
     }
 
     #[test]
@@ -1978,6 +2155,7 @@ mod agent_session {
                 commit: None,
                 evidence: None,
                 points: Vec::new(),
+                results: None,
             },
             AgentCall::Release { why: prose("x") },
         ] {
@@ -2012,6 +2190,7 @@ mod agent_session {
                     commit: None,
                     evidence: None,
                     points: Vec::new(),
+                    results: None,
                 }
             )
             .failed
@@ -2722,6 +2901,7 @@ mod agent_session {
             commit: None,
             evidence: None,
             points: Vec::new(),
+            results: None,
         };
         assert!(!say(&mut judging, missed).failed);
         assert!(matches!(
@@ -3030,6 +3210,7 @@ mod agent_session {
             commit: None,
             evidence: None,
             points: Vec::new(),
+            results: None,
         };
         let said = say(&mut session, guess);
         assert!(said.failed && said.text.contains("greeting-q1 is still open"));
@@ -3329,6 +3510,7 @@ mod agent_session {
             commit: None,
             evidence: None,
             points: Vec::new(),
+            results: None,
         };
         assert!(!say(&mut session, pass).failed);
     }
@@ -3385,6 +3567,7 @@ mod agent_session {
             commit: None,
             evidence: None,
             points: Vec::new(),
+            results: None,
         };
         let refused = say(&mut session, pass);
         assert!(
@@ -3399,6 +3582,7 @@ mod agent_session {
             commit: None,
             evidence: None,
             points: Vec::new(),
+            results: None,
         };
         assert!(!say(&mut session, fail).failed);
     }
