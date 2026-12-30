@@ -2,6 +2,7 @@ mod checkout;
 mod cleaning;
 mod command;
 mod disk;
+mod inspect;
 mod large;
 mod logins;
 mod mirror;
@@ -24,11 +25,12 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use plumage_client_app::{
     Changes, CheckoutError, CheckoutOrder, CleanError, DeleteBranchError, DesignOrder,
-    DiscardError, Freshness, GitIdentity, Leftovers, Mergeability, MergeabilityError, Opening,
-    PICTURES_FOLDER, Picture, Place, PrepareError, Prepared, PublishError, Published, Reach,
-    ReachError, ReadOrder, Reading, ReadingOrder, RemoteAddress, ReplayError, ReplayOrder,
-    Replayed, RepoSource, ResumeError, Resumed, Review, ReviewError, ReviewOrder, SaveError, Saved,
-    SharedCopy, StartFrom, Submitted, Toolchain, Trimmed, UnsavedWork, WorkOrder, Workspaces,
+    DiscardError, Freshness, GitIdentity, InspectError, Leftovers, Mergeability, MergeabilityError,
+    Opening, PICTURES_FOLDER, Picture, Place, PrepareError, Prepared, PublishError, Published,
+    Reach, ReachError, ReadOrder, Reading, ReadingOrder, RemoteAddress, ReplayError, ReplayOrder,
+    Replayed, RepoProblem, RepoSource, ResumeError, Resumed, Review, ReviewError, ReviewOrder,
+    SaveError, Saved, SharedCopy, StartFrom, Submitted, Toolchain, Trimmed, UnsavedWork, WorkOrder,
+    Workspaces,
 };
 use plumage_kernel::{BranchName, CommitId, Craft, ItemName, Line, PlumeName, RepoName};
 
@@ -1233,6 +1235,17 @@ fn dropped(strangers: &[PathBuf], hidden: &[PathBuf]) -> Vec<PathBuf> {
 }
 
 impl Workspaces for GitWorkspaces {
+    async fn inspect(
+        &self,
+        repo: &RepoSource,
+        near: Option<&Path>,
+    ) -> Result<Vec<RepoProblem>, InspectError> {
+        let mirror = self.mirror(&repo.name).await.map_err(trouble::inspecting)?;
+        inspect::problems_of(&mirror, &self.git.logins.programs, repo, near)
+            .await
+            .map_err(trouble::inspecting)
+    }
+
     async fn clear_build_output(&self, place: &Place) -> Result<(), CleanError> {
         self.clear_build_output(place)
             .await

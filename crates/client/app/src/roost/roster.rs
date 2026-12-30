@@ -1,15 +1,16 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::num::NonZeroU32;
+use std::path::Path;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
-use plumage_kernel::{CheckCommand, ItemName, PlumeName, RepoName, UnixMillis};
+use plumage_kernel::{CheckCommand, Fault, ItemName, PlumeName, RepoName, UnixMillis};
 
 use super::ledger::Ledger;
 use super::signal::{Asks, Farewell, First, Rest, race};
 use super::trouble::Trouble;
 use crate::{
-    ChosenIdentity, Enforcement, Forge as _, GitIdentity, ResourceChoice, ResourceGovernor as _,
-    ResourceLimit,
+    ChosenIdentity, Enforcement, Forge as _, GitIdentity, HostUnfit, RepoProblem, ResourceChoice,
+    ResourceGovernor as _, ResourceLimit,
 };
 use crate::{
     Clock as _, Doing, Harnesses as _, Keeper, LoadRecordError, PlumeRecord, PlumeRecords as _,
@@ -411,6 +412,25 @@ impl<P: RoostPorts> Roost<P> {
             .map_err(|error| RoostControlError::NotRecorded(full_reason(&error)))?;
         *repos = more;
         Ok(())
+    }
+
+    /// What is missing before work in the repo can start, one line each. See
+    /// [`RoostControl::check_repo`](crate::RoostControl::check_repo).
+    pub async fn check_repo(
+        &self,
+        repo: &RepoSource,
+        near: Option<&Path>,
+    ) -> Result<Vec<String>, RoostControlError> {
+        let mut problems = self
+            .ports
+            .workspaces()
+            .inspect(repo, near)
+            .await
+            .map_err(|error| RoostControlError::Unavailable(Fault::new(error)))?;
+        if let Err(HostUnfit::Cannot(why)) = self.ports.forge().finishes_on(repo).await {
+            problems.push(RepoProblem::HostCannotFinish(why));
+        }
+        Ok(problems.iter().map(RepoProblem::line).collect())
     }
 
     /// Lets plumes here take work from the repo from now on. Adding it again is fine. A registered

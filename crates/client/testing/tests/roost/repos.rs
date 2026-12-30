@@ -1,5 +1,6 @@
 use plumage_client_app::PlumeRecords as _;
-use plumage_kernel::CheckCommand;
+use plumage_client_app::{InspectError, RepoProblem};
+use plumage_kernel::{CheckCommand, Fault};
 
 use super::*;
 
@@ -233,4 +234,41 @@ fn work_gets_its_repo_s_defaults_after_its_own_checks_when_claimed() {
     let b = world.item("b").brief.checks;
     let own = "cargo test".parse::<CheckCommand>().unwrap();
     assert_eq!(b, [vec![own], defaults].concat());
+}
+
+#[test]
+fn checking_a_repo_says_in_a_line_each_what_is_missing_and_adds_nothing() {
+    let world = World::new();
+    let (roost, _) = block_on(Roost::open(world.0.clone())).unwrap();
+    let nothing = block_on(roost.check_repo(&design_source(), None)).unwrap();
+    assert_eq!(nothing, Vec::<String>::new());
+
+    world.0.workspaces.finds_in_repos(vec![
+        RepoProblem::CannotWrite("denied".to_owned()),
+        RepoProblem::CheckoutAhead {
+            folder: PathBuf::from("/work/design"),
+            commits: 3,
+        },
+    ]);
+    world.0.forge.cannot_finish_work("glab is not logged in");
+    let near = PathBuf::from("/work/design/src");
+    let lines = block_on(roost.check_repo(&design_source(), Some(&near))).unwrap();
+    assert_eq!(lines.len(), 3, "{lines:?}");
+    assert!(lines[0].starts_with("the remote can be read but not written to"));
+    assert!(lines[1].contains("3 commits ahead"));
+    assert!(lines[2].contains("work here could not be finished: glab is not logged in"));
+    assert_eq!(
+        world.0.workspaces.inspections(),
+        [(design(), None), (design(), Some(near))]
+    );
+    assert_eq!(roost.status().repos, [source()]);
+
+    world
+        .0
+        .workspaces
+        .fail_inspecting(InspectError::Unavailable(Fault::new(InjectedFault)));
+    let lost = block_on(roost.check_repo(&design_source(), None));
+    assert!(matches!(lost, Err(RoostControlError::Unavailable(_))));
+    world.0.workspaces.fail_inspecting(InspectError::Busy);
+    assert!(block_on(roost.check_repo(&design_source(), None)).is_err());
 }

@@ -391,6 +391,19 @@ enum RepoCommand {
         name: RepoName,
         #[arg(help = "Where git fetches it from and pushes to")]
         remote: String,
+        #[arg(
+            long,
+            help = "Add it even though what is missing for work in it is said"
+        )]
+        anyway: bool,
+    },
+    #[command(
+        about = "Say, in a line each, what is missing before work in a repo the roost has can \
+                 start."
+    )]
+    Check {
+        #[arg(help = "The repo, named as items name it")]
+        name: RepoName,
     },
     #[command(about = "Print the repos plumes on this machine work on.")]
     List,

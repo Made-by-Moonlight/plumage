@@ -15,7 +15,7 @@ use plumage_client_app::{
 
 use crate::memory::Memory;
 use crate::watching::Following;
-use plumage_kernel::{ItemCost, ItemName, PlumeName, Title, UnixMillis};
+use plumage_kernel::{ItemCost, ItemName, PlumeName, RepoName, Title, UnixMillis};
 
 use crate::{PlumeCommand, RepoCommand, SpawnArgs};
 
@@ -247,17 +247,54 @@ fn repos_text(roost: &RoostStatus) -> String {
 async fn repo(roost: &impl RoostControl, command: RepoCommand) -> Result<String, Refused> {
     let refused = Refused::Roost;
     match command {
-        RepoCommand::Add { name, remote } => {
+        RepoCommand::Add {
+            name,
+            remote,
+            anyway,
+        } => {
             let repo = RepoSource {
                 name,
                 remote: reachable_from_anywhere(remote),
                 checks: Vec::new(),
             };
+            let near = here();
+            let missing = roost
+                .check_repo(&repo, near.as_deref())
+                .await
+                .map_err(refused)?;
+            if !missing.is_empty() && !anyway {
+                return Err(Refused::Missing {
+                    repo: repo.name,
+                    lines: missing,
+                });
+            }
             roost.add_repo(&repo).await.map_err(refused)?;
             Ok(format!(
-                "plumes here take work from {} and can read it\n",
+                "{}plumes here take work from {} and can read it\n",
+                missing_text(&missing),
                 repo.name
             ))
+        }
+        RepoCommand::Check { name } => {
+            let status = roost.status().await.map_err(refused)?;
+            let repo = status
+                .repos
+                .into_iter()
+                .find(|known| known.name == name)
+                .ok_or(Refused::Roost(RoostControlError::UnknownRepo))?;
+            let near = here();
+            let missing = roost
+                .check_repo(&repo, near.as_deref())
+                .await
+                .map_err(refused)?;
+            Ok(if missing.is_empty() {
+                format!("nothing is missing for work in {name}\n")
+            } else {
+                format!(
+                    "{}work in {name} will get stuck until this is fixed\n",
+                    missing_text(&missing)
+                )
+            })
         }
         RepoCommand::List => Ok(repos_text(&roost.status().await.map_err(refused)?)),
         RepoCommand::Checks { name, checks } => {
@@ -312,6 +349,21 @@ enum Refused {
     Toolchain(ToolchainError),
     #[error(transparent)]
     Identity(IdentityError),
+    #[error("{} is not added, because:\n{}add it anyway with `plumage repo add {repo} REMOTE --anyway`", .repo, missing_text(.lines))]
+    Missing { repo: RepoName, lines: Vec<String> },
+}
+
+fn here() -> Option<std::path::PathBuf> {
+    std::env::current_dir().into_iter().next()
+}
+
+fn missing_text(lines: &[String]) -> String {
+    lines.iter().fold(String::new(), |mut text, line| {
+        text.push_str("  - ");
+        text.push_str(line);
+        text.push('\n');
+        text
+    })
 }
 
 fn identity_text(roost: &RoostStatus) -> String {
@@ -633,7 +685,8 @@ pub async fn run(
 mod tests {
     use plumage_client_app::{
         BoardView, Card, CardState, ChosenIdentity, Doing, GaveUp, GitIdentity, HeldBack,
-        IdentitySource, PlumeStatus, RemoteAddress, Removed, RepoSource, RoostStatus, Toolchain,
+        IdentitySource, PlumeStatus, RemoteAddress, Removed, RepoSource, RoostControlError,
+        RoostStatus, Toolchain,
     };
     use plumage_kernel::{ItemCost, ItemKind, ItemName, Micros, RepoName, Title, UnixMillis};
 
@@ -641,9 +694,11 @@ mod tests {
     use std::num::NonZeroU32;
 
     use super::{
-        given_back, identity_text, limit_changed_words, limit_words, local_midnight_in,
-        plumes_text, reachable_from_anywhere, removed_text, repos_text, set_limit, set_resources,
+        Refused, given_back, identity_text, limit_changed_words, limit_words, local_midnight_in,
+        plumes_text, reachable_from_anywhere, removed_text, repo, repos_text, set_limit,
+        set_resources,
     };
+    use crate::RepoCommand;
     use crate::memory::Memory;
     use plumage_client_testing::FakeRoostControl;
 
@@ -1150,6 +1205,76 @@ mod tests {
             shown.contains("no limit on how much of the machine all plumes use"),
             "{shown}"
         );
+    }
+
+    fn add(anyway: bool) -> RepoCommand {
+        RepoCommand::Add {
+            name: RepoName::parse("app").unwrap(),
+            remote: "https://gitlab.example.org/team/app.git".to_owned(),
+            anyway,
+        }
+    }
+
+    #[tokio::test]
+    async fn a_repo_with_something_missing_is_not_added_and_each_is_said_in_a_line() {
+        let roost = FakeRoostControl::default();
+        roost.lacks(&["the remote cannot be read", "git-lfs is missing"]);
+        let refused = repo(&roost, add(false)).await.unwrap_err();
+        let said = refused.to_string();
+        assert!(matches!(refused, Refused::Missing { .. }), "{said}");
+        assert!(said.contains("  - the remote cannot be read\n"), "{said}");
+        assert!(said.contains("  - git-lfs is missing\n"), "{said}");
+        assert!(said.contains("--anyway"), "{said}");
+        assert_eq!(roost.orders(), ["check_repo"]);
+    }
+
+    #[tokio::test]
+    async fn anyway_adds_it_and_still_says_what_is_missing() {
+        let roost = FakeRoostControl::default();
+        roost.lacks(&["git-lfs is missing"]);
+        let said = repo(&roost, add(true)).await.unwrap();
+        assert!(said.contains("  - git-lfs is missing\n"), "{said}");
+        assert!(said.contains("take work from app"), "{said}");
+        assert_eq!(roost.orders(), ["check_repo", "add_repo"]);
+    }
+
+    #[tokio::test]
+    async fn a_repo_with_nothing_missing_is_added_and_checked_by_name() {
+        let roost = FakeRoostControl::default();
+        repo(&roost, add(false)).await.unwrap();
+        let said = repo(
+            &roost,
+            RepoCommand::Check {
+                name: RepoName::parse("app").unwrap(),
+            },
+        )
+        .await
+        .unwrap();
+        assert_eq!(said, "nothing is missing for work in app\n");
+        roost.lacks(&["the checkout is 2 commits ahead"]);
+        let said = repo(
+            &roost,
+            RepoCommand::Check {
+                name: RepoName::parse("app").unwrap(),
+            },
+        )
+        .await
+        .unwrap();
+        assert!(
+            said.contains("  - the checkout is 2 commits ahead\n"),
+            "{said}"
+        );
+        let unknown = repo(
+            &roost,
+            RepoCommand::Check {
+                name: RepoName::parse("other").unwrap(),
+            },
+        )
+        .await;
+        assert!(matches!(
+            unknown,
+            Err(Refused::Roost(RoostControlError::UnknownRepo))
+        ));
     }
 
     #[test]

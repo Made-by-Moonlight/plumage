@@ -2,8 +2,9 @@ use std::collections::HashMap;
 use std::sync::{Mutex, PoisonError};
 
 use plumage_client_app::{
-    CiState, FailedCheck, Forge, HostLogin, MergeError, MergeMethod, OpenPullRequestError,
-    PullRequest, PullState, ReadCiError, RemoteAddress, RepoSource, Toolchain,
+    CiState, FailedCheck, Forge, HostLogin, HostUnfit, MergeError, MergeMethod,
+    OpenPullRequestError, PullRequest, PullState, ReadCiError, RemoteAddress, RepoSource,
+    Toolchain,
 };
 use plumage_client_github::GithubForge;
 use plumage_client_gitlab::GitlabForge;
@@ -140,6 +141,13 @@ impl Forge for Forges {
     fn use_toolchain(&self, toolchain: &Toolchain) {
         self.github.use_toolchain(toolchain);
         self.gitlab.use_toolchain(toolchain);
+    }
+
+    async fn finishes_on(&self, repo: &RepoSource) -> Result<(), HostUnfit> {
+        self.kind_of(&repo.remote)
+            .await
+            .map(|_kind| ())
+            .map_err(|error| HostUnfit::Cannot(error.to_string()))
     }
 
     async fn find_or_open(

@@ -9,8 +9,8 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use plumage_client_app::{
-    CiState, FailedCheck, Forge, HostLogin, MergeError, MergeMethod, OpenPullRequestError,
-    PullRequest, PullState, ReadCiError, RepoSource, Toolchain,
+    CiState, FailedCheck, Forge, HostLogin, HostUnfit, MergeError, MergeMethod,
+    OpenPullRequestError, PullRequest, PullState, ReadCiError, RepoSource, Toolchain,
 };
 use plumage_client_domain::is_semantic;
 use plumage_kernel::{BranchName, CommitId, Fault};
@@ -552,6 +552,29 @@ impl GitlabForge {
 impl Forge for GitlabForge {
     fn use_toolchain(&self, toolchain: &Toolchain) {
         self.glab.use_toolchain(toolchain);
+    }
+
+    async fn finishes_on(&self, repo: &RepoSource) -> Result<(), HostUnfit> {
+        let Some((host, _path)) = repo.remote.host_and_path() else {
+            return Err(HostUnfit::Cannot(format!(
+                "{} names no host, so there is nowhere to open or merge work",
+                repo.remote.shown()
+            )));
+        };
+        match self.login_to(&host).await {
+            HostLogin::LoggedIn => Ok(()),
+            HostLogin::NotLoggedIn => Err(HostUnfit::Cannot(format!(
+                "glab is not logged in to {host}; run `glab auth login --hostname {host}`"
+            ))),
+            HostLogin::NoProgram => Err(HostUnfit::Cannot(
+                "glab is not installed, or not in a folder Plumage looks in; install it or \
+                 name its folder with `plumage toolchain --path DIR`"
+                    .to_owned(),
+            )),
+            HostLogin::Unreachable(why) | HostLogin::Failed(why) => Err(HostUnfit::Cannot(
+                format!("glab could not tell whether it is logged in to {host}: {why}"),
+            )),
+        }
     }
 
     async fn find_or_open(
