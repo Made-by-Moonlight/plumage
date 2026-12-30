@@ -10,8 +10,8 @@ mod planned_actions {
     use plumage_client_domain::{Brief, Links};
     use plumage_client_testing::{FakeBoardApi, FakeClock, FakeProjectApi, InjectedFault};
     use plumage_kernel::{
-        Fault, IdeaLevel, ItemLevel, ItemName, Outcome, PlumeName, Project, ProjectId, Title, Told,
-        TrackerName, UnixMillis,
+        Fault, IdeaHost, IdeaLevel, ItemLevel, ItemName, Outcome, PlumeName, Project, ProjectId,
+        Title, Told, TrackerName, UnixMillis,
     };
 
     const NOW: UnixMillis = UnixMillis::new(1_000_000);
@@ -109,6 +109,7 @@ mod planned_actions {
         block_on(screen.projects.connect_ideas(
             &person(),
             &id,
+            IdeaHost::GitHub,
             &TrackerName::parse("made").unwrap(),
             &TrackerName::parse("plumage").unwrap(),
             &[TrackerName::parse("slievr").unwrap()],
