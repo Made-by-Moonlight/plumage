@@ -7,6 +7,7 @@ mod board;
 mod brain;
 mod check;
 mod crossing;
+mod designer_context;
 mod designs_shown;
 mod feature_page;
 mod folds;
@@ -52,6 +53,7 @@ pub use brain::{
 };
 pub use check::{CheckEnd, CheckOrder, CheckOutcome, CheckRunner, ProgramFinder, RunCheckError};
 pub use crossing::{Crossing, crossings};
+pub use designer_context::{DesignerContext, DesignerKnows};
 pub use designs_shown::{ShownDesign, show_designs};
 pub use feature_page::{FeaturePageActions, LoadFeatureError};
 pub use folds::{ThreadFolds, ThreadFoldsError};
@@ -74,18 +76,19 @@ pub use pictures::{DesignPictures, DrawError};
 pub use pieces::PieceActions;
 pub use plumage_client_domain::{
     Area, AreaGraph, AreaLink, AskedQuestion, Attention, AwaitedDesign, BoardView, BrainEntry,
-    BrainView, Brief, BrokenPage, Card, CardLinks, CardState, CheckRun, Checked, ClusterBy, Column,
-    ColumnKind, DEFAULT_HOPS, DecisionGroup, DecisionNode, EntryKind, EventKind, FOCUS_REACH,
-    Feature, FeatureEvent, FeatureLine, FeaturePage, FeaturePieces, Filter as BrainFilter, Focus,
-    Footprint, Found as BrainFound, Freshness as BrainFreshness, GateStop, GaveUp,
-    Graph as BrainGraph, HeldBack, How as BrainHow, IssueReading, IssueText, ItemDetail,
-    Layout as BrainLayout, LineageGraph, LinkedIssue, Links, MOST_HOPS, MoneyError, Neighbour,
-    Overlap, PLUME_PRESENT, Pausing, Piece, PieceLog, PieceRow, PieceSaid, PieceSpan, PieceStep,
-    PieceTick, ProgressEntry, ProjectFeatures, QuestionNode, QuestionsView, ROOST_SILENT,
-    RepoWanted, ReworkLink, Row as BrainRow, RunCost, Scope as BrainScope, SessionRef,
-    SharedDesign, ShownStatus, Split, StatusRow, Taking, TimeShare, UnderWay, UnreadIssue,
-    VerificationNode, Weight, WorkNode, WorkResult, age_label, build_graph, date_label, dollars,
-    overlap, parse_dollars, price_dollars, span_label, tokens_label, total_text,
+    BrainView, Brief, BrokenPage, CONTEXT_LIMIT, Card, CardLinks, CardState, CheckRun, Checked,
+    ClusterBy, Column, ColumnKind, DEFAULT_HOPS, DecisionGroup, DecisionNode, EntryKind, EventKind,
+    FOCUS_REACH, Feature, FeatureEvent, FeatureLine, FeaturePage, FeaturePieces,
+    Filter as BrainFilter, Focus, Footprint, Found as BrainFound, Freshness as BrainFreshness,
+    GateStop, GaveUp, Graph as BrainGraph, HeldBack, How as BrainHow, IssueReading, IssueText,
+    ItemDetail, Layout as BrainLayout, LineageGraph, LinkedIssue, Links, MOST_HOPS, MoneyError,
+    Neighbour, Overlap, PLUME_PRESENT, Pausing, Piece, PieceLog, PieceRow, PieceSaid, PieceSpan,
+    PieceStep, PieceTick, ProgressEntry, ProjectFeatures, QuestionNode, QuestionsView,
+    ROOST_SILENT, RepoWanted, ReworkLink, Row as BrainRow, RunCost, Said, Scope as BrainScope,
+    Searchable, SessionRef, SharedDesign, ShownStatus, Split, StatusRow, Taking, TimeShare,
+    UnderWay, UnreadIssue, VerificationNode, Weight, WorkNode, WorkResult, age_label, build_graph,
+    date_label, dollars, find_lines, overlap, parse_dollars, price_dollars, read_in_full_hint,
+    span_label, tokens_label, total_text,
 };
 pub use plumes::{PlumeActivity, PlumeRow, PlumesActions, PlumesView};
 pub use port::{
@@ -100,13 +103,14 @@ pub use project::{
 pub use project::{IdeaSourceView, IdeaView, ProjectIdeas};
 pub use reason::full_reason;
 pub use roost::{
-    AdmitError, Admittance, AgentDoor, ChosenIdentity, Clock, Conversation, DiskPlan, Doing, Duty,
-    Enforcement, GitIdentity, Heard, IdentityError, IdentitySource, Keeper, LoadRecordError,
-    MachineSize, Moment, NO_IDENTITY, Offered, OfferedFolder, Pace, PlumeRecord, PlumeRecords,
-    PlumeSetup, PlumeStatus, REMOTE_CUT_OFF, Removal, Removed, ResourceChoice, ResourceGovernor,
-    ResourceLimit, Role, Roost, RoostControl, RoostControlError, RoostPorts, RoostStatus,
-    SHIM_FOLDERS, SaveRecordError, ShimFolder, Tally, Toolchain, ToolchainError, ToolchainVariable,
-    Transcript, Watcher, chat_notice, plumes_words, shim_folders,
+    AdmitError, Admittance, AgentDoor, Awaited, ChosenIdentity, Clock, Conversation, DiskPlan,
+    Doing, Duty, Enforcement, GitIdentity, Heard, IdentityError, IdentitySource, Keeper,
+    LoadRecordError, MachineSize, Moment, NO_IDENTITY, Offered, OfferedFolder, Pace, PlumeRecord,
+    PlumeRecords, PlumeSetup, PlumeStatus, REMOTE_CUT_OFF, Removal, Removed, ResourceChoice,
+    ResourceGovernor, ResourceLimit, Role, Roost, RoostControl, RoostControlError, RoostPorts,
+    RoostStatus, SHIM_FOLDERS, SaveRecordError, ShimFolder, Stage, Tally, Toolchain,
+    ToolchainError, ToolchainVariable, Transcript, Waiting, WaitingWork, Watcher, chat_notice,
+    plumes_words, shim_folders, waiting_work,
 };
 pub use sandbox::{Limit, Sandbox, SandboxError, SandboxPolicy};
 pub use top_bar::{Choice, Entry, Face, Look, Next, Panel, TopBar, Window};

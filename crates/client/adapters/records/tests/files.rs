@@ -88,6 +88,21 @@ mod files {
     }
 
     #[test]
+    fn a_record_without_waiting_work_reads_as_before_and_is_written_as_before() {
+        let home = TempDir::new().unwrap();
+        let records = RecordFiles::new(home.path());
+        let mut merging = record("tawny");
+        merging.duty = Duty::Merging {
+            item: "verify-a".parse().unwrap(),
+            repo: "plumage".parse().unwrap(),
+        };
+        records.store(&merging).unwrap();
+        let written = fs::read_to_string(home.path().join("tawny.json")).unwrap();
+        assert!(!written.contains("waiting"), "{written}");
+        assert_eq!(records.load().unwrap(), [merging]);
+    }
+
+    #[test]
     fn a_record_from_version_1_still_loads() {
         let home = TempDir::new().unwrap();
         let old = r#"{

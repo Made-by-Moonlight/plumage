@@ -1,12 +1,14 @@
-use std::collections::VecDeque;
+use std::collections::{BTreeMap, VecDeque};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+
+use plumage_kernel::ItemName;
 
 use super::signal::Asks;
 use super::trouble::Trouble;
 use crate::{
     Clock as _, Doing, HarnessEvent, Harnesses as _, KnownProcess, PlumeRecord, PlumeRecords as _,
-    PlumeStatus, RoostPorts, SaveRecordError, SessionMarker, SessionTrace, SessionWitness,
-    Transcript,
+    PlumeStatus, RoostPorts, SaveRecordError, SessionMarker, SessionTrace, SessionWitness, Stage,
+    Transcript, WaitingWork,
 };
 use plumage_kernel::UnixMillis;
 
@@ -21,7 +23,10 @@ pub struct Ledger<P> {
     doing: Mutex<Doing>,
     transcript: Mutex<Transcript>,
     kept: Mutex<VecDeque<(UnixMillis, Transcript)>>,
+    stages: Mutex<BTreeMap<ItemName, Stage>>,
     pub asks: Asks,
+    /// Wakes the plume's tender, which follows the orders in `asks`.
+    pub tending: Asks,
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -36,7 +41,9 @@ impl<P: RoostPorts> Ledger<P> {
             doing: Mutex::new(Doing::LookingForWork),
             transcript: Mutex::default(),
             kept: Mutex::default(),
+            stages: Mutex::default(),
             asks: Asks::default(),
+            tending: Asks::default(),
         }
     }
 
@@ -59,6 +66,14 @@ impl<P: RoostPorts> Ledger<P> {
 
     pub fn show(&self, doing: Doing) {
         *lock(&self.doing) = doing;
+    }
+
+    pub fn show_stage(&self, item: &ItemName, stage: Stage) {
+        lock(&self.stages).insert(item.clone(), stage);
+    }
+
+    pub fn forget_stage(&self, item: &ItemName) {
+        lock(&self.stages).remove(item);
     }
 
     pub fn hear(&self, event: &HarnessEvent) {
@@ -98,7 +113,17 @@ impl<P: RoostPorts> Ledger<P> {
             (doing @ Doing::Removing { .. }, _) | (doing, None) => doing,
             (_, Some(_)) => Doing::Removing { waiting: None },
         };
+        let stages = lock(&self.stages).clone();
+        let waiting = record
+            .waiting
+            .iter()
+            .map(|one| {
+                let stage = stages.get(&one.item).unwrap_or(&Stage::Looking);
+                WaitingWork::of(one, (!self.asks.paused()).then_some(stage))
+            })
+            .collect();
         PlumeStatus {
+            waiting,
             plume: record.setup.plume,
             harness: record.setup.harness,
             repo: record.duty.holding().map(|(_, repo)| repo.clone()),
@@ -119,9 +144,17 @@ impl<P: RoostPorts> Ledger<P> {
 
     async fn end_traced(&self) -> Result<(), Trouble> {
         if let Some(trace) = self.record().session {
-            self.show(Doing::ClearingUp);
+            let before = std::mem::replace(&mut *lock(&self.doing), Doing::ClearingUp);
             self.ports.harnesses().end_traced(&trace).await?;
             self.change(|record| record.session = None)?;
+            let mut doing = lock(&self.doing);
+            if *doing == Doing::ClearingUp {
+                *doing = if before == Doing::ClearingUp {
+                    Doing::LookingForWork
+                } else {
+                    before
+                };
+            }
         }
         Ok(())
     }

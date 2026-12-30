@@ -211,6 +211,7 @@ impl RoostControl for FakeRoostControl {
                 add_repo(state, repo)?;
             }
             state.plumes.push(PlumeStatus {
+                waiting: Vec::new(),
                 plume: setup.plume.clone(),
                 harness: setup.harness.clone(),
                 repo: None,

@@ -137,7 +137,9 @@ impl<'a> Backlog<'a> {
         self.items
             .values()
             .filter_map(|item| match item.state_at(self.now) {
-                ItemState::Claimed(claim) if &claim.plume == plume => {
+                ItemState::Claimed(claim)
+                    if &claim.plume == plume && claim.keeps_from_other_work() =>
+                {
                     Some((claim.claimed_at, *item))
                 }
                 ItemState::Open

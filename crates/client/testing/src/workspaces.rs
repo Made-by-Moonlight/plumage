@@ -668,6 +668,18 @@ impl FakeWorkspaces {
         world.files(tip).get(file).cloned()
     }
 
+    pub fn published_file(
+        &self,
+        repo: &RepoName,
+        branch: &BranchName,
+        file: &str,
+    ) -> Option<String> {
+        let tip = self.remote_head(branch)?;
+        let world = self.world();
+        world.repos.get(repo)?;
+        world.files(&tip).get(file).cloned()
+    }
+
     pub fn pictures(&self, place: &Place) -> Vec<Picture> {
         self.world()
             .pictures

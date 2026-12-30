@@ -1543,6 +1543,7 @@ mod board {
         let pausing = Pausing {
             since: started,
             until: started.plus(Duration::from_hours(8)),
+            for_checks: false,
         };
         assert!(
             matches!(&detail.card.state, CardState::Claimed { paused: Some(now), .. } if *now == pausing)
@@ -1553,6 +1554,41 @@ mod board {
 
         world.clock.advance(Duration::from_hours(1));
         assert_eq!(world.assign("snowy").await.as_deref(), Some("a"));
+    }
+
+    #[tokio::test]
+    async fn a_plume_takes_other_work_while_what_it_handed_in_waits_for_its_checks() {
+        let world = World::start();
+        world.add_here("a").await;
+        world.add_here("b").await;
+        world.assign("tawny").await.unwrap();
+        world
+            .act("a", "tawny", ClaimAction::AwaitChecks)
+            .await
+            .unwrap();
+        world.clock.advance(Duration::from_mins(20));
+        let detail = world.api.detail(&"a".parse().unwrap()).await.unwrap();
+        assert_eq!(
+            detail.card.when(detail.now),
+            "handed in 20 min ago, waiting for its checks"
+        );
+        assert_eq!(world.assign("tawny").await.as_deref(), Some("b"));
+        assert_eq!(world.assign("snowy").await, None);
+
+        world.start_project("wren").await;
+        let actions = BoardActions { api: &world.api };
+        let (a, ana) = ("a".parse().unwrap(), "ana".parse().unwrap());
+        let moved = actions.edit(&a, &ana, &in_project("wren")).await.unwrap();
+        assert_eq!(
+            moved.card.when(detail.now),
+            "handed in 20 min ago, waiting for its checks"
+        );
+        assert_eq!(world.assign("snowy").await, None);
+
+        let release = ClaimAction::Release(ReleaseReason::Overlapping);
+        world.act("b", "tawny", release).await.unwrap();
+        world.act("a", "tawny", ClaimAction::Renew).await.unwrap();
+        assert_eq!(world.assign("tawny").await.as_deref(), Some("a"));
     }
 
     #[tokio::test]

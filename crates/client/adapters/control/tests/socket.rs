@@ -8,7 +8,7 @@ mod socket {
         ChosenIdentity, Doing, Enforcement, GitIdentity, HarnessMissing, IdentitySource,
         PlumeSetup, PlumeStatus, RemoteAddress, Removed, RepoSource, ResourceLimit, Role,
         RoostControl, RoostControlError, RoostStatus, ToolCall, ToolKind, ToolStatus, Toolchain,
-        Transcript, UnsavedWork, full_reason,
+        Transcript, UnsavedWork, WaitingWork, full_reason,
     };
     use plumage_client_control::{RoostSocket, SOCKET, run_folder, serve};
     use plumage_client_testing::InjectedFault;
@@ -60,6 +60,7 @@ mod socket {
                 work: "tokens".parse().unwrap(),
             },
             Doing::AwaitingCheck { item: item() },
+            Doing::Merging { work: item() },
             Doing::Checking {
                 item: item(),
                 check: "just test".parse().unwrap(),
@@ -83,6 +84,10 @@ mod socket {
         .into_iter()
         .enumerate()
         .map(|(number, doing)| PlumeStatus {
+            waiting: vec![WaitingWork {
+                work: item(),
+                words: "merging a: waiting for its checks".to_owned(),
+            }],
             plume: "tawny".parse().unwrap(),
             harness: "claude".to_owned(),
             repo: (number % 2 == 0).then(|| "plumage".parse().unwrap()),
@@ -569,6 +574,6 @@ mod socket {
             assert!(answer.contains("makes no sense"), "{answer}");
         }
         drop(UnixStream::connect(&path).await.unwrap());
-        assert_eq!(socket.status().await.unwrap().plumes.len(), 16);
+        assert_eq!(socket.status().await.unwrap().plumes.len(), 17);
     }
 }

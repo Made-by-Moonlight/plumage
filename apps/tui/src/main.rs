@@ -620,6 +620,16 @@ enum ProjectCommand {
         #[arg(long, help = "Include archived work")]
         archived: bool,
     },
+    #[command(
+        about = "Search the messages, decisions and work of every project, or of one, and print \
+                 one short line for each match, at most ten, newest first."
+    )]
+    Find {
+        #[arg(required = true, help = "Every word must be in a match")]
+        words: Vec<String>,
+        #[arg(long, help = "Look only in this project")]
+        project: Option<ProjectId>,
+    },
     #[command(about = "Start a project from a title, which gives it its id.")]
     StartProject { title: String },
     #[command(
@@ -1092,6 +1102,12 @@ fn start(mut args: Args) -> Result<ExitCode, StartError> {
     let api = GrpcBoardApi::new(&args.server).map_err(StartError::Server)?;
     Ok(match board {
         None => interactive::run(&runtime, &api, &args.server),
-        Some(command) => runtime.block_on(commands::run(&api, command)),
+        Some(command) => {
+            let home = args
+                .home
+                .or_else(|| default_home(|name| std::env::var_os(name).map(PathBuf::from)));
+            let roost = home.map(|home| RoostSocket::of(&home));
+            runtime.block_on(commands::run(&api, roost.as_ref(), command))
+        }
     })
 }

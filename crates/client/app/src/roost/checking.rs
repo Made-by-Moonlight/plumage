@@ -1,7 +1,7 @@
 use std::future::pending;
 use std::sync::Arc;
 
-use plumage_kernel::{CommitId, ItemName, ReleaseReason};
+use plumage_kernel::{BranchName, CommitId, ItemName, Prose, ReleaseReason};
 
 use super::keeper::{Hold, Keeper, Rest};
 use super::ledger::Scribe;
@@ -9,8 +9,9 @@ use super::pulling::Ready;
 use super::signal::{First, Order, race};
 use super::trouble::Trouble;
 use crate::{
-    CheckOrder, CheckReport, CheckRun, CheckRunner as _, CheckoutOrder, Clock as _, Doing, Duty,
-    ItemDetail, Place, ReportChecksError, RoostPorts, Workspaces as _, full_reason,
+    Awaited, CheckOrder, CheckReport, CheckRun, CheckRunner as _, CheckoutOrder, ClaimAction,
+    Clock as _, Doing, Duty, ItemDetail, Place, ProgressNote, ReportChecksError, RoostPorts,
+    SaveProgressError, Stage, Tally, Waiting, Workspaces as _, full_reason,
 };
 
 enum Said {
@@ -56,8 +57,9 @@ impl<P: RoostPorts> Keeper<P> {
         self.report_or_wait(item, runs).await
     }
 
-    /// Reports the results of the checks, once the pull request of work that passed them can be
-    /// verified. While it cannot yet, nothing is reported, so no verification opens.
+    /// Reports the results of the checks, if the pull request of work that passed them can be
+    /// verified. While it cannot yet, nothing is reported, so no verification opens, and the plume
+    /// goes on with other work.
     pub(super) async fn report_or_wait(
         &mut self,
         item: &ItemDetail,
@@ -67,23 +69,19 @@ impl<P: RoostPorts> Keeper<P> {
         let name = &item.card.name;
         ledger.show(Doing::AwaitingCheck { item: name.clone() });
         let mut merged_commit = None;
-        if runs.iter().all(|run| run.passed) {
-            let commit = item
-                .result
-                .as_ref()
-                .and_then(|result| result.final_commit.clone());
-            let ready = match &commit {
-                Some(commit) => {
-                    self.awaiting = Some((commit.clone(), runs.clone()));
-                    self.pull_request_ready(item, commit).await?
-                }
-                None => Ready::Yes(None),
-            };
-            match ready {
+        let commit = item
+            .result
+            .as_ref()
+            .and_then(|result| result.final_commit.clone());
+        if let Some(commit) = commit
+            && runs.iter().all(|run| run.passed)
+        {
+            self.awaiting = Some((commit.clone(), runs.clone()));
+            match self.pull_request_ready(item, &commit).await? {
                 Ready::Yes(landed) => merged_commit = landed,
-                Ready::Waiting => {
+                Ready::Waiting(stage) => {
                     self.clean_up().await?;
-                    return Ok(Rest::For(self.ports.pace().pull_poll));
+                    return self.set_down(item, commit, runs, stage).await;
                 }
                 Ready::Blocked(facts) => {
                     self.clean_up().await?;
@@ -107,6 +105,110 @@ impl<P: RoostPorts> Keeper<P> {
             self.finished()?;
         }
         Ok(Rest::No)
+    }
+
+    /// Leaves handed in work to the plume's tender, and frees the plume for other work. The item's
+    /// log says where its work is, so that whoever takes it up again goes on from there.
+    async fn set_down(
+        &mut self,
+        item: &ItemDetail,
+        commit: CommitId,
+        runs: Vec<CheckRun>,
+        stage: Stage,
+    ) -> Result<Rest, Trouble> {
+        let ledger = Arc::clone(&self.ledger);
+        let name = &item.card.name;
+        let setting_down = async {
+            self.log_handed_in(item, &commit).await?;
+            self.pause_anew(name, ClaimAction::AwaitChecks).await
+        };
+        match ledger.asks.unless_halted(setting_down).await {
+            None => return Ok(Rest::No),
+            Some(kept) => {
+                if kept?.is_none() {
+                    return Ok(Rest::No);
+                }
+            }
+        }
+        let now = self.ports.clock().now();
+        let updates = self.updates_of(name);
+        ledger.show_stage(name, stage);
+        ledger.change(|record| {
+            let Some((_, repo)) = record.duty.holding() else {
+                return;
+            };
+            let waiting = Waiting {
+                item: name.clone(),
+                repo: repo.clone(),
+                since: now,
+                priority: item.card.priority,
+                updates,
+                what: Awaited::Checks {
+                    commit,
+                    runs,
+                    failed_checks: record.tally.failed_checks,
+                    conversation: record.conversation.take(),
+                },
+            };
+            record.waiting.retain(|one| one.item != *name);
+            record.waiting.push(waiting);
+            record.duty = Duty::Free;
+            record.tally = Tally {
+                given_back: record.tally.given_back,
+                ..Tally::default()
+            };
+        })?;
+        self.awaiting = None;
+        self.retry.reset();
+        self.signs().forge_asked_at = Some(now);
+        ledger.tending.try_again();
+        Ok(Rest::No)
+    }
+
+    async fn log_handed_in(&self, item: &ItemDetail, commit: &CommitId) -> Result<(), Trouble> {
+        let latest = item
+            .progress
+            .iter()
+            .rev()
+            .find(|entry| entry.branch.is_some());
+        let branch = BranchName::for_item(&item.card.name);
+        if latest.is_some_and(|entry| {
+            entry.commit.as_ref() == Some(commit) && entry.branch.as_ref() == Some(&branch)
+        }) {
+            return Ok(());
+        }
+        let Ok(done) = Prose::parse("Handed in. The checks of its pull request run.") else {
+            return Ok(());
+        };
+        let note = ProgressNote {
+            done,
+            learned: None,
+            left: None,
+            branch: Some(branch),
+            commit: Some(commit.clone()),
+        };
+        let plume = self.ledger.record().setup.plume;
+        let logged = self
+            .board()
+            .save_progress(&item.card.name, &plume, &note)
+            .await;
+        match logged {
+            Ok(())
+            | Err(
+                SaveProgressError::NotFound
+                | SaveProgressError::NotClaimed
+                | SaveProgressError::ClaimedByOther { .. }
+                | SaveProgressError::LeaseExpired
+                | SaveProgressError::AlreadyDone,
+            ) => Ok(()),
+            Err(
+                error @ (SaveProgressError::Contended
+                | SaveProgressError::InvalidFields(_)
+                | SaveProgressError::ServerUnreachable(_)
+                | SaveProgressError::BoardUnavailable
+                | SaveProgressError::ServerMisbehaved(_)),
+            ) => Err(Trouble::server(&error)),
+        }
     }
 
     /// Renews the claim on work that waits, until it is lost, done, or somebody else reported on

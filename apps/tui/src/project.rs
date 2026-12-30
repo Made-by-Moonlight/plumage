@@ -2,8 +2,8 @@ use std::process::ExitCode;
 
 use plumage_client_app::{
     Accepted, Archival, AskedQuestion, OpenWork, ProjectApi, ProjectApiError, ProjectGates,
-    ProjectIdeas, ProjectList, ProjectView, RoostControl, ShownDesign, Suspended, age_label,
-    chat_notice, show_designs,
+    ProjectIdeas, ProjectList, ProjectView, RoostControl, Said, Searchable, ShownDesign, Suspended,
+    age_label, chat_notice, find_lines, read_in_full_hint, show_designs,
 };
 use plumage_kernel::{
     BuiltDifferently, ChatMessage, ChatProposal, GateChange, GateKind, Given, Line, NamedWork,
@@ -885,6 +885,88 @@ async fn speak<A: ProjectApi>(
     }))
 }
 
+async fn find<A: ProjectApi>(
+    api: &A,
+    words: &[String],
+    only: Option<ProjectId>,
+) -> Result<String, ProjectApiError> {
+    let projects = match only {
+        Some(project) => vec![project],
+        None => api
+            .list_projects(true)
+            .await?
+            .projects
+            .into_iter()
+            .map(|listed| listed.project.id)
+            .collect(),
+    };
+    let mut everything = Vec::new();
+    for project in &projects {
+        let view = api.read_project(project, None, true).await?;
+        everything.extend(searchable_in(&view));
+    }
+    let lines = find_lines(words, &everything);
+    let mut text = String::new();
+    for line in &lines {
+        text.push_str(line);
+        text.push('\n');
+    }
+    match read_in_full_hint(&lines) {
+        Some(hint) => text.push_str(hint),
+        None => text.push_str("nothing matches"),
+    }
+    text.push('\n');
+    Ok(text)
+}
+
+fn searchable_in(view: &ProjectView) -> Vec<Searchable> {
+    let project = view.project.id.to_string();
+    let label_of = |work: &WorkId| {
+        view.open
+            .iter()
+            .find(|open| open.work.id == *work)
+            .map_or_else(String::new, |open| open.work.label.as_str().to_owned())
+    };
+    let mut found = Vec::new();
+    for open in &view.open {
+        found.push(Searchable {
+            project: project.clone(),
+            work: open.work.id.to_string(),
+            label: open.work.label.as_str().to_owned(),
+            said: Said::Work,
+            by: String::new(),
+            text: open.work.label.as_str().to_owned(),
+            at: UnixMillis::new(0),
+        });
+    }
+    for message in &view.messages {
+        found.push(Searchable {
+            project: project.clone(),
+            work: message.work.to_string(),
+            label: label_of(&message.work),
+            said: Said::Message,
+            by: message.by.to_string(),
+            text: message.text.as_str().to_owned(),
+            at: message.at,
+        });
+    }
+    for ideas in &view.ideas {
+        for decision in &ideas.decisions {
+            let recorded = decision.latest();
+            found.push(Searchable {
+                project: project.clone(),
+                work: ideas.work.to_string(),
+                label: label_of(&ideas.work),
+                said: Said::Decision,
+                by: recorded.by.to_string(),
+                text: format!("{} {}", recorded.ruling.decided, recorded.ruling.why),
+                at: recorded.at,
+            });
+        }
+    }
+    found
+}
+
 pub async fn run<A: ProjectApi, R: RoostControl>(
     api: &A,
     roost: Option<&R>,
@@ -896,6 +978,7 @@ pub async fn run<A: ProjectApi, R: RoostControl>(
                 .await
                 .map(|list| list_text(&list, more)),
         ),
+        ProjectCommand::Find { words, project } => print(find(api, &words, project).await),
         ProjectCommand::StartProject { title } => match Title::parse(&title) {
             Ok(title) => say(api
                 .start_project(&title)
@@ -1000,7 +1083,8 @@ mod tests {
     };
 
     use super::{
-        age_stamp, gates_text, ideas_text, list_text, suspended_text, view_text, waits_text,
+        age_stamp, gates_text, ideas_text, list_text, searchable_in, suspended_text, view_text,
+        waits_text,
     };
 
     const PNG: [u8; 8] = [0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A];
@@ -1064,6 +1148,56 @@ mod tests {
             ],
             ideas: Vec::new(),
         }
+    }
+
+    #[test]
+    fn find_prints_one_short_line_for_each_match_across_messages_and_work() {
+        let found =
+            plumage_client_app::find_lines(&["midnight".to_owned()], &searchable_in(&view()));
+        assert_eq!(
+            found,
+            vec!["plumage/tokens message heron: Rotating at midnight.".to_owned()]
+        );
+        let by_label = plumage_client_app::find_lines(
+            &["side".to_owned(), "rail".to_owned()],
+            &searchable_in(&view()),
+        );
+        assert_eq!(by_label.len(), 2);
+        assert!(
+            by_label
+                .iter()
+                .any(|line| line.starts_with("plumage/rail work"))
+        );
+    }
+
+    #[test]
+    fn find_looks_through_the_decisions_of_a_thread_too() {
+        let mut shown = view();
+        shown.ideas.push(WorkIdeas {
+            work: "tokens".parse().unwrap(),
+            decisions: vec![plumage_kernel::Decision {
+                id: "tokens-d1".parse().unwrap(),
+                answers: None,
+                first: plumage_kernel::Recorded {
+                    by: "heron".parse().unwrap(),
+                    at: UnixMillis::new(100_000),
+                    ruling: Ruling {
+                        decided: Line::parse("Rotate daily").unwrap(),
+                        why: "Old tokens leak.".parse().unwrap(),
+                        considered: Vec::new(),
+                    },
+                },
+                edits: Vec::new(),
+            }],
+            proposals: Vec::new(),
+            sent: Vec::new(),
+        });
+        let found = plumage_client_app::find_lines(&["leak".to_owned()], &searchable_in(&shown));
+        assert_eq!(found.len(), 1, "{found:?}");
+        assert!(
+            found[0].starts_with("plumage/tokens decision heron:"),
+            "{found:?}"
+        );
     }
 
     #[test]

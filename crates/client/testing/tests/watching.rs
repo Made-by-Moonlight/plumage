@@ -24,6 +24,7 @@ mod watching {
 
     fn status(name: &str, doing: Doing) -> PlumeStatus {
         PlumeStatus {
+            waiting: Vec::new(),
             plume: plume(name),
             harness: "claude".to_owned(),
             repo: None,

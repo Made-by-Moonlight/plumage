@@ -165,6 +165,7 @@ mod tests {
     #[tokio::test]
     async fn shows_what_a_choice_changed_and_ends_when_told_to_quit() {
         let roost = FakeRoostControl::with(vec![PlumeStatus {
+            waiting: Vec::new(),
             plume: "tawny".parse().unwrap(),
             harness: "claude".to_owned(),
             repo: None,
