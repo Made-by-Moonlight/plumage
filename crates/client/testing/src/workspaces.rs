@@ -275,7 +275,7 @@ impl World {
         })
     }
 
-    fn submit_work(&mut self, place: &Place) -> Option<Submitted> {
+    fn submit_work(&mut self, place: &Place, subject: Option<&Line>) -> Option<Submitted> {
         let path = path_of(&place.plume, &place.repo);
         let desk = self.desks.get(&path)?;
         if !matches!(desk.used_for, Use::Work(_)) {
@@ -283,13 +283,24 @@ impl World {
         }
         if desk.merging.is_some() {
             return Some(Submitted {
-                commit: None,
                 merge_open: true,
+                ..Submitted::default()
             });
         }
         let (head, files) = (desk.head.clone(), desk.files.clone());
-        let tip = if files == self.files(&head) {
+        let committed = self.files(&head);
+        let tip = if files == committed {
             head
+        } else if subject.is_none() {
+            let names: BTreeSet<&String> = files.keys().chain(committed.keys()).collect();
+            return Some(Submitted {
+                uncommitted: names
+                    .into_iter()
+                    .filter(|name| files.get(*name) != committed.get(*name))
+                    .cloned()
+                    .collect(),
+                ..Submitted::default()
+            });
         } else {
             self.add(Commit {
                 parents: vec![head],
@@ -306,7 +317,7 @@ impl World {
         }
         Some(Submitted {
             commit: Some(tip),
-            merge_open: false,
+            ..Submitted::default()
         })
     }
 
@@ -871,12 +882,16 @@ impl FakeWorkspaces {
         }
     }
 
-    fn save_submitted_now(&self, place: &Place) -> Result<Submitted, SaveError> {
+    fn save_submitted_now(
+        &self,
+        place: &Place,
+        subject: Option<&Line>,
+    ) -> Result<Submitted, SaveError> {
         let mut world = self.world();
         world.calls.push("save_submitted");
         match world.submit_failures.pop_front() {
             Some(error) => Err(error),
-            None => Ok(world.submit_work(place).unwrap_or_default()),
+            None => Ok(world.submit_work(place, subject).unwrap_or_default()),
         }
     }
 
@@ -1529,9 +1544,9 @@ impl Workspaces for FakeWorkspaces {
     fn save_submitted(
         &self,
         place: &Place,
-        _subject: Option<&Line>,
+        subject: Option<&Line>,
     ) -> impl Future<Output = Result<Submitted, SaveError>> + Send {
-        ready(self.save_submitted_now(place))
+        ready(self.save_submitted_now(place, subject))
     }
 
     fn reach(

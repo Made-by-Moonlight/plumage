@@ -1880,7 +1880,7 @@ mod board {
         );
         assert_eq!(
             reading.subtitle(),
-            "No roost has asked for work in docs lately, so no plume can take it"
+            "No machine has the repo docs, so no plume can take it; add it with `plumage repo add NAME REMOTE`"
         );
         assert_eq!(world.card("served").await.repo_gap, None);
 
@@ -2161,6 +2161,128 @@ mod board {
 
     fn chat_project() -> ProjectId {
         ProjectId::parse("plumage").unwrap()
+    }
+
+    impl World {
+        async fn draw_login(&self, html: &str) {
+            let drawer = PlumeName::parse("wren-for-sam").unwrap();
+            self.store
+                .file_designed_message(
+                    &design_project(),
+                    &ChatMessage {
+                        work: chat_work(),
+                        by: drawer,
+                        at: self.clock.now(),
+                        text: Prose::parse("Here.").unwrap(),
+                        images: Vec::new(),
+                    },
+                    &[
+                        plumage_kernel::Design::parse(&Line::parse("login").unwrap(), html)
+                            .unwrap(),
+                    ],
+                )
+                .await
+                .unwrap();
+        }
+
+        async fn sign_off_login(&self, version: u32) {
+            self.store
+                .sign_off(
+                    &design_project(),
+                    &plumage_kernel::SignOff {
+                        name: Line::parse("login").unwrap(),
+                        version,
+                        by: PlumeName::parse("sam").unwrap(),
+                        at: self.clock.now(),
+                    },
+                )
+                .await
+                .unwrap();
+        }
+    }
+
+    fn design_project() -> ProjectId {
+        ProjectId::parse("shop").unwrap()
+    }
+
+    fn login_wait() -> plumage_kernel::DesignWait {
+        plumage_kernel::DesignWait {
+            project: design_project(),
+            name: Line::parse("login").unwrap(),
+        }
+    }
+
+    #[tokio::test]
+    async fn a_design_drawn_again_keeps_its_signed_off_version_and_is_reported_apart() {
+        let world = World::start();
+        world
+            .store
+            .add_project(&Project {
+                id: design_project(),
+                title: Title::parse("Shop").unwrap(),
+                created_at: UnixMillis::new(1),
+                suspended: None,
+            })
+            .await
+            .unwrap();
+        world
+            .store
+            .add_work(&Work {
+                id: chat_work(),
+                project: design_project(),
+                label: Title::parse("Login").unwrap(),
+                state: plumage_kernel::WorkState::Open,
+                waiting: None,
+                archived: false,
+                awaited: None,
+            })
+            .await
+            .unwrap();
+        let wait = login_wait();
+        assert_eq!(world.api.signed_design(&wait).await.unwrap(), None);
+        assert_eq!(world.api.unsigned_design(&wait).await.unwrap(), None);
+
+        world.draw_login("<p>one</p>").await;
+        assert_eq!(world.api.signed_design(&wait).await.unwrap(), None);
+        assert_eq!(
+            world
+                .api
+                .unsigned_design(&wait)
+                .await
+                .unwrap()
+                .map(|v| v.version),
+            Some(1)
+        );
+
+        world.clock.advance(Duration::from_secs(5));
+        world.sign_off_login(1).await;
+        assert_eq!(world.api.unsigned_design(&wait).await.unwrap(), None);
+
+        world.clock.advance(Duration::from_secs(5));
+        world.draw_login("<p>two</p>").await;
+        let kept = world.api.signed_design(&wait).await.unwrap().unwrap();
+        assert_eq!(
+            (kept.version.version, kept.html.as_str()),
+            (1, "<p>one</p>")
+        );
+        assert_eq!(
+            world
+                .api
+                .unsigned_design(&wait)
+                .await
+                .unwrap()
+                .map(|v| v.version),
+            Some(2)
+        );
+
+        world.clock.advance(Duration::from_secs(5));
+        world.sign_off_login(2).await;
+        let kept = world.api.signed_design(&wait).await.unwrap().unwrap();
+        assert_eq!(
+            (kept.version.version, kept.html.as_str()),
+            (2, "<p>two</p>")
+        );
+        assert_eq!(world.api.unsigned_design(&wait).await.unwrap(), None);
     }
 
     fn chat_work() -> WorkId {

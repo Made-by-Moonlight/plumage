@@ -2554,6 +2554,7 @@ void main() {
       tags: [],
       withdrawn: false,
       canDelete: false,
+      projectSuspended: false,
       linkLines: [],
       chain: [],
     );

@@ -50,6 +50,7 @@ CardDto _waitingCard(String name, String subtitle, List<String> tags) =>
       tags: tags,
       withdrawn: false,
       canDelete: false,
+      projectSuspended: false,
       linkLines: [],
       chain: [],
     );

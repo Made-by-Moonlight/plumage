@@ -4,7 +4,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use plumage_kernel::{Fault, ItemName, ProjectId, Remark, RepoName, UnixMillis};
 
 use crate::signed_designs::signed_off_designs;
-use crate::{ChatStore, Clock, ItemStore, ItemStoreError};
+use crate::{ChatStore, Clock, ItemStore, ItemStoreError, PresenceStore};
 
 /// Every item on the board, each with its state as of `now`: lapsed claims read as open, and only
 /// the plumes it is still not offered to as having given it up.
@@ -21,7 +21,7 @@ pub struct Board {
     /// Every work item with a passing verification.
     pub verified: BTreeSet<ItemName>,
     /// For each open item no plume can be offered for want of a repo, what is missing: it names no
-    /// repo, or no roost asked for work lately in some repo it needs.
+    /// repo, no machine has a repo it needs, or the machines that have them are all busy.
     pub repo_gaps: BTreeMap<ItemName, RepoGap>,
     /// The items that wait for a design none of whose versions is signed off yet. Nobody is
     /// offered them until one is.
@@ -44,7 +44,7 @@ pub struct ListBoard<'a, S, C> {
     pub clock: &'a C,
 }
 
-impl<S: ItemStore + ChatStore, C: Clock> ListBoard<'_, S, C> {
+impl<S: ItemStore + ChatStore + PresenceStore, C: Clock> ListBoard<'_, S, C> {
     pub async fn run(&self) -> Result<Board, ListBoardError> {
         let now = self.clock.now();
         let stored = self.store.list().await.map_err(|error| match error {
@@ -102,28 +102,26 @@ impl<S: ItemStore + ChatStore, C: Clock> ListBoard<'_, S, C> {
             .filter(|item| backlog.has_passed_verification(&item.name))
             .map(|item| item.name.clone())
             .collect();
+        let plumes = self.store.plumes().await.map_err(|error| match error {
+            ItemStoreError::Unavailable(fault) => ListBoardError::Unavailable(fault),
+        })?;
+        let busy = backlog.busy_repos(&plumes);
+        let free = backlog.free_repos(&plumes);
         let repo_gaps = items
             .iter()
-            .filter_map(|item| Some((item.name.clone(), backlog.repo_gap(item, &asked)?)))
+            .filter_map(|item| {
+                Some((
+                    item.name.clone(),
+                    backlog.repo_gap(item, &asked, &busy, &free)?,
+                ))
+            })
             .collect();
         let awaiting_design = items
             .iter()
             .filter(|item| backlog.awaits_design(item))
             .map(|item| item.name.clone())
             .collect();
-        let closed = Remark::pull_request_closed();
-        let removed_after_closed_pull = items
-            .iter()
-            .filter(|item| {
-                item.listing == Listing::Removed
-                    && matches!(item.state, ItemState::Done(_))
-                    && item
-                        .withdrawn
-                        .as_ref()
-                        .is_some_and(|withdrawal| withdrawal.reason == closed)
-            })
-            .map(|item| item.name.clone())
-            .collect();
+        let removed_after_closed_pull = removed_after_closed_pull(&items);
         let items = items
             .into_iter()
             .filter(|item| item.listing == Listing::Listed)
@@ -140,6 +138,22 @@ impl<S: ItemStore + ChatStore, C: Clock> ListBoard<'_, S, C> {
             removed_after_closed_pull,
         })
     }
+}
+
+fn removed_after_closed_pull(items: &[Item]) -> Vec<ItemName> {
+    let closed = Remark::pull_request_closed();
+    items
+        .iter()
+        .filter(|item| {
+            item.listing == Listing::Removed
+                && matches!(item.state, ItemState::Done(_))
+                && item
+                    .withdrawn
+                    .as_ref()
+                    .is_some_and(|withdrawal| withdrawal.reason == closed)
+        })
+        .map(|item| item.name.clone())
+        .collect()
 }
 
 pub(crate) fn suspended_behind(backlog: &Backlog<'_>, item: &Item) -> Vec<(ItemName, ProjectId)> {

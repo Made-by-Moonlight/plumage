@@ -17,6 +17,7 @@ const withdrawnCard = CardDto(
   tags: [],
   withdrawn: true,
   canDelete: true,
+  projectSuspended: false,
   linkLines: [],
   chain: [],
 );

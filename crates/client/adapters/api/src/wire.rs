@@ -285,12 +285,20 @@ pub fn item_level(level: ItemLevel) -> pb::ItemLevel {
     }
 }
 
-fn repo_gap(names_no_repo: bool, unserved: &[String]) -> Result<Option<RepoGap>, WireError> {
-    if names_no_repo {
+fn repo_gap(item: &pb::Item) -> Result<Option<RepoGap>, WireError> {
+    if item.names_no_repo {
         return Ok(Some(RepoGap::NamesNone));
     }
-    let unserved = each(unserved, text("unserved_repos", RepoName::parse))?;
-    Ok((!unserved.is_empty()).then_some(RepoGap::Unserved(unserved)))
+    let unserved = each(
+        &item.unserved_repos,
+        text("unserved_repos", RepoName::parse),
+    )?;
+    if !unserved.is_empty() {
+        return Ok(Some(RepoGap::Unserved(unserved)));
+    }
+    Ok(item.repos_busy.then_some(RepoGap::Busy {
+        paused: item.plumage_paused,
+    }))
 }
 
 pub fn repo(field: &'static str, raw: &str) -> Result<RepoName, WireError> {
@@ -506,6 +514,7 @@ pub fn card(item: pb::Item) -> Result<Card, WireError> {
         Some(question) if question.stage() == Stage::AwaitsPerson => (Some(question), None),
         question => (None, question),
     };
+    let repo_gap = repo_gap(&item)?;
     let state = match item.state {
         None => return Err(WireError::MissingState { item: item.name }),
         Some(pb::item::State::Open(_)) => awaited.map_or(CardState::Open, CardState::Waiting),
@@ -552,7 +561,7 @@ pub fn card(item: pb::Item) -> Result<Card, WireError> {
             .transpose()?
             .map(Box::new),
         waits_on_suspended: suspended_needs(&item.waits_on_suspended)?,
-        repo_gap: repo_gap(item.names_no_repo, &item.unserved_repos)?,
+        repo_gap,
         needs: each(&item.needs, |raw| name("needs", raw))?,
         reworks: given(&item.reworks, |raw| name("reworks", raw))?,
         decided_in: given(&item.decided_in, |raw| decision_id("decided_in", raw))?,
@@ -1336,6 +1345,8 @@ mod tests {
             waits_on_suspended: Vec::new(),
             names_no_repo: false,
             unserved_repos: Vec::new(),
+            repos_busy: false,
+            plumage_paused: false,
             needs: Vec::new(),
             reworks: String::new(),
             decided_in: String::new(),
@@ -1393,6 +1404,19 @@ mod tests {
             unserved.repo_gap,
             Some(RepoGap::Unserved(vec![RepoName::parse("docs").unwrap()]))
         );
+        let busy = card(pb::Item {
+            repos_busy: true,
+            ..item(open.clone())
+        })
+        .unwrap();
+        assert_eq!(busy.repo_gap, Some(RepoGap::Busy { paused: false }));
+        let paused = card(pb::Item {
+            repos_busy: true,
+            plumage_paused: true,
+            ..item(open.clone())
+        })
+        .unwrap();
+        assert_eq!(paused.repo_gap, Some(RepoGap::Busy { paused: true }));
         assert_eq!(card(item(open)).unwrap().repo_gap, None);
     }
 
