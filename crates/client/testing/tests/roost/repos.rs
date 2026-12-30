@@ -1,5 +1,6 @@
 use plumage_client_app::PlumeRecords as _;
-use plumage_kernel::CheckCommand;
+use plumage_client_app::{InspectError, RepoProblem};
+use plumage_kernel::{CheckCommand, Fault};
 
 use super::*;
 
@@ -233,4 +234,154 @@ fn work_gets_its_repo_s_defaults_after_its_own_checks_when_claimed() {
     let b = world.item("b").brief.checks;
     let own = "cargo test".parse::<CheckCommand>().unwrap();
     assert_eq!(b, [vec![own], defaults].concat());
+}
+
+#[test]
+fn checking_a_repo_says_in_a_line_each_what_is_missing_and_adds_nothing() {
+    let world = World::new();
+    let (roost, _) = block_on(Roost::open(world.0.clone())).unwrap();
+    let nothing = block_on(roost.check_repo(&design_source(), None)).unwrap();
+    assert_eq!(nothing, Vec::<String>::new());
+
+    world.0.workspaces.finds_in_repos(vec![
+        RepoProblem::CannotWrite("denied".to_owned()),
+        RepoProblem::CheckoutAhead {
+            folder: PathBuf::from("/work/design"),
+            commits: 3,
+        },
+    ]);
+    world.0.forge.cannot_finish_work("glab is not logged in");
+    let near = PathBuf::from("/work/design/src");
+    let lines = block_on(roost.check_repo(&design_source(), Some(&near))).unwrap();
+    assert_eq!(lines.len(), 3, "{lines:?}");
+    assert!(lines[0].starts_with("the remote can be read but not written to"));
+    assert!(lines[1].contains("3 commits ahead"));
+    assert!(lines[2].contains("work here could not be finished: glab is not logged in"));
+    assert_eq!(
+        world.0.workspaces.inspections(),
+        [(design(), None), (design(), Some(near))]
+    );
+    assert_eq!(roost.status().repos, [source()]);
+
+    world
+        .0
+        .workspaces
+        .fail_inspecting(InspectError::Unavailable(Fault::new(InjectedFault)));
+    let lost = block_on(roost.check_repo(&design_source(), None));
+    assert!(matches!(lost, Err(RoostControlError::Unavailable(_))));
+    world.0.workspaces.fail_inspecting(InspectError::Busy);
+    assert!(block_on(roost.check_repo(&design_source(), None)).is_err());
+}
+
+impl World {
+    fn advice_after(&self, waits: &[Duration], change: impl Fn(usize)) -> Vec<Vec<String>> {
+        let clock = self.0.clock.clone();
+        let seen = clock.run(async {
+            let (roost, keepers) = Roost::open(self.0.clone()).await.unwrap();
+            let person = async {
+                let mut seen = Vec::new();
+                for (index, wait) in waits.iter().enumerate() {
+                    change(index);
+                    clock.sleep(*wait).await;
+                    seen.push(roost.status().advice);
+                }
+                roost.stop();
+                seen
+            };
+            both(both(keep(keepers), roost.watcher().run()), person)
+                .await
+                .1
+        });
+        seen.unwrap()
+    }
+}
+
+#[test]
+fn a_repo_that_stops_being_usable_is_said_once_and_unsaid_when_it_is_usable_again() {
+    let world = World::new();
+    let found = |index: usize| match index {
+        1 => {
+            world
+                .0
+                .workspaces
+                .finds_in_repos(vec![RepoProblem::CannotWrite("denied".to_owned())]);
+        }
+        3 => world.0.workspaces.finds_in_repos(Vec::new()),
+        _other => {}
+    };
+
+    let seen = world.advice_after(&[HOUR; 4], found);
+
+    assert_eq!(seen[0], Vec::<String>::new());
+    assert_eq!(seen[1].len(), 1, "{:?}", seen[1]);
+    assert!(
+        seen[1][0].contains("the remote can be read but not written to"),
+        "{:?}",
+        seen[1]
+    );
+    assert_eq!(seen[2], seen[1]);
+    assert_eq!(seen[3], Vec::<String>::new());
+}
+
+#[test]
+fn a_repo_that_cannot_be_looked_at_for_now_is_left_as_it_was() {
+    let world = World::new();
+    world
+        .0
+        .workspaces
+        .finds_in_repos(vec![RepoProblem::CannotWrite("denied".to_owned())]);
+    let busy = |index: usize| {
+        if index == 1 {
+            world.0.workspaces.fail_inspecting(InspectError::Busy);
+        }
+    };
+
+    let seen = world.advice_after(&[HOUR; 3], busy);
+
+    assert_eq!(seen[0].len(), 1);
+    assert_eq!(seen[1], seen[0]);
+    assert_eq!(seen[2], seen[0]);
+}
+
+#[test]
+fn advice_about_a_repo_goes_when_the_repo_is_removed_or_given_another_remote() {
+    let world = World::with_design();
+    world
+        .0
+        .workspaces
+        .finds_in_repos(vec![RepoProblem::CannotWrite("denied".to_owned())]);
+    let about_design = |roost: &Roost<_>| {
+        roost
+            .status()
+            .advice
+            .iter()
+            .filter(|line| line.contains("work in design"))
+            .count()
+    };
+    let clock = world.0.clock.clone();
+    let seen = clock
+        .run(async {
+            let (roost, keepers) = Roost::open(world.0.clone()).await.unwrap();
+            let person = async {
+                clock.sleep(HOUR).await;
+                let said = about_design(&roost);
+                let elsewhere = RepoSource {
+                    remote: RemoteAddress::new("elsewhere"),
+                    ..design_source()
+                };
+                roost.add_repo(&elsewhere).unwrap();
+                let after_moving = about_design(&roost);
+                clock.sleep(HOUR).await;
+                let said_again = about_design(&roost);
+                roost.remove_repo(&design()).unwrap();
+                let after_removing = about_design(&roost);
+                roost.stop();
+                [said, after_moving, said_again, after_removing]
+            };
+            both(both(keep(keepers), roost.watcher().run()), person)
+                .await
+                .1
+        })
+        .unwrap();
+    assert_eq!(seen, [1, 0, 1, 0]);
 }
