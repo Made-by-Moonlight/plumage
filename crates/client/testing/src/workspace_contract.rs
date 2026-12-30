@@ -46,6 +46,13 @@ fn plume(name: &str) -> Result<PlumeName, Breach> {
     must(PlumeName::parse(name), "the contract's names are valid")
 }
 
+fn subject() -> Result<Line, Breach> {
+    must(
+        Line::parse("feat: finish it"),
+        "the contract's subject is valid",
+    )
+}
+
 fn no_commit() -> Breach {
     Breach {
         check: "the contract can commit",
@@ -444,8 +451,19 @@ impl<W: Workspaces, H: Hands> Scene<'_, W, H> {
     async fn submitted_work_is_kept_without_a_saved_branch(&self) -> Result<(), Breach> {
         let held = self.prepare("submitted", StartFrom::DefaultBranch).await?;
         self.hands.write(&held.path, "draft", "finished");
-        let first = must(
+        let refused = must(
             self.workspaces.save_submitted(&self.place(), None).await,
+            "uncommitted files are looked for",
+        )?;
+        ensure(
+            refused.commit.is_none() && !refused.merge_open && refused.uncommitted == ["draft"],
+            "without a subject uncommitted files are named and nothing is captured",
+            &refused,
+        )?;
+        let first = must(
+            self.workspaces
+                .save_submitted(&self.place(), Some(&subject()?))
+                .await,
             "uncommitted work can be submitted",
         )?;
         let commit = first.commit.clone().ok_or_else(no_commit)?;
@@ -456,7 +474,9 @@ impl<W: Workspaces, H: Hands> Scene<'_, W, H> {
             &first,
         )?;
         let again = must(
-            self.workspaces.save_submitted(&self.place(), None).await,
+            self.workspaces
+                .save_submitted(&self.place(), Some(&subject()?))
+                .await,
             "submitting twice gives the same commit",
         )?;
         ensure(again == first, "submitting twice is idempotent", &again)?;
@@ -481,8 +501,21 @@ impl<W: Workspaces, H: Hands> Scene<'_, W, H> {
             .prepare("edited-after", StartFrom::DefaultBranch)
             .await?;
         self.hands.write(&held.path, "draft", "one");
-        must(
+        let own = self.commit(&held.path)?;
+        let handed_in = must(
             self.workspaces.save_submitted(&self.place(), None).await,
+            "committed work needs no subject",
+        )?;
+        ensure(
+            handed_in.commit == Some(own) && handed_in.uncommitted.is_empty(),
+            "committed work is submitted as it is",
+            &handed_in,
+        )?;
+        self.hands.write(&held.path, "draft", "more");
+        must(
+            self.workspaces
+                .save_submitted(&self.place(), Some(&subject()?))
+                .await,
             "work can be submitted",
         )?;
         self.hands.write(&held.path, "late", "two");
@@ -1063,7 +1096,9 @@ impl<W: Workspaces, H: Hands> Scene<'_, W, H> {
             .await?;
         self.hands.write(&done.path, "draft", "submitted");
         must(
-            self.workspaces.save_submitted(&self.place(), None).await,
+            self.workspaces
+                .save_submitted(&self.place(), Some(&subject()?))
+                .await,
             "finished work is submitted",
         )?;
         let packed = self.pack_up(None).await?;
@@ -1084,7 +1119,9 @@ impl<W: Workspaces, H: Hands> Scene<'_, W, H> {
         self.hands
             .write(&mid_check.path, "draft", "awaiting checks");
         must(
-            self.workspaces.save_submitted(&self.place(), None).await,
+            self.workspaces
+                .save_submitted(&self.place(), Some(&subject()?))
+                .await,
             "work awaiting checks is submitted",
         )?;
         let packed = self.pack_up(Some(&mid_item)).await?;
