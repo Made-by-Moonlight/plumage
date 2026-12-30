@@ -13,6 +13,7 @@ mod feature_page;
 mod folds;
 mod forge;
 mod harness;
+mod host_tokens;
 mod machine;
 mod pictures;
 mod pieces;
@@ -70,6 +71,7 @@ pub use harness::{
     SERVER_VARIABLE, SessionId, SessionLaunch, SessionMarker, SessionTrace, SessionWitness,
     StartSessionError, StopSessionError, ToolCall, ToolKind, ToolStatus, TurnEnd,
 };
+pub use host_tokens::tokens_withheld_from;
 pub use machine::{
     LocalServices, Machine, Program, QuitPlumageError, ServiceError, ServiceManager, ServiceState,
     StartPlumageError,
