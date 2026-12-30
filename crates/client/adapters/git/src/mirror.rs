@@ -249,6 +249,48 @@ impl<'a> Mirror<'a> {
         Ok(true)
     }
 
+    pub async fn has_same_own_changes(
+        &self,
+        tip: &CommitId,
+        verified: &CommitId,
+        head: &CommitId,
+    ) -> Result<bool, Trouble> {
+        let before = self.own_changes(tip, verified).await?;
+        let after = self.own_changes(tip, head).await?;
+        Ok(!before.is_empty() && before == after)
+    }
+
+    async fn own_changes(&self, tip: &CommitId, commit: &CommitId) -> Result<Vec<String>, Trouble> {
+        let range = format!("{tip}...{commit}");
+        let diffed = self
+            .git
+            .ask(self.call(&[
+                "diff",
+                "--binary",
+                "--no-ext-diff",
+                "--no-renames",
+                "--unified=0",
+                "--end-of-options",
+                &range,
+            ]))
+            .await?;
+        if !diffed.success {
+            return Err(diffed.failure());
+        }
+        Ok(diffed
+            .text()
+            .lines()
+            .filter(|line| !line.starts_with("index "))
+            .map(|line| {
+                if line.starts_with("@@") {
+                    "@@".to_owned()
+                } else {
+                    line.to_owned()
+                }
+            })
+            .collect())
+    }
+
     async fn is_merge_of(
         &self,
         merge: &CommitId,
