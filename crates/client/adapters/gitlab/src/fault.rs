@@ -7,6 +7,12 @@ use plumage_kernel::{CommitIdError, TextError};
 pub enum GitlabFault {
     #[error("remote {remote:?} is not a GitLab repository")]
     BadRemote { remote: String },
+    #[error(
+        "{} is not installed, or not in a folder Plumage looks in; install it, or name its folder \
+         with `plumage toolchain --path DIR`",
+        program.display()
+    )]
+    Missing { program: PathBuf },
     #[error("could not run {}", program.display())]
     Launch {
         program: PathBuf,

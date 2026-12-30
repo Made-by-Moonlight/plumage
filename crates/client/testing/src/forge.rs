@@ -4,7 +4,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use plumage_client_app::{
     CiState, FailedCheck, Forge, MergeError, MergeMethod, OpenPullRequestError, PullRequest,
-    PullState, ReadCiError, RepoSource,
+    PullState, ReadCiError, RepoSource, Toolchain,
 };
 use plumage_kernel::{BranchName, CommitId, Fault};
 
@@ -20,6 +20,7 @@ pub struct FakeMerge {
 
 #[derive(Debug, Default)]
 struct World {
+    toolchain: Toolchain,
     pulls: Vec<PullRequest>,
     titles: Vec<String>,
     branches: HashMap<BranchName, CommitId>,
@@ -51,6 +52,10 @@ pub struct FakeForge(Arc<Mutex<World>>);
 impl FakeForge {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    pub fn toolchain(&self) -> Toolchain {
+        self.world().toolchain.clone()
     }
 
     pub fn titles(&self) -> Vec<String> {
@@ -345,6 +350,10 @@ impl FakeForge {
 }
 
 impl Forge for FakeForge {
+    fn use_toolchain(&self, toolchain: &Toolchain) {
+        self.world().toolchain = toolchain.clone();
+    }
+
     fn find_or_open(
         &self,
         _repo: &RepoSource,

@@ -1,8 +1,12 @@
+use std::env::var_os;
 use std::ffi::OsStr;
+use std::io::ErrorKind;
 use std::path::PathBuf;
 use std::process::{Output, Stdio};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
+use plumage_client_app::{HostLogin, Toolchain, full_reason};
 use serde::Deserialize;
 use serde_json::Value;
 use tokio::process::Command;
@@ -14,6 +18,8 @@ const UNAUTHORIZED: u16 = 401;
 pub const DEFAULT_TIMEOUT: Duration = Duration::from_secs(30);
 
 const MOST_REASON_CHARS: usize = 300;
+
+const NOT_LOGGED_IN: &str = "has not been authenticated";
 
 const NETWORK_SIGNALS: [&str; 17] = [
     "error connecting to",
@@ -39,6 +45,7 @@ const NETWORK_SIGNALS: [&str; 17] = [
 pub struct GlabCli {
     program: PathBuf,
     timeout: Duration,
+    toolchain: Arc<Mutex<Toolchain>>,
 }
 
 #[derive(Debug)]
@@ -109,7 +116,18 @@ impl GlabCli {
         Self {
             program,
             timeout: DEFAULT_TIMEOUT,
+            toolchain: Arc::default(),
         }
+    }
+
+    pub fn use_toolchain(&self, toolchain: &Toolchain) {
+        *self.known_toolchain() = toolchain.clone();
+    }
+
+    fn known_toolchain(&self) -> MutexGuard<'_, Toolchain> {
+        self.toolchain
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
     }
 
     pub fn with_timeout(mut self, limit: Duration) -> Self {
@@ -144,17 +162,39 @@ impl GlabCli {
         }
     }
 
-    pub async fn is_logged_in(&self, host: &str) -> Result<bool, GlabFailure> {
+    pub async fn login_to(&self, host: &str) -> HostLogin {
+        match self.ask_login(host).await {
+            Ok(login) => login,
+            Err(GlabFailure::Fault(GitlabFault::Missing { .. })) => HostLogin::NoProgram,
+            Err(GlabFailure::Unreachable(why)) => HostLogin::Unreachable(why),
+            Err(GlabFailure::Api { message, .. }) => HostLogin::Failed(message),
+            Err(GlabFailure::Fault(fault)) => HostLogin::Failed(full_reason(&fault)),
+        }
+    }
+
+    async fn ask_login(&self, host: &str) -> Result<HostLogin, GlabFailure> {
         let user = self
             .run("config get", &["config", "get", "user", "--host", host])
             .await?;
         if user.status.success() && !user.stdout.trim_ascii().is_empty() {
-            return Ok(true);
+            return Ok(HostLogin::LoggedIn);
         }
         let status = self
             .run("auth status", &["auth", "status", "--hostname", host])
             .await?;
-        Ok(status.status.success())
+        if status.status.success() {
+            return Ok(HostLogin::LoggedIn);
+        }
+        let said = flat(&String::from_utf8_lossy(&status.stderr));
+        Ok(if said.contains(NOT_LOGGED_IN) {
+            HostLogin::NotLoggedIn
+        } else if looks_unreachable(&said) {
+            HostLogin::Unreachable(said)
+        } else if said.is_empty() {
+            HostLogin::Failed("it gave no reason".to_owned())
+        } else {
+            HostLogin::Failed(said)
+        })
     }
 
     async fn run(
@@ -162,9 +202,14 @@ impl GlabCli {
         what: &str,
         args: &[impl AsRef<OsStr> + Sync],
     ) -> Result<Output, GlabFailure> {
+        let path = self
+            .known_toolchain()
+            .path_before(&var_os("PATH").unwrap_or_default());
         let mut command = Command::new(&self.program);
         command
             .args(args)
+            .current_dir("/")
+            .env("PATH", path)
             .env("NO_PROMPT", "1")
             .env("NO_COLOR", "1")
             .env("GLAB_CHECK_UPDATE", "false")
@@ -174,6 +219,11 @@ impl GlabCli {
             .kill_on_drop(true);
         match timeout(self.timeout, command.output()).await {
             Ok(Ok(output)) => Ok(output),
+            Ok(Err(source)) if source.kind() == ErrorKind::NotFound => {
+                Err(GlabFailure::Fault(GitlabFault::Missing {
+                    program: self.program.clone(),
+                }))
+            }
             Ok(Err(source)) => Err(GlabFailure::Fault(GitlabFault::Launch {
                 program: self.program.clone(),
                 source,
