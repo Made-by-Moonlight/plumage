@@ -59,8 +59,27 @@ impl<B: BoardApi, P: ProjectApi> UnderWayActions<'_, B, P> {
             if let Ok(kept) = self.projects.read_aerie(&home.id).await {
                 project.aerie = Some(AerieView::of(&kept.switches, &kept.acts, snapshot.now));
             }
+            if project.features.is_empty() {
+                project.planned = self.planned(&home.id).await;
+            }
         }
         Ok(shown)
+    }
+
+    async fn planned(&self, project: &ProjectId) -> Option<usize> {
+        let read = match self.projects.read_ideas(project).await {
+            Ok(read) => read,
+            Err(_unread) => return None,
+        };
+        if read.source.is_none() {
+            return Some(0);
+        }
+        Some(
+            read.ideas
+                .iter()
+                .filter(|idea| !idea.held && !idea.title.is_empty())
+                .count(),
+        )
     }
 
     async fn rewrites(&self, cards: &[Card]) -> BTreeMap<Thread, Vec<UnixMillis>> {
