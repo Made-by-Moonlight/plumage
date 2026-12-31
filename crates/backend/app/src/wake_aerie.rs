@@ -1,7 +1,8 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use plumage_backend_domain::{
-    Cause, Event, Item, ItemState, Question, Settling, Task, events, has_room, settling,
+    Cause, Event, Item, ItemState, Question, SCREEN_PIECE_TAG, Settling, Task, events, has_room,
+    settling,
 };
 use plumage_kernel::{
     AERIE_WAKER, AerieAct, AerieWake, Awaited, ChatMessage, Fault, ItemName, Line, PlumeName,
@@ -268,6 +269,12 @@ impl<S: AerieStore + ChatStore + ItemStore + UsageStore, C: Clock> WakeAerie<'_,
     }
 
     async fn text(&self, item: &Item, group: &[Event]) -> Result<Prose, WakeAerieError> {
+        if group
+            .iter()
+            .all(|event| matches!(event.cause, Cause::ScreensChecked { .. }))
+        {
+            return Ok(Prose::lossy(&screens_words(item)));
+        }
         let mut parts = vec![format!(
             "Aerie, look at {} ({}).\n",
             item.name,
@@ -290,6 +297,7 @@ impl<S: AerieStore + ChatStore + ItemStore + UsageStore, C: Clock> WakeAerie<'_,
                         names.join(", ")
                     ));
                 }
+                Cause::ScreensChecked { .. } => parts.push(screens_words(item)),
                 Cause::Faulted { .. } => {
                     let by: Vec<&str> = item.given_up_by.keys().map(PlumeName::as_str).collect();
                     parts.push(format!(
@@ -389,6 +397,21 @@ impl<S: AerieStore + ChatStore + ItemStore + UsageStore, C: Clock> WakeAerie<'_,
         }
         Err(chat_unavailable(ChatWriteError::AlreadyExists))
     }
+}
+
+fn screens_words(item: &Item) -> String {
+    format!(
+        "Aerie, look at the screens of {} ({}). Its work passed its check.\n\n\
+         Look only at the screens it changed: open the kept picture of each, in the repo it \
+         worked in, beside the design's picture of the same screen, in the design repo's \
+         `pictures` folder, and read nothing else about it. If they differ, put what differs on \
+         the board as one piece for all of its screens, with `plumage add`, tagged `{SCREEN_PIECE_TAG}`, \
+         reading the same repos, its outcome that every screen matches its design and its why \
+         listing each difference, one line each. If they match, add nothing. Say in your answer \
+         that you are an agent and what you saw, in one line for each screen.\n",
+        item.name,
+        item.title.as_str(),
+    )
 }
 
 fn question_words(question: Option<&Question>) -> String {

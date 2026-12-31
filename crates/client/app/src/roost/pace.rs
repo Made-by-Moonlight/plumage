@@ -81,6 +81,11 @@ pub struct DiskPlan {
     pub workspace_limit: u64,
     /// Where builds share one compiler cache. `None` leaves each build to its own.
     pub compiler_cache: Option<PathBuf>,
+    /// Between cleanings that run whether or not a plume is free.
+    pub sweep_every: Duration,
+    /// No new work starts while less than one of this many parts of the disk is free, after
+    /// cleaning.
+    pub least_free_part: u64,
 }
 
 impl Default for DiskPlan {
@@ -88,6 +93,8 @@ impl Default for DiskPlan {
         Self {
             workspace_limit: 20 * 1024 * 1024 * 1024,
             compiler_cache: None,
+            sweep_every: Duration::from_mins(10),
+            least_free_part: 10,
         }
     }
 }

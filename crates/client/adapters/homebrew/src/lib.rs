@@ -69,6 +69,39 @@ fn without_revision(version: &str) -> &str {
         .map_or(version, |(version, _)| version)
 }
 
+fn digits_follow(text: &str) -> bool {
+    let mut characters = text.chars();
+    match characters.next() {
+        Some(digit) if digit.is_ascii_digit() => true,
+        Some('.') => characters.next().is_some_and(|next| next.is_ascii_digit()),
+        Some(_) | None => false,
+    }
+}
+
+fn version_in_download<'a>(name: &'a str, package: &str) -> Option<&'a str> {
+    let after_hash = name.split_once("--").map(|(_, rest)| rest);
+    [Some(name), after_hash]
+        .into_iter()
+        .flatten()
+        .find_map(|rest| {
+            let rest = rest.strip_prefix(package)?;
+            let version = rest.strip_prefix("--").or_else(|| rest.strip_prefix('-'))?;
+            version
+                .starts_with(|first: char| first.is_ascii_digit())
+                .then_some(version)
+        })
+}
+
+fn is_old_download(name: &str, package: &str, kept: &[String]) -> bool {
+    version_in_download(name, package).is_some_and(|version| {
+        !kept.iter().any(|keep| {
+            version
+                .strip_prefix(keep.as_str())
+                .is_some_and(|after| !digits_follow(after))
+        })
+    })
+}
+
 impl Homebrew {
     pub fn of_running_program() -> Option<Self> {
         match std::env::current_exe() {
@@ -195,6 +228,68 @@ impl Homebrew {
         }
     }
 
+    fn kept_kegs(&self, package: &str, before: &Kegs) -> io::Result<Vec<PathBuf>> {
+        let mut kept = vec![self.keg(package)?];
+        let earlier = before.0.iter().find(|(known, _)| known == package);
+        kept.extend(earlier.map(|(_, keg)| keg.clone()));
+        Ok(kept)
+    }
+
+    fn remove_old_versions(kept: &[PathBuf]) -> io::Result<()> {
+        let mut failure = None;
+        if let Some(versions) = kept.first().and_then(|keg| keg.parent()) {
+            for version in fs::read_dir(versions)? {
+                let path = version?.path();
+                if !kept.contains(&path)
+                    && let Err(error) = fs::remove_dir_all(&path)
+                {
+                    failure.get_or_insert(error);
+                }
+            }
+        }
+        failure.map_or(Ok(()), Err)
+    }
+
+    fn remove_old_downloads(folder: &Path, package: &str, kept: &[String]) -> io::Result<()> {
+        let mut failure = None;
+        let entries = match fs::read_dir(folder) {
+            Ok(entries) => entries,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
+            Err(error) => return Err(error),
+        };
+        for entry in entries {
+            let path = entry?.path();
+            let named = path.file_name().and_then(OsStr::to_str);
+            if !named.is_some_and(|name| is_old_download(name, package, kept)) {
+                continue;
+            }
+            let blob = match fs::read_link(&path) {
+                Ok(to) => Some(folder.join(to)),
+                Err(_not_a_link) => None,
+            };
+            let removed = fs::remove_file(&path).and_then(|()| match blob {
+                Some(blob) => match fs::remove_file(blob) {
+                    Err(error) if error.kind() != io::ErrorKind::NotFound => Err(error),
+                    Ok(()) | Err(_) => Ok(()),
+                },
+                None => Ok(()),
+            });
+            if let Err(error) = removed {
+                failure.get_or_insert(error);
+            }
+        }
+        failure.map_or(Ok(()), Err)
+    }
+
+    async fn cache(&self) -> Result<PathBuf, PackagesError> {
+        let output = self.brew(["--cache"]).await?;
+        if !output.status.success() {
+            return Err(refusal(&output));
+        }
+        let said = String::from_utf8_lossy(&output.stdout);
+        Ok(PathBuf::from(said.trim()))
+    }
+
     async fn put_back(&self, package: &str, keg: &Path) -> Result<(), PackagesError> {
         let now = self.keg(package);
         if now.as_ref().is_ok_and(|now| now == keg) {
@@ -269,6 +364,33 @@ impl Packages for Homebrew {
             ))),
             None => Ok(()),
         }
+    }
+
+    async fn clean_up(&self, before: &Kegs) -> Result<(), PackagesError> {
+        let cache = self.cache().await?;
+        let mut failure = None;
+        for package in self.installed() {
+            let kept = match self.kept_kegs(package, before) {
+                Ok(kept) => kept,
+                Err(error) => {
+                    failure.get_or_insert(unavailable(error));
+                    continue;
+                }
+            };
+            if let Err(error) = Self::remove_old_versions(&kept) {
+                failure.get_or_insert(unavailable(error));
+            }
+            let names = kept.iter().filter_map(|keg| keg.file_name()?.to_str());
+            let versions: Vec<String> = names
+                .map(|name| without_revision(name).to_owned())
+                .collect();
+            for folder in [cache.clone(), cache.join("downloads")] {
+                if let Err(error) = Self::remove_old_downloads(&folder, package, &versions) {
+                    failure.get_or_insert(unavailable(error));
+                }
+            }
+        }
+        failure.map_or(Ok(()), Err)
     }
 
     async fn roll_back(&self, before: &Kegs) -> Result<(), PackagesError> {
