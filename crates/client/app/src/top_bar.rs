@@ -725,6 +725,10 @@ fn pull_label(pull: &Pull, seen: &Seen) -> String {
     } else {
         format!("{place}, {}", pull.why)
     };
+    let aside = match pull.address {
+        Some(_) => format!("{aside} · Open"),
+        None => aside,
+    };
     format!("{}\n{aside}", short_title(&pull.title))
 }
 
@@ -732,11 +736,17 @@ fn question_label(asked: &Asked, seen: &Seen, now: UnixMillis) -> String {
     let since = asked
         .since
         .map(|since| format!("asked {} ago", age_label(now, since)));
+    let answerable = matches!(seen.window, Some(Window::App)).then(|| "Answer".to_owned());
     let aside = [project_words(seen, asked.project.as_ref()), since]
         .into_iter()
         .flatten()
         .collect::<Vec<_>>()
         .join(", ");
+    let aside = [Some(aside).filter(|aside| !aside.is_empty()), answerable]
+        .into_iter()
+        .flatten()
+        .collect::<Vec<_>>()
+        .join(" · ");
     if aside.is_empty() {
         return short_title(&asked.title);
     }

@@ -277,8 +277,8 @@ mod top_bar {
                 "Plumage",
                 "Connected to plumage.test:7777",
                 "Pull requests that need your approval (2)",
-                "[Sign in again without losing work\nPlumage #212, changes protected files]",
-                "[Drop the old session table\nHarbour !48, deletes or converts stored data]",
+                "[Sign in again without losing work\nPlumage #212, changes protected files · Open]",
+                "[Drop the old session table\nHarbour !48, deletes or converts stored data · Open]",
             ]
         );
         assert_eq!(lines(&panel)[5], "On this computer");
@@ -306,7 +306,7 @@ mod top_bar {
         asked(&scene, "one", "Rotate tokens", "stray");
         assert!(has(
             &scene.looked(),
-            "[Rotate tokens\nstray, asked 0 s ago]"
+            "[Rotate tokens\nstray, asked 0 s ago · Answer]"
         ));
     }
 
@@ -351,11 +351,14 @@ mod top_bar {
             .iter()
             .position(|row| row.ends_with("approval (7)"))
             .unwrap();
-        assert_eq!(rows[heading + 1], "[Pull\nPlumage #1, is risky]");
-        assert_eq!(rows[heading + 5], "[Pull\nPlumage #5, is risky]");
+        assert_eq!(rows[heading + 1], "[Pull\nPlumage #1, is risky · Open]");
+        assert_eq!(rows[heading + 5], "[Pull\nPlumage #5, is risky · Open]");
         assert_eq!(rows[heading + 6], "[and 2 more]");
         assert_eq!(rows[heading + 7], "Questions (5)");
-        assert_eq!(rows[heading + 12], "[Question\nPlumage, asked 0 s ago]");
+        assert_eq!(
+            rows[heading + 12],
+            "[Question\nPlumage, asked 0 s ago · Answer]"
+        );
         assert_eq!(rows[heading + 13], "On this computer");
         assert_eq!(scene.choose(Choice::MorePulls), Next::OpenQuestions);
 
@@ -437,8 +440,8 @@ mod top_bar {
                 "Plumage",
                 "Connected to plumage.test:7777",
                 "Questions (2)",
-                "[Rotate tokens\nPlumage, asked 0 s ago]",
-                "[Rotate keys\nHarbour, asked 0 s ago]",
+                "[Rotate tokens\nPlumage, asked 0 s ago · Answer]",
+                "[Rotate keys\nHarbour, asked 0 s ago · Answer]",
                 "On this computer",
             ]
         );
@@ -472,7 +475,7 @@ mod top_bar {
         answer("one-q1");
         assert!(has(
             &scene.looked(),
-            "[Rotate keys\nHarbour, asked 0 s ago]"
+            "[Rotate keys\nHarbour, asked 0 s ago · Answer]"
         ));
         scene.board.go_offline(true);
         assert_eq!(scene.looked().waiting, 0);
