@@ -414,7 +414,13 @@ class WorkTabs extends StatelessWidget {
       mainAxisSize: MainAxisSize.min,
       children: [
         if (working > 0) ...[
-          TextButton(onPressed: onWorking, child: Text('$working working now')),
+          TextButton(
+            style: TextButton.styleFrom(
+              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+            ),
+            onPressed: onWorking,
+            child: Text('$working working now'),
+          ),
           const SizedBox(width: 4),
         ],
         for (final choice in WorkView.values) ...[
