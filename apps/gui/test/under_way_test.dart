@@ -511,7 +511,7 @@ void main() {
       tester,
       underWayOf([
         project('Plumage', [moving]),
-      ]),
+      ], working: 3),
     );
 
     final bar = tester.getRect(
