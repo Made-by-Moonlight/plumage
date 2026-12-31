@@ -479,7 +479,7 @@ class HeaderBar extends StatelessWidget {
 
   Widget _bar(PlumageColors colors) {
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
+      padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 7.5),
       decoration: BoxDecoration(
         color: colors.panel,
         border: Border(bottom: BorderSide(color: colors.line)),
