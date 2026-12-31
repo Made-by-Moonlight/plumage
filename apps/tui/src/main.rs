@@ -628,6 +628,17 @@ enum AerieCommand {
         #[arg(long = "as", help = AS_PERSON)]
         person: Option<PlumeName>,
     },
+    #[command(
+        about = "Set how many sessions of Aerie a project allows in a day; 0 allows none. A \
+                 plume's question, stuck work or a repeated fault wakes Aerie only up to it. Only a \
+                 person does this."
+    )]
+    Limit {
+        project: ProjectId,
+        wakes_a_day: u32,
+        #[arg(long = "as", help = AS_PERSON)]
+        person: Option<PlumeName>,
+    },
     #[command(about = "Allow a kind of what Aerie does by itself in a project again.")]
     Allow {
         project: ProjectId,

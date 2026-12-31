@@ -109,6 +109,15 @@ pub struct WorkBrief {
     pub others: Vec<OtherWork>,
 }
 
+impl WorkBrief {
+    /// Whether the last message is the rule's that wakes Aerie, not a person's.
+    pub fn woken_by_rule(&self) -> bool {
+        self.messages
+            .last()
+            .is_some_and(|last| last.by.as_str() == plumage_kernel::AERIE_WAKER)
+    }
+}
+
 /// An idea from an issue, as a person sees it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct IdeaView {
@@ -525,6 +534,15 @@ pub trait ProjectApi: Send + Sync {
         allowed: bool,
         by: &PlumeName,
     ) -> impl Future<Output = Result<AerieSwitches, ProjectApiError>> + Send;
+
+    /// Sets how many sessions of Aerie the project allows in a day, for `by`; zero allows none.
+    /// Refused with `NotAPerson` for a plume or a designer. Gives the limit now set.
+    fn set_aerie_limit(
+        &self,
+        project: &ProjectId,
+        wakes_a_day: u32,
+        by: &PlumeName,
+    ) -> impl Future<Output = Result<u32, ProjectApiError>> + Send;
 
     /// Keeps what Aerie did by itself. Refused with `AerieTurnedOff` when a person turned that kind
     /// off for the project.
