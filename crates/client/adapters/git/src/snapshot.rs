@@ -4,7 +4,7 @@ use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::path::{Path, PathBuf};
 
 use plumage_client_app::{Leftovers, Reach, SavedKind, SavedWork, Submitted};
-use plumage_kernel::{BranchName, CommitId, PlumeName};
+use plumage_kernel::{BranchName, CommitId, Line, PlumeName};
 
 use crate::command::Git;
 use crate::disk::{self, Lock};
@@ -120,7 +120,7 @@ fn index_lines<'e>(entries: impl Iterator<Item = (&'e Vec<u8>, &'e Entry)>) -> V
 }
 
 impl<'a> Snapshot<'a> {
-    pub async fn submit(&self) -> Result<Submitted, Trouble> {
+    pub async fn submit(&self, subject: Option<&Line>) -> Result<Submitted, Trouble> {
         let tree = self.tree.to_owned();
         let (found, repos) = disk::aside(self.lock, move || {
             Ok((
@@ -150,20 +150,31 @@ impl<'a> Snapshot<'a> {
         let merge_open = !found.unfinished.is_empty() || self.has_conflicts(&view).await?;
         if merge_open {
             return Ok(Submitted {
-                commit: None,
                 merge_open: true,
+                ..Submitted::default()
             });
         }
         let files = self.files(&view, &indexed, &repos).await?;
-        let commit = self.submitted_work(&view, &head, &files.tree).await?;
+        let (tree, date) = self.about(&view, &head).await?;
+        let commit = if files.tree == tree {
+            head
+        } else if let Some(subject) = subject {
+            self.submitted_work(&view, &head, &files.tree, &date, subject)
+                .await?
+        } else {
+            return Ok(Submitted {
+                uncommitted: self.changed_between(&view, &tree, &files.tree).await?,
+                ..Submitted::default()
+            });
+        };
         view.offer(&commit).await?;
-        self.mirror.receive(&view.dir, self.plume).await?;
+        view.hand_over(self.mirror, self.plume).await?;
         if !self.mirror.is_on_remote(&commit).await? {
             self.mirror.keep_submitted(&commit).await?;
         }
         Ok(Submitted {
             commit: Some(commit),
-            merge_open: false,
+            ..Submitted::default()
         })
     }
 
@@ -233,8 +244,12 @@ impl<'a> Snapshot<'a> {
         } else {
             self.held.start.clone()
         };
-        let own = self.changed_between(view, &base, work).await?;
-        let main = self.changed_between(view, &base, default).await?;
+        let own = self
+            .changed_between(view, base.as_str(), work.as_str())
+            .await?;
+        let main = self
+            .changed_between(view, base.as_str(), default.as_str())
+            .await?;
         Ok(Reach {
             own,
             main,
@@ -245,13 +260,20 @@ impl<'a> Snapshot<'a> {
     async fn changed_between(
         &self,
         view: &View<'a>,
-        from: &CommitId,
-        to: &CommitId,
+        from: &str,
+        to: &str,
     ) -> Result<Vec<String>, Trouble> {
         let listed = view
-            .call(&["diff", "--name-only", "--no-renames", "--no-ext-diff", "-z"])
-            .arg(from.as_str())
-            .arg(to.as_str());
+            .call(&[
+                "diff",
+                "--name-only",
+                "--no-renames",
+                "--no-ext-diff",
+                "--ignore-submodules=none",
+                "-z",
+            ])
+            .arg(from)
+            .arg(to);
         let listed = self.git.run(listed).await?;
         let mut files: Vec<String> = paths(&listed.output)
             .iter()
@@ -276,7 +298,7 @@ impl<'a> Snapshot<'a> {
         for (commit, _kind) in &wanted {
             view.offer(commit).await?;
         }
-        self.mirror.receive(&view.dir, self.plume).await?;
+        view.hand_over(self.mirror, self.plume).await?;
 
         let mut saved = Vec::new();
         for (commit, kind) in wanted {
@@ -342,6 +364,21 @@ impl<'a> Snapshot<'a> {
         }
     }
 
+    async fn known_index(&self, view: &View<'a>, index: &Path) -> Result<Option<Entries>, Trouble> {
+        if !disk::copy_with_its_time(&disk::index_beside(self.tree), index)? {
+            return Ok(None);
+        }
+        let listed = self
+            .git
+            .ask(view.call(&["ls-files", "--stage", "-z"]).with_index(index))
+            .await?;
+        let known = listed.success.then(|| entries(&listed.output)).flatten();
+        if known.is_none() {
+            disk::remove(index)?;
+        }
+        Ok(known)
+    }
+
     async fn has_conflicts(&self, view: &View<'a>) -> Result<bool, Trouble> {
         let unmerged = view
             .call(&["ls-files", "--unmerged", "-z"])
@@ -381,7 +418,21 @@ impl<'a> Snapshot<'a> {
         let plain = indexed
             .iter()
             .filter(|(_, entry)| entry.mode != LINK_TO_REPO);
-        self.fill(view, &index, index_lines(plain)).await?;
+        let mut filling = index_lines(plain.clone());
+        if let Some(known) = self.known_index(view, &index).await? {
+            let gone = Entry {
+                mode: "0".to_owned(),
+                id: "0".repeat(self.held.start.as_str().len()),
+            };
+            let absent = known
+                .keys()
+                .filter(|path| !indexed.contains_key(*path))
+                .map(|path| (path, &gone));
+            filling = index_lines(
+                absent.chain(plain.filter(|(path, entry)| known.get(*path) != Some(*entry))),
+            );
+        }
+        self.fill(view, &index, filling).await?;
 
         let mut chosen = b".\0".to_vec();
         let mut holds_repos = false;
@@ -455,25 +506,24 @@ impl<'a> Snapshot<'a> {
         view: &View<'a>,
         head: &CommitId,
         files: &str,
+        date: &str,
+        subject: &Line,
     ) -> Result<CommitId, Trouble> {
-        let about = view.call(&["show", "--no-patch", "--format=%T %ct", head.as_str()]);
-        let about = self.git.run(about).await?;
-        let text = about.text();
-        let Some((tree, seconds)) = text.split_once(' ') else {
-            return Err(about.strange());
-        };
-        if files == tree {
-            return Ok(head.clone());
-        }
-        let date = format!("@{seconds} +0000");
-        let item = &self.held.item;
         let plume = self.plume;
-        let message =
-            format!("Submitted work on {item}\n\nCommitted from the workspace of {plume}.");
+        let message = format!("{subject}\n\nCommitted from the workspace of {plume}.");
         let commit = view
             .call(&["commit-tree", files, "-p", head.as_str(), "-m", &message])
-            .dated(&date);
+            .dated(date);
         commit_in(self.git.run(commit).await?)
+    }
+
+    async fn about(&self, view: &View<'a>, commit: &CommitId) -> Result<(String, String), Trouble> {
+        let about = view.call(&["show", "--no-patch", "--format=%T %ct", commit.as_str()]);
+        let about = self.git.run(about).await?;
+        match about.text().split_once(' ') {
+            Some((tree, seconds)) => Ok((tree.to_owned(), format!("@{seconds} +0000"))),
+            None => Err(about.strange()),
+        }
     }
 
     async fn matches_submitted(
@@ -517,13 +567,7 @@ impl<'a> Snapshot<'a> {
         files: &str,
         unfinished: bool,
     ) -> Result<CommitId, Trouble> {
-        let about = view.call(&["show", "--no-patch", "--format=%T %ct", head.as_str()]);
-        let about = self.git.run(about).await?;
-        let text = about.text();
-        let Some((tree, seconds)) = text.split_once(' ') else {
-            return Err(about.strange());
-        };
-        let date = format!("@{seconds} +0000");
+        let (tree, date) = self.about(view, head).await?;
         let item = &self.held.item;
         let plume = self.plume;
         let middle = if unfinished {
@@ -532,7 +576,7 @@ impl<'a> Snapshot<'a> {
             ""
         };
         let mut tip = head.clone();
-        let mut last = tree;
+        let mut last = tree.as_str();
         for (next, title) in [(staged, "Staged work on"), (files, "Unfinished work on")] {
             let worth_its_own = next == files || staged != files;
             if next == last || !worth_its_own {

@@ -1,6 +1,6 @@
 use plumage_backend_app::UsageStore;
-use plumage_backend_domain::{DesignUsage, ModelPrice, SessionUsage};
-use plumage_kernel::{ItemName, Micros, PlumeName, ThreadId, TokenUsage, UnixMillis};
+use plumage_backend_domain::{DesignUsage, MarkedStep, ModelPrice, SessionUsage};
+use plumage_kernel::{ItemName, Micros, PlumeName, StepKind, TokenUsage, UnixMillis, WorkId};
 
 pub use crate::item_store_contract::Breach;
 use crate::item_store_contract::{ensure, must};
@@ -21,6 +21,7 @@ fn report(
         plume: valid(PlumeName::parse("wren"))?,
         session: session.to_owned(),
         started_at: UnixMillis::new(started),
+        ended_at: None,
         harness: "claude".to_owned(),
         model: model.map(str::to_owned),
         usage,
@@ -72,16 +73,17 @@ async fn knows_no_runs_of_an_item_nobody_reported<S: UsageStore>(store: &S) -> R
 }
 
 fn design_report(
-    thread: &str,
+    work: &str,
     session: &str,
     started: i64,
     usage: Option<TokenUsage>,
 ) -> Result<DesignUsage, Breach> {
     Ok(DesignUsage {
-        thread: valid(ThreadId::parse(thread))?,
+        work: valid(WorkId::parse(work))?,
         plume: valid(PlumeName::parse("finch"))?,
         session: session.to_owned(),
         started_at: UnixMillis::new(started),
+        ended_at: None,
         harness: "claude".to_owned(),
         model: Some("m".to_owned()),
         usage,
@@ -95,14 +97,14 @@ async fn keeps_the_last_design_report_of_each_run<S: UsageStore>(store: &S) -> R
         design_report("frame-it", "d1", 10, Some(tokens(1)))?,
         design_report("frame-it", "d2", 20, Some(tokens(7)))?,
         design_report("frame-it", "d1", 30, None)?,
-        design_report("other-thread", "d1", 10, Some(tokens(9)))?,
+        design_report("other-work", "d1", 10, Some(tokens(9)))?,
     ];
     for report in &reports {
         must(store.record_design_usage(report).await, check)?;
     }
     let found = must(
         store
-            .design_usages(&valid(ThreadId::parse("frame-it"))?)
+            .design_usages(&valid(WorkId::parse("frame-it"))?)
             .await,
         check,
     )?;
@@ -117,12 +119,12 @@ async fn keeps_the_last_design_report_of_each_run<S: UsageStore>(store: &S) -> R
 async fn lists_only_the_runs_that_started_since_a_time<S: UsageStore>(
     store: &S,
 ) -> Result<(), Breach> {
-    let check = "lists only the runs, of items and threads, that started since a time";
+    let check = "lists only the runs, of items and work, that started since a time";
     let before = report("since-item", "s1", 1_000_000, Some("m"), Some(tokens(1)))?;
     let at = report("since-item", "s2", 2_000_000, Some("m"), Some(tokens(2)))?;
     let after = report("since-item", "s3", 3_000_000, None, None)?;
-    let design_before = design_report("since-thread", "d1", 1_999_999, Some(tokens(3)))?;
-    let design_at = design_report("since-thread", "d2", 2_000_000, None)?;
+    let design_before = design_report("since-work", "d1", 1_999_999, Some(tokens(3)))?;
+    let design_at = design_report("since-work", "d2", 2_000_000, None)?;
     for run in [&after, &before, &at] {
         must(store.record_usage(run).await, check)?;
     }
@@ -171,10 +173,119 @@ async fn replaces_the_price_of_a_model<S: UsageStore>(store: &S) -> Result<(), B
     ensure(found == [&price("contract-model", 2, 9)], check, &found)
 }
 
+async fn keeps_when_a_run_ended<S: UsageStore>(store: &S) -> Result<(), Breach> {
+    let check = "keeps when a run ended, and replaces it with the last report";
+    let item = valid(ItemName::parse("ended-item"))?;
+    let mut run = report("ended-item", "s1", 10, Some("m"), None)?;
+    must(store.record_usage(&run).await, check)?;
+    run.ended_at = Some(UnixMillis::new(25));
+    must(store.record_usage(&run).await, check)?;
+    let found = must(store.usages(&item).await, check)?;
+    ensure(found == [run], check, &found)?;
+    let mut design = design_report("ended-work", "d1", 10, None)?;
+    design.ended_at = Some(UnixMillis::new(12));
+    must(store.record_design_usage(&design).await, check)?;
+    let found = must(
+        store
+            .design_usages(&valid(WorkId::parse("ended-work"))?)
+            .await,
+        check,
+    )?;
+    ensure(found == [design], check, &found)
+}
+
+async fn keeps_the_steps_of_an_item<S: UsageStore>(store: &S) -> Result<(), Breach> {
+    let check = "keeps each step of an item with its end, and opens no second step of a kind";
+    let item = valid(ItemName::parse("stepped-item"))?;
+    let other = valid(ItemName::parse("other-stepped-item"))?;
+    let at = UnixMillis::new;
+    must(
+        store
+            .begin_step(&item, StepKind::WaitingForPerson, at(10))
+            .await,
+        check,
+    )?;
+    must(
+        store
+            .begin_step(&item, StepKind::WaitingForPerson, at(11))
+            .await,
+        check,
+    )?;
+    must(
+        store
+            .begin_step(&other, StepKind::WaitingForPerson, at(12))
+            .await,
+        check,
+    )?;
+    must(
+        store
+            .end_steps(&item, StepKind::WaitingForPerson, at(20))
+            .await,
+        check,
+    )?;
+    must(
+        store
+            .end_steps(&item, StepKind::WaitingForPerson, at(30))
+            .await,
+        check,
+    )?;
+    must(
+        store.begin_step(&item, StepKind::Merged, at(40)).await,
+        check,
+    )?;
+    let found = must(store.marked_steps(&item).await, check)?;
+    let expected = [
+        MarkedStep {
+            kind: StepKind::WaitingForPerson,
+            started_at: at(10),
+            ended_at: Some(at(20)),
+        },
+        MarkedStep {
+            kind: StepKind::Merged,
+            started_at: at(40),
+            ended_at: None,
+        },
+    ];
+    ensure(found == expected, check, &found)
+}
+
+async fn keeps_steps_of_one_kind_that_begin_in_the_same_millisecond<S: UsageStore>(
+    store: &S,
+) -> Result<(), Breach> {
+    let check = "keeps every step of a kind, also when they begin in the same millisecond";
+    let item = valid(ItemName::parse("same-millisecond-item"))?;
+    let at = UnixMillis::new;
+    for _ in 0..2 {
+        must(
+            store.begin_step(&item, StepKind::Waiting, at(5)).await,
+            check,
+        )?;
+        must(
+            store.end_steps(&item, StepKind::Waiting, at(5)).await,
+            check,
+        )?;
+    }
+    must(
+        store.begin_step(&item, StepKind::Waiting, at(5)).await,
+        check,
+    )?;
+    let found = must(store.marked_steps(&item).await, check)?;
+    let step = |ended_at| MarkedStep {
+        kind: StepKind::Waiting,
+        started_at: at(5),
+        ended_at,
+    };
+    let expected = [step(Some(at(5))), step(Some(at(5))), step(None)];
+    ensure(found == expected, check, &found)
+}
+
 pub async fn run<S: UsageStore>(store: &S) -> Result<(), Breach> {
     keeps_the_last_report_of_each_run(store).await?;
     knows_no_runs_of_an_item_nobody_reported(store).await?;
     keeps_the_last_design_report_of_each_run(store).await?;
+    keeps_when_a_run_ended(store).await?;
+    keeps_the_steps_of_an_item(store).await?;
+    keeps_steps_of_one_kind_that_begin_in_the_same_millisecond(store).await?;
     lists_only_the_runs_that_started_since_a_time(store).await?;
     orders_prices_by_model(store).await?;
     replaces_the_price_of_a_model(store).await

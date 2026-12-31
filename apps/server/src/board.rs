@@ -2,12 +2,12 @@ use std::collections::BTreeSet;
 use std::sync::Arc;
 
 use plumage_backend_app::{
-    ActOnClaim, AddItem, AllowItem, AnswerQuestion, AskQuestion, AssignItem, ClaimAction,
-    ClaimItem, Clock, DeleteItems, EditItem, GetItem, ItemStore, ListBoard, ListPlumeCosts,
-    ListPlumes, ListPrices, ListQuestions, NewItem, OfferAgain, OpenRework, PresenceStore,
-    ReadLinkedIssues, ReportChecks, ReportDesignUsage, ReportStatus, ReportUsage, RequestContext,
-    SaveProgress, SetPrice, SplitItem, Submission, SubmitItem, SuggestItem, ThreadStore, Tracker,
-    UsageStore, WithdrawItem, WithdrawQuestion,
+    ActOnClaim, AddItem, AllowItem, AnswerQuestion, AskQuestion, AssignItem, ChatStore,
+    ClaimAction, ClaimItem, Clock, DeleteItems, EditItem, GetItem, IdeaStore, ItemStore, ListBoard,
+    ListPlumeCosts, ListPlumes, ListPrices, ListQuestions, NewItem, OfferAgain, OpenRework,
+    PresenceStore, ReadLinkedIssues, ReportChecks, ReportDesignUsage, ReportMerge, ReportStatus,
+    ReportUsage, RequestContext, SaveProgress, SetPrice, SplitItem, Submission, SubmitItem,
+    SuggestItem, Tracker, UsageStore, VerifyAgain, WithdrawItem, WithdrawQuestion,
 };
 use plumage_backend_domain::{
     Asking, Assignee, CheckRuns, ClaimLimits, DefaultChecks, Item, ProgressNote, Task,
@@ -326,8 +326,11 @@ fn handed_in(request: &pb::SubmitItemRequest) -> Result<HandedIn, Status> {
     let summary = reader.one("summary", Prose::parse(&request.summary));
     let final_commit = reader.optional("final_commit", &request.final_commit, CommitId::parse);
     let verdict = reader.one("verdict", wire::verdict(request.verdict));
-    match (item, plume, summary, verdict) {
-        (Some(item), Some(plume), Some(summary), Some(verdict)) if reader.violations.is_empty() => {
+    let results = reader.one("results", wire::results(request.results.as_ref()));
+    match (item, plume, summary, verdict, results) {
+        (Some(item), Some(plume), Some(summary), Some(verdict), Some(results))
+            if reader.violations.is_empty() =>
+        {
             Ok(HandedIn {
                 item,
                 plume,
@@ -335,6 +338,7 @@ fn handed_in(request: &pb::SubmitItemRequest) -> Result<HandedIn, Status> {
                     summary,
                     final_commit,
                     verdict,
+                    results,
                 },
             })
         }
@@ -371,7 +375,7 @@ fn tested(request: &pb::ReportChecksRequest) -> Result<Tested, Status> {
 
 impl<S, C, T> BoardHandler<S, C, T>
 where
-    S: ItemStore + ThreadStore + PresenceStore + UsageStore + 'static,
+    S: ItemStore + ChatStore + IdeaStore + PresenceStore + UsageStore + 'static,
     C: Clock + 'static,
     T: Tracker + 'static,
 {
@@ -403,7 +407,7 @@ where
 #[tonic::async_trait]
 impl<S, C, T> BoardService for BoardHandler<S, C, T>
 where
-    S: ItemStore + ThreadStore + PresenceStore + UsageStore + 'static,
+    S: ItemStore + ChatStore + IdeaStore + PresenceStore + UsageStore + 'static,
     C: Clock + 'static,
     T: Tracker + 'static,
 {
@@ -424,12 +428,23 @@ where
                 .items
                 .iter()
                 .map(|item| {
-                    wire::waiting(
-                        item,
-                        board.waits_on_withdrawn.get(&item.name),
-                        board.verified.contains(&item.name),
+                    wire::behind_suspended(
+                        wire::waiting(
+                            item,
+                            board.waits_on_withdrawn.get(&item.name),
+                            board.verified.contains(&item.name),
+                            board.repo_gaps.get(&item.name),
+                            &board.in_progress,
+                            board.awaiting_design.contains(&item.name),
+                        ),
+                        board.waits_on_suspended.get(&item.name),
                     )
                 })
+                .collect(),
+            removed_after_closed_pull: board
+                .removed_after_closed_pull
+                .iter()
+                .map(ToString::to_string)
                 .collect(),
         }))
     }
@@ -611,8 +626,17 @@ where
         &self,
         request: Request<pb::PauseClaimRequest>,
     ) -> Result<Response<pb::PauseClaimResponse>, Status> {
-        let pb::PauseClaimRequest { name, plume } = request.get_ref();
-        let item = self.act(name, plume, ClaimAction::Pause).await?;
+        let pb::PauseClaimRequest {
+            name,
+            plume,
+            awaits_checks,
+        } = request.get_ref();
+        let action = if *awaits_checks {
+            ClaimAction::AwaitChecks
+        } else {
+            ClaimAction::Pause
+        };
+        let item = self.act(name, plume, action).await?;
         Ok(Response::new(pb::PauseClaimResponse {
             item: Some(wire::item(&item)),
         }))
@@ -817,6 +841,7 @@ where
             .map_err(|violation| status::invalid(&[violation]))?;
         let item = AllowItem {
             store: &*self.store,
+            clock: &*self.clock,
         }
         .run(&name)
         .await
@@ -852,20 +877,72 @@ where
         let work = reader.one("work", ItemName::parse(&request.work));
         let commit = reader.one("commit", CommitId::parse(&request.commit));
         let reason = reader.one("reason", wire::rework_reason(request.reason));
+        let why = reader.one("why", Prose::parse(&request.why));
         let by = reader.one("by", PlumeName::parse(&request.by));
-        let (Some(work), Some(commit), Some(reason), Some(by)) = (work, commit, reason, by) else {
+        let (Some(work), Some(commit), Some(reason), Some(why), Some(by)) =
+            (work, commit, reason, why, by)
+        else {
             return Err(status::invalid(&reader.violations));
         };
         let rework = OpenRework {
             store: &*self.store,
             clock: &*self.clock,
         }
-        .run(&work, &commit, reason, &by)
+        .run(&work, &commit, reason, &why, &by)
         .await
         .map_err(|error| status::open_rework(&error))?;
         Ok(Response::new(pb::OpenReworkResponse {
             rework: rework.to_string(),
         }))
+    }
+
+    async fn verify_again(
+        &self,
+        request: Request<pb::VerifyAgainRequest>,
+    ) -> Result<Response<pb::VerifyAgainResponse>, Status> {
+        let request = request.get_ref();
+        let mut reader = Reader::default();
+        let work = reader.one("work", ItemName::parse(&request.work));
+        let commit = reader.one("commit", CommitId::parse(&request.commit));
+        let reason = reader.one("reason", wire::verify_again_reason(request.reason));
+        let by = reader.one("by", PlumeName::parse(&request.by));
+        let (Some(work), Some(commit), Some(reason), Some(by)) = (work, commit, reason, by) else {
+            return Err(status::invalid(&reader.violations));
+        };
+        let verification = VerifyAgain {
+            store: &*self.store,
+            clock: &*self.clock,
+        }
+        .run(&work, &commit, reason, &by)
+        .await
+        .map_err(|error| status::verify_again(&error))?;
+        Ok(Response::new(pb::VerifyAgainResponse {
+            verification: verification.to_string(),
+        }))
+    }
+
+    async fn report_merge(
+        &self,
+        request: Request<pb::ReportMergeRequest>,
+    ) -> Result<Response<pb::ReportMergeResponse>, Status> {
+        let request = request.get_ref();
+        let mut reader = Reader::default();
+        let item = reader.one("item", ItemName::parse(&request.item));
+        let wait = reader.merge_wait(request.wait.as_ref());
+        let Some(item) = item else {
+            return Err(status::invalid(&reader.violations));
+        };
+        if !reader.violations.is_empty() {
+            return Err(status::invalid(&reader.violations));
+        }
+        ReportMerge {
+            store: &*self.store,
+            clock: &*self.clock,
+        }
+        .run(&item, wait)
+        .await
+        .map_err(|error| status::report_merge(&error))?;
+        Ok(Response::new(pb::ReportMergeResponse {}))
     }
 
     async fn report_usage(

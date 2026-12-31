@@ -74,7 +74,7 @@ depend on ports, never the reverse.
 ```
    driving adapters                               driven adapters
    apps/{tui,tray,roost} ──┐                ┌── client/adapters/api (gRPC → server)
-   client/bridge ← apps/gui┤                ├── client/adapters/{records,control,systemd}
+   client/bridge ← apps/gui┤                ├── client/adapters/{records,control,systemd,homebrew}
                            ▼                ├── client/adapters/acp (agent harnesses)
                            │                ├── client/adapters/git (plumes' workspaces)
                            │                ├── client/adapters/mcp (the agents' tools)
@@ -347,9 +347,11 @@ So prose is fixed and small, and enforced by `just check`:
   against the base commit. If any path under `[guarded]` in
   `tools/rules.toml` changed (the checker, its rules, lint and toolchain
   config, CI, agent settings, the allowed prose), it mentions the owners and
-  shows the diff: as one updated comment on a pull request, or as a new issue
-  for a direct push to `main`. It doesn't block anything; it makes sure a
-  loosened rule can't land unnoticed. `just guarded-diff` previews it locally.
+  shows the diff as one updated comment on a pull request. A push to `main`
+  opens no issue: Plumage holds work that changes guarded files at the gate
+  Your approval before it merges. The workflow doesn't block anything; it
+  makes sure a loosened rule can't land unnoticed. `just guarded-diff`
+  previews it locally.
 
 ## 11. Open questions
 
@@ -541,8 +543,14 @@ So prose is fixed and small, and enforced by `just check`:
   reported check waits 10 minutes for one, in case no workflow covers what it changes.
 - Trouble with the server, the git remote or its login never counts against an
   item or a plume. The work is kept and tried again after 5 seconds to 10 minutes.
-- The roost goes on renewing the claim on a submitted item, because a lapsed claim
-  would offer finished work to another plume. The plume starts no agent meanwhile.
+- Work that waits for its forge does not hold its plume up. It moves from the plume's `Duty`
+  to `PlumeRecord.waiting`, and `Tender` asks the forge about it beside the plume's `Keeper`.
+  A claim that waits for checks is `Paused` with `for_checks`: nobody else is offered the item,
+  and its plume may be assigned another. At most two handed in items of a plume wait at once.
+- A plume takes back what failed its checks, and then the rework of what it could not merge,
+  before anything new. What waits is asked of the board and the forge anew after a restart.
+- Work is merged one at a time in each repo, priority first and then what waits longest. Only
+  the first in line is looked at and brought up to date with the default branch.
 - `crates/simulation/tests/roost.rs` kills a real roost process and restarts it.
 
 ### Built in the pause slice
@@ -727,59 +735,45 @@ Not built. Decided after plume registration and usage-limit handling, whose shap
   compare with the plume record, with tests for older roosts); `show-unserved-harness` (the waiting
   reason in the CLI, TUI and app); `release-limited-items-without-a-wish` (keeper releases an
   unpinned item on `Trouble::UsageLimit`, simulation test); `pick-harness-in-the-app` (item sheet
-  and thread draft fields).
+  and the proposal's draft fields).
 
-### Built in the design threads slice
+### Built in the design chat slice
 
-- A thread is a record of its own in `kernel`: a title, tags, a repo, messages, decisions
-  and drafts. Its id comes from its title, such as `plume-identity`. Every change is one
-  conditional write of the whole thread, retried a few times like an item's.
-- A decision says what was decided, why, and what else was considered, with an id such as
-  `plume-identity-d1`. Wording it again appends; the latest holds and the earlier ones are
-  shown. Recording the same wording twice gives back the first.
-- A draft has everything `plumage add` takes for work and names the decision it carries
-  out. Verifications are not drafted: checks passing opens them as they do for any work.
-- Sending turns every draft into an item in the same transaction as the thread's change,
-  or none. Each item keeps the free-text `Links.decision` and gets `Links.decided_in`. A
-  sent draft stays in the thread as sent, so sending again adds nothing.
-- `whoami` puts the decision, with its reasons and what was not taken, above the notes.
-- A question about an item from a thread shows in that thread. `DecideQuestion` answers it
-  and records a decision in one go; answering anywhere else is unchanged.
-- `DesignService` is a new service beside `BoardService`, and the rest is new fields, so
-  older clients and roosts keep working. A newer client against an older server is told
-  the server answered in a way it does not understand.
-- People write in a thread under their login name or `--as`. The design agent came next.
-
-### Built in the design agent slice
-
-- A plume is a builder or a designer, chosen when it is added: `plumage spawn NAME
-  --designer`. A designer takes no items. It answers in threads whose design agent is on,
-  in its repo or in none. Its record keeps the role, and its spawn is a request older
-  roosts do not know, so they refuse a designer rather than run it as a builder.
-- A thread with the switch on waits for a reply whenever a person writes. The server
-  holds the reply for one designer at a time on the claim lease: `TakeReply` gives a plume
-  the thread it holds, else the one that waited longest. `KeepReply` renews or lets go.
-  A hold that lapses is free for any designer. A person who writes meanwhile is answered
-  by the next reply.
-- The roost takes the reply before a harness starts, so a designer with nothing to answer
-  costs nothing. Each reply gets one session in a fresh checkout of the latest default
-  branch, apart from the workspace and deleted afterwards, so nothing it writes or commits
-  is kept. The session is prompted like any other and gets the thread from `whoami`. Its
-  one tool is `reply`. Pausing ends the session and lets go of the reply; a paused roost
-  takes none. After three sessions without a reply the roost writes one for the plume
-  saying it stopped trying, which ends the wait until a person writes again.
-- A reply is a message marked as the designer's, with at most one proposal: a decision
-  and drafts that carry it out, or drafts for a decision the thread has. The domain
-  refuses any plume that wrote as a thread's designer when it decides, edits, sends or
-  accepts there (`OnlyProposes`), so a designer can put nothing on the board itself.
-- Accepting a proposal records its decision under the person's name, as they edited it,
-  and makes its drafts ordinary drafts that name it. Discarding keeps it in the thread as
-  put aside. Both are safe to repeat for the same person.
-- `TakeReply` notes when each designer asked, per repo. The app says plainly that nobody
-  will reply if no designer for the thread's repo asked in the last 90 seconds: none was
-  added, or all are paused or stopped.
-- Every change to the protocol is a new RPC, field or error reason. An older roost never
-  asks for replies; older clients see designer messages as messages and no proposals.
+- Each project has one chat, and every message in it is filed under a piece of the project's work.
+  A message sent in the main chat, without work, starts its own thread, kept at once under new
+  unfiled work; the designer answers in that thread and only gives it a title, and never moves a
+  message to other work. A message sent in a thread stays in it.
+- A decision says what was decided, why, and what else was considered, with an id from its work
+  such as `plume-identity-d1`. Wording it again appends; the latest holds and the earlier ones are
+  shown. Each item it puts on the board keeps `Links.decided_in`, and `whoami` puts the decision,
+  with its reasons and what was not taken, above the notes.
+- An item's project is `Links.project`, apart from the decision, so work added with the command has
+  one too. `belongs_to` decides it when an item is added; migration 0047 gave the items already
+  there one by the same rules. A repo is not tied to a project: two may share one.
+- A suspension is a row of its own, never written on the items: the store fills in `Item.suspended`
+  on every read. Suspending bumps the revision of the project's items, so a claim read just before
+  it fails and is tried again. Clocks are not stopped but shifted: while suspended, a lease, pause or
+  wait is read as if no time passed since, and taking the project up again writes the shift down.
+  Roosts learn of it from the answer when they ask for work or renew a claim.
+- A plume is a builder or a designer, chosen when it is added: `plumage spawn NAME --designer`. A
+  designer takes no items. `TakeChatReply` gives it the work it holds, else the work that waited
+  longest, on the claim lease; `KeepChatReply` renews or lets go. Each ask notes the designer with
+  the roost's repos, its tags and its craft, so people see it among the plumes.
+- The roost takes the work before a harness starts, so a designer with nothing to answer costs
+  nothing. Each answer gets one session that reads a fresh checkout of the roost's repos, thrown
+  away afterwards. After three sessions without an answer the roost writes one saying it stopped
+  trying, which ends the wait until a person writes again.
+- An answer may propose a decision and drafts that carry it out. A person accepts it as their own
+  in one step that records the decision and puts the drafts on the board, all or none; putting it
+  aside keeps it in the chat. Both are safe to repeat, and a designer puts nothing on the board.
+- What a designer's sessions cost is reported against the work (`ReportDesignUsageRequest.work`).
+  An item that its work sent alone counts that cost as its own; work that sent several shows it
+  apart, shared by them.
+- Migration 0031 moves the design written before the chat into the project `plumage`, started if
+  missing. Each earlier conversation becomes one piece of archived work, done if it was closed,
+  keeping every message, decision and wording, proposal, draft and question, and every item still
+  opens the decision it carries out under that decision's new id. The old tables and service are
+  gone, and the wire keeps their field numbers and names reserved.
 
 ### Built in the toolchain slice
 
@@ -821,7 +815,7 @@ Not built. Decided after plume registration and usage-limit handling, whose shap
   `repo list` and `repo remove NAME`, which `RoostControlError::RepoInUse` refuses while a plume
   holds an item there. Removing only stops new work; workspaces and the shared copy stay on disk.
   `plumage spawn` needs no repo; `--repo` and `--remote` still work and add the repo first.
-- `AssignItem` and `TakeReply` gained a repeated `repos`; the server takes `repo` and `repos`
+- `AssignItem` gained a repeated `repos`; the server takes `repo` and `repos`
   together, and a roost puts its first repo in `repo` for older servers. `Backlog` offers an item
   only to a roost with its repo and every repo it reads, so an older roost never gets an item it
   cannot check out. Designers are noted per repo (migration 0010).
@@ -836,37 +830,21 @@ Not built. Decided after plume registration and usage-limit handling, whose shap
   `GetItem` returns them with the repos an item needs, and an open item that waits on a repo no
   roost asked about in ten minutes says so in `plumage show` and the app's item sheet.
 
-### Built in the free-form design slice
+### Built in the self-updating slice
 
-- Starting a thread asks only what the person wants to work out. `StartThreadRequest.title` may be
-  empty when it has text: the thread is then named after its first words (`kernel`
-  `Title::from_words`) and marked `untitled`, and its id comes from that name and never changes.
-  A designer answers every new thread; `design_agent` in the request is ignored, and
-  `plumage design-agent --off` still turns it off for one thread.
-- `FileThread` sets any of a thread's title, tags, repo and the repos it reads, and leaves the
-  rest; `SetThreadReads` is now a filing of reads alone. A person files with `plumage edit-thread`
-  or the app's Name and file; a designer with its `file_thread` tool, before `reply`. Filing does
-  not reach the board, so the designer may do it, and the person sees and can change it.
-- `untitled` is a new field and column (migration 0013), so older clients see the first words as
-  the title. An older server refuses a thread without a title and knows no `FileThread`; the
-  client then says the server is older than it.
-
-### Built in the big-picture slice
-
-- `Thread.kind` is `FEATURE` (the default, `THREAD_KIND_UNSPECIFIED` on the wire) or
-  `BIG_PICTURE`. `OpenBigPicture` returns the one big-picture thread, starting it under the
-  person's name the first time; its id is `big-picture`, numbered past any feature thread that
-  took the name. A designer answers in it like any thread.
-- The big picture records decisions but drafts no work: `DraftWork` and a reply that proposes
-  drafts there fail with `ERROR_REASON_BIG_PICTURE`. A designer proposes feature threads instead
-  (`Proposal.threads`, the reply tool's `threads`), each with a title, what it works out and the
-  decisions of the thread it follows. Any thread may propose them, to split a conversation.
-- Accepting such a proposal records its decision, then starts each feature thread under the
-  accepting person, with `about` as its first message and following the decisions named plus the
-  one just recorded. A person starts one directly with `StartThreadRequest.follows`
-  (`plumage new-thread --follows`, the app's "Start a feature from this" on a big-picture
-  decision); every followed decision must exist.
-- `Thread.follows` is shown in the thread, and the lineage puts it on each decision the thread
-  records (`DecisionNode.follows`), so the Atlas inspector says what a decision follows. The graph
-  draws no edge for it yet.
-- Migration 0014 adds `threads.kind`, `threads.follows` and `proposed_threads`.
+- The icon keeps Plumage up to date, because it already stops and starts Plumage's services and
+  can tell the person. It does so only if it was installed by Homebrew and knows the services.
+  `Updater` in `client/app` holds every step behind ports: `Packages`, `BoardBackup`,
+  `UpdateNotes` and `ServiceManager`. `client/adapters/homebrew` implements the first two.
+- Two minutes after it starts and then every hour it runs `brew update` and `brew outdated` for
+  Plumage's packages. A release waits until no plume works, replies, clears up or checks.
+- It stops the roost and the server, copies the board's folder beside it as
+  `plumage-server.backup`, and runs `brew upgrade` with cleanup off, so the old versions stay.
+  Each new program must say its version, and the server and roost must answer within 90 seconds.
+- Otherwise it stops them again, gives each package back its old version folder (`brew unlink`,
+  the new folder removed, `brew link`), puts the board back from the copy, keeping the failed one
+  as `plumage-server.failed`, and starts the old version. That release is not tried again.
+- A notification says what happened, and `updates.settings` in the roost's folder keeps it with
+  whether updates are on. On success the icon has systemd restart itself into its new version.
+- The app is never closed: it reads the same file and offers to restart into a version installed
+  since it started, through the `opt` path, with its own arguments. Settings has a switch.

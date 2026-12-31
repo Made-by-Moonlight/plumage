@@ -2,7 +2,7 @@ import 'dart:math';
 
 import 'package:flutter/widgets.dart';
 
-enum RailGlyph { atlas, board, questions, design, brain, plumes, settings }
+enum RailGlyph { atlas, work, questions, design, brain, plumes, settings }
 
 class RailIcon extends StatelessWidget {
   const RailIcon({super.key, required this.glyph, required this.color});
@@ -36,7 +36,7 @@ class _RailPainter extends CustomPainter {
       ..strokeJoin = StrokeJoin.round;
     canvas.drawPath(switch (glyph) {
       RailGlyph.atlas => _atlas(),
-      RailGlyph.board => _board(),
+      RailGlyph.work => _work(),
       RailGlyph.questions => _bubble(),
       RailGlyph.design => _bubble(),
       RailGlyph.brain => _brain(),
@@ -56,14 +56,17 @@ class _RailPainter extends CustomPainter {
     ..moveTo(8.5, 6.8)
     ..relativeLineTo(7, -0.6);
 
-  Path _board() => Path()
-    ..moveTo(5, 6)
-    ..lineTo(19, 6)
-    ..moveTo(5, 12)
-    ..lineTo(19, 12)
-    ..moveTo(5, 18)
-    ..lineTo(14, 18)
-    ..addOval(Rect.fromCircle(center: const Offset(18, 18), radius: 1.5));
+  Path _work() => Path()
+    ..moveTo(3, 7)
+    ..relativeLineTo(7, 0)
+    ..moveTo(14, 7)
+    ..relativeLineTo(4, 0)
+    ..moveTo(6, 12)
+    ..relativeLineTo(9, 0)
+    ..moveTo(10, 17)
+    ..relativeLineTo(4, 0)
+    ..moveTo(18, 17)
+    ..relativeLineTo(3, 0);
 
   Path _settings() {
     const teeth = 8;

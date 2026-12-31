@@ -5,24 +5,27 @@ mod agent_session {
     use std::sync::Arc;
     use std::time::Duration;
 
-    use plumage_backend_app::{Author, BrainStore, Edit};
+    use plumage_backend_app::{Author, BrainStore, Edit, TrackedIssue, Tracker, TrackerError};
     use plumage_backend_domain::{
         ClaimLimits, DefaultChecks, Entry, EntryDraft, Lease, Merge, PauseLimit,
     };
     use plumage_backend_testing::{
-        ConceptEmbedder, FixedClock, InMemoryBrainStore, InMemoryItemStore, InMemoryVectorCache,
+        ConceptEmbedder, FixedClock, InMemoryBrainStore, InMemoryItemStore, InMemoryTracker,
+        InMemoryVectorCache,
     };
     use plumage_client_api::GrpcBoardApi;
     use plumage_client_app::{
-        AgentCall, AgentSession, Beginning, BoardActions, BoardApi, BrainLearn, DesignApi,
-        Division, Draft, FilesKept, Handoff, Inquiry, Job, NewThread, RemoteAddress, RepoSource,
-        Seat, Standing, SubmitWorkError, Whoami,
+        AgentCall, AgentSession, Beginning, BoardActions, BoardApi, BrainLearn, Division, Draft,
+        FilesKept, Handoff, Inquiry, Job, RemoteAddress, RepoSource, Seat, Standing,
+        SubmitWorkError, Whoami,
     };
-    use plumage_client_domain::{Brief, CardState, ItemDetail, Links};
+    use plumage_client_domain::{
+        Brief, CardState, IssueReading, ItemDetail, LinkedIssue, Links, UnreadIssue,
+    };
     use plumage_client_git::{GitWorkspaces, Identity, Limits};
     use plumage_kernel::{
-        CheckCommand, Choice, Choices, CommitId, EntryKind, EntryName, ItemName, Line, Outcome,
-        PlumeName, Prose, Question, RepoName, Ruling, Statement, Step, Tag, Title, UnixMillis,
+        CheckCommand, Choice, Choices, CommitId, EntryKind, EntryName, IssueRef, ItemName, Line,
+        Outcome, PlumeName, Prose, Question, RepoName, Statement, Step, Tag, Title, UnixMillis,
         Verdict,
     };
     use tempfile::TempDir;
@@ -55,9 +58,21 @@ mod agent_session {
         ItemName::parse(raw).unwrap()
     }
 
+    struct SharedTracker(Arc<InMemoryTracker>);
+
+    impl Tracker for SharedTracker {
+        fn read(
+            &self,
+            issue: &IssueRef,
+        ) -> impl std::future::Future<Output = Result<TrackedIssue, TrackerError>> + Send {
+            self.0.read(issue)
+        }
+    }
+
     struct World {
         home: TempDir,
         api: GrpcBoardApi,
+        tracker: Arc<InMemoryTracker>,
     }
 
     impl World {
@@ -65,11 +80,12 @@ mod agent_session {
             let incoming = TcpIncoming::bind("127.0.0.1:0".parse().unwrap()).unwrap();
             let api =
                 GrpcBoardApi::new(&format!("http://{}", incoming.local_addr().unwrap())).unwrap();
+            let tracker = Arc::new(InMemoryTracker::new());
             tokio::spawn(plumage_server::serve(
                 incoming,
                 InMemoryItemStore::new(),
                 FixedClock::at(UnixMillis::new(1_000_000)),
-                plumage_server::UnconfiguredTracker,
+                SharedTracker(Arc::clone(&tracker)),
                 ClaimLimits {
                     lease: Lease {
                         ttl: Duration::from_secs(60),
@@ -89,7 +105,7 @@ mod agent_session {
             git(&author, &["add", "."]);
             git(&author, &["commit", "-qm", "Start"]);
             git(&author, &["push", "-q", "../remote", "main"]);
-            Self { home, api }
+            Self { home, api, tracker }
         }
 
         async fn add(&self, raw: &str, verifies: Option<&str>) {
@@ -163,7 +179,7 @@ mod agent_session {
             | Whoami::WorkspaceFailed(_)
             | Whoami::RemoteUnreachable(_)
             | Whoami::Done
-            | Whoami::Design(_)) => {
+            | Whoami::Chat(_)) => {
                 panic!("expected an item, got {other:?}: {:?}", session.standing())
             }
         }
@@ -209,7 +225,7 @@ mod agent_session {
         std::fs::write(folder.join("greeting"), "hello").unwrap();
         git(&folder, &["commit", "-qam", "Greet"]);
         snowy
-            .submit(prose("The greeting is there."), None)
+            .submit(prose("The greeting is there."), None, None)
             .await
             .unwrap();
         assert!(matches!(snowy.standing(), Standing::Submitted { .. }));
@@ -244,7 +260,7 @@ mod agent_session {
             prose("The greeting is there.")
         );
         assert_eq!(std::fs::read(folder.join("greeting")).unwrap(), b"hello");
-        barn.submit(prose("It is there."), Some(Verdict::Pass))
+        barn.submit(prose("It is there."), Some(Verdict::Pass), None)
             .await
             .unwrap();
         let verdict = world.item("verify-greeting").await.result.unwrap();
@@ -277,7 +293,7 @@ mod agent_session {
         let first = inquiry("Hello or hi?", "The outcome names neither.");
         let asked = tawny.ask(first).await.unwrap();
         assert!(matches!(tawny.standing(), Standing::Asked { .. }));
-        assert!(has_no_work(&world, "snowy").await);
+        assert!(Box::pin(has_no_work(&world, "snowy")).await);
 
         let actions = BoardActions { api: &world.api };
         let person = "barn".parse().unwrap();
@@ -293,11 +309,11 @@ mod agent_session {
         };
         let to_explain = assignment.item.card.to_explain.unwrap();
         assert!(to_explain.ends_with(&person, &Step::MoreWanted(Some(missing))));
-        let guess = again.submit(prose("Hello, I guess."), None).await;
+        let guess = again.submit(prose("Hello, I guess."), None, None).await;
         assert!(matches!(guess, Err(SubmitWorkError::QuestionOpen { .. })));
         let second = inquiry("Which word greets children?", "Only children read it.");
         assert_eq!(again.ask(second).await.unwrap(), asked);
-        assert!(has_no_work(&world, "snowy").await);
+        assert!(Box::pin(has_no_work(&world, "snowy")).await);
 
         let waiting = actions.questions().await.unwrap().open;
         let choice = &waiting[0].question.statement().choices.as_slice()[0];
@@ -315,9 +331,13 @@ mod agent_session {
         let saved = std::fs::read(folder.join("greeting")).unwrap();
         assert_eq!(saved, b"to be named");
         std::fs::write(folder.join("greeting"), answer.as_str()).unwrap();
-        snowy.submit(prose("It says it."), None).await.unwrap();
+        git(&folder, &["commit", "-qam", "Greet"]);
+        snowy
+            .submit(prose("It says it."), None, None)
+            .await
+            .unwrap();
         let verification = world.checks_pass("greeting", "snowy").await;
-        let (commit, greeting) = verify(&world, "barn", Verdict::Pass).await;
+        let (commit, greeting) = Box::pin(verify(&world, "barn", Verdict::Pass)).await;
         assert_eq!(greeting, "Hello");
         let verified = world.item(&verification).await.result.unwrap();
         assert_eq!(verified.final_commit, Some(commit));
@@ -330,7 +350,10 @@ mod agent_session {
         std::fs::write(folder.join("greeting"), text).unwrap();
         git(&folder, &["add", "."]);
         git(&folder, &["commit", "-qm", "Greet"]);
-        session.submit(prose("It is there."), None).await.unwrap();
+        session
+            .submit(prose("It is there."), None, None)
+            .await
+            .unwrap();
         let commit = CommitId::parse(&git(&folder, &["rev-parse", "HEAD"])).unwrap();
         (job, commit)
     }
@@ -342,7 +365,7 @@ mod agent_session {
         };
         let greeting = std::fs::read_to_string(folder.join("greeting")).unwrap();
         let reasons = prose("The greeting is too short.");
-        session.submit(reasons, Some(verdict)).await.unwrap();
+        session.submit(reasons, Some(verdict), None).await.unwrap();
         assert!(matches!(session.standing(), Standing::Judged { .. }));
         (commit, greeting)
     }
@@ -374,7 +397,7 @@ mod agent_session {
             | Whoami::WorkspaceFailed(_)
             | Whoami::RemoteUnreachable(_)
             | Whoami::Done
-            | Whoami::Design(_)) => panic!("expected an item, got {other:?}"),
+            | Whoami::Chat(_)) => panic!("expected an item, got {other:?}"),
         }
     }
 
@@ -384,11 +407,14 @@ mod agent_session {
         std::fs::write(folder.join(expected), expected).unwrap();
         git(&folder, &["add", "."]);
         git(&folder, &["commit", "-qm", expected]);
-        built.submit(prose("It is there."), None).await.unwrap();
+        built
+            .submit(prose("It is there."), None, None)
+            .await
+            .unwrap();
         let verification = world.checks_pass(expected, builder).await;
         let (mut checking, _folder) = world.session(verifier).await;
         assert_eq!(assigned(&mut checking).await, name(&verification));
-        let verdict = checking.submit(prose("It is there."), Some(Verdict::Pass));
+        let verdict = checking.submit(prose("It is there."), Some(Verdict::Pass), None);
         verdict.await.unwrap();
     }
 
@@ -420,8 +446,8 @@ mod agent_session {
         let first_part = world.item("greeting-word").await;
         assert_eq!(first_part.links.parent, Some(name("greeting")));
 
-        finish_piece(&world, "snowy", "barn", "greeting-word").await;
-        finish_piece(&world, "owl", "wren", "greeting-page").await;
+        Box::pin(finish_piece(&world, "snowy", "barn", "greeting-word")).await;
+        Box::pin(finish_piece(&world, "owl", "wren", "greeting-page")).await;
 
         let (mut resumed, folder) = world.session("kite").await;
         assert!(matches!(
@@ -434,9 +460,204 @@ mod agent_session {
         assert_eq!(std::fs::read(folder.join("greeting")).unwrap(), b"hel");
     }
 
+    #[tokio::test]
+    async fn a_split_item_whose_parts_reached_main_is_delivered_by_evidence_alone() {
+        let world = World::start();
+        world.add("greeting", None).await;
+        let needs = Links {
+            needs: vec![name("greeting")],
+            ..Links::default()
+        };
+        world.add_linked("farewell", None, needs).await;
+        let (mut tawny, _) = world.session("tawny").await;
+        job(&mut tawny).await;
+        let division = Division {
+            parts: vec![
+                piece("greeting-word", &[]),
+                piece("greeting-page", &["greeting-word"]),
+            ],
+            note: Handoff {
+                done: prose("Split it."),
+                learned: None,
+                left: Some(prose("Put the pieces together.")),
+            },
+        };
+        tawny.split(division).await.unwrap();
+        Box::pin(finish_piece(&world, "snowy", "barn", "greeting-word")).await;
+        Box::pin(finish_piece(&world, "owl", "wren", "greeting-page")).await;
+
+        let author = world.home.path().join("author");
+        for part in ["greeting-word", "greeting-page"] {
+            std::fs::write(author.join(part), part).unwrap();
+        }
+        git(&author, &["add", "."]);
+        git(&author, &["commit", "-qm", "Merge the parts"]);
+        git(&author, &["push", "-q", "../remote", "main"]);
+        let tip = git(&world.home.path().join("remote"), &["rev-parse", "main"]);
+
+        let (mut parent, folder) = world.session("kite").await;
+        assert!(matches!(job(&mut parent).await, Job::Build { .. }));
+        assert!(folder.join("greeting-page").exists());
+        let refused = parent
+            .submit_or_deliver(prose("Nothing left to do."), None, None, None)
+            .await;
+        assert!(matches!(refused, Err(SubmitWorkError::NothingChanged)));
+        let evidence = prose("Both parts are on main, so the greeting exists.");
+        parent
+            .submit_or_deliver(prose("Delivered by its parts."), None, None, Some(evidence))
+            .await
+            .unwrap();
+        let result = world.item("greeting").await.result.unwrap();
+        assert_eq!(result.final_commit.unwrap().as_str(), tip);
+        assert!(
+            result
+                .summary
+                .as_str()
+                .contains("Both parts are on main, so the greeting exists.")
+        );
+
+        let verification = world.checks_pass("greeting", "kite").await;
+        assert_eq!(verification, "verify-greeting");
+        let (mut checking, folder) = world.session("heron").await;
+        let Job::Verify { commit, work, .. } = job(&mut checking).await else {
+            panic!("expected a review");
+        };
+        assert_eq!(commit.as_str(), tip);
+        assert!(folder.join("greeting-word").exists());
+        assert!(
+            work.result
+                .unwrap()
+                .summary
+                .as_str()
+                .contains("Both parts are on main")
+        );
+        checking
+            .submit(prose("It is there."), Some(Verdict::Pass), None)
+            .await
+            .unwrap();
+
+        assert!(matches!(
+            world.item("greeting").await.card.state,
+            CardState::Done { .. }
+        ));
+        let (mut next, _) = world.session("ibis").await;
+        assert_eq!(assigned(&mut next).await, name("farewell"));
+    }
+
     async fn has_no_work(world: &World, who: &str) -> bool {
         let (mut session, _) = world.session(who).await;
         matches!(session.whoami().await, Ok(Whoami::NoWork))
+    }
+
+    const ISSUE: &str = "https://github.com/acme/widgets/issues/7";
+
+    fn tracked(body: &str) -> TrackedIssue {
+        TrackedIssue {
+            title: "Greeting".to_owned(),
+            body: body.to_owned(),
+            state: "open".to_owned(),
+        }
+    }
+
+    fn found(body: &str) -> Vec<LinkedIssue> {
+        vec![LinkedIssue {
+            issue: IssueRef::parse(ISSUE).unwrap(),
+            reading: IssueReading::Found(plumage_client_domain::IssueText {
+                title: "Greeting".to_owned(),
+                state: "open".to_owned(),
+                body: body.to_owned(),
+            }),
+        }]
+    }
+
+    async fn given_issues(
+        world: &World,
+        who: &str,
+        text: &str,
+        verdict: Verdict,
+    ) -> Vec<LinkedIssue> {
+        let (mut session, folder) = world.session(who).await;
+        let Whoami::Assigned(assignment) = session.whoami().await.unwrap() else {
+            panic!("expected an item: {:?}", session.standing());
+        };
+        match assignment.job {
+            Job::Build { .. } => {
+                std::fs::write(folder.join("greeting"), text).unwrap();
+                git(&folder, &["add", "."]);
+                git(&folder, &["commit", "-qm", "Greet"]);
+                session
+                    .submit(prose("It is there."), None, None)
+                    .await
+                    .unwrap();
+            }
+            Job::Verify { .. } => {
+                session
+                    .submit(prose("Judged."), Some(verdict), None)
+                    .await
+                    .unwrap();
+            }
+        }
+        assignment.issues
+    }
+
+    #[tokio::test]
+    async fn a_decision_that_links_an_issue_gives_its_text_afresh_to_building_rework_and_checking()
+    {
+        let world = World::start();
+        world
+            .tracker
+            .set_issue(IssueRef::parse(ISSUE).unwrap(), tracked("First wording."));
+        let decided = Links {
+            decision: Some(Line::parse(ISSUE).unwrap()),
+            ..Links::default()
+        };
+        world.add_linked("greeting", None, decided).await;
+
+        let built = Box::pin(given_issues(&world, "tawny", "hi", Verdict::Pass)).await;
+        assert_eq!(built, found("First wording."));
+
+        world
+            .tracker
+            .set_issue(IssueRef::parse(ISSUE).unwrap(), tracked("Edited wording."));
+        world.checks_pass("greeting", "tawny").await;
+        let checked = Box::pin(given_issues(&world, "tawny", "", Verdict::Fail)).await;
+        assert_eq!(checked, found("Edited wording."));
+
+        world
+            .tracker
+            .set_issue(IssueRef::parse(ISSUE).unwrap(), tracked("Reworded again."));
+        let reworked = Box::pin(given_issues(&world, "tawny", "hi there", Verdict::Pass)).await;
+        assert_eq!(reworked, found("Reworded again."));
+
+        world
+            .tracker
+            .set_error(IssueRef::parse(ISSUE).unwrap(), TrackerError::NoAccess);
+        world.checks_pass("greeting-rework-1", "tawny").await;
+        let unread = Box::pin(given_issues(&world, "tawny", "", Verdict::Pass)).await;
+        assert_eq!(
+            unread,
+            vec![LinkedIssue {
+                issue: IssueRef::parse(ISSUE).unwrap(),
+                reading: IssueReading::Unread(UnreadIssue::NoAccess),
+            }]
+        );
+    }
+
+    #[tokio::test]
+    async fn an_issue_the_tracker_does_not_know_is_reported_and_the_work_goes_on() {
+        let world = World::start();
+        let decided = Links {
+            decision: Some(Line::parse(ISSUE).unwrap()),
+            ..Links::default()
+        };
+        world.add_linked("greeting", None, decided).await;
+
+        let built = Box::pin(given_issues(&world, "tawny", "hi", Verdict::Pass)).await;
+
+        assert_eq!(
+            built[0].reading,
+            IssueReading::Unread(UnreadIssue::NotFound)
+        );
     }
 
     #[tokio::test]
@@ -449,13 +670,13 @@ mod agent_session {
         };
         world.add_linked("farewell", None, needs).await;
 
-        let (_, failed) = build(&world, "tawny", "hi").await;
+        let (_, failed) = Box::pin(build(&world, "tawny", "hi")).await;
         assert!(
-            has_no_work(&world, "barn").await,
+            Box::pin(has_no_work(&world, "barn")).await,
             "there is nothing to verify before the checks are in"
         );
         world.checks_pass("greeting", "tawny").await;
-        let reviewed = verify(&world, "tawny", Verdict::Fail).await;
+        let reviewed = Box::pin(verify(&world, "tawny", Verdict::Fail)).await;
         assert_eq!(reviewed, (failed.clone(), "hi".to_owned()));
 
         let rework = world.item("greeting-rework-1").await;
@@ -468,13 +689,13 @@ mod agent_session {
             rework.progress[0].learned,
             Some(prose("The greeting is too short."))
         );
-        let (started, reworked) = build(&world, "tawny", "hi there").await;
+        let (started, reworked) = Box::pin(build(&world, "tawny", "hi there")).await;
         let Job::Build { beginning, .. } = started else {
             panic!("expected a rework");
         };
         assert_eq!(beginning, Beginning::Reworking(failed));
         world.checks_pass("greeting-rework-1", "tawny").await;
-        let reviewed = verify(&world, "tawny", Verdict::Pass).await;
+        let reviewed = Box::pin(verify(&world, "tawny", Verdict::Pass)).await;
         assert_eq!(reviewed, (reworked, "hi there".to_owned()));
 
         let (mut tawny, _) = world.session("tawny").await;
@@ -562,7 +783,7 @@ mod agent_session {
                 paths: vec![Line::parse("greeting").unwrap()],
                 tags: vec![Tag::parse("greet").unwrap()],
                 links: Vec::new(),
-                confirmed_by: CommitId::parse(&"a".repeat(40)).unwrap(),
+                confirmed_by: Some(CommitId::parse(&"a".repeat(40)).unwrap()),
             })
             .unwrap()
             .after_merge(&merged);
@@ -590,7 +811,7 @@ mod agent_session {
         .unwrap()
     }
 
-    async fn start_brain_world() -> (GrpcBoardApi, TempDir, PathBuf, plumage_kernel::ThreadId) {
+    async fn start_brain_world() -> (GrpcBoardApi, TempDir) {
         let incoming = TcpIncoming::bind("127.0.0.1:0".parse().unwrap()).unwrap();
         let api = GrpcBoardApi::new(&format!("http://{}", incoming.local_addr().unwrap())).unwrap();
         let brain = Arc::new(InMemoryBrainStore::new(FixedClock::at(UnixMillis::new(
@@ -627,31 +848,6 @@ mod agent_session {
         git(&author_dir, &["commit", "-qm", "Start"]);
         git(&author_dir, &["push", "-q", "../remote", "main"]);
 
-        let ana = PlumeName::parse("ana").unwrap();
-        let big = api.open_big_picture(&ana).await.unwrap();
-        api.record_decision(
-            &big.id,
-            &ana,
-            &Ruling {
-                decided: Line::parse("Greetings are polite.").unwrap(),
-                why: prose("Users appreciate it."),
-                considered: Vec::new(),
-            },
-        )
-        .await
-        .unwrap();
-        let feature = api
-            .start_thread(&NewThread {
-                title: Some(Title::parse("Greetings").unwrap()),
-                tags: vec![Tag::parse("greet").unwrap()],
-                repo: None,
-                reads: Vec::new(),
-                by: ana,
-                first: Some(prose("How should we greet users?")),
-                follows: Vec::new(),
-            })
-            .await
-            .unwrap();
         let draft = Draft {
             name: name("greeting"),
             title: Title::parse("Write the greeting").unwrap(),
@@ -667,7 +863,7 @@ mod agent_session {
             level: plumage_kernel::ItemLevel::Standard,
         };
         api.add(&draft).await.unwrap();
-        (api, home, author_dir, feature.id)
+        (api, home)
     }
 
     fn brain_seat(source: &RepoSource, who: &str) -> Seat {
@@ -682,8 +878,8 @@ mod agent_session {
     }
 
     #[tokio::test]
-    async fn briefs_designers_and_plumes_read_and_update_the_brain_over_grpc() {
-        let (api, home, author_dir, feature_id) = start_brain_world().await;
+    async fn plumes_read_and_update_the_brain_over_grpc() {
+        let (api, home) = start_brain_world().await;
         let workspaces = test_workspaces(&home);
         let source = RepoSource {
             name: RepoName::parse("greeter").unwrap(),
@@ -695,7 +891,7 @@ mod agent_session {
         let mut builder = AgentSession::open(api.clone(), workspaces.clone(), seat("tawny"))
             .await
             .unwrap();
-        let brief = builder.answer(AgentCall::Whoami).await;
+        let brief = Box::pin(builder.answer(AgentCall::Whoami)).await;
         assert!(!brief.failed, "{}", brief.text);
         assert!(
             brief
@@ -706,12 +902,11 @@ mod agent_session {
             "{}",
             brief.text
         );
-        let recalled = builder
-            .answer(AgentCall::Recall {
-                query: prose("salutation"),
-                limit: 5,
-            })
-            .await;
+        let recalling = builder.answer(AgentCall::Recall {
+            query: prose("salutation"),
+            limit: 5,
+        });
+        let recalled = Box::pin(recalling).await;
         assert!(!recalled.failed && recalled.text.contains("greeting-case"));
         std::fs::write(builder.folder().join("greeting"), "hello\n").unwrap();
         git(builder.folder(), &["add", "."]);
@@ -737,10 +932,10 @@ mod agent_session {
                 confirmed_by: None,
             }),
         ] {
-            assert!(!builder.answer(call).await.failed);
+            assert!(!Box::pin(builder.answer(call)).await.failed);
         }
         builder
-            .submit(prose("Greeting written and brain updated."), None)
+            .submit(prose("Greeting written and brain updated."), None, None)
             .await
             .unwrap();
         BoardActions { api: &api }
@@ -751,7 +946,7 @@ mod agent_session {
         let mut verifier = AgentSession::open(api.clone(), workspaces.clone(), seat("snowy"))
             .await
             .unwrap();
-        let vbrief = verifier.answer(AgentCall::Whoami).await;
+        let vbrief = Box::pin(verifier.answer(AgentCall::Whoami)).await;
         assert!(
             !vbrief.failed
                 && vbrief.text.contains("Greeting says hello.")
@@ -759,19 +954,6 @@ mod agent_session {
                 && !vbrief.text.contains("old-shout"),
             "{}",
             vbrief.text
-        );
-
-        let mut designer =
-            AgentSession::replying(api.clone(), workspaces, seat("owl"), author_dir, feature_id);
-        let dbrief = designer.answer(AgentCall::Whoami).await;
-        assert!(
-            !dbrief.failed
-                && dbrief.text.contains("Greetings are polite.")
-                && dbrief.text.contains("Features:")
-                && dbrief.text.contains("Greeting says hello.")
-                && !dbrief.text.contains("old-shout"),
-            "{}",
-            dbrief.text
         );
     }
 }

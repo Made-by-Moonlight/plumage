@@ -1,20 +1,18 @@
 import 'package:core_bridge/core_bridge.dart';
 
-Set<String> waitingQuestionIds(DesignDto design) => {
-  for (final thread in design.threads)
-    for (final question in thread.openQuestions)
-      if (question.stage == QuestionStage.awaitsPerson) question.id,
+Iterable<QuestionDto> awaitingPerson(QuestionsDto questions) => questions.open
+    .where((question) => question.stage == QuestionStage.awaitsPerson);
+
+Set<String> waitingQuestionIds(QuestionsDto questions) => {
+  for (final question in awaitingPerson(questions)) question.id,
 };
 
-List<QuestionDto> newlyArrived(Set<String>? seen, DesignDto design) {
+List<QuestionDto> newlyArrived(Set<String>? seen, QuestionsDto questions) {
   if (seen == null) {
     return const [];
   }
   return [
-    for (final thread in design.threads)
-      for (final question in thread.openQuestions)
-        if (question.stage == QuestionStage.awaitsPerson &&
-            !seen.contains(question.id))
-          question,
+    for (final question in awaitingPerson(questions))
+      if (!seen.contains(question.id)) question,
   ];
 }

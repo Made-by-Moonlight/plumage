@@ -3,6 +3,8 @@ mod roost {
     mod checks;
     mod cleaning;
     mod identity;
+    mod intake;
+    mod limit;
     mod merging;
     mod observed;
     mod overlap;
@@ -10,6 +12,8 @@ mod roost {
     mod pull_request;
     mod removal;
     mod repos;
+    mod suspended;
+    mod waiting;
     mod watch;
 
     use std::future::{Future, poll_fn};
@@ -23,7 +27,7 @@ mod roost {
     use plumage_client_app::{
         AdmitError, AgentCall, BoardApi, BoardApiError, ClaimAction, Clock, Doing, Draft, Duty,
         Handoff, HarnessEvent, Keeper, LoadRecordError, PlumeRecord, PlumeSetup, PlumeStatus,
-        PrepareError, RemoteAddress, Removed, RepoSource, ResumeError, Role, Roost,
+        PrepareError, REMOTE_CUT_OFF, RemoteAddress, Removed, RepoSource, ResumeError, Role, Roost,
         RoostControlError, RoostPorts, SaveError, SaveRecordError, StartSessionError,
         StopSessionError, Submission, ToolCall, ToolKind, ToolStatus, Toolchain, TurnEnd,
         UnsavedWork,
@@ -87,6 +91,10 @@ mod roost {
         FakeStep::Call(AgentCall::Submit {
             summary: prose("Done."),
             verdict: None,
+            commit: Some("feat: finish it".parse().unwrap()),
+            evidence: None,
+            points: Vec::new(),
+            results: None,
         })
     }
 
@@ -289,6 +297,26 @@ mod roost {
             self.0.board.act(&item, &barn, pause).await.unwrap();
         }
 
+        fn chat_notices_after(&self, waits: &[Duration]) -> Vec<Option<&'static str>> {
+            let clock = self.0.clock.clone();
+            let seen = clock.run(async {
+                let (roost, keepers) = Roost::open(self.0.clone()).await.unwrap();
+                let person = async {
+                    let mut seen = Vec::new();
+                    for wait in waits {
+                        clock.sleep(*wait).await;
+                        seen.push(roost.status().chat_notice());
+                    }
+                    roost.stop();
+                    seen
+                };
+                both(both(keep(keepers), roost.watcher().run()), person)
+                    .await
+                    .1
+            });
+            seen.unwrap()
+        }
+
         fn doing_after(&self, duration: Duration) -> PlumeStatus {
             self.during(duration, |_| {})
         }
@@ -429,6 +457,7 @@ mod roost {
         let built = plumage_client_app::RunReport {
             session: "built".to_owned(),
             started_at: plumage_kernel::UnixMillis::new(1),
+            ended_at: plumage_kernel::UnixMillis::new(2),
             harness: "claude".to_owned(),
             model: Some("sonnet".to_owned()),
             tokens: None,
@@ -517,6 +546,7 @@ mod roost {
         let built = plumage_client_app::RunReport {
             session: "again".to_owned(),
             started_at: plumage_kernel::UnixMillis::new(2),
+            ended_at: plumage_kernel::UnixMillis::new(2),
             harness: "codex".to_owned(),
             model: None,
             tokens: None,
@@ -556,6 +586,10 @@ mod roost {
         let verdict = FakeStep::Call(AgentCall::Submit {
             summary: prose("Seen it."),
             verdict: Some(Verdict::Pass),
+            commit: None,
+            evidence: None,
+            points: Vec::new(),
+            results: None,
         });
         agent([WHOAMI, verdict])
     }
@@ -740,6 +774,10 @@ mod roost {
             let judge = FakeStep::Call(AgentCall::Submit {
                 summary: prose("Seen it."),
                 verdict: Some(verdict),
+                commit: None,
+                evidence: None,
+                points: Vec::new(),
+                results: None,
             });
             world.0.harnesses.next_agent(agent([WHOAMI, judge]));
             world.0.harnesses.next_agent(agent([
@@ -1017,6 +1055,22 @@ mod roost {
         world.has_finished("a", &status.doing);
         assert_eq!((world.sessions(), world.count("release")), (1, 0));
         assert_eq!(world.item("a").progress, []);
+    }
+
+    #[test]
+    fn a_remote_out_of_reach_shows_in_the_chats_until_it_can_be_reached_again() {
+        let world = World::with_item("a");
+        world.0.harnesses.every_agent(builder());
+        for _ in 0..4 {
+            world
+                .0
+                .workspaces
+                .fail_next_open(PrepareError::RemoteUnreachable("locked".to_owned()));
+        }
+        assert_eq!(
+            world.chat_notices_after(&[Duration::from_secs(2), HOUR]),
+            vec![Some(REMOTE_CUT_OFF), None]
+        );
     }
 
     #[test]

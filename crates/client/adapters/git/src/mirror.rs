@@ -6,10 +6,11 @@ use plumage_kernel::{BranchName, CommitId, PlumeName, RepoName};
 
 use crate::command::{Answer, Call, Git, REMOTE};
 use crate::disk::{self, Lock};
+use crate::large::STORE;
 use crate::trouble::{Trouble, at};
 
 const REMOTE_BRANCHES: &str = "refs/remotes/origin";
-const DEFAULT_BRANCH: &str = "refs/plumage/default";
+pub const DEFAULT_BRANCH: &str = "refs/plumage/default";
 const INCOMING: &str = "refs/plumage/incoming";
 const PUBLISHED: &str = "refs/plumage/published";
 const SUBMITTED: &str = "refs/plumage/submitted";
@@ -18,16 +19,16 @@ const SHA1_LENGTH: usize = 40;
 
 #[derive(Debug)]
 pub struct Mirror<'a> {
-    git: &'a Git,
+    pub git: &'a Git,
     dir: PathBuf,
     doomed: PathBuf,
-    lock: Lock,
+    pub lock: Lock,
 }
 
 #[derive(Debug)]
 enum Push {
-    Create,
-    Replace(Option<CommitId>),
+    Create(CommitId),
+    Replace(CommitId, Option<CommitId>),
     Delete(CommitId),
 }
 
@@ -65,7 +66,7 @@ impl<'a> Mirror<'a> {
         &self.dir
     }
 
-    fn call<'c>(&'c self, args: &[&str]) -> Call<'c> {
+    pub fn call<'c>(&'c self, args: &[&str]) -> Call<'c> {
         Call::new(&self.lock, args)
             .in_repo(&self.dir)
             .configured("core.fsync", "all")
@@ -130,6 +131,11 @@ impl<'a> Mirror<'a> {
         }
         let (branch, tip) = default_branch(&heads)?;
         self.create(tip.as_ref().map_or("sha1", format_of)).await?;
+        let known = if disk::exists(&self.dir.join(STORE))? {
+            self.default_tip().await?
+        } else {
+            tip
+        };
 
         let fetch = self
             .call(&["fetch", "--quiet", "--prune", "--no-tags"])
@@ -152,6 +158,11 @@ impl<'a> Mirror<'a> {
             self.git
                 .run(self.call(&["symbolic-ref", DEFAULT_BRANCH, &target]))
                 .await?;
+        }
+        if let Some(tip) = tip.as_ref().filter(|tip| known.as_ref() != Some(*tip)) {
+            match self.bring_large_files(remote, &[tip]).await {
+                Ok(()) | Err(_) => {}
+            }
         }
         Ok(tip)
     }
@@ -238,6 +249,24 @@ impl<'a> Mirror<'a> {
         Ok(true)
     }
 
+    pub async fn has_same_own_changes(
+        &self,
+        tip: &CommitId,
+        verified: &CommitId,
+        head: &CommitId,
+    ) -> Result<bool, Trouble> {
+        let Some(base) = self.fork_point(tip, head).await? else {
+            return Ok(false);
+        };
+        let Some(old_base) = self.fork_point(tip, verified).await? else {
+            return Ok(false);
+        };
+        if &base == head || !self.is_ancestor(&old_base, &base).await? {
+            return Ok(false);
+        }
+        self.is_merge_of(head, verified, &base).await
+    }
+
     async fn is_merge_of(
         &self,
         merge: &CommitId,
@@ -287,6 +316,28 @@ impl<'a> Mirror<'a> {
             return Err(listed.failure());
         }
         Ok(listed.text().lines().map(PathBuf::from).collect())
+    }
+
+    pub async fn subjects(
+        &self,
+        tip: &CommitId,
+        commit: &CommitId,
+    ) -> Result<Vec<String>, Trouble> {
+        let range = format!("{tip}..{commit}");
+        let listed = self
+            .git
+            .ask(self.call(&[
+                "log",
+                "--no-merges",
+                "--format=%s",
+                "--end-of-options",
+                &range,
+            ]))
+            .await?;
+        if !listed.success {
+            return Err(listed.failure());
+        }
+        Ok(listed.text().lines().map(str::to_owned).collect())
     }
 
     pub async fn text_at(&self, commit: &CommitId, path: &str) -> Result<Option<String>, Trouble> {
@@ -531,7 +582,7 @@ impl<'a> Mirror<'a> {
             remote,
             branch,
             &format!("{commit}:refs/heads/{branch}"),
-            &Push::Create,
+            &Push::Create(commit.clone()),
         )
         .await?;
         for name in [
@@ -557,7 +608,7 @@ impl<'a> Mirror<'a> {
             remote,
             branch,
             &format!("{commit}:refs/heads/{branch}"),
-            &Push::Replace(there),
+            &Push::Replace(commit.clone(), there),
         )
         .await?;
         for name in [
@@ -599,16 +650,23 @@ impl<'a> Mirror<'a> {
         change: &str,
         push: &Push,
     ) -> Result<(), Trouble> {
+        match push {
+            Push::Create(commit) | Push::Replace(commit, _) => {
+                let known = format!("--glob={PUBLISHED}/*");
+                self.push_large_files(remote, commit, &known).await?;
+            }
+            Push::Delete(_) => {}
+        }
         let mut call = self.call(&["push", "--porcelain", "--no-verify", "--no-follow-tags"]);
         match push {
             Push::Delete(at) => {
                 call = call.arg(format!("--force-with-lease=refs/heads/{branch}:{at}"));
             }
-            Push::Replace(there) => {
+            Push::Replace(_, there) => {
                 let at = there.as_ref().map_or("", CommitId::as_str);
                 call = call.arg(format!("--force-with-lease=refs/heads/{branch}:{at}"));
             }
-            Push::Create => {}
+            Push::Create(_) => {}
         }
         let call = call
             .arg("--recurse-submodules=no")
@@ -619,33 +677,8 @@ impl<'a> Mirror<'a> {
         if answer.success {
             return Ok(());
         }
-        Err(refusal(remote, &answer.text(), &answer.errors))
+        Err(refusal(&answer.text(), &answer.errors))
     }
-}
-
-const MISSING_LOGIN: [&str; 4] = [
-    "could not read Username",
-    "could not read Password",
-    "Authentication failed",
-    "terminal prompts disabled",
-];
-
-fn ssh_address(remote: &RemoteAddress) -> Option<String> {
-    let rest = remote.as_str().strip_prefix("https://")?;
-    let (host, path) = rest.split_once('/')?;
-    let path = path.trim_end_matches('/').trim_end_matches(".git");
-    (!host.is_empty() && !path.is_empty()).then(|| format!("git@{host}:{path}.git"))
-}
-
-fn without_login(remote: &RemoteAddress, errors: &str) -> Option<Trouble> {
-    if !MISSING_LOGIN.iter().any(|sign| errors.contains(sign)) {
-        return None;
-    }
-    let address = ssh_address(remote)?;
-    Some(Trouble::Remote(format!(
-        "this remote can't push without a login; its SSH address {address} may work, set it with \
-         `plumage repo add`\n{errors}"
-    )))
 }
 
 pub fn commit_in(answer: Answer) -> Result<CommitId, Trouble> {
@@ -670,9 +703,9 @@ fn default_branch(heads: &Answer) -> Result<(Option<String>, Option<CommitId>), 
     Ok((branch, tip))
 }
 
-fn refusal(remote: &RemoteAddress, report: &str, errors: &str) -> Trouble {
+fn refusal(report: &str, errors: &str) -> Trouble {
     let Some(line) = report.lines().find(|line| line.starts_with('!')) else {
-        return without_login(remote, errors).unwrap_or_else(|| Trouble::Remote(errors.to_owned()));
+        return Trouble::Remote(errors.to_owned());
     };
     let summary = line.rsplit('\t').next().unwrap_or(line);
     if summary.starts_with("[rejected]") {
@@ -686,43 +719,20 @@ fn refusal(remote: &RemoteAddress, report: &str, errors: &str) -> Trouble {
 mod tests {
     use super::refusal;
     use crate::trouble::Trouble;
-    use plumage_client_app::RemoteAddress;
-
-    fn elsewhere() -> RemoteAddress {
-        RemoteAddress::new("elsewhere")
-    }
-
-    #[test]
-    fn suggests_the_ssh_address_when_an_https_remote_wants_a_login() {
-        let remote = RemoteAddress::new("https://github.com/acme/tool.git");
-        let errors = "fatal: could not read Username for 'the remote': terminal prompts disabled";
-        assert!(matches!(
-            refusal(&remote, "", errors),
-            Trouble::Remote(why) if why.starts_with("this remote can't push without a login")
-                && why.contains("git@github.com:acme/tool.git")
-        ));
-        assert!(matches!(
-            refusal(&elsewhere(), "", errors),
-            Trouble::Remote(why) if why == errors
-        ));
-    }
 
     #[test]
     fn tells_a_moved_branch_from_a_refusal_and_a_lost_connection() {
         for moved in ["fetch first", "non-fast-forward", "stale info"] {
             let report = format!("To x\n!\tabc:refs/heads/x\t[rejected] ({moved})\nDone");
-            assert!(matches!(
-                refusal(&elsewhere(), &report, ""),
-                Trouble::RemoteMoved(None)
-            ));
+            assert!(matches!(refusal(&report, ""), Trouble::RemoteMoved(None)));
         }
         let report = "To x\n!\tabc:refs/heads/x\t[remote rejected] (protected)";
         assert!(matches!(
-            refusal(&elsewhere(), report, "hook said no"),
+            refusal(report, "hook said no"),
             Trouble::Refused(why) if why == "[remote rejected] (protected)\nhook said no"
         ));
         assert!(matches!(
-            refusal(&elsewhere(), "", "no route"),
+            refusal("", "no route"),
             Trouble::Remote(why) if why == "no route"
         ));
     }

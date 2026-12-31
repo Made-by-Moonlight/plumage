@@ -1,22 +1,27 @@
 use std::collections::BTreeSet;
 use std::fmt::Display;
+use std::time::Duration;
 
 use plumage_client_app::{
     Asking, Assignee, CheckReport, Draft, ItemChanges, ModelPrice, PriceChange, ProgressNote,
     Questions, RunReport, Splitting, StatusSaid,
 };
 use plumage_client_domain::{
-    AfterMerge, AskedQuestion, Brief, Card, CardState, CheckRun, Checked, GaveUp, ItemDetail,
-    Links, Pausing, ProgressEntry, RepoWanted, RunCost, SharedDesign, ShownStatus, WorkResult,
+    AfterMerge, AskedQuestion, AwaitedDesign, Brief, Card, CardState, CheckRun, Checked, GaveUp,
+    HeldBack, IssueReading, IssueText, ItemDetail, ItemStep, LinkedIssue, Links, Pausing,
+    ProgressEntry, RepoGap, RepoWanted, RunCost, SharedDesign, ShownStatus, Split, Taking,
+    UnreadIssue, WorkResult,
 };
 use plumage_kernel::{
-    AnswerText, BranchName, CheckCommand, CheckOutput, Choice, Choices, ChoicesError, CommitId,
-    CommitIdError, Craft, Decision, DecisionId, EntryName, FieldChange, IssueRef, IssueRefError,
-    ItemCost, ItemEdit, ItemField, ItemKind, ItemLevel, ItemName, Line, Micros, NameError, Opening,
-    Outcome, Phase, PlumeName, PlumePresence, PlumeRole, Prose, Question, QuestionId, QuestionText,
-    Recorded, ReleaseReason, Remark, RepoName, Ruling, SessionCost, Stage, Statement, StatusSource,
-    Step, Tag, TextError, ThreadId, Title, TitleError, TokenUsage, Turn, UnixMillis, Verdict,
-    VerifyWhen, Withdrawal,
+    AerieKind, AnswerText, BranchName, CheckCommand, CheckOutput, Choice, Choices, ChoicesError,
+    CommitId, CommitIdError, Craft, Decision, DecisionId, DesignWait, EntryName, FieldChange,
+    Finding, Gate, GateError, GateKind, Giver, ImageError, IssueRef, IssueRefError, ItemCost,
+    ItemEdit, ItemField, ItemKind, ItemLevel, ItemName, Line, MergeWait, Micros, NameError,
+    Opening, Outcome, Phase, PlumeName, PlumePresence, PlumeRole, ProjectId, Prose, Question,
+    QuestionId, QuestionText, Recorded, ReleaseReason, Remark, RepoName, Results, ReworkReason,
+    Ruling, SessionCost, Stage, Statement, StatusSource, Step, StepKind, Suspension, Tag,
+    TextError, Title, TitleError, TokenUsage, Turn, UnixMillis, Verdict, VerifyAgainReason,
+    VerifyWhen, Withdrawal, WorkId,
 };
 use plumage_protocol::board::v1 as pb;
 
@@ -24,6 +29,20 @@ use plumage_protocol::board::v1 as pb;
 pub enum WireError {
     #[error("the response has no item")]
     MissingItem,
+    #[error("the response does not say how the project is suspended")]
+    MissingSuspension,
+    #[error("`{field}` holds an invalid name on a tracker")]
+    BadTrackerName {
+        field: &'static str,
+        #[source]
+        source: plumage_kernel::TrackerNameError,
+    },
+    #[error("an idea has no level or one this client does not know: {0}")]
+    UnknownIdeaLevel(i32),
+    #[error(
+        "an idea has no record of what the tracker was told or one this client does not know: {0}"
+    )]
+    UnknownIdeaTold(i32),
     #[error("item {item:?} has no state")]
     MissingState { item: String },
     #[error("`{field}` holds an invalid name")]
@@ -40,6 +59,8 @@ pub enum WireError {
         #[source]
         source: TextError,
     },
+    #[error("a message holds an invalid picture")]
+    Image(#[source] ImageError),
     #[error("`{field}` holds an invalid commit id")]
     BadCommit {
         field: &'static str,
@@ -66,6 +87,8 @@ pub enum WireError {
     MissingStep,
     #[error("a question has impossible choices")]
     BadChoices(#[source] ChoicesError),
+    #[error("step kind {0} is not one this client knows")]
+    UnknownStepKind(i32),
     #[error("verdict {0} is not one this client knows")]
     UnknownVerdict(i32),
     #[error("error reason {0:?} is not one this client knows")]
@@ -74,10 +97,39 @@ pub enum WireError {
     NoReason,
     #[error("error reason {0:?} does not belong to this request")]
     OtherReason(String),
-    #[error("the response has no thread")]
-    MissingThread,
     #[error("the response has no project")]
     MissingProject,
+    #[error("the response has no brief")]
+    MissingBrief,
+    #[error("the response has no design")]
+    MissingDesign,
+    #[error("the response has no sign-off")]
+    MissingSignOff,
+    #[error("the response has no preview")]
+    MissingPreview,
+    #[error("the response has no spec line")]
+    MissingSpecLine,
+    #[error("`{0}` names no feature")]
+    MissingWorkRef(&'static str),
+    #[error("a spec line has no wording or no cause")]
+    MissingSpecPart,
+    #[error("the response has no note of what was built differently")]
+    MissingBuiltDifferently,
+    #[error("a spec link of {field} cannot be read")]
+    BadSpecLink {
+        field: &'static str,
+        #[source]
+        source: plumage_kernel::CauseParts,
+    },
+    #[error("the gates are not a valid list")]
+    BadGates {
+        #[source]
+        source: GateError,
+    },
+    #[error("{field} names no kind of what Aerie does by itself: {raw:?}")]
+    UnknownAerieKind { field: &'static str, raw: String },
+    #[error("{field} names no merge gate: {raw:?}")]
+    UnknownGate { field: &'static str, raw: String },
     #[error("a piece of work is missing")]
     MissingWork,
     #[error("the response has no message")]
@@ -98,8 +150,6 @@ pub enum WireError {
     UnknownLevel(i32),
     #[error("plume role {0} is not one this client knows")]
     UnknownPlumeRole(i32),
-    #[error("thread kind {0} is not one this client knows")]
-    UnknownThreadKind(i32),
     #[error("`{field}` holds {raw:?}, which is not a count")]
     BadCount { field: &'static str, raw: String },
     #[error("the response has no brain entry")]
@@ -134,8 +184,52 @@ pub fn commit_id(field: &'static str, raw: &str) -> Result<CommitId, WireError> 
     CommitId::parse(raw).map_err(|source| WireError::BadCommit { field, source })
 }
 
-pub fn required_decision(sent: Option<&pb::Decision>) -> Result<Decision, WireError> {
-    decision(sent.ok_or(WireError::MissingDecision)?)
+pub fn merge_wait(wait: &MergeWait) -> pb::MergeWait {
+    pb::MergeWait {
+        why: wait.why.to_string(),
+        pull_request: wait.pull_request.to_string(),
+        gate: wait
+            .gate
+            .map_or_else(String::new, |gate| gate.slug().to_owned()),
+    }
+}
+
+fn design_wait(wait: &pb::DesignWait) -> Result<DesignWait, WireError> {
+    Ok(DesignWait {
+        project: ProjectId::parse(&wait.project).map_err(|source| WireError::BadName {
+            field: "design.project",
+            source,
+        })?,
+        name: text("design.name", Line::parse)(&wait.name)?,
+    })
+}
+
+fn awaited_design(wait: &pb::DesignWait) -> Result<AwaitedDesign, WireError> {
+    Ok(AwaitedDesign {
+        wait: design_wait(wait)?,
+        signed_off: wait.signed_off,
+    })
+}
+
+fn merge_wait_of(wait: &pb::MergeWait) -> Result<MergeWait, WireError> {
+    Ok(MergeWait {
+        why: text("merge_wait.why", Line::parse)(&wait.why)?,
+        pull_request: text("merge_wait.pull_request", Line::parse)(&wait.pull_request)?,
+        gate: gate_wait(&wait.gate)?,
+    })
+}
+
+pub fn rework_reason(reason: ReworkReason) -> pb::ReworkReason {
+    match reason {
+        ReworkReason::Conflict => pb::ReworkReason::Conflict,
+        ReworkReason::CiFailed => pb::ReworkReason::CiFailed,
+    }
+}
+
+pub fn verify_again_reason(reason: VerifyAgainReason) -> pb::VerifyAgainReason {
+    match reason {
+        VerifyAgainReason::DiffChanged => pb::VerifyAgainReason::DiffChanged,
+    }
 }
 
 pub fn name(field: &'static str, raw: &str) -> Result<ItemName, WireError> {
@@ -146,8 +240,36 @@ fn item_name(field: &'static str, raw: &str) -> Result<ItemName, WireError> {
     ItemName::parse(raw).map_err(|source| WireError::BadName { field, source })
 }
 
-fn thread_id(field: &'static str, raw: &str) -> Result<ThreadId, WireError> {
-    ThreadId::parse(raw).map_err(|source| WireError::BadName { field, source })
+pub fn work_id(field: &'static str, raw: &str) -> Result<WorkId, WireError> {
+    WorkId::parse(raw).map_err(|source| WireError::BadName { field, source })
+}
+
+pub fn gate(field: &'static str, raw: &str) -> Result<GateKind, WireError> {
+    GateKind::from_slug(raw).ok_or_else(|| WireError::UnknownGate {
+        field,
+        raw: raw.to_owned(),
+    })
+}
+
+pub fn aerie_kind(field: &'static str, raw: &str) -> Result<AerieKind, WireError> {
+    AerieKind::from_slug(raw).ok_or_else(|| WireError::UnknownAerieKind {
+        field,
+        raw: raw.to_owned(),
+    })
+}
+
+pub fn gate_with_setting(field: &'static str, raw: &str) -> Result<Gate, WireError> {
+    Gate::parse(raw).map_err(|_unreadable| WireError::UnknownGate {
+        field,
+        raw: raw.to_owned(),
+    })
+}
+
+pub fn gate_wait(raw: &str) -> Result<Option<GateKind>, WireError> {
+    if raw.is_empty() {
+        return Ok(None);
+    }
+    gate("merge_wait.gate", raw).map(Some)
 }
 
 pub fn plume(field: &'static str, raw: &str) -> Result<PlumeName, WireError> {
@@ -178,6 +300,22 @@ pub fn item_level(level: ItemLevel) -> pb::ItemLevel {
         ItemLevel::Standard => pb::ItemLevel::Standard,
         ItemLevel::Deep => pb::ItemLevel::Deep,
     }
+}
+
+fn repo_gap(item: &pb::Item) -> Result<Option<RepoGap>, WireError> {
+    if item.names_no_repo {
+        return Ok(Some(RepoGap::NamesNone));
+    }
+    let unserved = each(
+        &item.unserved_repos,
+        text("unserved_repos", RepoName::parse),
+    )?;
+    if !unserved.is_empty() {
+        return Ok(Some(RepoGap::Unserved(unserved)));
+    }
+    Ok(item.repos_busy.then_some(RepoGap::Busy {
+        paused: item.plumage_paused,
+    }))
 }
 
 pub fn repo(field: &'static str, raw: &str) -> Result<RepoName, WireError> {
@@ -311,14 +449,79 @@ pub(crate) fn craft_to_wire(craft: &Craft) -> pb::Craft {
         model: craft
             .model
             .as_ref()
-            .map(ToString::to_string)
-            .unwrap_or_default(),
+            .map_or_else(Default::default, ToString::to_string),
         effort: craft
             .effort
             .as_ref()
-            .map(ToString::to_string)
-            .unwrap_or_default(),
+            .map_or_else(Default::default, ToString::to_string),
     }
+}
+
+pub fn linked_issue(linked: pb::LinkedIssue) -> Result<LinkedIssue, WireError> {
+    let issue = IssueRef::parse(&linked.issue).map_err(|source| WireError::BadIssue {
+        field: "linked_issues.issue",
+        source,
+    })?;
+    let reading = match linked.reading {
+        Some(pb::linked_issue::Reading::Found(found)) => IssueReading::Found(IssueText {
+            title: found.title,
+            state: found.state,
+            body: found.body,
+        }),
+        Some(pb::linked_issue::Reading::Unread(note)) => IssueReading::Unread(
+            match pb::IssueUnread::try_from(note.reason).unwrap_or(pb::IssueUnread::Unspecified) {
+                pb::IssueUnread::NotFound => UnreadIssue::NotFound,
+                pb::IssueUnread::NoAccess => UnreadIssue::NoAccess,
+                pb::IssueUnread::Unavailable | pb::IssueUnread::Unspecified => {
+                    UnreadIssue::Unavailable
+                }
+            },
+        ),
+        None => IssueReading::Unread(UnreadIssue::Unavailable),
+    };
+    Ok(LinkedIssue { issue, reading })
+}
+
+fn claimed_state(claim: &pb::Claimed) -> Result<CardState, WireError> {
+    Ok(CardState::Claimed {
+        plume: plume("plume", &claim.plume)?,
+        renewed_at: UnixMillis::new(claim.renewed_at_ms),
+        paused: claim.paused_at_ms.map(|since| Pausing {
+            since: UnixMillis::new(since),
+            until: UnixMillis::new(claim.expires_at_ms),
+            for_checks: claim.awaits_checks,
+        }),
+        failed_tries: claim.failed_tries,
+        craft: claim.craft.as_ref().map(craft_of).transpose()?,
+    })
+}
+
+fn done_state(done: &pb::Done) -> Result<CardState, WireError> {
+    Ok(CardState::Done {
+        plume: plume("plume", &done.plume)?,
+        at: UnixMillis::new(done.done_at_ms),
+        verdict: verdict(done.verdict)?,
+        craft: done.craft.as_ref().map(craft_of).transpose()?,
+    })
+}
+
+pub fn suspension(sent: &pb::Suspension) -> Result<Suspension, WireError> {
+    Ok(Suspension {
+        by: plume("suspended.by", &sent.by)?,
+        at: UnixMillis::new(sent.at_ms),
+        ends_sessions: sent.ends_sessions,
+    })
+}
+
+fn suspended_needs(sent: &[pb::SuspendedWork]) -> Result<Vec<(ItemName, ProjectId)>, WireError> {
+    sent.iter()
+        .map(|work| {
+            Ok((
+                name("waits_on_suspended.item", &work.item)?,
+                project_id(&work.project)?,
+            ))
+        })
+        .collect()
 }
 
 pub fn card(item: pb::Item) -> Result<Card, WireError> {
@@ -328,25 +531,12 @@ pub fn card(item: pb::Item) -> Result<Card, WireError> {
         Some(question) if question.stage() == Stage::AwaitsPerson => (Some(question), None),
         question => (None, question),
     };
+    let repo_gap = repo_gap(&item)?;
     let state = match item.state {
         None => return Err(WireError::MissingState { item: item.name }),
         Some(pb::item::State::Open(_)) => awaited.map_or(CardState::Open, CardState::Waiting),
-        Some(pb::item::State::Claimed(claim)) => CardState::Claimed {
-            plume: plume("plume", &claim.plume)?,
-            renewed_at: UnixMillis::new(claim.renewed_at_ms),
-            paused: claim.paused_at_ms.map(|since| Pausing {
-                since: UnixMillis::new(since),
-                until: UnixMillis::new(claim.expires_at_ms),
-            }),
-            failed_tries: claim.failed_tries,
-            craft: claim.craft.as_ref().map(craft_of).transpose()?,
-        },
-        Some(pb::item::State::Done(done)) => CardState::Done {
-            plume: plume("plume", &done.plume)?,
-            at: UnixMillis::new(done.done_at_ms),
-            verdict: verdict(done.verdict)?,
-            craft: done.craft.as_ref().map(craft_of).transpose()?,
-        },
+        Some(pb::item::State::Claimed(claim)) => claimed_state(&claim)?,
+        Some(pb::item::State::Done(done)) => done_state(&done)?,
     };
     let verifies = if item.verifies.is_empty() {
         None
@@ -381,11 +571,28 @@ pub fn card(item: pb::Item) -> Result<Card, WireError> {
         waits_on_withdrawn: each(&item.waits_on_withdrawn, |raw| {
             name("waits_on_withdrawn", raw)
         })?,
+        suspended: item
+            .suspended
+            .as_ref()
+            .map(suspension)
+            .transpose()?
+            .map(Box::new),
+        waits_on_suspended: suspended_needs(&item.waits_on_suspended)?,
+        repo_gap,
         needs: each(&item.needs, |raw| name("needs", raw))?,
         reworks: given(&item.reworks, |raw| name("reworks", raw))?,
         decided_in: given(&item.decided_in, |raw| decision_id("decided_in", raw))?,
+        project: given(&item.project, project_id)?,
         decision: given(&item.decision, text("decision", Line::parse))?,
         claimed_before: item.claimed_before,
+        picked_up_at: item.picked_up_at_ms.map(UnixMillis::new),
+        merge_wait: item.merge_wait.as_ref().map(merge_wait_of).transpose()?,
+        design: item
+            .waits_for_design
+            .as_ref()
+            .map(awaited_design)
+            .transpose()?
+            .map(Box::new),
         after_merge: given(
             &item.verify_after_merge,
             text("verify_after_merge", Line::parse),
@@ -401,6 +608,17 @@ pub fn card(item: pb::Item) -> Result<Card, WireError> {
                 Ok(GaveUp {
                     plume: plume("given_up.plume", &gave_up.plume)?,
                     until: UnixMillis::new(gave_up.until_ms),
+                })
+            })
+            .collect::<Result<_, WireError>>()?,
+        held_back: item
+            .held_back
+            .iter()
+            .map(|held| {
+                Ok(HeldBack {
+                    plume: plume("held_back.plume", &held.plume)?,
+                    until: UnixMillis::new(held.until_ms),
+                    behind: each(&held.behind, |raw| name("held_back.behind", raw))?,
                 })
             })
             .collect::<Result<_, WireError>>()?,
@@ -427,6 +645,7 @@ fn field(raw: i32) -> Result<ItemField, WireError> {
         Ok(pb::ItemField::Repo) => Ok(ItemField::Repo),
         Ok(pb::ItemField::Level) => Ok(ItemField::Level),
         Ok(pb::ItemField::Priority) => Ok(ItemField::Priority),
+        Ok(pb::ItemField::Project) => Ok(ItemField::Project),
         Ok(pb::ItemField::Unspecified) | Err(_) => Err(WireError::UnknownField(raw)),
     }
 }
@@ -482,8 +701,7 @@ pub fn assign_request(assignee: &Assignee) -> pb::AssignItemRequest {
         repo: assignee
             .repos
             .first()
-            .map(ToString::to_string)
-            .unwrap_or_default(),
+            .map_or_else(Default::default, ToString::to_string),
         tags: assignee.tags.iter().map(ToString::to_string).collect(),
         explains_questions: true,
         repos: assignee.repos.iter().map(ToString::to_string).collect(),
@@ -506,6 +724,7 @@ pub fn edit_request(name: &ItemName, by: &PlumeName, changes: &ItemChanges) -> p
         repo: changes.repo.as_ref().map(ToString::to_string),
         give_back: changes.give_back,
         priority: changes.priority,
+        project: changes.project.as_ref().map(ToString::to_string),
         level: changes
             .level
             .map_or(pb::ItemLevel::Unspecified, item_level)
@@ -570,7 +789,9 @@ fn links(links: &pb::Links) -> Result<Links, WireError> {
         reworks: given(&links.reworks, |raw| name("reworks", raw))?,
         decision: given(&links.decision, text("decision", Line::parse))?,
         decided_in: given(&links.decided_in, |raw| decision_id("decided_in", raw))?,
+        project: given(&links.project, project_id)?,
         issues: issues("issues", &links.issues)?,
+        design: links.design.as_ref().map(design_wait).transpose()?,
     })
 }
 
@@ -631,6 +852,16 @@ pub fn detail(response: pb::GetItemResponse) -> Result<ItemDetail, WireError> {
             .iter()
             .map(question)
             .collect::<Result<_, _>>()?,
+        answered_by: response
+            .answers
+            .iter()
+            .map(|sent| {
+                Ok((
+                    question_id("answers.question", &sent.question)?,
+                    giver(sent)?,
+                ))
+            })
+            .collect::<Result<_, WireError>>()?,
         decision: response.decision.as_ref().map(decision).transpose()?,
         edits: response.edits.iter().map(edit).collect::<Result<_, _>>()?,
         repos: response
@@ -648,19 +879,63 @@ pub fn detail(response: pb::GetItemResponse) -> Result<ItemDetail, WireError> {
             .iter()
             .map(run_cost)
             .collect::<Result<_, _>>()?,
-        cost: response.cost.as_ref().map(item_cost).unwrap_or_default(),
+        cost: response
+            .cost
+            .as_ref()
+            .map_or_else(Default::default, item_cost),
         shared_design: response
             .shared_design
             .iter()
             .map(|shared| {
                 Ok(SharedDesign {
-                    thread: thread_id("shared_design.thread", &shared.thread)?,
+                    work: work_id("shared_design.work", &shared.work)?,
                     items: shared.items,
-                    cost: shared.cost.as_ref().map(item_cost).unwrap_or_default(),
+                    cost: shared
+                        .cost
+                        .as_ref()
+                        .map_or_else(Default::default, item_cost),
                 })
             })
             .collect::<Result<_, WireError>>()?,
+        steps: response
+            .steps
+            .iter()
+            .map(item_step)
+            .collect::<Result<_, _>>()?,
+        taking: response.taking.as_ref().map(|sent| Taking {
+            started_at: UnixMillis::new(sent.started_at_ms),
+            total: span(sent.total_ms),
+            split: sent.split.as_ref().map(|split| Split {
+                building: span(split.building_ms),
+                checking: span(split.checking_ms),
+                waiting: span(split.waiting_ms),
+            }),
+        }),
     })
+}
+
+fn item_step(sent: &pb::WorkStep) -> Result<ItemStep, WireError> {
+    let kind = match pb::StepKind::try_from(sent.kind) {
+        Ok(pb::StepKind::WorkedOut) => StepKind::WorkedOut,
+        Ok(pb::StepKind::Waiting) => StepKind::Waiting,
+        Ok(pb::StepKind::Built) => StepKind::Built,
+        Ok(pb::StepKind::Checked) => StepKind::Checked,
+        Ok(pb::StepKind::Fixed) => StepKind::Fixed,
+        Ok(pb::StepKind::WaitingForPerson) => StepKind::WaitingForPerson,
+        Ok(pb::StepKind::Merged) => StepKind::Merged,
+        Ok(pb::StepKind::Unspecified) | Err(_) => {
+            return Err(WireError::UnknownStepKind(sent.kind));
+        }
+    };
+    Ok(ItemStep {
+        kind,
+        started_at: UnixMillis::new(sent.started_at_ms),
+        ended_at: sent.ended_at_ms.map(UnixMillis::new),
+    })
+}
+
+fn span(millis: i64) -> Duration {
+    Duration::from_millis(u64::try_from(millis).unwrap_or(0))
 }
 
 fn shown_status(sent: &pb::StatusReport) -> Result<ShownStatus, WireError> {
@@ -705,10 +980,10 @@ fn run_cost(sent: &pb::SessionCost) -> Result<RunCost, WireError> {
             .as_deref()
             .map(|raw| item_name("sessions.item", raw))
             .transpose()?,
-        thread: sent
-            .thread
+        work: sent
+            .work
             .as_deref()
-            .map(|raw| thread_id("sessions.thread", raw))
+            .map(|raw| work_id("sessions.work", raw))
             .transpose()?,
         plume: plume("sessions.plume", &sent.plume)?,
         harness: sent.harness.clone(),
@@ -722,7 +997,7 @@ fn run_cost(sent: &pb::SessionCost) -> Result<RunCost, WireError> {
 pub fn plume_cost(sent: &pb::PlumeCost) -> Result<(PlumeName, ItemCost), WireError> {
     Ok((
         plume("plume", &sent.plume)?,
-        sent.cost.as_ref().map(item_cost).unwrap_or_default(),
+        sent.cost.as_ref().map_or_else(Default::default, item_cost),
     ))
 }
 
@@ -744,6 +1019,7 @@ pub fn usage_request(
         plume: plume.to_string(),
         session: run.session.clone(),
         started_at_ms: run.started_at.get(),
+        ended_at_ms: Some(run.ended_at.get()),
         harness: run.harness.clone(),
         model: run.model.clone(),
         tokens: run.tokens.map(token_request),
@@ -751,15 +1027,16 @@ pub fn usage_request(
 }
 
 pub fn design_usage_request(
-    thread: &ThreadId,
+    work: &WorkId,
     plume: &PlumeName,
     run: &RunReport,
 ) -> pb::ReportDesignUsageRequest {
     pb::ReportDesignUsageRequest {
-        thread: thread.to_string(),
+        work: work.to_string(),
         plume: plume.to_string(),
         session: run.session.clone(),
         started_at_ms: run.started_at.get(),
+        ended_at_ms: Some(run.ended_at.get()),
         harness: run.harness.clone(),
         model: run.model.clone(),
         tokens: run.tokens.map(token_request),
@@ -779,6 +1056,13 @@ pub fn issues(field: &'static str, raw: &[String]) -> Result<BTreeSet<IssueRef>,
     raw.iter()
         .map(|one| IssueRef::parse(one).map_err(|source| WireError::BadIssue { field, source }))
         .collect()
+}
+
+pub fn project_id(raw: &str) -> Result<ProjectId, WireError> {
+    ProjectId::parse(raw).map_err(|source| WireError::BadName {
+        field: "project",
+        source,
+    })
 }
 
 pub fn decision_id(field: &'static str, raw: &str) -> Result<DecisionId, WireError> {
@@ -822,6 +1106,20 @@ pub fn decision(sent: &pb::Decision) -> Result<Decision, WireError> {
     })
 }
 
+fn giver(sent: &pb::Answerer) -> Result<Giver, WireError> {
+    let by = plume("answered_by.by", &sent.by)?;
+    if !sent.by_agent {
+        return Ok(Giver::Person(by));
+    }
+    let for_person = (!sent.for_person.is_empty())
+        .then(|| plume("answered_by.for_person", &sent.for_person))
+        .transpose()?;
+    Ok(Giver::Agent {
+        plume: by,
+        for_person,
+    })
+}
+
 pub fn asked(asked: &pb::AskedQuestion) -> Result<AskedQuestion, WireError> {
     Ok(AskedQuestion {
         question: required_question(asked.question.as_ref())?,
@@ -830,6 +1128,7 @@ pub fn asked(asked: &pb::AskedQuestion) -> Result<AskedQuestion, WireError> {
         explainer: (!asked.explainer.is_empty())
             .then(|| plume("explainer", &asked.explainer))
             .transpose()?,
+        answered_by: asked.answered_by.as_ref().map(giver).transpose()?,
     })
 }
 
@@ -852,6 +1151,38 @@ pub fn verdict_request(verdict: Verdict) -> pb::Verdict {
     }
 }
 
+pub fn results_request(results: &Results) -> pb::Results {
+    pb::Results {
+        points: results
+            .points()
+            .iter()
+            .map(|result| {
+                let (passed, wrong, to_do) = match &result.finding {
+                    Finding::Passed => (true, String::new(), String::new()),
+                    Finding::Failed { wrong, to_do } => {
+                        (false, wrong.to_string(), to_do.to_string())
+                    }
+                };
+                pb::PointResult {
+                    point: i64::try_from(result.point).unwrap_or(i64::MAX),
+                    passed,
+                    wrong,
+                    to_do,
+                }
+            })
+            .collect(),
+        other: sent(results.other()),
+        small: results
+            .small()
+            .iter()
+            .map(|difference| pb::SmallDifference {
+                screen: difference.screen.to_string(),
+                what: difference.what.to_string(),
+            })
+            .collect(),
+    }
+}
+
 pub fn check_run_request(run: &CheckRun) -> pb::CheckRun {
     pb::CheckRun {
         command: run.command.to_string(),
@@ -861,7 +1192,7 @@ pub fn check_run_request(run: &CheckRun) -> pb::CheckRun {
 }
 
 pub fn sent<T: Display>(value: Option<&T>) -> String {
-    value.map(ToString::to_string).unwrap_or_default()
+    value.map_or_else(Default::default, ToString::to_string)
 }
 
 pub(crate) fn all_sent<T: Display>(values: &[T]) -> Vec<String> {
@@ -877,6 +1208,7 @@ pub fn release_reason(reason: ReleaseReason) -> pb::ReleaseReason {
         ReleaseReason::PausedTooLong => pb::ReleaseReason::PausedTooLong,
         ReleaseReason::PlumeRemoved => pb::ReleaseReason::PlumeRemoved,
         ReleaseReason::Overlapping => pb::ReleaseReason::Overlapping,
+        ReleaseReason::ProjectSuspended => pb::ReleaseReason::ProjectSuspended,
     }
 }
 
@@ -887,8 +1219,7 @@ pub fn add_item_request(draft: &Draft) -> pb::AddItemRequest {
         verifies: draft
             .verifies
             .as_ref()
-            .map(ToString::to_string)
-            .unwrap_or_default(),
+            .map_or_else(Default::default, ToString::to_string),
         tags: draft.tags.iter().map(ToString::to_string).collect(),
         brief: Some(brief_request(&draft.brief)),
         links: Some(links_request(&draft.links)),
@@ -978,7 +1309,13 @@ pub fn links_request(links: &Links) -> pb::Links {
         reworks: sent(links.reworks.as_ref()),
         decision: sent(links.decision.as_ref()),
         decided_in: sent(links.decided_in.as_ref()),
+        project: sent(links.project.as_ref()),
         issues: links.issues.iter().map(ToString::to_string).collect(),
+        design: links.design.as_ref().map(|wait| pb::DesignWait {
+            project: wait.project.to_string(),
+            name: wait.name.to_string(),
+            signed_off: false,
+        }),
     }
 }
 
@@ -1007,9 +1344,9 @@ pub fn set_price_request(change: &PriceChange) -> pb::SetPriceRequest {
 mod tests {
     use std::collections::BTreeSet;
 
-    use plumage_client_domain::{Brief, CardState, Links, RepoWanted};
+    use plumage_client_domain::{Brief, CardState, ItemStep, Links, RepoGap, RepoWanted};
     use plumage_kernel::{
-        Craft, ItemField, ItemKind, PlumePresence, PlumeRole, RepoName, Tag, UnixMillis,
+        Craft, ItemField, ItemKind, PlumePresence, PlumeRole, RepoName, StepKind, Tag, UnixMillis,
     };
     use plumage_protocol::board::v1 as pb;
 
@@ -1029,17 +1366,83 @@ mod tests {
             question: None,
             withdrawn: None,
             waits_on_withdrawn: Vec::new(),
+            suspended: None,
+            waits_on_suspended: Vec::new(),
+            names_no_repo: false,
+            unserved_repos: Vec::new(),
+            repos_busy: false,
+            plumage_paused: false,
             needs: Vec::new(),
             reworks: String::new(),
             decided_in: String::new(),
+            project: String::new(),
             decision: String::new(),
             claimed_before: false,
+            picked_up_at_ms: None,
             verify_after_merge: String::new(),
             after_merge_verified: false,
             given_up: Vec::new(),
+            held_back: Vec::new(),
             level: pb::ItemLevel::Unspecified.into(),
             priority: false,
+            merge_wait: None,
+            waits_for_design: None,
         }
+    }
+
+    #[test]
+    fn reads_the_design_an_item_waits_for() {
+        let open = Some(pb::item::State::Open(pb::Open {}));
+        let mut waiting = item(open);
+        waiting.waits_for_design = Some(pb::DesignWait {
+            project: "shop".to_owned(),
+            name: "checkout".to_owned(),
+            signed_off: false,
+        });
+
+        let read = card(waiting).unwrap();
+        let design = read.design.as_ref().unwrap();
+
+        assert_eq!(design.wait.name.as_str(), "checkout");
+        assert!(!design.signed_off);
+        assert_eq!(
+            read.subtitle(),
+            "Waits for a person to sign off the design checkout at the gate Design sign-off"
+        );
+    }
+
+    #[test]
+    fn reads_why_no_plume_can_take_an_open_item_for_want_of_a_repo() {
+        let open = Some(pb::item::State::Open(pb::Open {}));
+        let nameless = card(pb::Item {
+            names_no_repo: true,
+            ..item(open.clone())
+        })
+        .unwrap();
+        assert_eq!(nameless.repo_gap, Some(RepoGap::NamesNone));
+        let unserved = card(pb::Item {
+            unserved_repos: vec!["docs".to_owned()],
+            ..item(open.clone())
+        })
+        .unwrap();
+        assert_eq!(
+            unserved.repo_gap,
+            Some(RepoGap::Unserved(vec![RepoName::parse("docs").unwrap()]))
+        );
+        let busy = card(pb::Item {
+            repos_busy: true,
+            ..item(open.clone())
+        })
+        .unwrap();
+        assert_eq!(busy.repo_gap, Some(RepoGap::Busy { paused: false }));
+        let paused = card(pb::Item {
+            repos_busy: true,
+            plumage_paused: true,
+            ..item(open.clone())
+        })
+        .unwrap();
+        assert_eq!(paused.repo_gap, Some(RepoGap::Busy { paused: true }));
+        assert_eq!(card(item(open)).unwrap().repo_gap, None);
     }
 
     #[test]
@@ -1055,8 +1458,10 @@ mod tests {
                 needs: vec!["first".to_owned()],
                 reworks: "first".to_owned(),
                 decided_in: "plan-d1".to_owned(),
+                project: "finch".to_owned(),
                 decision: "Ship it".to_owned(),
                 claimed_before: true,
+                picked_up_at_ms: None,
                 ..item(Some(pb::item::State::Open(pb::Open {})))
             }),
             edits: vec![pb::ItemEdit {
@@ -1075,6 +1480,7 @@ mod tests {
         assert_eq!(read.card.waits_on_withdrawn[0].as_str(), "first");
         assert_eq!(read.card.needs[0].as_str(), "first");
         assert_eq!(read.card.reworks.as_ref().unwrap().as_str(), "first");
+        assert_eq!(read.card.project.as_ref().unwrap().to_string(), "finch");
         assert_eq!(
             read.card.decided_in.as_ref().unwrap().to_string(),
             "plan-d1"
@@ -1100,6 +1506,33 @@ mod tests {
             item: "x".to_owned(),
             turns: turns.collect(),
         }
+    }
+
+    #[test]
+    fn reads_who_holds_an_item_back_and_for_which_work() {
+        let read = card(pb::Item {
+            held_back: vec![pb::HeldBack {
+                plume: "wren".to_owned(),
+                at_ms: 10,
+                until_ms: 300_010,
+                behind: vec!["other".to_owned()],
+            }],
+            ..item(Some(pb::item::State::Open(pb::Open {})))
+        })
+        .unwrap();
+        assert_eq!(read.held_back.len(), 1);
+        assert_eq!(read.held_back[0].plume.as_str(), "wren");
+        assert_eq!(read.held_back[0].until, UnixMillis::new(300_010));
+        assert_eq!(read.held_back[0].behind[0].as_str(), "other");
+
+        let unnamed = pb::Item {
+            held_back: vec![pb::HeldBack {
+                plume: "Not A Plume".to_owned(),
+                ..pb::HeldBack::default()
+            }],
+            ..item(Some(pb::item::State::Open(pb::Open {})))
+        };
+        assert!(card(unnamed).is_err());
     }
 
     #[test]
@@ -1147,6 +1580,7 @@ mod tests {
             renewed_at_ms: 2,
             expires_at_ms: 3,
             paused_at_ms: None,
+            awaits_checks: false,
             failed_tries: 2,
         }))))
         .unwrap();
@@ -1166,6 +1600,7 @@ mod tests {
             brief: None,
             links: None,
             progress: Vec::new(),
+            answers: Vec::new(),
             status: None,
             observed: None,
             result: None,
@@ -1175,6 +1610,8 @@ mod tests {
             repos: Vec::new(),
             sessions: Vec::new(),
             cost: None,
+            taking: None,
+            steps: Vec::new(),
             shared_design: Vec::new(),
         })
         .unwrap();
@@ -1226,6 +1663,7 @@ mod tests {
             renewed_at_ms: 2,
             expires_at_ms: 3,
             paused_at_ms: None,
+            awaits_checks: false,
             failed_tries: 0,
             craft: Some(sent),
         }))))
@@ -1309,6 +1747,49 @@ mod tests {
     }
 
     #[test]
+    fn steps_are_read_with_their_kind_and_times() {
+        let read = detail(pb::GetItemResponse {
+            item: Some(item(Some(pb::item::State::Open(pb::Open {})))),
+            steps: vec![
+                pb::WorkStep {
+                    kind: pb::StepKind::Built as i32,
+                    started_at_ms: 10,
+                    ended_at_ms: Some(20),
+                    ..pb::WorkStep::default()
+                },
+                pb::WorkStep {
+                    kind: pb::StepKind::WaitingForPerson as i32,
+                    started_at_ms: 20,
+                    ..pb::WorkStep::default()
+                },
+            ],
+            ..pb::GetItemResponse::default()
+        })
+        .unwrap();
+        assert_eq!(
+            read.steps,
+            vec![
+                ItemStep {
+                    kind: StepKind::Built,
+                    started_at: UnixMillis::new(10),
+                    ended_at: Some(UnixMillis::new(20)),
+                },
+                ItemStep {
+                    kind: StepKind::WaitingForPerson,
+                    started_at: UnixMillis::new(20),
+                    ended_at: None,
+                },
+            ]
+        );
+        let unknown = detail(pb::GetItemResponse {
+            item: Some(item(Some(pb::item::State::Open(pb::Open {})))),
+            steps: vec![pb::WorkStep::default()],
+            ..pb::GetItemResponse::default()
+        });
+        assert!(matches!(unknown, Err(WireError::UnknownStepKind(0))));
+    }
+
+    #[test]
     fn rejects_details_it_cannot_read() {
         let full = || pb::GetItemResponse {
             now_ms: 9,
@@ -1318,6 +1799,7 @@ mod tests {
             brief: Some(pb::Brief::default()),
             links: Some(pb::Links::default()),
             progress: Vec::new(),
+            answers: Vec::new(),
             result: None,
             questions: Vec::new(),
             decision: None,
@@ -1325,6 +1807,8 @@ mod tests {
             repos: Vec::new(),
             sessions: Vec::new(),
             cost: None,
+            taking: None,
+            steps: Vec::new(),
             shared_design: Vec::new(),
         };
         let mut bad = full();

@@ -19,7 +19,7 @@ pub struct BrainEntry {
     pub paths: Vec<Line>,
     pub tags: Vec<Tag>,
     pub links: Vec<EntryName>,
-    pub confirmed_at: CommitId,
+    pub confirmed_at: Option<CommitId>,
     pub stale: bool,
     pub over_limit: bool,
 }
@@ -217,7 +217,7 @@ pub(crate) mod tests {
             paths: vec![],
             tags: vec![Tag::parse("brain").unwrap()],
             links: links.iter().map(|l| EntryName::parse(l).unwrap()).collect(),
-            confirmed_at: CommitId::parse(&"a".repeat(40)).unwrap(),
+            confirmed_at: Some(CommitId::parse(&"a".repeat(40)).unwrap()),
             stale: false,
             over_limit: false,
         }

@@ -123,12 +123,12 @@ mod tests {
         assert!(!alters("/plumage.board.v1.BoardService/ListItems"));
         assert!(!alters("/plumage.board.v1.BoardService/GetItem"));
         assert!(!alters("/plumage.board.v1.BoardService/WatchBoard"));
-        assert!(!alters("/plumage.design.v1.DesignService/ListThreads"));
+        assert!(!alters("/plumage.project.v1.ProjectService/ListProjects"));
     }
 
     #[test]
     fn everything_else_announces() {
         assert!(alters("/plumage.board.v1.BoardService/AddItem"));
-        assert!(alters("/plumage.design.v1.DesignService/SayInThread"));
+        assert!(alters("/plumage.project.v1.ProjectService/SayInProject"));
     }
 }

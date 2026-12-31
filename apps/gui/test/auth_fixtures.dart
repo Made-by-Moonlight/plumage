@@ -7,6 +7,7 @@ CardDto _card(
   List<String> tags = const ['auth'],
 }) => CardDto(
   name: name,
+  title: name,
   subtitle: name,
   kind: CardKind.work,
   level: CardLevel.standard,
@@ -15,6 +16,8 @@ CardDto _card(
   when: 'now',
   tags: tags,
   withdrawn: false,
+  canDelete: false,
+  projectSuspended: false,
   priority: false,
   linkLines: const [],
   chain: const [],
@@ -56,6 +59,7 @@ final authBoard = BoardDto(
       ],
     ),
   ],
+  withdrawn: ColumnDto(id: ColumnId.withdrawn, heading: 'Withdrawn', cards: []),
   decisions: const [],
 );
 
@@ -64,22 +68,22 @@ const authLineage = LineageDto(
     LineageDecisionDto(
       id: 'rotate-plume-tokens-daily',
       work: ['token-rotation', 'token-renewal-frame'],
-      follows: [],
+      ruling: null,
     ),
     LineageDecisionDto(
       id: 'plume-identity-is-token',
       work: ['audit-log-auth'],
-      follows: [],
+      ruling: null,
     ),
     LineageDecisionDto(
       id: 'invitations-are-scoped',
       work: ['scoped-invitations', 'sso-invitations'],
-      follows: [],
+      ruling: null,
     ),
     LineageDecisionDto(
       id: 'token-revocation-on-rejoin',
       work: ['rejoin-replay'],
-      follows: [],
+      ruling: null,
     ),
   ],
   work: [

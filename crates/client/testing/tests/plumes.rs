@@ -6,7 +6,7 @@ mod plumes {
     use futures_executor::block_on;
     use plumage_client_app::{
         Clock as _, Doing, ListPlumesError, PlumeActivity, PlumeStatus, PlumesActions, PlumesView,
-        total_text,
+        RoostControl as _, WaitingWork, total_text,
     };
     use plumage_client_testing::{FakeBoardApi, FakeClock, FakeRoostControl};
     use plumage_kernel::{
@@ -19,6 +19,7 @@ mod plumes {
 
     fn status(name: &str, harness: &str, doing: Doing) -> PlumeStatus {
         PlumeStatus {
+            waiting: Vec::new(),
             plume: plume(name),
             harness: harness.to_owned(),
             repo: None,
@@ -26,6 +27,31 @@ mod plumes {
             identity: None,
             notices: Vec::new(),
         }
+    }
+
+    #[test]
+    fn a_plume_says_what_waits_beside_what_it_does() {
+        let merging = WaitingWork {
+            work: "tokens".parse().unwrap(),
+            words: "merging tokens: waiting for its checks".to_owned(),
+        };
+        let with_waiting = |doing: Doing| PlumeStatus {
+            waiting: vec![merging.clone()],
+            ..status("barn", "claude", doing)
+        };
+        let shown = |doing: Doing| {
+            let control = FakeRoostControl::with(vec![with_waiting(doing)]);
+            let roost = block_on(control.status()).unwrap();
+            let mut view = PlumesView::build(Some(&roost), &[], None, UnixMillis::new(0));
+            let board = plumage_client_app::BoardView::arrange(UnixMillis::new(0), Vec::new());
+            view.say_what_idle_plumes_wait_for(&board);
+            (view.plumes[0].doing.clone(), view.plumes[0].awaiting_work)
+        };
+        let words = "idle; merging tokens: waiting for its checks";
+        assert_eq!(shown(Doing::Idle), (words.to_owned(), false));
+        let item = "paint".parse().unwrap();
+        let words = "working on paint; merging tokens: waiting for its checks";
+        assert_eq!(shown(Doing::Working { item }), (words.to_owned(), false));
     }
 
     #[test]
@@ -59,6 +85,14 @@ mod plumes {
             },
         );
         board.note_plume_cost(
+            plume("heron"),
+            ItemCost {
+                priced: Micros(100_000),
+                unpriced: 0,
+                not_reported: 0,
+            },
+        );
+        board.note_plume_cost(
             plume("finch"),
             ItemCost {
                 priced: Micros(0),
@@ -78,25 +112,22 @@ mod plumes {
         .unwrap();
 
         assert_eq!(board.last_plume_costs_since(), Some(midnight));
+        assert!(view.roost_here);
+        assert_eq!(view.work_limit, None);
         let names: Vec<&str> = view.plumes.iter().map(|row| row.plume.as_str()).collect();
-        assert_eq!(names, ["finch", "heron", "snowy", "wren"]);
+        assert_eq!(names, ["finch", "snowy", "wren"]);
 
         let finch = &view.plumes[0];
         assert_eq!(finch.doing, "not running");
         assert_eq!(finch.running_on, None);
         assert_eq!(total_text(&finch.today.unwrap()), "2 not reported");
 
-        let heron = &view.plumes[1];
-        assert_eq!(heron.activity, PlumeActivity::Idle);
-        assert_eq!(heron.doing, "designer, seen 1 min ago");
-        assert_eq!(total_text(&heron.today.unwrap()), "$0.00");
-
-        let snowy = &view.plumes[2];
+        let snowy = &view.plumes[1];
         assert_eq!(snowy.activity, PlumeActivity::Idle);
         assert_eq!(snowy.running_on.as_deref(), Some("codex"));
         assert_eq!(total_text(&snowy.today.unwrap()), "$0.00");
 
-        let wren = &view.plumes[3];
+        let wren = &view.plumes[2];
         assert_eq!(wren.activity, PlumeActivity::Working);
         assert_eq!(wren.doing, "working on token-rotation");
         assert_eq!(wren.running_on.as_deref(), Some("claude"));
@@ -127,6 +158,8 @@ mod plumes {
 
         assert_eq!(view.plumes.len(), 1);
         assert_eq!(total_text(&view.plumes[0].today.unwrap()), "$1.25");
+        assert!(!view.roost_here);
+        assert_eq!(view.work_limit, None);
     }
 
     #[test]

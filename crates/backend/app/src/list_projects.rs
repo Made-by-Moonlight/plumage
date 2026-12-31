@@ -1,6 +1,7 @@
 use plumage_kernel::{Fault, Project, UnixMillis};
 
 use crate::read_project::open_work;
+use crate::waiting_questions::Placed;
 use crate::{ChatStore, Clock, ItemStore, ItemStoreError, OpenWork, ReadProjectError};
 
 /// A project with the work of it that is not done.
@@ -26,14 +27,16 @@ pub enum ListProjectsError {
 }
 
 /// Lists the projects with the open work of each and the questions waiting on a person for it.
+/// Archived work is left out unless it is asked for.
 pub struct ListProjects<'a, S, C> {
     pub store: &'a S,
     pub clock: &'a C,
 }
 
 impl<S: ChatStore + ItemStore, C: Clock> ListProjects<'_, S, C> {
-    pub async fn run(&self) -> Result<ProjectList, ListProjectsError> {
+    pub async fn run(&self, archived: bool) -> Result<ProjectList, ListProjectsError> {
         let now = self.clock.now();
+        let placed = Placed::find(self.store, now).await.map_err(unavailable)?;
         let found = ChatStore::projects(self.store).await.map_err(unavailable)?;
         let mut projects = Vec::new();
         for project in found {
@@ -42,7 +45,7 @@ impl<S: ChatStore + ItemStore, C: Clock> ListProjects<'_, S, C> {
                 .project_work(&project.id)
                 .await
                 .map_err(unavailable)?;
-            let open = open_work(self.store, all_work, now)
+            let open = open_work(self.store, &project.id, all_work, &placed, now, archived)
                 .await
                 .map_err(|error| match error {
                     ReadProjectError::Unavailable(fault) => ListProjectsError::Unavailable(fault),

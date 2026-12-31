@@ -1,8 +1,8 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use plumage_kernel::{
-    CheckCommand, CommitId, DecisionId, IssueRef, ItemName, Line, Outcome, Prose, RepoName,
-    VerifyWhen,
+    CheckCommand, CommitId, DecisionId, DesignWait, IssueRef, ItemName, Line, Outcome, ProjectId,
+    Prose, RepoName, VerifyWhen,
 };
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -21,12 +21,14 @@ pub struct Brief {
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Links {
+    pub project: Option<ProjectId>,
     pub parent: Option<ItemName>,
     pub needs: BTreeSet<ItemName>,
     pub reworks: Option<ItemName>,
     pub decision: Option<Line>,
     pub decided_in: Option<DecisionId>,
     pub issues: BTreeSet<IssueRef>,
+    pub design: Option<DesignWait>,
 }
 
 impl Links {
@@ -53,6 +55,21 @@ impl DefaultChecks {
             },
             Some(_) | None => brief,
         }
+    }
+
+    #[must_use]
+    pub fn fill_besides(&self, brief: Brief) -> Brief {
+        let own = brief.checks.clone();
+        let mut filled = self.fill(Brief {
+            checks: Vec::new(),
+            ..brief
+        });
+        for check in own {
+            if !filled.checks.contains(&check) {
+                filled.checks.push(check);
+            }
+        }
+        filled
     }
 }
 
@@ -94,5 +111,26 @@ mod tests {
             brief(Some("ninox"), &[])
         );
         assert_eq!(defaults.fill(brief(None, &[])), brief(None, &[]));
+    }
+
+    #[test]
+    fn a_repos_checks_run_besides_the_ones_a_brief_names() {
+        let mut defaults = DefaultChecks::default();
+        let repo = RepoName::parse("plumage").unwrap();
+        defaults.add(repo.clone(), check("just check"));
+        defaults.add(repo, check("just test"));
+
+        assert_eq!(
+            defaults
+                .fill_besides(brief(Some("plumage"), &["make", "just test"]))
+                .checks,
+            [check("just check"), check("just test"), check("make")]
+        );
+        assert_eq!(
+            defaults
+                .fill_besides(brief(Some("ninox"), &["make"]))
+                .checks,
+            [check("make")]
+        );
     }
 }

@@ -6,6 +6,7 @@ mod linux;
 #[cfg(target_os = "macos")]
 mod macos;
 mod open;
+mod updates;
 
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -14,6 +15,8 @@ use clap::Parser;
 use plumage_client_api::{BadServerUrl, GrpcBoardApi, is_on_this_machine};
 use plumage_client_app::{LocalServices, Machine, StartPlumageError, TopBar, full_reason};
 use plumage_client_control::{RoostSocket, default_home};
+use plumage_client_homebrew::Homebrew;
+use plumage_client_records::UpdateFile;
 use plumage_client_systemd::{BadServices, SystemdUnits};
 use tokio::runtime::Runtime;
 use tokio::sync::mpsc;
@@ -21,6 +24,7 @@ use tokio::sync::mpsc;
 use clock::SystemClock;
 use icon::{IconError, Icons};
 use open::Surroundings;
+use updates::Updates;
 
 #[derive(Debug, Parser)]
 #[command(
@@ -79,6 +83,7 @@ struct Ready {
     bar: Bar,
     surroundings: Surroundings,
     icons: Icons,
+    updates: Option<Updates>,
 }
 
 fn main() -> ExitCode {
@@ -139,17 +144,32 @@ fn start(args: Args) -> Result<(), StartError> {
         let services = services.ok_or(StartError::NoServices)?;
         return runtime.block_on(start_plumage(&roost, &board, &services));
     }
-    let ready = Ready {
-        bar: TopBar::new(
-            roost,
-            board,
-            SystemClock,
-            server,
+    let homebrew = Homebrew::of_running_program();
+    let bar = TopBar::new(
+        roost,
+        board.clone(),
+        SystemClock,
+        server,
+        services.clone(),
+        env!("CARGO_PKG_VERSION"),
+    );
+    let watch = bar.update_watch();
+    let updates = services
+        .clone()
+        .zip(homebrew)
+        .map(|(services, homebrew)| Updates {
+            roost: RoostSocket::of(&home),
+            board: board.clone(),
             services,
-            env!("CARGO_PKG_VERSION"),
-        ),
+            homebrew,
+            notes: UpdateFile::in_home(&home),
+            watch,
+        });
+    let ready = Ready {
+        bar,
         surroundings,
         icons: Icons::load().map_err(StartError::Icons)?,
+        updates,
     };
     #[cfg(target_os = "linux")]
     run(runtime, ready);
@@ -164,6 +184,7 @@ fn run(runtime: Runtime, ready: Ready) {
         bar,
         surroundings,
         icons,
+        updates,
     } = ready;
     let (choose, choices) = mpsc::unbounded_channel();
     let (show, panels) = tokio::sync::watch::channel(bar.panel());
@@ -172,9 +193,16 @@ fn run(runtime: Runtime, ready: Ready) {
         let kept = keep::keep(bar, surroundings, choices, move |panel| {
             drop(show.send_replace(panel));
         });
+        let updated = async move {
+            match updates {
+                Some(updates) => updates.keep_up().await,
+                None => std::future::pending().await,
+            }
+        };
         tokio::select! {
             () = kept => {}
             () = shown => {}
+            () = updated => {}
         }
     });
     runtime.shutdown_background();
@@ -186,8 +214,12 @@ fn run(runtime: Runtime, ready: Ready) -> Result<(), macos::BarError> {
         bar,
         surroundings,
         icons,
+        updates,
     } = ready;
     let (choose, choices) = mpsc::unbounded_channel();
+    if let Some(updates) = updates {
+        runtime.spawn(updates.keep_up());
+    }
     std::thread::spawn(move || {
         runtime.block_on(keep::keep(bar, surroundings, choices, move |panel| {
             macos::show(&icons, panel);

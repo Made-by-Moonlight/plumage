@@ -7,18 +7,21 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use plumage_client_app::{
-    CiState, Forge, MergeError, MergeMethod, OpenPullRequestError, PullRequest, ReadCiError,
-    RepoSource,
+    CiState, FailedCheck, Forge, HostLogin, HostUnfit, MergeError, MergeMethod,
+    OpenPullRequestError, PullRequest, PullState, ReadCiError, RepoSource, Toolchain,
 };
+use plumage_client_domain::is_semantic;
 use plumage_kernel::{BranchName, CommitId, Fault};
 
 use crate::fault::GithubFault;
 use crate::gh::{ApiErrorDetail, GhCli, GhFailure};
-use crate::remote::Repository;
+use crate::remote::{GITHUB, Repository, SSH_HOST};
 use crate::wire::{
-    Annotation, CheckRun, CheckRunsResponse, CombinedStatus, Count, MergeResponse,
+    Annotation, CheckRun, CheckRunsResponse, CombinedStatus, Count, JobDetail, MergeResponse,
     PullRequestSummary, RepositoryInfo, aggregate_ci, decode_json, has_no_runner_annotation,
 };
+
+const LOG_LINES: usize = 60;
 
 #[derive(Debug, Clone)]
 pub struct GithubForge {
@@ -46,6 +49,14 @@ impl GithubForge {
     pub fn with_timeout(mut self, limit: Duration) -> Self {
         self.gh = self.gh.with_timeout(limit);
         self
+    }
+
+    pub fn is_home(host: &str) -> bool {
+        host == GITHUB || host == SSH_HOST
+    }
+
+    pub async fn login_to(&self, host: &str) -> HostLogin {
+        self.gh.login_to(host).await
     }
 
     async fn read_check_runs(
@@ -94,6 +105,82 @@ impl GithubForge {
             }
         }
         Ok(false)
+    }
+
+    async fn failed_check(
+        &self,
+        parsed: &Repository,
+        run: &CheckRun,
+        commit: &CommitId,
+    ) -> Result<FailedCheck, ReadCiError> {
+        let job = run
+            .name
+            .clone()
+            .unwrap_or_else(|| "unnamed check".to_owned());
+        let Some(id) = run.job() else {
+            return Ok(FailedCheck {
+                job,
+                step: None,
+                log_tail: Vec::new(),
+            });
+        };
+        let detail_endpoint = format!("{}/actions/jobs/{id}", parsed.api_prefix());
+        let detail_stdout = match self
+            .gh
+            .api(
+                &parsed.host,
+                &detail_endpoint,
+                ["-X", "GET", detail_endpoint.as_str()],
+            )
+            .await
+        {
+            Ok(stdout) => stdout,
+            Err(failure) => return unreadable_job(job, failure, commit),
+        };
+        let detail: JobDetail = match decode_json(&detail_endpoint, &detail_stdout) {
+            Ok(detail) => detail,
+            Err(_) => {
+                return Ok(FailedCheck {
+                    job,
+                    step: None,
+                    log_tail: Vec::new(),
+                });
+            }
+        };
+        let step = detail.failed_step();
+        let log_endpoint = format!("{detail_endpoint}/logs");
+        let log = match self
+            .gh
+            .api(
+                &parsed.host,
+                &log_endpoint,
+                ["-X", "GET", log_endpoint.as_str()],
+            )
+            .await
+        {
+            Ok(log) => log,
+            Err(failure) => {
+                return unreadable_job(job, failure, commit).map(|check| FailedCheck {
+                    step: step.map(|step| step.name),
+                    ..check
+                });
+            }
+        };
+        let text = String::from_utf8_lossy(&log);
+        let lines = match &step {
+            Some(step) => step.slice_of(&text),
+            None => text.lines().collect(),
+        };
+        let log_tail = lines
+            .iter()
+            .skip(lines.len().saturating_sub(LOG_LINES))
+            .map(|line| (*line).to_owned())
+            .collect();
+        Ok(FailedCheck {
+            job,
+            step: step.map(|step| step.name),
+            log_tail,
+        })
     }
 
     async fn is_stranded(
@@ -160,11 +247,11 @@ impl GithubForge {
         Ok(kept)
     }
 
-    async fn find_existing_pull(
+    async fn pulls_of(
         &self,
         repo: &Repository,
         branch: &BranchName,
-    ) -> Result<Option<PullRequest>, OpenPullRequestError> {
+    ) -> Result<Vec<PullRequestSummary>, OpenPullRequestError> {
         let endpoint = format!("{}/pulls", repo.api_prefix());
         let head_filter = format!("head={}:{}", repo.owner, branch.as_str());
         let stdout = self
@@ -188,12 +275,24 @@ impl GithubForge {
             .map_err(map_open_failure)?;
         let pulls: Vec<PullRequestSummary> =
             decode_json(&endpoint, &stdout).map_err(open_unavailable)?;
-        let mut matching: Vec<PullRequestSummary> = pulls
+        Ok(pulls
             .into_iter()
             .filter(|pull| pull.head.branch == branch.as_str())
-            .collect();
+            .collect())
+    }
+
+    async fn find_existing_pull(
+        &self,
+        repo: &Repository,
+        branch: &BranchName,
+        title: &str,
+    ) -> Result<Option<PullRequest>, OpenPullRequestError> {
+        let mut matching = self.pulls_of(repo, branch).await?;
         if let Some(pos) = matching.iter().position(PullRequestSummary::is_open) {
             let open = matching.swap_remove(pos);
+            if is_semantic(title) && open.title.as_deref().is_some_and(|is| !is_semantic(is)) {
+                self.retitle(repo, open.number, title).await?;
+            }
             return open.into_pull_request().map(Some).map_err(open_unavailable);
         }
         if let Some(pos) = matching.iter().position(PullRequestSummary::is_merged) {
@@ -204,6 +303,25 @@ impl GithubForge {
                 .map_err(open_unavailable);
         }
         Ok(None)
+    }
+
+    async fn retitle(
+        &self,
+        repo: &Repository,
+        number: u64,
+        title: &str,
+    ) -> Result<(), OpenPullRequestError> {
+        let endpoint = format!("{}/pulls/{number}", repo.api_prefix());
+        let field = format!("title={title}");
+        self.gh
+            .api(
+                &repo.host,
+                &endpoint,
+                ["-X", "PATCH", endpoint.as_str(), "-f", field.as_str()],
+            )
+            .await
+            .map_err(map_open_failure)?;
+        Ok(())
     }
 
     async fn default_branch(&self, repo: &Repository) -> Result<String, OpenPullRequestError> {
@@ -272,7 +390,7 @@ impl GithubForge {
                 ref errors,
                 ..
             }) if is_pull_already_exists(message, errors) => {
-                if let Some(existing) = self.find_existing_pull(repo, branch).await? {
+                if let Some(existing) = self.find_existing_pull(repo, branch, title).await? {
                     Ok(existing)
                 } else {
                     Err(open_unavailable(GithubFault::Api {
@@ -406,6 +524,30 @@ impl GithubForge {
 }
 
 impl Forge for GithubForge {
+    fn use_toolchain(&self, toolchain: &Toolchain) {
+        self.gh.use_toolchain(toolchain);
+    }
+
+    async fn finishes_on(&self, repo: &RepoSource) -> Result<(), HostUnfit> {
+        let parsed = Repository::parse(&repo.remote)
+            .map_err(|fault| HostUnfit::Cannot(fault.to_string()))?;
+        let host = parsed.host;
+        match self.login_to(&host).await {
+            HostLogin::LoggedIn => Ok(()),
+            HostLogin::NotLoggedIn => Err(HostUnfit::Cannot(format!(
+                "gh is not logged in to {host}; run `gh auth login --hostname {host}`"
+            ))),
+            HostLogin::NoProgram => Err(HostUnfit::Cannot(
+                "gh is not installed, or not in a folder Plumage looks in; install it or \
+                 name its folder with `plumage toolchain --path DIR`"
+                    .to_owned(),
+            )),
+            HostLogin::Unreachable(why) | HostLogin::Failed(why) => Err(HostUnfit::Cannot(
+                format!("gh could not tell whether it is logged in to {host}: {why}"),
+            )),
+        }
+    }
+
     async fn find_or_open(
         &self,
         repo: &RepoSource,
@@ -413,11 +555,76 @@ impl Forge for GithubForge {
         title: &str,
     ) -> Result<PullRequest, OpenPullRequestError> {
         let parsed = Repository::parse(&repo.remote).map_err(open_unavailable)?;
-        if let Some(existing) = self.find_existing_pull(&parsed, branch).await? {
+        if let Some(existing) = self.find_existing_pull(&parsed, branch, title).await? {
             return Ok(existing);
         }
         let base = self.default_branch(&parsed).await?;
         self.create_pull(&parsed, branch, &base, title).await
+    }
+
+    async fn find(
+        &self,
+        repo: &RepoSource,
+        branch: &BranchName,
+    ) -> Result<Option<PullRequest>, OpenPullRequestError> {
+        let parsed = Repository::parse(&repo.remote).map_err(open_unavailable)?;
+        let mut pulls = self.pulls_of(&parsed, branch).await?;
+        pulls.sort_by_key(|pull| (!pull.is_open(), !pull.is_merged()));
+        let found = pulls.into_iter().next();
+        found
+            .map(PullRequestSummary::into_pull_request)
+            .transpose()
+            .map_err(open_unavailable)
+    }
+
+    async fn pull_state(
+        &self,
+        repo: &RepoSource,
+        branch: &BranchName,
+    ) -> Result<PullState, OpenPullRequestError> {
+        let parsed = Repository::parse(&repo.remote).map_err(open_unavailable)?;
+        let pulls = self.pulls_of(&parsed, branch).await?;
+        if pulls.iter().any(PullRequestSummary::is_open) {
+            Ok(PullState::Open)
+        } else if pulls.iter().any(PullRequestSummary::is_merged) {
+            Ok(PullState::Merged)
+        } else if pulls.is_empty() {
+            Ok(PullState::Missing)
+        } else {
+            Ok(PullState::Closed)
+        }
+    }
+
+    async fn close(
+        &self,
+        repo: &RepoSource,
+        branch: &BranchName,
+        comment: &str,
+    ) -> Result<(), OpenPullRequestError> {
+        let parsed = Repository::parse(&repo.remote).map_err(open_unavailable)?;
+        let pulls = self.pulls_of(&parsed, branch).await?;
+        for pull in pulls.iter().filter(|pull| pull.is_open()) {
+            let said = format!("{}/issues/{}/comments", parsed.api_prefix(), pull.number);
+            let body = format!("body={comment}");
+            self.gh
+                .api(
+                    &parsed.host,
+                    &said,
+                    ["-X", "POST", said.as_str(), "-f", body.as_str()],
+                )
+                .await
+                .map_err(map_open_failure)?;
+            let endpoint = format!("{}/pulls/{}", parsed.api_prefix(), pull.number);
+            self.gh
+                .api(
+                    &parsed.host,
+                    &endpoint,
+                    ["-X", "PATCH", endpoint.as_str(), "-f", "state=closed"],
+                )
+                .await
+                .map_err(map_open_failure)?;
+        }
+        Ok(())
     }
 
     async fn ci_at(&self, repo: &RepoSource, commit: &CommitId) -> Result<CiState, ReadCiError> {
@@ -446,6 +653,20 @@ impl Forge for GithubForge {
             | CiState::Passed
             | CiState::Failed) => Ok(state),
         }
+    }
+
+    async fn failures_at(
+        &self,
+        repo: &RepoSource,
+        commit: &CommitId,
+    ) -> Result<Vec<FailedCheck>, ReadCiError> {
+        let parsed = Repository::parse(&repo.remote).map_err(ci_unavailable)?;
+        let runs = self.read_check_runs(&parsed, commit).await?.into_runs();
+        let mut failures = Vec::new();
+        for run in runs.iter().filter(|run| run.failed()) {
+            failures.push(self.failed_check(&parsed, run, commit).await?);
+        }
+        Ok(failures)
     }
 
     async fn rerun_failed(&self, repo: &RepoSource, commit: &CommitId) -> Result<(), ReadCiError> {
@@ -599,6 +820,21 @@ fn is_pull_already_exists(message: &str, errors: &[ApiErrorDetail]) -> bool {
                 .contains("pull request already exists")
         })
     })
+}
+
+fn unreadable_job(
+    job: String,
+    failure: GhFailure,
+    commit: &CommitId,
+) -> Result<FailedCheck, ReadCiError> {
+    match failure {
+        GhFailure::Api { .. } => Ok(FailedCheck {
+            job,
+            step: None,
+            log_tail: Vec::new(),
+        }),
+        GhFailure::Unreachable(_) | GhFailure::Fault(_) => Err(map_ci_failure(failure, commit)),
+    }
 }
 
 fn open_unavailable(fault: GithubFault) -> OpenPullRequestError {

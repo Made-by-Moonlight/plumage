@@ -112,9 +112,7 @@ impl<C: Clock> S3Brain<C> {
     }
 
     async fn manifest(&self, known: Option<&str>) -> Result<Manifest, Trouble> {
-        let headers = known
-            .map(|etag| vec![("If-None-Match", etag.to_owned())])
-            .unwrap_or_default();
+        let headers = known.map_or_else(Vec::new, |etag| vec![("If-None-Match", etag.to_owned())]);
         let response = self.call("GET", MANIFEST, headers, Vec::new()).await?;
         match response.status {
             304 => Ok(Manifest::Unchanged),

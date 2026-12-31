@@ -4,14 +4,36 @@ import 'package:core_bridge/core_bridge.dart';
 import 'package:design_system/design_system.dart';
 import 'package:material_ui/material_ui.dart';
 
-import 'design_screen.dart';
+import 'feature_page.dart';
+import 'form_dialog.dart';
 import 'labels.dart';
 import 'markdown_text.dart';
+import 'piece_pages.dart';
 
 typedef Opened = ({ItemDto? item, CurateFailure? failure});
 
+typedef PlannedOpened = ({PlannedDto? planned, PlannedFailure? failure});
+
 abstract interface class BoardDesk {
   Future<Opened> open(String name);
+
+  Future<FeatureOpened> openFeature(String name);
+
+  Future<PiecesOpened> openPieces(String feature);
+
+  Future<PieceOpened> openPiece(String piece, String feature);
+
+  Future<SessionOpened> readSession(String plume, int began, String title);
+
+  Future<PlannedOpened> openPlanned(String? only, String? aim);
+
+  Future<CurateFailure?> aimFor(String name, bool on);
+
+  Future<ProjectFailure?> setIdeaLevel(
+    String project,
+    int number,
+    IdeaLevelDto level,
+  );
 
   Future<CurateFailure?> withdraw(String name, String reason);
 
@@ -20,17 +42,27 @@ abstract interface class BoardDesk {
   Future<CurateFailure?> delete(List<String> names);
 }
 
-Future<void> showItem(BuildContext context, BoardDesk desk, String name) =>
-    showDialog<void>(
-      context: context,
-      builder: (context) => ItemSheet(desk: desk, name: name),
-    );
+Future<void> showItem(
+  BuildContext context,
+  BoardDesk desk,
+  String name, {
+  bool isPaused = false,
+}) => showDialog<void>(
+  context: context,
+  builder: (context) => ItemSheet(desk: desk, name: name, isPaused: isPaused),
+);
 
 class ItemSheet extends StatefulWidget {
-  const ItemSheet({super.key, required this.desk, required this.name});
+  const ItemSheet({
+    super.key,
+    required this.desk,
+    required this.name,
+    this.isPaused = false,
+  });
 
   final BoardDesk desk;
   final String name;
+  final bool isPaused;
 
   @override
   State<ItemSheet> createState() => _ItemSheetState();
@@ -227,8 +259,7 @@ class _ItemSheetState extends State<ItemSheet> {
   }
 
   Future<void> move(ItemDto shown, String repo) async {
-    final holder = shown.heldBy;
-    if (holder != null) {
+    if (shown.isHeld) {
       final colors = PlumageTheme.of(context);
       final go = await showDialog<bool>(
         context: context,
@@ -239,7 +270,7 @@ class _ItemSheetState extends State<ItemSheet> {
             style: TextStyle(color: colors.text, fontSize: 18),
           ),
           content: Text(
-            '$holder is working on it. Moving it gives it back: their '
+            'Work on it is under way. Moving it gives it back: the '
             'unfinished work stops, and it starts again in $repo.',
             style: TextStyle(color: colors.text2),
           ),
@@ -269,7 +300,7 @@ class _ItemSheetState extends State<ItemSheet> {
       reads: null,
       repo: repo,
       level: null,
-      giveBack: holder != null,
+      giveBack: shown.isHeld,
     );
     await act(() => widget.desk.edit(widget.name, changes), 'Moved to $repo.');
   }
@@ -339,20 +370,21 @@ class _ItemSheetState extends State<ItemSheet> {
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              ItemHeading(name: widget.name, item: shown),
+              ItemHeading(
+                name: widget.name,
+                item: shown,
+                isPaused: widget.isPaused,
+              ),
               if (shown != null) ...[
                 const SizedBox(height: 8),
                 LabelsView(
-                  foundBy: shown.foundBy,
-                  from: shown.proposal,
                   labels: Labels(
                     repo: shown.repo,
                     reads: shown.reads,
                     tags: shown.tags,
                   ),
                   onlyRepo: !shown.canChange,
-                  onChanged:
-                      (shown.canChange || shown.heldBy != null) && !isBusy
+                  onChanged: (shown.canChange || shown.isHeld) && !isBusy
                       ? (labels) => unawaited(relabel(shown, labels))
                       : null,
                 ),
@@ -500,9 +532,15 @@ class LevelRow extends StatelessWidget {
 }
 
 class ItemHeading extends StatelessWidget {
-  const ItemHeading({super.key, required this.name, required this.item});
+  const ItemHeading({
+    super.key,
+    required this.name,
+    required this.item,
+    this.isPaused = false,
+  });
 
   final String name;
+  final bool isPaused;
   final ItemDto? item;
 
   @override
@@ -524,10 +562,9 @@ class ItemHeading extends StatelessWidget {
               child: Semantics(
                 header: true,
                 child: Text(
-                  name,
+                  shown?.title ?? name,
                   style: TextStyle(
                     color: colors.text,
-                    fontFamily: 'monospace',
                     fontWeight: FontWeight.w600,
                     fontSize: 16,
                   ),
@@ -538,10 +575,19 @@ class ItemHeading extends StatelessWidget {
         ),
         if (shown != null) ...[
           const SizedBox(height: 4),
-          Text(shown.title, style: TextStyle(color: colors.text2)),
+          Text(
+            name,
+            style: TextStyle(
+              color: colors.text2,
+              fontFamily: 'monospace',
+              fontSize: 13,
+            ),
+          ),
           const SizedBox(height: 4),
           Text(
-            shown.state,
+            isPaused && shown.state.startsWith('in progress')
+                ? shown.state.replaceFirst('in progress', 'paused')
+                : shown.state,
             style: TextStyle(color: colors.textMuted, fontSize: 13),
           ),
         ],

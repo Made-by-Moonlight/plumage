@@ -64,13 +64,13 @@ impl SharedDesign {
     }
 
     pub fn summary(&self) -> String {
-        format!("{}, in thread {}", total_text(&self.cost), self.thread)
+        format!("{}, on work {}", total_text(&self.cost), self.work)
     }
 }
 
 impl ItemDetail {
     pub fn run_label(&self, run: &RunCost) -> String {
-        match (&run.thread, &run.item) {
+        match (&run.work, &run.item) {
             (Some(_), _) => format!("design, {}", run.label()),
             (None, Some(item)) if item != &self.card.name => {
                 format!("{item}: {}", run.label())
@@ -178,7 +178,7 @@ mod tests {
     fn run(model: Option<&str>, tokens: Option<u64>, cost: SessionCost) -> RunCost {
         RunCost {
             item: None,
-            thread: None,
+            work: None,
             plume: PlumeName::parse("wren").unwrap(),
             harness: "claude".to_owned(),
             model: model.map(str::to_owned),

@@ -7,8 +7,8 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use plumage_client_app::{
-    GitIdentity, KnownProcess, SandboxError, SaveRecordError, SessionMarker, SessionWitness,
-    StopSessionError, Toolchain,
+    ASKED_BY_VARIABLE, CommandAccess, GitIdentity, KnownProcess, SandboxError, SaveRecordError,
+    SessionMarker, SessionWitness, StopSessionError, Toolchain,
 };
 use plumage_kernel::Fault;
 use tokio::io::{AsyncRead, AsyncReadExt};
@@ -21,7 +21,11 @@ use crate::process::{Marker, ProcessTree, Survivors};
 
 const PATH: &str = "PATH";
 const TEMP: &str = "TMPDIR";
-const SCRATCH_ROOT: &str = "/tmp";
+const SCRATCH_ROOTS: [&str; 2] = ["/var/tmp", FALLBACK_ROOT];
+const FALLBACK_ROOT: &str = "/tmp";
+const MOUNTS: &str = "/proc/mounts";
+const IN_MEMORY: [&str; 2] = ["tmpfs", "ramfs"];
+const SESSION_PREFIX: &str = "PLUMAGE_SESSION_";
 
 pub fn with_toolchain(command: &mut Command, toolchain: &Toolchain) {
     if !toolchain.folders().is_empty() {
@@ -30,6 +34,19 @@ pub fn with_toolchain(command: &mut Command, toolchain: &Toolchain) {
     }
     for variable in toolchain.variables() {
         command.env(&variable.name, &variable.value);
+    }
+}
+
+pub fn with_plumage(command: &mut Command, toolchain: &Toolchain, access: &CommandAccess) {
+    let first = std::iter::once(access.command.folder.clone());
+    let folders = first.chain(toolchain.folders().iter().cloned());
+    if let Ok(searched) = Toolchain::new(folders) {
+        let inherited = std::env::var_os(PATH).unwrap_or_default();
+        command.env(PATH, searched.path_before(&inherited));
+    }
+    command.env_remove(ASKED_BY_VARIABLE);
+    for (name, value) in access.variables() {
+        command.env(name, value);
     }
 }
 
@@ -47,21 +64,54 @@ const LOOK_EVERY: Duration = Duration::from_secs(1);
 #[derive(Debug)]
 struct Scratch(PathBuf);
 
-fn scratch_path(marker: &SessionMarker) -> PathBuf {
-    let own = marker.as_str().trim_start_matches("PLUMAGE_SESSION_");
-    Path::new(SCRATCH_ROOT).join(format!("plumage-{own}"))
+fn in_memory(mounts: &str, folder: &Path) -> bool {
+    let holding = mounts
+        .lines()
+        .filter_map(|line| {
+            let mut fields = line.split_whitespace().skip(1);
+            Some((fields.next()?, fields.next()?))
+        })
+        .filter(|(mount, _)| folder.starts_with(mount))
+        .max_by_key(|(mount, _)| mount.len());
+    holding.is_some_and(|(_, kind)| IN_MEMORY.contains(&kind))
+}
+
+fn scratch_root() -> PathBuf {
+    let mounts = fs::read_to_string(MOUNTS).unwrap_or_default();
+    let usable = |root: &str| {
+        let folder = Path::new(root);
+        folder.is_dir() && !in_memory(&mounts, folder)
+    };
+    let chosen = SCRATCH_ROOTS.into_iter().find(|root| usable(root));
+    PathBuf::from(chosen.unwrap_or(FALLBACK_ROOT))
+}
+
+fn own_part(marker: &SessionMarker) -> Option<&str> {
+    let own = marker.as_str().strip_prefix(SESSION_PREFIX)?;
+    let plain = !own.is_empty() && own.chars().all(|c| c.is_ascii_digit() || c == '_');
+    plain.then_some(own)
+}
+
+fn scratch_path(root: &Path, own: &str) -> PathBuf {
+    root.join(format!("plumage-{own}"))
 }
 
 impl Scratch {
     fn create(marker: &SessionMarker) -> io::Result<Self> {
-        let folder = scratch_path(marker);
+        let own = own_part(marker).ok_or_else(|| io::Error::from(io::ErrorKind::InvalidInput))?;
+        let folder = scratch_path(&scratch_root(), own);
         DirBuilder::new().mode(0o700).create(&folder)?;
         Ok(Self(folder))
     }
 }
 
 pub fn remove_scratch_of(marker: &SessionMarker) {
-    remove_all(&scratch_path(marker));
+    let Some(own) = own_part(marker) else {
+        return;
+    };
+    for root in SCRATCH_ROOTS {
+        remove_all(&scratch_path(Path::new(root), own));
+    }
 }
 
 fn make_writable(path: &Path) {
@@ -245,8 +295,9 @@ mod scratch_tests {
     use std::fs;
     use std::os::unix::fs::PermissionsExt;
 
-    use super::Scratch;
+    use super::{MOUNTS, Scratch, in_memory, own_part, remove_scratch_of};
     use crate::process::Marker;
+    use plumage_client_app::SessionMarker;
 
     #[test]
     fn a_scratch_folder_is_short_and_removed_with_its_read_only_files() {
@@ -254,6 +305,10 @@ mod scratch_tests {
         let scratch = Scratch::create(marker.recorded()).unwrap();
         let folder = scratch.0.clone();
         assert!(folder.as_os_str().len() < 60);
+        assert!(!in_memory(
+            &fs::read_to_string(MOUNTS).unwrap_or_default(),
+            &folder
+        ));
         let inner = folder.join("locked");
         fs::create_dir(&inner).unwrap();
         fs::write(inner.join("file"), "x").unwrap();
@@ -261,34 +316,104 @@ mod scratch_tests {
         drop(scratch);
         assert!(!folder.exists());
     }
+
+    const MOUNTS_TEXT: &str = "tmpfs /tmp tmpfs rw 0 0\n/dev/sda1 / ext4 rw 0 0\n/dev/sda2 /var ext4 rw 0 0\ntmpfs /var/tmp/ram tmpfs rw 0 0\n";
+
+    #[test]
+    fn a_folder_is_in_memory_by_the_longest_mount_holding_it() {
+        for (folder, memory) in [
+            ("/tmp", true),
+            ("/tmp/x/y", true),
+            ("/var/tmp", false),
+            ("/var/tmp/ram/x", true),
+            ("/tmpx", false),
+        ] {
+            assert_eq!(
+                in_memory(MOUNTS_TEXT, std::path::Path::new(folder)),
+                memory,
+                "{folder}"
+            );
+        }
+    }
+
+    #[test]
+    fn only_a_marker_plumage_made_names_a_folder_to_remove() {
+        let own = |text: &str| own_part(&SessionMarker::new(text.to_owned())).map(str::to_owned);
+        assert_eq!(own("PLUMAGE_SESSION_12_3_456").as_deref(), Some("12_3_456"));
+        for bad in [
+            "PLUMAGE_SESSION_",
+            "PLUMAGE_SESSION_../etc",
+            "OTHER_1",
+            "PLUMAGE_SESSION_1/2",
+        ] {
+            assert_eq!(own(bad), None, "{bad}");
+        }
+        let outside = tempfile::TempDir::new().unwrap();
+        let victim = outside.path().join("keep");
+        fs::create_dir(&victim).unwrap();
+        let text = format!("PLUMAGE_SESSION_../..{}", victim.display());
+        remove_scratch_of(&SessionMarker::new(text));
+        assert!(victim.exists());
+    }
 }
 
 #[cfg(test)]
 mod identity_tests {
     use std::ffi::OsStr;
 
-    use plumage_client_app::GitIdentity;
+    use std::path::PathBuf;
+
+    use plumage_client_app::{CommandAccess, GitIdentity, PlumageCommand, Toolchain};
     use tokio::process::Command;
 
-    use super::with_identity;
+    use super::{with_identity, with_plumage};
+
+    fn set(command: &Command, name: &str) -> Option<String> {
+        let mut found = command.as_std().get_envs();
+        found
+            .find(|(key, _)| *key == OsStr::new(name))
+            .and_then(|(_, value)| value)
+            .map(|value| value.to_string_lossy().into_owned())
+    }
+
+    #[test]
+    fn a_designer_finds_plumage_first_on_its_path_set_to_its_roost_and_acting_as_itself() {
+        let access = CommandAccess {
+            command: PlumageCommand {
+                folder: PathBuf::from("/opt/plumage/bin"),
+                server: "http://127.0.0.1:9".to_owned(),
+                home: PathBuf::from("/var/roost"),
+            },
+            designer: "kite".parse().unwrap(),
+            asked_by: Some("tawny".parse().unwrap()),
+        };
+        let toolchain = Toolchain::new([PathBuf::from("/opt/mise/shims")]).unwrap();
+        let mut command = Command::new("true");
+        with_plumage(&mut command, &toolchain, &access);
+        let path = set(&command, "PATH").unwrap();
+        assert!(
+            path.starts_with("/opt/plumage/bin:/opt/mise/shims"),
+            "{path}"
+        );
+        assert_eq!(
+            set(&command, "PLUMAGE_SERVER").as_deref(),
+            Some("http://127.0.0.1:9")
+        );
+        assert_eq!(set(&command, "PLUMAGE_HOME").as_deref(), Some("/var/roost"));
+        assert_eq!(set(&command, "PLUMAGE_DESIGNER").as_deref(), Some("kite"));
+        assert_eq!(set(&command, "PLUMAGE_ASKED_BY").as_deref(), Some("tawny"));
+    }
 
     #[test]
     fn a_harness_commits_as_the_identity_it_was_given() {
         let identity = GitIdentity::parse("Kit Wren", "kit@example.com").unwrap();
         let mut command = Command::new("true");
         with_identity(&mut command, &identity);
-        let set = |name: &str| {
-            let mut found = command.as_std().get_envs();
-            found
-                .find(|(key, _)| *key == OsStr::new(name))
-                .and_then(|(_, value)| value)
-                .map(|value| value.to_string_lossy().into_owned())
-        };
         for name in ["GIT_AUTHOR_NAME", "GIT_COMMITTER_NAME"] {
-            assert_eq!(set(name).as_deref(), Some("Kit Wren"));
+            assert_eq!(set(&command, name).as_deref(), Some("Kit Wren"));
         }
         for email in ["GIT_AUTHOR_EMAIL", "GIT_COMMITTER_EMAIL"] {
-            assert_eq!(set(email).as_deref(), Some("kit@example.com"));
+            assert_eq!(set(&command, email).as_deref(), Some("kit@example.com"));
         }
     }
 }

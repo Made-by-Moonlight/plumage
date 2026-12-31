@@ -7,24 +7,25 @@ use std::time::Duration;
 
 use plumage_client_domain::{CardState, ItemDetail};
 use plumage_kernel::{
-    BrainEntry, BranchName, CommitId, Craft, Decision, EntryName, ItemName, Line, PlumeName, Prose,
-    Question, QuestionId, ReleaseReason, Remark, RepoName, Settled, Stage as QuestionStage,
-    Statement, Tag, ThreadId, UnixMillis, Verdict,
+    BrainEntry, BranchName, ChatFiling, CommitId, Craft, Decision, DesignWait, EntryName, ItemName,
+    KeptDesign, Line, PlumeName, Prose, Question, QuestionId, ReleaseReason, Remark, RepoName,
+    Results, ResultsError, Settled, Stage as QuestionStage, Statement, Tag, UnixMillis, Verdict,
+    WorkId,
 };
 
-use super::assignment::{Assignment, Beginning, Finished, Job, Parent, ReadCheckout};
-use super::reply::DesignJob;
+use super::assignment::{Assignment, Beginning, Finished, Job, Parent, ReadCheckout, SignedDesign};
+use super::chat::ChatJob;
 use super::wording;
 use crate::crossing;
 use crate::{
-    ActOnClaimError, AddItemError, AskQuestionError, Asking, AssignItemError, Assignee,
-    BoardActions, BoardApi, BrainApi, BrainApiError, BrainBriefQuery, BriefBrain, CheckoutError,
-    ClaimAction, Clock, DesignApiError, Draft, JudgeItemError, Judgement, Leftovers,
-    LoadBoardError, Needed, Opening, Place, PrepareError, Prepared, ProgressNote, ReachError,
-    ReadOrder, RepoSource, ReportStatusError, ResumeError, ReviewError, ReviewOrder, SaveError,
-    SaveProgressError, SavedKind, SavedWork, ShowItemError, SplitItemError, Splitting, StartFrom,
-    StatusSaid, Submission, SubmitItemError, WithdrawQuestionError, WorkOrder, Workspaces,
-    full_reason,
+    ActOnClaimError, AddItemError, AskQuestionError, Asking, AssignItemError, Assigned, Assignee,
+    BoardActions, BoardApi, BoardApiError, BrainApi, BrainApiError, BrainBriefQuery, BriefBrain,
+    CheckoutError, ClaimAction, Clock, DesignOrder, Draft, Freshness, JudgeItemError, Judgement,
+    Leftovers, LoadBoardError, Needed, Opening, Place, PrepareError, Prepared, ProgramFinder,
+    ProgressNote, Proposing, ReachError, ReadOrder, RepoSource, ReportStatusError, ResumeError,
+    ReviewError, ReviewOrder, SaveError, SaveProgressError, SavedKind, SavedWork, ShowItemError,
+    SplitItemError, Splitting, StartFrom, StatusSaid, Submission, SubmitItemError,
+    WithdrawQuestionError, WorkBrief, WorkOrder, Workspaces, full_reason,
 };
 
 /// The plume a session is for, the repo it works in, and every repo its roost has.
@@ -116,15 +117,17 @@ pub enum Standing {
     ClaimLost {
         item: ItemName,
     },
-    /// A designer's agent was given its thread and has not replied yet.
-    Designing {
-        thread: ThreadId,
-        /// Set when the server could not be used for the agent's last call.
-        unheard: Option<String>,
+    /// A designer's agent was given the work it answers in and has not answered yet.
+    Chatting {
+        work: WorkId,
     },
-    /// The designer replied, and its session's one job is done.
-    Replied {
-        thread: ThreadId,
+    /// The designer's answer is written down, for the roost to put in the work's chat.
+    Answered {
+        work: WorkId,
+        text: Prose,
+        /// Where a message written without naming work goes, before the answer is written there.
+        filing: Option<ChatFiling>,
+        proposing: Box<Proposing>,
     },
 }
 
@@ -150,16 +153,26 @@ pub enum WorkspaceProblem {
         #[source]
         source: CheckoutError,
     },
+    #[error("no version of the design {} of {} is signed off", .0.name, .0.project)]
+    DesignNotSigned(DesignWait),
+    #[error("the signed-off design could not be read")]
+    DesignNotReadable(#[source] BoardApiError),
+    #[error("the signed-off design could not be put beside the work")]
+    DesignNotPut(#[source] CheckoutError),
 }
 
 impl WorkspaceProblem {
-    /// What the repo's server said, if that is all that was in the way.
+    /// Why the item's files could not be fetched, if that is all that was in the way.
     pub fn unreachable_remote(&self) -> Option<&str> {
         match self {
-            Self::NotPrepared(PrepareError::RemoteUnreachable(why))
-            | Self::NotReviewable(ReviewError::RemoteUnreachable(why))
+            Self::NotPrepared(
+                PrepareError::RemoteUnreachable(why) | PrepareError::LargeFiles(why),
+            )
+            | Self::NotReviewable(
+                ReviewError::RemoteUnreachable(why) | ReviewError::LargeFiles(why),
+            )
             | Self::NotReadable {
-                source: CheckoutError::RemoteUnreachable(why),
+                source: CheckoutError::RemoteUnreachable(why) | CheckoutError::LargeFiles(why),
                 ..
             } => Some(why),
             Self::NotPrepared(_)
@@ -168,7 +181,10 @@ impl WorkspaceProblem {
             | Self::NotReadable { .. }
             | Self::NothingToReview
             | Self::OtherRepo { .. }
-            | Self::UnknownRepo(_) => None,
+            | Self::UnknownRepo(_)
+            | Self::DesignNotSigned(_)
+            | Self::DesignNotReadable(_)
+            | Self::DesignNotPut(_) => None,
         }
     }
 
@@ -184,7 +200,10 @@ impl WorkspaceProblem {
             | Self::NothingToReview
             | Self::OtherRepo { .. }
             | Self::UnknownRepo(_)
-            | Self::NotReadable { .. } => None,
+            | Self::NotReadable { .. }
+            | Self::DesignNotSigned(_)
+            | Self::DesignNotReadable(_)
+            | Self::DesignNotPut(_) => None,
         }
     }
 }
@@ -208,8 +227,8 @@ pub enum Whoami {
     RemoteUnreachable(ItemName),
     /// The session's one item is behind it.
     Done,
-    /// The plume is the designer of a thread and writes one reply in it.
-    Design(Box<DesignJob>),
+    /// The plume is the designer of a piece of work and answers in its chat.
+    Chat(Box<ChatJob>),
 }
 
 /// `whoami` has no answer yet. Asking again is safe.
@@ -221,8 +240,6 @@ pub enum WhoamiError {
     Renewing(#[source] ActOnClaimError),
     #[error("your item could not be read")]
     Reading(#[source] ShowItemError),
-    #[error("your thread could not be read")]
-    Replying(#[source] DesignApiError),
     #[error("the brain could not be read")]
     Brain(#[source] BrainApiError),
 }
@@ -233,6 +250,17 @@ pub struct Handoff {
     pub done: Prose,
     pub learned: Option<Prose>,
     pub left: Option<Prose>,
+}
+
+/// A builder's answer for one point its work will be judged on.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PointAnswer {
+    /// The point's number in the list `The verifier will judge`, counted from 1.
+    pub point: usize,
+    /// How the work meets it.
+    pub met: Prose,
+    /// The test that shows it, or why there is none.
+    pub test: Prose,
 }
 
 /// How an agent breaks its item into smaller work items, and what it leaves for whoever carries on
@@ -302,6 +330,9 @@ pub enum SubmitWorkError {
     /// What is on the disk may be half of a merge, which nobody can check.
     #[error("a merge is still open in the workspace")]
     MergeOpen,
+    /// The files may not belong to the work, and the plume did not say that they do.
+    #[error("{} files are not committed", files.len())]
+    Uncommitted { files: Vec<String> },
     /// The default branch changed files that the work changes too, and the work does not have
     /// them yet, so merging the work there would conflict.
     #[error("the default branch changed {} of the files you changed", files.len())]
@@ -328,6 +359,13 @@ pub enum SubmitWorkError {
     /// Trying again will not help.
     #[error("the verdict was refused")]
     VerdictRefused(#[source] JudgeItemError),
+    /// The item has points the verifier will judge, and the builder gave no answer for some.
+    #[error("{} points to be judged have no answer", points.len())]
+    PointsMissing { points: Vec<(usize, Line)> },
+    /// A verifier's results leave a point out, give one that is not there, or say otherwise than
+    /// the verdict. Nothing is lost: it may submit again.
+    #[error("{0}")]
+    ResultsRefused(ResultsError),
     /// The work names no checks, so none of those its repo expects ever ran on it.
     #[error("the work ran none of its repo's checks, so it cannot pass")]
     Unchecked,
@@ -489,8 +527,13 @@ pub struct AgentSession<B, W> {
     folder: PathBuf,
     pub(super) stage: Stage,
     unrecorded: Vec<Leftovers>,
-    /// Set for a designer's session, which writes one reply in this thread and does nothing else.
-    pub(super) replying: Option<ThreadId>,
+    /// Set for a designer's session that answers in the chat of one piece of work.
+    pub(super) chatting: Option<Box<WorkBrief>>,
+    pub(super) known: String,
+    /// How current the folder a designer reads is.
+    pub(super) freshness: Freshness,
+    /// Tells a command a designer proposes as a check from a sentence. Unset, nothing is refused.
+    pub(super) programs: Option<Arc<dyn ProgramFinder>>,
     pub(super) watch: Option<StatusWatch>,
     /// Brain entries shown to or written by this session, kept as bases for later edits.
     pub(super) seen_entries: BTreeMap<EntryName, BrainEntry>,
@@ -528,20 +571,23 @@ impl<B: BoardApi, W: Workspaces> AgentSession<B, W> {
             folder,
             stage: Stage::Waiting(Standing::NothingAsked),
             unrecorded: Vec::new(),
-            replying: None,
+            chatting: None,
+            freshness: Freshness::Latest,
+            programs: None,
             watch: None,
             seen_entries: BTreeMap::new(),
+            known: String::new(),
         })
     }
 
-    /// A designer's session, which writes the reply the plume holds in one thread. Its folder is
-    /// a fresh checkout to read, made beforehand, which nothing is kept from.
-    pub fn replying(
+    /// A designer's session, which answers in the chat of one piece of work. Its folder is a fresh
+    /// checkout to read, made beforehand, which nothing is kept from.
+    pub fn chatting(
         board: B,
         workspaces: W,
         seat: Seat,
         folder: PathBuf,
-        thread: ThreadId,
+        brief: WorkBrief,
     ) -> Self {
         Self {
             board,
@@ -550,10 +596,44 @@ impl<B: BoardApi, W: Workspaces> AgentSession<B, W> {
             folder,
             stage: Stage::Waiting(Standing::NothingAsked),
             unrecorded: Vec::new(),
-            replying: Some(thread),
+            chatting: Some(Box::new(brief)),
+            freshness: Freshness::Latest,
+            programs: None,
             watch: None,
             seen_entries: BTreeMap::new(),
+            known: String::new(),
         }
+    }
+
+    /// Gives a designer's session what Plumage knows that fits the message and the project.
+    #[must_use]
+    pub fn knowing(mut self, known: String) -> Self {
+        self.known = known;
+        self
+    }
+
+    /// Records the brain entries a designer was told of, so that a fact it writes under one of
+    /// their names replaces that entry instead of being merged with it.
+    #[must_use]
+    pub fn seeing(mut self, entries: Vec<BrainEntry>) -> Self {
+        for entry in entries {
+            self.seen_entries.insert(entry.name.clone(), entry);
+        }
+        self
+    }
+
+    /// Tells a designer's session that its folder is not the latest default branch.
+    #[must_use]
+    pub fn reading(mut self, freshness: Freshness) -> Self {
+        self.freshness = freshness;
+        self
+    }
+
+    /// Has a designer's proposed checks refused when they name no program these find.
+    #[must_use]
+    pub fn checking_with(mut self, programs: Arc<dyn ProgramFinder>) -> Self {
+        self.programs = Some(programs);
+        self
     }
 
     /// Has answers carry a reminder to call `status` once the last one is older than `limit`.
@@ -717,7 +797,7 @@ impl<B: BoardApi, W: Workspaces> AgentSession<B, W> {
             .assign_item(&assignee)
             .await
             .map_err(WhoamiError::Assigning)?;
-        let Some(card) = card else {
+        let Some(Assigned { card, issues }) = card else {
             self.stage = Stage::Waiting(Standing::NoWork);
             return Ok(Whoami::NoWork);
         };
@@ -736,22 +816,27 @@ impl<B: BoardApi, W: Workspaces> AgentSession<B, W> {
             finished.extend(Finished::of(needed));
         }
         let (answered, decision) = self.answers_about(&item).await?;
-        let (ready, to_read) = match &item.card.verifies {
+        let (ready, to_read, awaited) = match &item.card.verifies {
             Some(work) => {
                 let work = self.read(work).await?;
                 let to_read = repos_to_read(&item, Some(&work), &self.seat.repos);
-                (self.set_up_review(&item, work).await, to_read)
+                let awaited = work.links.design.clone();
+                (self.set_up_review(&item, work).await, to_read, awaited)
             }
             None => (
                 self.set_up_work(&item, &needs).await,
                 repos_to_read(&item, None, &self.seat.repos),
+                item.links.design.clone(),
             ),
         };
         let ready = match ready {
-            Ok(job) => self.open_reads(&to_read).await.map(|reads| (job, reads)),
+            Ok(job) => self
+                .open_beside(&to_read, awaited.as_ref())
+                .await
+                .map(|(reads, design)| (job, reads, design)),
             Err(problem) => Err(problem),
         };
-        let (job, beside) = match ready {
+        let (job, beside, design) = match ready {
             Ok(ready) => ready,
             Err(problem) => {
                 return Ok(match problem.unreachable_remote() {
@@ -779,8 +864,10 @@ impl<B: BoardApi, W: Workspaces> AgentSession<B, W> {
             finished,
             answered,
             decision,
+            issues,
             job,
             reads: beside,
+            design,
             crossings,
             brain,
         });
@@ -988,6 +1075,48 @@ impl<B: BoardApi, W: Workspaces> AgentSession<B, W> {
         }
     }
 
+    async fn open_beside(
+        &self,
+        repos: &[RepoName],
+        awaited: Option<&DesignWait>,
+    ) -> Result<(Vec<ReadCheckout>, Option<SignedDesign>), WorkspaceProblem> {
+        let reads = self.open_reads(repos).await?;
+        let Some(wait) = awaited else {
+            return Ok((reads, None));
+        };
+        let kept = self
+            .board
+            .signed_design(wait)
+            .await
+            .map_err(WorkspaceProblem::DesignNotReadable)?
+            .ok_or_else(|| WorkspaceProblem::DesignNotSigned(wait.clone()))?;
+        let design = self.put_signed(wait, kept).await?;
+        Ok((reads, Some(design)))
+    }
+
+    pub(super) async fn put_signed(
+        &self,
+        wait: &DesignWait,
+        kept: KeptDesign,
+    ) -> Result<SignedDesign, WorkspaceProblem> {
+        let order = DesignOrder {
+            plume: self.seat.plume.clone(),
+            beside: self.seat.repo.name.clone(),
+            design: kept.clone(),
+        };
+        let path = self
+            .workspaces
+            .put_design(&order)
+            .await
+            .map_err(WorkspaceProblem::DesignNotPut)?;
+        Ok(SignedDesign {
+            project: wait.project.clone(),
+            name: kept.version.name,
+            version: kept.version.version,
+            path,
+        })
+    }
+
     async fn open_reads(&self, repos: &[RepoName]) -> Result<Vec<ReadCheckout>, WorkspaceProblem> {
         let mut reads = Vec::new();
         for repo in repos {
@@ -1050,6 +1179,7 @@ impl<B: BoardApi, W: Workspaces> AgentSession<B, W> {
                     Err(
                         error @ (PrepareError::NotSaved(_)
                         | PrepareError::RemoteUnreachable(_)
+                        | PrepareError::LargeFiles(_)
                         | PrepareError::NoDefaultBranch
                         | PrepareError::UnknownCommit(_)
                         | PrepareError::Busy
@@ -1242,6 +1372,55 @@ impl<B: BoardApi, W: Workspaces> AgentSession<B, W> {
         &mut self,
         summary: Prose,
         verdict: Option<Verdict>,
+        subject: Option<&Line>,
+    ) -> Result<(), SubmitWorkError> {
+        self.submit_answering(summary, verdict, subject, None, &[])
+            .await
+    }
+
+    /// Like [`submit`](Self::submit), and a builder may add the evidence that the default branch
+    /// already makes the item's outcome true. Work that changes nothing is handed in with it, as
+    /// the default branch's latest commit, and is checked and verified there like any other work.
+    /// Without it, work that changes nothing is refused.
+    pub async fn submit_or_deliver(
+        &mut self,
+        summary: Prose,
+        verdict: Option<Verdict>,
+        subject: Option<&Line>,
+        evidence: Option<Prose>,
+    ) -> Result<(), SubmitWorkError> {
+        self.submit_answering(summary, verdict, subject, evidence, &[])
+            .await
+    }
+
+    /// Like [`submit_or_deliver`](Self::submit_or_deliver), and a builder gives an answer for each point its work will
+    /// be judged on, which goes to the verifier in the summary as claims to test. A builder who
+    /// leaves a point out is refused, with the missing points named. An item with no points to judge
+    /// needs no answers.
+    pub async fn submit_answering(
+        &mut self,
+        summary: Prose,
+        verdict: Option<Verdict>,
+        subject: Option<&Line>,
+        evidence: Option<Prose>,
+        points: &[PointAnswer],
+    ) -> Result<(), SubmitWorkError> {
+        self.submit_with_results(summary, verdict, subject, evidence, points, None)
+            .await
+    }
+
+    /// Like [`submit_answering`](Self::submit_answering), and a verifier gives a result for each
+    /// point its verdict is about, and a fault that belongs to no point. A verifier who leaves a
+    /// point out, or whose verdict is not the one the results make, is refused, with the points
+    /// named. Work with no points to judge needs no results.
+    pub async fn submit_with_results(
+        &mut self,
+        summary: Prose,
+        verdict: Option<Verdict>,
+        subject: Option<&Line>,
+        evidence: Option<Prose>,
+        points: &[PointAnswer],
+        results: Option<Results>,
     ) -> Result<(), SubmitWorkError> {
         let assignment = self.assignment().map_err(|missing| match missing {
             NoItem::Yet => SubmitWorkError::NoItemYet,
@@ -1257,25 +1436,41 @@ impl<B: BoardApi, W: Workspaces> AgentSession<B, W> {
             ) if work.brief.checks.is_empty() && !repo_checks.is_empty() => {
                 Err(SubmitWorkError::Unchecked)
             }
-            (Job::Verify { commit, .. }, Some(verdict)) => {
+            (Job::Verify { commit, work, .. }, Some(verdict)) => {
+                let results = agreeing(&work.brief.judge, verdict, results)?;
                 let judgement = Judgement {
                     verdict,
                     reasons: summary,
                     commit: Some(commit.clone()),
+                    results,
                 };
                 self.judge(item, judgement).await
             }
             (Job::Verify { .. }, None) => Err(SubmitWorkError::VerdictMissing),
             (Job::Build { .. }, Some(_)) => Err(SubmitWorkError::VerdictNotYours),
-            (Job::Build { .. }, None) => self.hand_in(item, summary).await,
+            (Job::Build { .. }, None) => {
+                let summary = answered(&assignment.item.brief.judge, summary, points)?;
+                self.hand_in(item, summary, subject, evidence).await
+            }
         }
     }
 
-    async fn hand_in(&mut self, item: ItemName, summary: Prose) -> Result<(), SubmitWorkError> {
-        let captured = self.workspaces.save_submitted(&self.place()).await;
+    async fn hand_in(
+        &mut self,
+        item: ItemName,
+        summary: Prose,
+        subject: Option<&Line>,
+        evidence: Option<Prose>,
+    ) -> Result<(), SubmitWorkError> {
+        let captured = self.workspaces.save_submitted(&self.place(), subject).await;
         let captured = captured.map_err(SubmitWorkError::FilesNotSaved)?;
         if captured.merge_open {
             return Err(SubmitWorkError::MergeOpen);
+        }
+        if !captured.uncommitted.is_empty() {
+            return Err(SubmitWorkError::Uncommitted {
+                files: captured.uncommitted,
+            });
         }
         let reach = self
             .workspaces
@@ -1292,12 +1487,18 @@ impl<B: BoardApi, W: Workspaces> AgentSession<B, W> {
             }
             Some(_) | None => {}
         }
-        if reach.default.is_some() && reach.own.is_empty() {
-            return Err(SubmitWorkError::NothingChanged);
-        }
+        let (summary, final_commit) = match (reach.default, reach.own.is_empty(), evidence) {
+            (Some(default), true, Some(evidence)) => {
+                (Prose::delivered_by_main(&summary, &evidence), Some(default))
+            }
+            (Some(_), true, None) => return Err(SubmitWorkError::NothingChanged),
+            (Some(_) | None, false, Some(_) | None) | (None, true, Some(_) | None) => {
+                (summary, captured.commit)
+            }
+        };
         let submission = Submission {
             summary: summary.clone(),
-            final_commit: captured.commit,
+            final_commit,
         };
         let submitted = BoardActions { api: &self.board }
             .submit(&item, &self.seat.plume, &submission)
@@ -1378,6 +1579,7 @@ impl<B: BoardApi, W: Workspaces> AgentSession<B, W> {
             }
             Err(
                 error @ (JudgeItemError::VerdictOnWork
+                | JudgeItemError::ResultsRefused(_)
                 | JudgeItemError::WorkNotBuilt
                 | JudgeItemError::OtherCommit),
             ) => Err(SubmitWorkError::VerdictRefused(error)),
@@ -1525,11 +1727,14 @@ impl<B: BoardApi, W: Workspaces> AgentSession<B, W> {
 
     /// Puts an item on the board that no plume takes until a person allows it. The plume keeps its
     /// own item and goes on with it.
-    pub async fn suggest(&mut self, draft: Draft) -> Result<ItemName, SuggestWorkError> {
-        self.assignment().map_err(|missing| match missing {
+    ///
+    /// Left without a project, a suggestion in the item's own repo is in the item's project.
+    pub async fn suggest(&mut self, mut draft: Draft) -> Result<ItemName, SuggestWorkError> {
+        let assignment = self.assignment().map_err(|missing| match missing {
             NoItem::Yet => SuggestWorkError::NoItemYet,
             NoItem::Anymore => SuggestWorkError::SessionOver,
         })?;
+        place_beside(&assignment.item, &mut draft);
         let suggested = BoardActions { api: &self.board }.suggest(&draft).await;
         self.heard(
             suggested
@@ -1542,6 +1747,8 @@ impl<B: BoardApi, W: Workspaces> AgentSession<B, W> {
             Err(
                 error @ (AddItemError::MissingOutcome
                 | AddItemError::UnknownLinkedItem(_)
+                | AddItemError::UnknownProject
+                | AddItemError::BoundElsewhere { .. }
                 | AddItemError::AlreadyExists
                 | AddItemError::UnknownVerifiedItem
                 | AddItemError::VerifiesAVerification
@@ -1679,6 +1886,55 @@ fn repos_to_read(
     repos
 }
 
+fn agreeing(
+    judged: &[Line],
+    verdict: Verdict,
+    results: Option<Results>,
+) -> Result<Option<Results>, SubmitWorkError> {
+    let Some(results) = results else {
+        let missing: Vec<usize> = (1..=judged.len()).collect();
+        return if missing.is_empty() {
+            Ok(None)
+        } else {
+            Err(SubmitWorkError::ResultsRefused(
+                ResultsError::PointsMissing { missing },
+            ))
+        };
+    };
+    results
+        .agree(judged.len(), verdict)
+        .map_err(SubmitWorkError::ResultsRefused)?;
+    Ok(Some(results))
+}
+
+fn answered(
+    judged: &[Line],
+    summary: Prose,
+    points: &[PointAnswer],
+) -> Result<Prose, SubmitWorkError> {
+    let missing: Vec<(usize, Line)> = judged
+        .iter()
+        .enumerate()
+        .map(|(index, point)| (index + 1, point.clone()))
+        .filter(|(number, _)| !points.iter().any(|answer| answer.point == *number))
+        .collect();
+    if !missing.is_empty() {
+        return Err(SubmitWorkError::PointsMissing { points: missing });
+    }
+    if judged.is_empty() {
+        return Ok(summary);
+    }
+    let given: Vec<(&Line, &Prose, &Prose)> = judged
+        .iter()
+        .enumerate()
+        .filter_map(|(index, point)| {
+            let answer = points.iter().find(|answer| answer.point == index + 1)?;
+            Some((point, &answer.met, &answer.test))
+        })
+        .collect();
+    Ok(Prose::answered_point_by_point(&summary, &given))
+}
+
 fn failed_commit(item: &ItemDetail) -> Option<&CommitId> {
     item.links
         .reworks
@@ -1789,6 +2045,15 @@ fn server_failed_a_split(error: &SplitItemError) -> bool {
     }
 }
 
+fn place_beside(held: &ItemDetail, draft: &mut Draft) {
+    let is_bound =
+        draft.verifies.is_some() || draft.links.reworks.is_some() || draft.links.parent.is_some();
+    let is_same_repo = draft.brief.repo.is_none() || draft.brief.repo == held.brief.repo;
+    if draft.links.project.is_none() && !is_bound && is_same_repo {
+        draft.links.project.clone_from(&held.card.project);
+    }
+}
+
 fn server_failed_a_suggestion(error: &AddItemError) -> bool {
     match error {
         AddItemError::ServerUnreachable(_)
@@ -1796,6 +2061,8 @@ fn server_failed_a_suggestion(error: &AddItemError) -> bool {
         | AddItemError::ServerMisbehaved(_) => true,
         AddItemError::MissingOutcome
         | AddItemError::UnknownLinkedItem(_)
+        | AddItemError::UnknownProject
+        | AddItemError::BoundElsewhere { .. }
         | AddItemError::AlreadyExists
         | AddItemError::UnknownVerifiedItem
         | AddItemError::VerifiesAVerification
@@ -1853,6 +2120,7 @@ fn server_failed_a_verdict(error: &JudgeItemError) -> bool {
         | JudgeItemError::VerdictOnWork
         | JudgeItemError::WorkNotBuilt
         | JudgeItemError::OtherCommit
+        | JudgeItemError::ResultsRefused(_)
         | JudgeItemError::InvalidFields(_) => false,
     }
 }

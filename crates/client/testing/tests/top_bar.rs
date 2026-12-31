@@ -11,7 +11,7 @@ mod top_bar {
     use plumage_client_testing::{
         FakeBoardApi, FakeClock, FakeRoostControl, FakeServices, InjectedFault,
     };
-    use plumage_kernel::{Choices, Fault, ItemName, Statement, Title, UnixMillis};
+    use plumage_kernel::{Choices, Fault, ItemName, Line, MergeWait, Statement, Title, UnixMillis};
 
     const SERVER: &str = "plumage.test:7777";
     const VERSION: &str = "0.7.2";
@@ -20,6 +20,7 @@ mod top_bar {
 
     fn plume(name: &str, doing: Doing, notices: &[&str]) -> PlumeStatus {
         PlumeStatus {
+            waiting: Vec::new(),
             plume: name.parse().unwrap(),
             harness: "claude".to_owned(),
             repo: Some("plumage".parse().unwrap()),
@@ -164,7 +165,7 @@ mod top_bar {
             plume("tawny", checking, &["one", "two"]),
         ]);
         let panel = scene.looked();
-        assert_eq!((panel.look, panel.at_work), (Look::Fine, 2));
+        assert_eq!((panel.look, panel.waiting), (Look::Fine, 0));
         assert_eq!(panel.headline, "Plumage");
         assert_eq!(
             lines(&panel),
@@ -172,9 +173,8 @@ mod top_bar {
                 "Plumage",
                 "Connected to plumage.test:7777",
                 "On this computer",
-                "barn: idle",
-                "snowy: working, Building token-rotation",
-                "tawny: verifying, Checking token-rotation",
+                "token-rotation: being built",
+                "token-rotation: being checked",
                 "--",
                 "Plumage 0.7.2",
                 "[Pause all 3 on this computer]",
@@ -197,31 +197,223 @@ mod top_bar {
         assert_eq!(lines(&panel)[..2], ["Plumage", "On this computer"]);
     }
 
+    fn project_draft(name: &ItemName, title: &str, project: &str) -> Draft {
+        Draft {
+            title: Title::parse(title).unwrap(),
+            links: Links {
+                project: Some(project.parse().unwrap()),
+                ..Links::default()
+            },
+            ..draft(name)
+        }
+    }
+
+    fn unmerged(scene: &Scene, raw: &str, title: &str, project: &str, address: &str, why: &str) {
+        let name: ItemName = raw.parse().unwrap();
+        let holder = "barn".parse().unwrap();
+        block_on(scene.board.add(&project_draft(&name, title, project))).unwrap();
+        block_on(scene.board.claim(&name, &holder)).unwrap();
+        scene.board.finish(&name);
+        let wait = MergeWait {
+            why: Line::parse(why).unwrap(),
+            pull_request: Line::parse(address).unwrap(),
+            gate: None,
+        };
+        block_on(scene.board.report_merge(&name, Some(&wait))).unwrap();
+    }
+
+    fn asked(scene: &Scene, raw: &str, title: &str, project: &str) {
+        let name: ItemName = raw.parse().unwrap();
+        let holder = "barn".parse().unwrap();
+        block_on(scene.board.add(&project_draft(&name, title, project))).unwrap();
+        block_on(scene.board.claim(&name, &holder)).unwrap();
+        block_on(scene.board.ask(&name, &holder, &asking())).unwrap();
+    }
+
+    #[test]
+    fn lists_each_pull_request_that_waits_with_its_project_number_and_reason_until_it_is_merged() {
+        let scene = scene(vec![plume("barn", Doing::Idle, &[])]);
+        let name: ItemName = "one".parse().unwrap();
+        block_on(scene.board.add(&draft(&name))).unwrap();
+        block_on(scene.board.claim(&name, &"barn".parse().unwrap())).unwrap();
+        scene.board.finish(&name);
+        assert_eq!(scene.looked().waiting, 0);
+
+        unmerged(
+            &scene,
+            "two",
+            "Sign in again without losing work",
+            "plumage",
+            "https://github.test/made/plumage/pull/212",
+            "it changes guarded files: Cargo.toml, deny.toml",
+        );
+        unmerged(
+            &scene,
+            "three",
+            "Drop the old session table",
+            "harbour",
+            "https://gitlab.test/made/harbour/-/merge_requests/48",
+            "it deletes or converts stored data: migrations/0001.sql",
+        );
+        let panel = scene.looked();
+        assert_eq!(panel.waiting, 2);
+        assert_eq!(panel.face().number().as_deref(), Some("2"));
+        assert_eq!(
+            lines(&panel)[..5],
+            [
+                "Plumage",
+                "Connected to plumage.test:7777",
+                "Pull requests that need your approval (2)",
+                "[Sign in again without losing work: plumage #212, changes guarded files]",
+                "[Drop the old session table: harbour !48, deletes or converts stored data]",
+            ]
+        );
+        assert_eq!(lines(&panel)[5], "On this computer");
+        assert!(!lines(&panel).iter().any(|line| line.contains("Questions")));
+        assert_eq!(
+            scene.choose(Choice::OpenPull(1)),
+            Next::OpenPull("https://gitlab.test/made/harbour/-/merge_requests/48".to_owned())
+        );
+        assert_eq!(scene.choose(Choice::OpenPull(7)), Next::Stay);
+
+        block_on(scene.board.report_merge(&"two".parse().unwrap(), None)).unwrap();
+        let panel = scene.looked();
+        assert_eq!(panel.waiting, 1);
+        assert!(has(&panel, "Pull requests that need your approval (1)"));
+        assert!(!lines(&panel).iter().any(|line| line.contains("#212")));
+        block_on(scene.board.report_merge(&"three".parse().unwrap(), None)).unwrap();
+        let panel = scene.looked();
+        assert_eq!((panel.waiting, panel.face().number()), (0, None));
+        assert!(!lines(&panel).iter().any(|line| line.contains("approval")));
+    }
+
+    #[test]
+    fn a_pull_request_that_is_not_a_web_address_is_listed_but_cannot_be_opened() {
+        let scene = scene(vec![plume("barn", Doing::Idle, &[])]);
+        unmerged(
+            &scene,
+            "one",
+            "Rotate",
+            "plumage",
+            "file:///etc/passwd",
+            "it costs too much",
+        );
+        let panel = scene.looked();
+        assert!(has(&panel, "(Rotate: plumage, costs too much)"));
+        assert_eq!(scene.choose(Choice::OpenPull(0)), Next::Stay);
+    }
+
+    #[test]
+    fn long_lists_end_in_a_row_saying_how_many_more_and_the_icon_says_nine_plus() {
+        let scene = scene(vec![plume("barn", Doing::Idle, &[])]);
+        for number in 1..=7 {
+            let address = format!("https://github.test/made/plumage/pull/{number}");
+            unmerged(
+                &scene,
+                &format!("pr-{number}"),
+                "Pull",
+                "plumage",
+                &address,
+                "it is risky",
+            );
+        }
+        for number in 1..=5 {
+            asked(&scene, &format!("ask-{number}"), "Question", "plumage");
+        }
+        let panel = scene.looked();
+        assert_eq!(panel.waiting, 12);
+        assert_eq!(panel.face().number().as_deref(), Some("9+"));
+        let rows = lines(&panel);
+        let heading = rows
+            .iter()
+            .position(|row| row.ends_with("approval (7)"))
+            .unwrap();
+        assert_eq!(rows[heading + 1], "[Pull: plumage #1, is risky]");
+        assert_eq!(rows[heading + 5], "[Pull: plumage #5, is risky]");
+        assert_eq!(rows[heading + 6], "[and 2 more]");
+        assert_eq!(rows[heading + 7], "Questions (5)");
+        assert_eq!(rows[heading + 12], "[Question: plumage]");
+        assert_eq!(rows[heading + 13], "On this computer");
+        assert_eq!(scene.choose(Choice::MorePulls), Next::OpenQuestions);
+
+        asked(&scene, "ask-6", "Question", "plumage");
+        let rows = lines(&scene.looked());
+        assert!(rows.contains(&"[and 1 more]".to_owned()));
+        assert_eq!(scene.choose(Choice::OpenQuestions), Next::OpenQuestions);
+        assert_eq!(scene.choose(Choice::OpenQuestion(2)), Next::OpenQuestions);
+    }
+
+    #[test]
+    fn nine_things_are_counted_as_nine_and_one_as_one() {
+        let scene = scene(vec![plume("barn", Doing::Idle, &[])]);
+        asked(&scene, "ask-1", "Question", "plumage");
+        assert_eq!(scene.looked().face().number().as_deref(), Some("1"));
+        for number in 2..=9 {
+            asked(&scene, &format!("ask-{number}"), "Question", "plumage");
+        }
+        assert_eq!(scene.looked().face().number().as_deref(), Some("9"));
+        asked(&scene, "ask-10", "Question", "plumage");
+        assert_eq!(scene.looked().face().number().as_deref(), Some("9+"));
+    }
+
+    #[test]
+    fn the_number_gives_way_to_the_unreachable_mark_while_the_server_cannot_be_reached() {
+        let scene = scene(vec![plume("barn", Doing::Idle, &[])]);
+        asked(&scene, "ask-1", "Question", "plumage");
+        unmerged(
+            &scene,
+            "pr-1",
+            "Pull",
+            "plumage",
+            "https://github.test/made/plumage/pull/3",
+            "it is risky",
+        );
+        assert_eq!(scene.looked().waiting, 2);
+        scene.board.go_offline(true);
+        let panel = scene.looked();
+        assert_eq!((panel.look, panel.waiting), (Look::Unreachable, 0));
+        assert_eq!(panel.face().number(), None);
+        assert!(!lines(&panel).iter().any(|line| line.contains("approval")));
+        scene.board.go_offline(false);
+        assert_eq!(scene.looked().waiting, 2);
+    }
+
+    #[test]
+    fn a_paused_roost_still_counts_what_waits() {
+        let scene = scene(vec![plume("barn", Doing::Idle, &[])]);
+        asked(&scene, "ask-1", "Question", "plumage");
+        assert_eq!(scene.choose(Choice::Pause), Next::Stay);
+        let panel = scene.looked();
+        assert_eq!((panel.look, panel.waiting), (Look::Paused, 1));
+    }
+
     #[test]
     fn counts_the_questions_that_wait_until_they_are_answered() {
         let scene = scene(vec![plume("barn", Doing::Idle, &[])]);
         let holder = "barn".parse().unwrap();
-        for raw in ["one", "two"] {
-            let name: ItemName = raw.parse().unwrap();
-            block_on(scene.board.add(&draft(&name))).unwrap();
-            block_on(scene.board.claim(&name, &holder)).unwrap();
-            block_on(scene.board.ask(&name, &holder, &asking())).unwrap();
-        }
+        asked(&scene, "one", "Rotate tokens", "plumage");
+        asked(&scene, "two", "Rotate keys", "harbour");
         let panel = scene.looked();
-        assert_eq!((panel.questions, panel.face().is_asking), (2, true));
+        assert_eq!(panel.waiting, 2);
         assert_eq!(panel.headline, "Plumage");
         assert_eq!(
-            lines(&panel)[..4],
+            lines(&panel)[..6],
             [
                 "Plumage",
                 "Connected to plumage.test:7777",
-                "[2 design questions waiting for you]",
+                "Questions (2)",
+                "[Rotate tokens: plumage]",
+                "[Rotate keys: harbour]",
                 "On this computer",
             ]
         );
-        assert_eq!(scene.choose(Choice::OpenQuestions), Next::OpenQuestions);
+        assert_eq!(
+            lines(&panel)[6],
+            "Nothing is being built until you answer the waiting questions"
+        );
+        assert_eq!(scene.choose(Choice::OpenQuestion(0)), Next::OpenQuestions);
         scene.bar.can_open(Some(Window::Terminal));
-        assert!(has(&scene.looked(), "2 design questions waiting for you"));
+        assert!(has(&scene.looked(), "Rotate tokens: plumage"));
         scene.bar.can_open(Some(Window::App));
 
         let answer = |id: &str| {
@@ -230,19 +422,19 @@ mod top_bar {
         };
         let unclear = "two-q1".parse().unwrap();
         block_on(scene.board.request_context(&unclear, &holder, None)).unwrap();
-        assert_eq!(scene.looked().questions, 1, "nothing to do for the person");
+        assert_eq!(scene.looked().waiting, 1, "nothing to do for the person");
         block_on(scene.board.claim(&"two".parse().unwrap(), &holder)).unwrap();
         block_on(scene.board.ask(&"two".parse().unwrap(), &holder, &asking())).unwrap();
-        assert_eq!(scene.looked().questions, 2);
+        assert_eq!(scene.looked().waiting, 2);
         answer("one-q1");
-        assert!(has(&scene.looked(), "[1 design question waiting for you]"));
+        assert!(has(&scene.looked(), "[Rotate keys: harbour]"));
         scene.board.go_offline(true);
-        assert_eq!(scene.looked().questions, 1);
+        assert_eq!(scene.looked().waiting, 0);
         scene.board.go_offline(false);
         answer("two-q1");
         let panel = scene.looked();
-        assert_eq!((panel.questions, panel.face().is_asking), (0, false));
-        assert!(!has(&panel, "[1 design question waiting for you]"));
+        assert_eq!((panel.waiting, panel.face().number()), (0, None));
+        assert!(!lines(&panel).iter().any(|line| line.contains("Questions")));
     }
 
     #[test]
@@ -257,45 +449,49 @@ mod top_bar {
         let faulty = Doing::Faulty {
             why: "its agent never called `whoami`".to_owned(),
         };
-        let thread = Doing::Replying {
-            thread: "the-tray-menu".parse().unwrap(),
+        let answering = Doing::Answering {
+            work: "the-tray-menu".parse().unwrap(),
         };
         let starting = Doing::Starting { item: item() };
         let awaiting = Doing::AwaitingCheck { item: item() };
         let paused = |item| Doing::Paused { item, untold: None };
         for (doing, words, look) in [
+            (Doing::ClearingUp, "Ending an earlier session", Look::Fine),
+            (Doing::LookingForWork, "Looking for work", Look::Fine),
             (
-                Doing::ClearingUp,
-                "working, Ending its last session",
+                Doing::Idle,
+                "Nothing is being built: no work is ready",
                 Look::Fine,
             ),
-            (Doing::LookingForWork, "idle, Looking for work", Look::Fine),
-            (Doing::Idle, "idle", Look::Fine),
-            (starting, "working, Building token-rotation", Look::Fine),
-            (thread, "working, Replying in the-tray-menu", Look::Fine),
-            (awaiting, "verifying, Checking token-rotation", Look::Fine),
-            (paused(None), "paused", Look::Fine),
+            (starting, "token-rotation: being built", Look::Fine),
+            (
+                answering,
+                "A reply in the design chat is being written",
+                Look::Fine,
+            ),
+            (awaiting, "token-rotation: being checked", Look::Fine),
+            (paused(None), "Paused, nothing in hand", Look::Fine),
             (
                 paused(Some(item())),
-                "paused, Stopped mid token-rotation",
+                "Paused, keeping: token-rotation",
                 Look::Fine,
             ),
-            (held, "idle, Next try in 40 s", Look::Problem),
+            (held, "Nothing started, next try in 40 s", Look::Problem),
             (
                 faulty,
-                "waiting on you, its agent never called `whoami`",
+                "Stuck until you step in: its agent never called `whoami`",
                 Look::Problem,
             ),
-            (removing(None), "idle, Being removed", Look::Fine),
+            (removing(None), "Being removed", Look::Fine),
             (
                 removing(Some("the server is away")),
-                "idle, Being removed",
+                "Being removed",
                 Look::Problem,
             ),
-            (Doing::Stopped, "idle, Stopped", Look::Fine),
+            (Doing::Stopped, "Stopped", Look::Fine),
         ] {
             let panel = scene(vec![plume("tawny", doing, &[])]).looked();
-            assert_eq!(lines(&panel)[3], format!("tawny: {words}"));
+            assert_eq!(lines(&panel)[3], words);
             assert_eq!(panel.look, look, "{words}");
         }
     }
@@ -307,7 +503,7 @@ mod top_bar {
         scene.board.go_offline(true);
         let panel = scene.looked();
         assert_eq!(panel.headline, "Server unreachable");
-        assert_eq!(panel.look, Look::Fine);
+        assert_eq!(panel.look, Look::Unreachable);
         assert_eq!(
             lines(&panel),
             [
@@ -315,7 +511,7 @@ mod top_bar {
                 "Retrying plumage.test:7777",
                 "Your 1 plume keeps its work and sends it when the server is back.",
                 "On this computer",
-                "tawny: working, Building token-rotation",
+                "token-rotation: being built",
                 "--",
                 "Plumage 0.7.2",
                 "[Retry now]",
@@ -348,7 +544,7 @@ mod top_bar {
     fn a_roost_without_plumes_says_so_and_offers_nothing_to_pause() {
         let scene = scene(Vec::new());
         let panel = scene.looked();
-        assert_eq!((panel.look, panel.at_work), (Look::Fine, 0));
+        assert_eq!((panel.look, panel.waiting), (Look::Fine, 0));
         assert_eq!(
             lines(&panel),
             [
@@ -381,13 +577,13 @@ mod top_bar {
 
         scene.board.go_offline(true);
         let panel = scene.looked();
-        assert_eq!(panel.look, Look::Fine);
+        assert_eq!(panel.look, Look::Unreachable);
         assert_eq!(panel.headline, "Server unreachable");
 
         scene.board.go_offline(false);
         scene.roost.leave();
         let panel = scene.looked();
-        assert_eq!((panel.look, panel.at_work), (Look::NoRoost, 0));
+        assert_eq!((panel.look, panel.waiting), (Look::NoRoost, 0));
         assert_eq!(
             lines(&panel),
             [
@@ -452,7 +648,7 @@ mod top_bar {
         assert_eq!(block_on(scene.bar.carry_out(Choice::Pause)), Next::Stay);
         scene.clock.set(UnixMillis::new(7_200_000));
         let panel = scene.bar.panel();
-        assert_eq!((panel.look, panel.at_work), (Look::Paused, 0));
+        assert_eq!((panel.look, panel.waiting), (Look::Paused, 0));
         assert_eq!(panel.headline, "Paused for 2 h");
         assert_eq!(
             lines(&panel)[..4],
@@ -463,7 +659,7 @@ mod top_bar {
                 "On this computer",
             ]
         );
-        assert!(has(&panel, "tawny: paused"));
+        assert!(has(&panel, "Paused, nothing in hand"));
         assert!(has(&panel, "[Resume]"));
 
         assert!(scene.bar.accept(Choice::Resume));
@@ -665,5 +861,32 @@ mod top_bar {
         assert!(has(&bar.panel(), "[Open Plumage in a terminal]"));
         assert!(bar.accept(Choice::Open));
         assert_eq!(block_on(bar.carry_out(Choice::Open)), Next::Open);
+    }
+
+    #[test]
+    fn says_in_one_line_that_updates_keep_failing_until_a_look_succeeds() {
+        let roost = FakeRoostControl::default();
+        let bar = without_services(&roost);
+        let watch = bar.update_watch();
+        let line = "Updates keep failing: run `brew update` in a terminal to see why";
+        let says = |bar: &Bar| {
+            let menu = bar.panel().menu;
+            let said = menu
+                .iter()
+                .filter(|entry| matches!(entry, Entry::Text(words) if words == line));
+            said.count()
+        };
+        watch.looked(false);
+        watch.looked(false);
+        assert_eq!(says(&bar), 0);
+        watch.looked(false);
+        assert_eq!(says(&bar), 1);
+        watch.looked(false);
+        assert_eq!(says(&bar), 1);
+        watch.looked(true);
+        assert_eq!(says(&bar), 0);
+        watch.looked(false);
+        watch.looked(false);
+        assert_eq!(says(&bar), 0);
     }
 }

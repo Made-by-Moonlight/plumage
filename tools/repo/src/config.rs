@@ -14,6 +14,7 @@ pub struct Rules {
     pub errors: ErrorRules,
     pub harness_specific: HarnessSpecificRules,
     pub clippy: ClippyRules,
+    pub migrations: MigrationRules,
     pub apps: AppRules,
     pub markdown: MarkdownRules,
     pub guarded: GuardedRules,
@@ -105,6 +106,13 @@ pub struct HarnessSpecificRules {
 #[serde(deny_unknown_fields)]
 pub struct ClippyRules {
     pub pure_template: String,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct MigrationRules {
+    pub paths: Vec<String>,
+    pub fix: String,
 }
 
 #[derive(Debug, Deserialize)]

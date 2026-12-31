@@ -9,11 +9,12 @@ mod roost {
     use plumage_client_api::GrpcBoardApi;
     use plumage_client_app::{
         BoardApi, Doing, Draft, GitIdentity, IdentitySource, NO_IDENTITY, PlumeSetup, PlumeStatus,
-        RemoteAddress, Removed, RepoSource, Role, RoostControl, RoostStatus, UnsavedWork,
+        ProjectApi, RemoteAddress, Removed, RepoSource, Role, RoostControl, RoostStatus,
+        UnsavedWork,
     };
     use plumage_client_control::RoostSocket;
     use plumage_client_domain::{Brief, CardState, ItemDetail, Links};
-    use plumage_kernel::{Craft, ItemName, PlumeName, PlumeRole, Tag, Title, Verdict};
+    use plumage_kernel::{Craft, ItemName, PlumeName, PlumeRole, Prose, Tag, Title, Verdict};
     use plumage_server::SystemClock;
     use tempfile::TempDir;
     use tonic::transport::server::TcpIncoming;
@@ -57,7 +58,7 @@ mod roost {
     fn helper() -> PathBuf {
         let test = std::env::current_exe().unwrap();
         test.ancestors()
-            .map(|folder| folder.join("examples/roost_helper"))
+            .map(|built| built.join("examples/roost_helper"))
             .find(|helper| helper.is_file())
             .unwrap()
     }
@@ -931,7 +932,7 @@ mod roost {
             &world.mirror(),
             &["log", "-1", "--format=%B", commit.as_str()],
         );
-        assert!(message.starts_with("Submitted work on draft"), "{message}");
+        assert!(message.starts_with("feat: write the draft"), "{message}");
         assert!(!message.contains("Unfinished work"), "{message}");
         assert_eq!(git(&world.mirror(), &["branch"]), "");
 
@@ -985,7 +986,7 @@ mod roost {
                     harness: "careful".to_owned(),
                     model: None,
                     tags: vec![Tag::parse("ui").unwrap()],
-                    role: Role::Designer,
+                    role: Role::Builder,
                 },
                 Some(&repo),
             )
@@ -1012,7 +1013,7 @@ mod roost {
             [
                 (
                     "barn",
-                    PlumeRole::Designer,
+                    PlumeRole::Builder,
                     Some(Craft::parse("careful", None, None).unwrap())
                 ),
                 (
@@ -1021,6 +1022,61 @@ mod roost {
                     Some(Craft::parse("careful", Some("sonnet"), None).unwrap())
                 ),
             ]
+        );
+        roost.signal("-TERM");
+        assert!(roost.wait().success());
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_designer_runs_plumage_against_its_roost_as_itself_for_the_person_who_asked() {
+        let world = World::with_item().await;
+        let roost = world.start().await;
+        let at = world.home.path();
+        std::fs::write(at.join("data/behaviour"), "designer").unwrap();
+        let repo = RepoSource {
+            name: "greeter".parse().unwrap(),
+            remote: RemoteAddress::new(at.join("remote").to_str().unwrap()),
+            checks: Vec::new(),
+        };
+        world.socket.add_repo(&repo).await.unwrap();
+        let started = world
+            .api
+            .start_project(&Title::parse("Greeter").unwrap())
+            .await
+            .unwrap();
+        let wren = PlumeName::parse("wren").unwrap();
+        let asked = Prose::parse("Have the draft read aloud too.").unwrap();
+        world
+            .api
+            .say_in_project(&started.id, None, &wren, &asked, &[])
+            .await
+            .unwrap();
+
+        until("the designer answered", async || {
+            world.pid_of("designer-repos").is_some()
+        })
+        .await;
+        let detail = world.item().await;
+        let edit = detail.edits.last().unwrap();
+        assert_eq!(edit.by.as_str(), "designer-for-wren");
+        assert_eq!(
+            detail.brief.outcome.unwrap().as_str(),
+            "The draft is finished and read aloud."
+        );
+        let board = world.log("designer-board");
+        assert!(
+            board.starts_with("true\n") && board.contains("Finish the draft"),
+            "{board}"
+        );
+        let claim = world.log("designer-claim");
+        assert!(
+            claim.starts_with("false\n") && claim.contains("does not claim"),
+            "{claim}"
+        );
+        let repos = world.log("designer-repos");
+        assert!(
+            repos.starts_with("true\n") && repos.contains("greeter"),
+            "{repos}"
         );
         roost.signal("-TERM");
         assert!(roost.wait().success());

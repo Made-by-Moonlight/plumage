@@ -42,6 +42,9 @@ pub struct Pace {
     /// How long a commit may go without any check reported on it, in a repo that has some, before
     /// none is taken to cover it. The checks that the roost ran itself have passed by then.
     pub checks_appear: Duration,
+    /// How long a forge may go on refusing both merge methods before that is taken to be the
+    /// repo's setting and not a merge that is not allowed yet.
+    pub merge_allowed: Duration,
     /// How long a person who removes a plume waits for that to finish. It goes on afterwards.
     pub removal: Duration,
     /// Sessions in a row that may end without calling `whoami`.
@@ -108,6 +111,7 @@ impl Default for Pace {
             check: Duration::from_hours(1),
             pull_poll: Duration::from_secs(30),
             checks_appear: Duration::from_mins(10),
+            merge_allowed: Duration::from_mins(10),
             removal: Duration::from_secs(15),
             never_asked: 2,
             carry_on: 3,
@@ -119,6 +123,23 @@ impl Default for Pace {
             after_giving_back: (Duration::from_hours(1), Duration::from_hours(24)),
             no_files: 3,
             disk: DiskPlan::default(),
+        }
+    }
+}
+
+impl Pace {
+    /// The same pace for a machine held back to a limit: what an agent may take without showing
+    /// anything, how long a session or a check may run and how long it may wind down all grow by
+    /// `slowdown`, so that slow work is not mistaken for stuck work.
+    #[must_use]
+    pub fn stretched(&self, slowdown: u32) -> Self {
+        Self {
+            quiet: self.quiet * slowdown,
+            quiet_in_a_tool: self.quiet_in_a_tool * slowdown,
+            session: self.session * slowdown,
+            wind_down: self.wind_down * slowdown,
+            check: self.check * slowdown,
+            ..self.clone()
         }
     }
 }
@@ -191,7 +212,7 @@ mod tests {
 
     use plumage_kernel::UnixMillis;
 
-    use super::{Backoff, Watch};
+    use super::{Backoff, Pace, Watch};
 
     const fn secs(count: u64) -> Duration {
         Duration::from_secs(count)
@@ -199,6 +220,19 @@ mod tests {
 
     fn at(secs: i64) -> UnixMillis {
         UnixMillis::new(secs * 1_000)
+    }
+
+    #[test]
+    fn a_held_back_machine_is_given_more_time_before_work_counts_as_stuck() {
+        let pace = Pace::default();
+        let slow = pace.stretched(2);
+        assert_eq!(slow.quiet, pace.quiet * 2);
+        assert_eq!(slow.quiet_in_a_tool, pace.quiet_in_a_tool * 2);
+        assert_eq!(slow.session, pace.session * 2);
+        assert_eq!(slow.check, pace.check * 2);
+        assert_eq!(slow.look, pace.look);
+        assert_eq!(slow.renew, pace.renew);
+        assert_eq!(pace.stretched(1), pace);
     }
 
     #[test]

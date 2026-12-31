@@ -23,7 +23,7 @@ pub struct Entry {
     pub paths: Vec<Line>,
     pub tags: Vec<Tag>,
     pub links: Vec<Line>,
-    pub confirmed_by: CommitId,
+    pub confirmed_by: Option<CommitId>,
     pub stale: bool,
     pub over_limit: bool,
     pub retired: bool,
@@ -52,19 +52,30 @@ impl Entry {
                 max: ENTRY_LIMIT,
             });
         }
-        Self::from_draft(draft)
-    }
-
-    pub fn read_hand_edited(draft: EntryDraft) -> Result<Self, EntryError> {
-        Self::from_draft(draft)
-    }
-
-    fn from_draft(draft: EntryDraft) -> Result<Self, EntryError> {
         if draft.repos.is_empty() {
             return Err(EntryError::NoRepo);
         }
+        Ok(Self::from_draft(draft))
+    }
+
+    pub fn write_kept(draft: EntryDraft) -> Result<Self, EntryError> {
+        let length = length(&draft.text);
+        if length > ENTRY_LIMIT {
+            return Err(EntryError::TooLong {
+                length,
+                max: ENTRY_LIMIT,
+            });
+        }
+        Ok(Self::from_draft(draft))
+    }
+
+    pub fn read_hand_edited(draft: EntryDraft) -> Self {
+        Self::from_draft(draft)
+    }
+
+    fn from_draft(draft: EntryDraft) -> Self {
         let over_limit = length(&draft.text) > ENTRY_LIMIT;
-        Ok(Self {
+        Self {
             kind: draft.kind,
             text: draft.text,
             repos: draft.repos,
@@ -75,12 +86,12 @@ impl Entry {
             stale: false,
             over_limit,
             retired: false,
-        })
+        }
     }
 
     #[must_use]
     pub fn confirm(mut self, commit: CommitId) -> Self {
-        self.confirmed_by = commit;
+        self.confirmed_by = Some(commit);
         self.stale = false;
         self.retired = false;
         self
@@ -88,7 +99,7 @@ impl Entry {
 
     #[must_use]
     pub fn retire(mut self, commit: CommitId) -> Self {
-        self.confirmed_by = commit;
+        self.confirmed_by = Some(commit);
         self.stale = false;
         self.retired = true;
         self
@@ -193,7 +204,7 @@ mod tests {
             paths: vec![Line::parse("crates/backend").unwrap()],
             tags: vec![Tag::parse("auth").unwrap()],
             links: vec![Line::parse("decision-1").unwrap()],
-            confirmed_by: CommitId::parse(&"a".repeat(40)).unwrap(),
+            confirmed_by: Some(CommitId::parse(&"a".repeat(40)).unwrap()),
         }
     }
 
@@ -225,18 +236,19 @@ mod tests {
     }
 
     #[test]
-    fn an_entry_needs_a_repo() {
+    fn an_entry_needs_a_repo_but_one_kept_from_a_removal_or_read_back_need_not() {
         let mut bare = draft("short");
         bare.repos.clear();
         assert_eq!(Entry::write(bare.clone()), Err(EntryError::NoRepo));
-        assert_eq!(Entry::read_hand_edited(bare), Err(EntryError::NoRepo));
+        assert_eq!(Entry::write_kept(bare.clone()).unwrap().repos, Vec::new());
+        assert_eq!(Entry::read_hand_edited(bare).repos, Vec::new());
     }
 
     #[test]
     fn a_hand_edited_entry_over_the_limit_is_read_and_flagged() {
-        let entry = Entry::read_hand_edited(draft(&"x".repeat(900))).unwrap();
+        let entry = Entry::read_hand_edited(draft(&"x".repeat(900)));
         assert!(entry.over_limit);
-        let short = Entry::read_hand_edited(draft("short")).unwrap();
+        let short = Entry::read_hand_edited(draft("short"));
         assert!(!short.over_limit);
     }
 
@@ -300,11 +312,11 @@ mod tests {
 
         let confirmed = stale.clone().confirm(new_commit.clone());
         assert!(!confirmed.stale && !confirmed.retired);
-        assert_eq!(confirmed.confirmed_by, new_commit);
+        assert_eq!(confirmed.confirmed_by, Some(new_commit.clone()));
 
         let retired = stale.retire(new_commit.clone());
         assert!(!retired.stale && retired.retired);
-        assert_eq!(retired.confirmed_by, new_commit);
+        assert_eq!(retired.confirmed_by, Some(new_commit));
         assert!(!retired.after_merge(&merged).stale);
     }
 

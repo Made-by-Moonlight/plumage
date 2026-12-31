@@ -163,8 +163,10 @@ mod tests {
 
     fn status() -> RoostStatus {
         RoostStatus {
+            designer: None,
             paused: None,
             plumes: vec![PlumeStatus {
+                waiting: Vec::new(),
                 plume: "tawny".parse().unwrap(),
                 harness: "codex".to_owned(),
                 repo: None,
@@ -176,6 +178,9 @@ mod tests {
             toolchain: Toolchain::default(),
             identity: None,
             repos: Vec::new(),
+            work_limit: None,
+            resource_limit: None,
+            enforcement: None,
         }
     }
 

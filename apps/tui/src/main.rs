@@ -1,8 +1,9 @@
 mod commands;
-mod design;
+mod designer;
 mod detail;
 mod interactive;
 mod markdown;
+mod memory;
 mod plumes;
 mod project;
 mod questions;
@@ -10,17 +11,20 @@ mod theme;
 mod view;
 mod watching;
 
+use std::num::NonZeroU32;
 use std::path::PathBuf;
 use std::process::ExitCode;
 
 use clap::{Args as ClapArgs, Parser, Subcommand, ValueEnum};
+use designer::Designer;
+use memory::Memory;
 use plumage_client_api::GrpcBoardApi;
-use plumage_client_app::parse_dollars;
+use plumage_client_app::{ASKED_BY_VARIABLE, DESIGNER_VARIABLE, parse_dollars};
 use plumage_client_control::{RoostSocket, default_home};
 use plumage_kernel::{
-    AnswerText, CheckCommand, CommitId, DecisionId, ItemLevel, ItemName, Line, Micros, Outcome,
-    PlumeName, ProjectId, ProposalId, Prose, QuestionId, ReleaseReason, Remark, RepoName, Tag,
-    ThreadId, Verdict, WorkId,
+    AnswerText, CheckCommand, CommitId, DecisionId, IdeaHost, IdeaLevel, ItemLevel, ItemName, Line,
+    Micros, Outcome, PlumeName, ProjectId, ProposalId, Prose, QuestionId, ReleaseReason, Remark,
+    RepoName, SpecCause, SpecLineId, Tag, TrackerName, Verdict, WorkId,
 };
 
 #[derive(Debug, Parser)]
@@ -44,6 +48,23 @@ struct Args {
         help = "The folder of this machine's roost; the one in your data folder if left out"
     )]
     home: Option<PathBuf>,
+    #[arg(
+        long = "acting-designer",
+        id = "acting_designer",
+        env = DESIGNER_VARIABLE,
+        global = true,
+        hide = true
+    )]
+    acting_designer: Option<PlumeName>,
+    #[arg(
+        long = "acting-for",
+        id = "acting_for",
+        env = ASKED_BY_VARIABLE,
+        global = true,
+        hide = true,
+        requires = "acting_designer"
+    )]
+    acting_for: Option<PlumeName>,
     #[command(subcommand)]
     command: Option<Command>,
 }
@@ -65,6 +86,13 @@ struct AddArgs {
         help = "The repo it is about, named as the server's default checks name it"
     )]
     repo: Option<RepoName>,
+    #[arg(
+        long,
+        value_name = "PROJECT",
+        help = "The project it belongs to; left out, that of the item it checks, reworks or is part \
+                of, or else the only project whose work uses the repo"
+    )]
+    project: Option<ProjectId>,
     #[arg(
         long = "read",
         help = "Another repo to read beside it, checked out apart; repeat for more"
@@ -97,6 +125,20 @@ struct AddArgs {
     parent: Option<ItemName>,
     #[arg(long = "needs", help = "An item to finish before this one")]
     needs: Vec<ItemName>,
+    #[arg(
+        long = "waits-for-design",
+        value_name = "NAME",
+        requires = "design_project",
+        help = "A design to wait for: no plume is offered this until a person signs off a version"
+    )]
+    design: Option<Line>,
+    #[arg(
+        long = "design-project",
+        value_name = "PROJECT",
+        requires = "design",
+        help = "The project the design is in"
+    )]
+    design_project: Option<ProjectId>,
     #[arg(long, help = "The item whose failed verification this puts right")]
     reworks: Option<ItemName>,
     #[arg(long, help = "Where the decision behind this is written down")]
@@ -195,11 +237,6 @@ struct SpawnArgs {
         help = "It is given items with this tag first; repeat for more"
     )]
     tags: Vec<Tag>,
-    #[arg(
-        long,
-        help = "It answers in design threads whose design agent is on, and takes no items"
-    )]
-    designer: bool,
 }
 
 #[derive(Debug, Subcommand)]
@@ -210,18 +247,21 @@ enum PlumeCommand {
     Plumes,
     #[command(
         about = "End every build, check and verification on this machine at once and start none \
-                 until `plumage resume`; designers go on answering in design threads. Items are \
+                 until `plumage resume`; designers go on answering in projects' chat. Items are \
                  kept for a while and files stay as they are."
     )]
     Pause {
         #[arg(
-            long,
-            help = "Stop the designers too, so that nothing answers in design threads"
+            help = "Pause only this plume: its session ends, its work is kept, and the others \
+                    carry on"
         )]
-        design: bool,
+        name: Option<PlumeName>,
     },
-    #[command(about = "Have every plume on this machine carry on after `plumage pause`.")]
-    Resume,
+    #[command(
+        about = "Have every plume on this machine carry on after `plumage pause`, or only the \
+                 plume named."
+    )]
+    Resume { name: Option<PlumeName> },
     #[command(
         about = "Watch a plume's session as it happens: what it says, its tool calls and what \
                  they print. Read only: nothing typed here reaches the plume, and closing it \
@@ -297,6 +337,46 @@ enum PlumeCommand {
         clear: bool,
     },
     #[command(
+        about = "Print or set what plumes on this machine may use. With a count, how many may work \
+                 at once: plumes at work keep their items when it is lowered, and the others \
+                 wait for a free place. With --cores and --memory, how much of the machine all \
+                 plumes together may use, with everything they start; it holds at once and after \
+                 a restart, and starts at half the machine. With --unlimited, all of the machine, \
+                 also after a restart. Where the system cannot hold plumes to a hard limit, \
+                 this says so, and plumes run at low priority with fewer build jobs instead. \
+                 With no options it prints the limits."
+    )]
+    Limit {
+        #[arg(help = "The most plumes at work at once, above zero")]
+        count: Option<NonZeroU32>,
+        #[arg(
+            long,
+            conflicts_with_all = ["count", "cores", "memory"],
+            help = "Take the limit on plumes at work away; every plume may work"
+        )]
+        none: bool,
+        #[arg(
+            long,
+            requires = "memory",
+            conflicts_with = "count",
+            help = "The most cores all plumes together may use"
+        )]
+        cores: Option<NonZeroU32>,
+        #[arg(
+            long,
+            requires = "cores",
+            conflicts_with = "count",
+            help = "The most memory all plumes together may use, like 8G or 512M"
+        )]
+        memory: Option<Memory>,
+        #[arg(
+            long,
+            conflicts_with_all = ["count", "none", "cores", "memory"],
+            help = "Take the limit on cores and memory away; plumes may use the whole machine"
+        )]
+        unlimited: bool,
+    },
+    #[command(
         subcommand,
         about = "List, add or remove the repos plumes on this machine work on."
     )]
@@ -311,6 +391,31 @@ enum RepoCommand {
         name: RepoName,
         #[arg(help = "Where git fetches it from and pushes to")]
         remote: String,
+        #[arg(
+            long,
+            help = "Add it even though what is missing for work in it is said"
+        )]
+        anyway: bool,
+        #[arg(
+            long,
+            help = "A folder in a checkout of the same remote on this machine, to say if it is \
+                    ahead; the folder you are in if left out"
+        )]
+        near: Option<std::path::PathBuf>,
+    },
+    #[command(
+        about = "Say, in a line each, what is missing before work in a repo the roost has can \
+                 start."
+    )]
+    Check {
+        #[arg(help = "The repo, named as items name it")]
+        name: RepoName,
+        #[arg(
+            long,
+            help = "A folder in a checkout of the same remote on this machine, to say if it is \
+                    ahead; the folder you are in if left out"
+        )]
+        near: Option<std::path::PathBuf>,
     },
     #[command(about = "Print the repos plumes on this machine work on.")]
     List,
@@ -333,204 +438,257 @@ enum RepoCommand {
     },
 }
 
-#[derive(Debug, ClapArgs)]
-struct RulingArgs {
-    #[arg(help = "What was decided, in one line")]
-    decided: Line,
-    #[arg(long, help = "Why it was decided so")]
-    why: Prose,
-    #[arg(
-        long = "considered",
-        help = "Another way that was weighed and not taken; repeat for more"
-    )]
-    considered: Vec<Line>,
-}
-
-#[derive(Debug, ClapArgs)]
-struct DraftArgs {
-    #[arg(help = "As `plumage threads` prints it")]
-    thread: ThreadId,
-    #[arg(help = "What the item is called on the board")]
-    name: ItemName,
-    #[arg(long)]
-    title: String,
-    #[arg(
-        long,
-        help = "The thread's decision this carries out, such as token-lives-d1"
-    )]
-    decision: DecisionId,
-    #[arg(long, help = "One sentence saying what is true once this is done")]
-    outcome: Outcome,
-    #[arg(long, help = "Why it matters")]
-    why: Option<Prose>,
-    #[arg(long, help = "The repo it is about; the thread's if left out")]
-    repo: Option<RepoName>,
-    #[arg(
-        long = "read",
-        help = "Another repo to read beside it, checked out apart; repeat for more"
-    )]
-    reads: Vec<RepoName>,
-    #[arg(long = "tag", help = "Left out, the item gets the thread's tags")]
-    tags: Vec<Tag>,
-    #[arg(long = "path", help = "A path worth reading first")]
-    paths: Vec<Line>,
-    #[arg(long = "out-of-scope", help = "Something to leave alone")]
-    out_of_scope: Vec<Line>,
-    #[arg(
-        long = "check",
-        help = "A command that passes once this is done; left out, the repo's defaults apply"
-    )]
-    checks: Vec<CheckCommand>,
-    #[arg(
-        long = "needs",
-        help = "An item on the board, or another draft of the thread, to finish first"
-    )]
-    needs: Vec<ItemName>,
-    #[arg(long, help = "Take it, verify it and merge it before other work")]
-    priority: bool,
-}
-
 const AS_PERSON: &str = "The name to write under; made from your login name if left out";
 
+#[derive(Debug, clap::Args)]
+#[group(required = true, multiple = false)]
+struct SpecCauseArgs {
+    #[arg(long, help = "A decision of the work agreed to it")]
+    agreed: Option<DecisionId>,
+    #[arg(long, help = "The answer to this question changed it")]
+    answered: Option<QuestionId>,
+    #[arg(long, help = "This item failed a check, so what is built differs")]
+    failed_check: Option<ItemName>,
+}
+
+impl SpecCauseArgs {
+    fn cause(self) -> Option<SpecCause> {
+        let Self {
+            agreed,
+            answered,
+            failed_check,
+        } = self;
+        agreed
+            .map(SpecCause::Agreed)
+            .or_else(|| answered.map(SpecCause::Answered))
+            .or_else(|| failed_check.map(SpecCause::FailedCheck))
+    }
+}
+
 #[derive(Debug, Subcommand)]
-enum DesignCommand {
-    #[command(about = "Print the design threads, the open ones first.")]
-    Threads,
-    #[command(about = "Print everything said, decided and drafted in one design thread.")]
-    Thread {
-        #[arg(help = "As `plumage threads` prints it")]
-        thread: ThreadId,
-    },
+enum SpecCommand {
     #[command(
-        about = "Print the big-picture thread, where the design as a whole is talked over before \
-                 any of it is a feature; started if there is none. Talk in it with `plumage say`."
+        about = "Print a piece of work's spec: each line as it is now, every wording it had and \
+                 what caused each, who gave the answers behind the rewrites, and what was built \
+                 differently."
     )]
-    BigPicture {
+    Show { project: ProjectId, work: WorkId },
+    #[command(
+        about = "Add a line to a piece of work's spec, saying what caused it: a decision of the \
+                 work, an answered question or an item that failed a check."
+    )]
+    Write {
+        project: ProjectId,
+        work: WorkId,
+        text: Line,
+        #[command(flatten)]
+        cause: SpecCauseArgs,
         #[arg(long = "as", help = AS_PERSON)]
         person: Option<PlumeName>,
     },
     #[command(
-        about = "Start a design thread, to work out what to build before it goes on the board."
+        about = "Rewrite a spec line because an answer or a failed check changed what is built. \
+                 The old wording is kept and the new one links its cause."
     )]
-    NewThread {
-        #[arg(
-            required = true,
-            help = "What you want to work out, in your own words; a designer answers and files it"
-        )]
-        words: Vec<String>,
-        #[arg(long, help = "Name it yourself; left out, the designer names it")]
-        title: Option<String>,
-        #[arg(
-            long = "tag",
-            help = "Work drafted in it gets these tags unless it names its own"
-        )]
-        tags: Vec<Tag>,
-        #[arg(
-            long = "follows",
-            help = "A decision, as of the big-picture thread, that this feature starts from; \
-                    repeat for more"
-        )]
-        follows: Vec<DecisionId>,
+    Rewrite {
+        project: ProjectId,
+        line: SpecLineId,
+        text: Line,
+        #[command(flatten)]
+        cause: SpecCauseArgs,
         #[arg(long = "as", help = AS_PERSON)]
         person: Option<PlumeName>,
-    },
-    #[command(about = "Turn a thread's design agent on, or off with --off.")]
-    DesignAgent {
-        thread: ThreadId,
-        #[arg(long)]
-        off: bool,
     },
     #[command(
-        about = "Take what a designer proposed, in one step: its decision is recorded under your \
-                 name and its drafts go on the board, linked to it. If any cannot go, nothing is \
-                 taken and the designer is told why. Repos it proposes adding are added to the \
-                 roost on this machine."
+        about = "Say that you built a spec line differently from what it says. It needs the \
+                 decision that agreed to it, or the question you asked a person about it."
     )]
-    Accept {
-        #[arg(help = "As `plumage thread` prints it, such as token-lives-p1")]
-        proposal: ProposalId,
-        #[arg(long, help = "Word the decision anew; give --why with it")]
-        decided: Option<Line>,
-        #[arg(long, help = "Why it was decided so")]
-        why: Option<Prose>,
-        #[arg(
-            long = "considered",
-            help = "Another way that was weighed and not taken; repeat for more"
-        )]
-        considered: Vec<Line>,
-        #[arg(long = "as", help = AS_PERSON)]
-        person: Option<PlumeName>,
+    BuiltDifferently {
+        project: ProjectId,
+        item: ItemName,
+        line: SpecLineId,
+        #[arg(help = "What you built instead")]
+        how: Line,
         #[arg(
             long,
-            help = "Replace drafts of other decisions that have its drafts' names; without it, \
-                    accepting names them and stops"
+            help = "The decision of the work that agreed to it",
+            conflicts_with = "asked",
+            required_unless_present = "asked"
         )]
-        replace: bool,
+        agreed: Option<DecisionId>,
+        #[arg(long, help = "The question you asked a person about it")]
+        asked: Option<QuestionId>,
+        #[arg(long = "as", help = "The plume that built it")]
+        plume: PlumeName,
     },
-    #[command(about = "Put aside what a designer proposed.")]
-    PutAside {
-        proposal: ProposalId,
+}
+
+#[derive(Debug, Subcommand)]
+enum WaitsCommand {
+    #[command(
+        about = "Print what a feature waits on and what waits on it, in any project, by the name a \
+                 person knows each by."
+    )]
+    Show { project: ProjectId, work: WorkId },
+    #[command(
+        about = "Say that a feature waits for another to merge first, in the same project or \
+                 another. A link that would make a feature wait on itself, through others, is \
+                 refused with the features of the loop named."
+    )]
+    Add {
+        project: ProjectId,
+        work: WorkId,
+        #[arg(help = "The project of the feature it waits for")]
+        needs_project: ProjectId,
+        #[arg(help = "The feature it waits for")]
+        needs: WorkId,
+    },
+    #[command(about = "Say that a feature no longer waits for another.")]
+    Remove {
+        project: ProjectId,
+        work: WorkId,
+        #[arg(help = "The project of the feature it waited for")]
+        needs_project: ProjectId,
+        #[arg(help = "The feature it waited for")]
+        needs: WorkId,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+enum IdeasCommand {
+    #[command(
+        about = "Show where a project's ideas come from and each idea: its level, whether its \
+                 text is held back, the feature it became and what Plumage last told the issue."
+    )]
+    Show { project: ProjectId },
+    #[command(
+        about = "Name the GitHub repo, GitLab project or Linear team or project a project's \
+                 ideas come from. Only issues written or approved with a level label by the \
+                 people named come in, and issues open now come in as Keep."
+    )]
+    Connect {
+        project: ProjectId,
+        #[arg(
+            help = "The repo, as OWNER/REPO; on GitLab, GROUP/PROJECT or GROUP/SUBGROUP/PROJECT; \
+                    on Linear a team's key, or TEAM/PROJECT with the slug of one of its projects"
+        )]
+        repo: String,
+        #[arg(
+            long = "on",
+            default_value = "github",
+            help = "Where the issues are: github, gitlab (gitlab.com) or linear"
+        )]
+        host: IdeaHost,
+        #[arg(
+            long = "person",
+            help = "A login whose issues and labels count; repeat for more. The repo's owner if \
+                    left out, which on GitLab names a person only when the project is theirs. \
+                    On Linear the display name of a person; required"
+        )]
+        people: Vec<TrackerName>,
         #[arg(long = "as", help = AS_PERSON)]
         person: Option<PlumeName>,
     },
-    #[command(about = "Write in a design thread.")]
-    Say {
-        thread: ThreadId,
-        text: Prose,
+    #[command(about = "Stop a project taking ideas in, and forget the ones it had.")]
+    Disconnect {
+        project: ProjectId,
         #[arg(long = "as", help = AS_PERSON)]
         person: Option<PlumeName>,
     },
     #[command(
-        about = "Record a decision in a design thread: what, why, and what else was weighed."
+        about = "Set how far an idea goes: keep (nothing happens), work-it-out (the designer \
+                 writes the spec, then waits for you) or build-it (the same, then it is built \
+                 and merged by the gates). A level label a listed person puts on the issue later \
+                 sets it again."
     )]
-    Decide {
-        thread: ThreadId,
-        #[command(flatten)]
-        ruling: RulingArgs,
+    Level {
+        project: ProjectId,
+        #[arg(help = "The number of the issue")]
+        number: u64,
+        level: IdeaLevel,
         #[arg(long = "as", help = AS_PERSON)]
         person: Option<PlumeName>,
     },
-    #[command(about = "Word a decision anew; the earlier wording is kept and shown with it.")]
-    Redecide {
-        #[arg(help = "As `plumage thread` prints it, such as token-lives-d1")]
-        decision: DecisionId,
-        #[command(flatten)]
-        ruling: RulingArgs,
-        #[arg(long = "as", help = AS_PERSON)]
-        person: Option<PlumeName>,
-    },
-    #[command(about = "Draft a work item in a design thread, or replace the draft with that name.")]
-    Draft(Box<DraftArgs>),
-    #[command(about = "Take a draft that is not sent out of a design thread.")]
-    Discard { thread: ThreadId, name: ItemName },
+}
+
+#[derive(Debug, Subcommand)]
+enum AerieCommand {
     #[command(
-        about = "Put every draft you wrote by hand in a design thread on the board at once, each \
-                 linked to its decision; if one cannot go, none does. Accepting a proposal sends \
-                 its own drafts."
+        about = "List what Aerie did by itself in a project, newest first, each with what woke it \
+                 and why, and which kinds of it are turned off."
     )]
-    Send {
-        thread: ThreadId,
+    Show { project: ProjectId },
+    #[command(
+        about = "Turn off one kind of what Aerie does by itself in a project: answer-questions, \
+                 get-stuck-work-going or put-fixes-on-board. Only a person does this."
+    )]
+    Stop {
+        project: ProjectId,
+        kind: String,
         #[arg(long = "as", help = AS_PERSON)]
         person: Option<PlumeName>,
     },
     #[command(
-        about = "Rename or retag a design thread. What you leave out stays; drafts sent before \
-                 keep their tags. A thread belongs to no repo: each draft names its own."
+        about = "Set how many sessions of Aerie a project allows in a day; 0 allows none. A \
+                 plume's question, stuck work or a repeated fault wakes Aerie only up to it. Only a \
+                 person does this."
     )]
-    EditThread {
-        thread: ThreadId,
-        #[arg(long, help = "A new title")]
-        title: Option<String>,
-        #[arg(long = "tag", help = "A tag; replaces them all; repeat for more")]
-        tags: Vec<Tag>,
-        #[arg(long, conflicts_with = "tags", help = "Have no tags")]
-        no_tags: bool,
+    Limit {
+        project: ProjectId,
+        wakes_a_day: u32,
+        #[arg(long = "as", help = AS_PERSON)]
+        person: Option<PlumeName>,
     },
-    #[command(about = "Close a design thread, or open it again.")]
-    CloseThread {
-        thread: ThreadId,
-        #[arg(long)]
-        reopen: bool,
+    #[command(about = "Allow a kind of what Aerie does by itself in a project again.")]
+    Allow {
+        project: ProjectId,
+        kind: String,
+        #[arg(long = "as", help = AS_PERSON)]
+        person: Option<PlumeName>,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+enum GatesCommand {
+    #[command(
+        about = "Show the gates in order, and every change made to them with who made it and when."
+    )]
+    List { project: ProjectId },
+    #[command(
+        about = "Add a gate, at a place counted from 1 or last. The first three places are always \
+                 fits-on-main, checks-are-green and matches-its-spec. Run a command and Cost \
+                 limit take a setting after a colon: run-command:just test, cost-limit:5.00."
+    )]
+    Add {
+        project: ProjectId,
+        gate: String,
+        #[arg(long, help = "The place to put it at; last if left out")]
+        place: Option<usize>,
+        #[arg(long = "as", help = AS_PERSON)]
+        person: Option<PlumeName>,
+    },
+    #[command(
+        about = "Change the setting of a gate the project has, where it is: the command of \
+                 run-command:COMMAND or the dollars of cost-limit:DOLLARS."
+    )]
+    Set {
+        project: ProjectId,
+        gate: String,
+        #[arg(long = "as", help = AS_PERSON)]
+        person: Option<PlumeName>,
+    },
+    #[command(about = "Remove a gate. The first three cannot be removed.")]
+    Remove {
+        project: ProjectId,
+        gate: String,
+        #[arg(long = "as", help = AS_PERSON)]
+        person: Option<PlumeName>,
+    },
+    #[command(about = "Move a gate to a place counted from 1, after the first three.")]
+    Move {
+        project: ProjectId,
+        gate: String,
+        place: usize,
         #[arg(long = "as", help = AS_PERSON)]
         person: Option<PlumeName>,
     },
@@ -542,9 +700,42 @@ enum ProjectCommand {
     Projects {
         #[arg(long, help = "Print each waiting question in full, not in one line")]
         more: bool,
+        #[arg(long, help = "Include archived work")]
+        archived: bool,
+    },
+    #[command(
+        about = "Search the messages, decisions and work of every project, or of one, and print \
+                 one short line for each match, at most ten, newest first."
+    )]
+    Find {
+        #[arg(required = true, help = "Every word must be in a match")]
+        words: Vec<String>,
+        #[arg(long, help = "Look only in this project")]
+        project: Option<ProjectId>,
     },
     #[command(about = "Start a project from a title, which gives it its id.")]
     StartProject { title: String },
+    #[command(
+        about = "Put a project aside so that the plumes work in others. What is being done is \
+                 finished and handed in first; work that passed its check still merges."
+    )]
+    Suspend {
+        project: ProjectId,
+        #[arg(
+            long,
+            help = "End the sessions working in it at once; their work is saved and goes back to \
+                    the board"
+        )]
+        now: bool,
+        #[arg(long = "as", help = AS_PERSON)]
+        person: Option<PlumeName>,
+    },
+    #[command(about = "Take a suspended project up again where it stopped.")]
+    Unsuspend {
+        project: ProjectId,
+        #[arg(long = "as", help = AS_PERSON)]
+        person: Option<PlumeName>,
+    },
     #[command(
         about = "Print a project's open work with the questions waiting, and its chat, whole or \
                  of one piece of work."
@@ -555,14 +746,127 @@ enum ProjectCommand {
         work: Option<WorkId>,
         #[arg(long, help = "Print each waiting question in full, not in one line")]
         more: bool,
+        #[arg(long, help = "Include archived work and its messages")]
+        archived: bool,
     },
-    #[command(about = "Say something in a project's chat, filed under one piece of its work.")]
+    #[command(
+        about = "Print the page of a design a designer drew in a project's chat, exactly as it \
+                 was kept. Every version stays; leave out --version for the latest."
+    )]
+    Design {
+        project: ProjectId,
+        name: String,
+        #[arg(long, help = "The version to print; the latest if left out")]
+        version: Option<u32>,
+    },
+    #[command(
+        about = "Sign off one version of a design, or pick it from several. Only a person can; \
+                 designers and plumes are refused. Leave out --version for the latest."
+    )]
+    SignOff {
+        project: ProjectId,
+        name: String,
+        #[arg(long, help = "The version to sign off; the latest if left out")]
+        version: Option<u32>,
+        #[arg(long = "as", help = AS_PERSON)]
+        person: Option<PlumeName>,
+    },
+    #[command(
+        subcommand,
+        about = "Read and write a piece of work's spec, kept as separate lines with what changed \
+                 each."
+    )]
+    Spec(SpecCommand),
+    #[command(
+        subcommand,
+        about = "Read and change which features wait for which to merge first, within a project \
+                 or across projects."
+    )]
+    Waits(WaitsCommand),
+    #[command(
+        subcommand,
+        about = "Show or change a project's merge gates: what work must pass before it merges by \
+                 itself. The gates are fits-on-main, checks-are-green, matches-its-spec, \
+                 design-sign-off and your-approval, and the ones a project adds: run-command and \
+                 cost-limit."
+    )]
+    Gates(GatesCommand),
+    #[command(
+        subcommand,
+        about = "Show what Aerie did by itself in a project, with what woke it and why, and turn \
+                 off the kinds of it a project does not want: answer-questions, \
+                 get-stuck-work-going and put-fixes-on-board."
+    )]
+    Aerie(AerieCommand),
+    #[command(
+        subcommand,
+        about = "Take a project's ideas in from the issues of a GitHub repo or GitLab project, and set how far each \
+                 goes."
+    )]
+    Ideas(IdeasCommand),
+    #[command(
+        about = "Say something in a project's chat without naming a thread. It starts a new \
+                 thread, and the designer answers there and gives it a title."
+    )]
+    Say {
+        project: ProjectId,
+        text: Prose,
+        #[arg(long = "as", help = AS_PERSON)]
+        person: Option<PlumeName>,
+    },
+    #[command(about = "Say something in a thread of a project's chat.")]
     SayInProject {
         project: ProjectId,
         work: WorkId,
         text: Prose,
         #[arg(long = "as", help = AS_PERSON)]
         person: Option<PlumeName>,
+    },
+    #[command(
+        about = "Send what the designer proposed in a project's chat to the board in one step: \
+                 its decision is recorded under your name and its drafts become items."
+    )]
+    AcceptProposal {
+        project: ProjectId,
+        proposal: ProposalId,
+        #[arg(long = "as", help = AS_PERSON)]
+        person: Option<PlumeName>,
+    },
+    #[command(about = "Put aside what the designer proposed in a project's chat.")]
+    DiscardProposal {
+        project: ProjectId,
+        proposal: ProposalId,
+        #[arg(long = "as", help = AS_PERSON)]
+        person: Option<PlumeName>,
+    },
+    #[command(
+        about = "Archive pieces of work: put them away, with their messages and decisions, out of \
+                 the chat and the work list. Work a plume waits on you for is named and kept \
+                 unless you pass --anyway."
+    )]
+    ArchiveWork {
+        project: ProjectId,
+        #[arg(required = true)]
+        work: Vec<WorkId>,
+        #[arg(long, help = "Archive work even if a plume waits on you for it")]
+        anyway: bool,
+    },
+    #[command(about = "Bring archived pieces of work back, as they were.")]
+    RestoreWork {
+        project: ProjectId,
+        #[arg(required = true)]
+        work: Vec<WorkId>,
+    },
+    #[command(
+        about = "Join two threads that are really one: every message, decision, proposal and item \
+                 of the first moves into the second in time order, and the first is gone."
+    )]
+    JoinWork {
+        project: ProjectId,
+        #[arg(help = "The thread that goes away")]
+        from: WorkId,
+        #[arg(help = "The thread that keeps everything")]
+        into: WorkId,
     },
     #[command(
         about = "Remove a piece of work with its messages; a summary of it goes to the brain first."
@@ -581,8 +885,6 @@ enum Command {
     Project(ProjectCommand),
     #[command(flatten)]
     Board(BoardCommand),
-    #[command(flatten)]
-    Design(DesignCommand),
     #[command(flatten)]
     Plume(PlumeCommand),
     #[command(flatten)]
@@ -613,7 +915,10 @@ struct PriceArgs {
 #[derive(Debug, Subcommand)]
 enum BoardCommand {
     #[command(about = "Print the board once and exit.")]
-    Board,
+    Board {
+        #[arg(long, help = "Also list the withdrawn items")]
+        withdrawn: bool,
+    },
     #[command(about = "Put a new item on the board.")]
     Add(Box<AddArgs>),
     #[command(about = "Print everything known about one item.")]
@@ -694,21 +999,6 @@ enum BoardCommand {
             help = "The name to answer under; made from your login name if left out"
         )]
         person: Option<PlumeName>,
-        #[arg(
-            long,
-            requires = "why",
-            help = "Also record this, in one line, as a decision of the design thread the item \
-                    came from"
-        )]
-        decide: Option<Line>,
-        #[arg(long, requires = "decide", help = "Why it was decided so")]
-        why: Option<Prose>,
-        #[arg(
-            long = "considered",
-            requires = "decide",
-            help = "Another way that was weighed and not taken; repeat for more"
-        )]
-        considered: Vec<Line>,
     },
     #[command(
         about = "Have a plume explain a question that does not say enough to decide, and ask again."
@@ -812,6 +1102,13 @@ struct EditArgs {
     repo: Option<RepoName>,
     #[arg(
         long,
+        value_name = "PROJECT",
+        help = "The project it belongs to, with everything that checks, reworks or splits it; alone, \
+                it is taken whoever holds the item"
+    )]
+    project: Option<ProjectId>,
+    #[arg(
+        long,
         value_enum,
         help = "How hard the item is: light, standard or deep"
     )]
@@ -855,23 +1152,29 @@ fn main() -> ExitCode {
     }
 }
 
-fn start(args: Args) -> Result<ExitCode, StartError> {
+fn start(mut args: Args) -> Result<ExitCode, StartError> {
+    if let (Some(plume), Some(command)) = (args.acting_designer.take(), args.command.as_mut()) {
+        let designer = Designer {
+            plume,
+            asked_by: args.acting_for.take(),
+        };
+        if let Err(refusal) = designer.prepare(command) {
+            eprintln!("plumage: {refusal}");
+            return Ok(ExitCode::FAILURE);
+        }
+    }
     let runtime = tokio::runtime::Runtime::new().map_err(StartError::Runtime)?;
     let _inside_runtime = runtime.enter();
     let board = match args.command {
         None => None,
         Some(Command::Board(command)) => Some(command),
-        Some(Command::Design(command)) => {
-            let api = GrpcBoardApi::new(&args.server).map_err(StartError::Server)?;
-            let roost = args
-                .home
-                .or_else(|| default_home(|name| std::env::var_os(name).map(PathBuf::from)))
-                .map(|home| RoostSocket::of(&home));
-            return Ok(runtime.block_on(design::run(&api, roost.as_ref(), command)));
-        }
         Some(Command::Project(command)) => {
             let api = GrpcBoardApi::new(&args.server).map_err(StartError::Server)?;
-            return Ok(runtime.block_on(project::run(&api, command)));
+            let home = args
+                .home
+                .or_else(|| default_home(|name| std::env::var_os(name).map(PathBuf::from)));
+            let roost = home.map(|home| RoostSocket::of(&home));
+            return Ok(runtime.block_on(project::run(&api, roost.as_ref(), command)));
         }
         Some(Command::Curate(command)) => {
             let api = GrpcBoardApi::new(&args.server).map_err(StartError::Server)?;
@@ -890,6 +1193,12 @@ fn start(args: Args) -> Result<ExitCode, StartError> {
     let api = GrpcBoardApi::new(&args.server).map_err(StartError::Server)?;
     Ok(match board {
         None => interactive::run(&runtime, &api, &args.server),
-        Some(command) => runtime.block_on(commands::run(&api, command)),
+        Some(command) => {
+            let home = args
+                .home
+                .or_else(|| default_home(|name| std::env::var_os(name).map(PathBuf::from)));
+            let roost = home.map(|home| RoostSocket::of(&home));
+            runtime.block_on(commands::run(&api, roost.as_ref(), command))
+        }
     })
 }

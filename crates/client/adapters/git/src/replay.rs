@@ -78,7 +78,10 @@ impl Replay<'_> {
     }
 
     fn call<'c>(&'c self, repo: &Path, folder: &Path, args: &[&str]) -> Call<'c> {
-        Call::new(self.lock, args).in_repo(repo).on_files(folder)
+        Call::new(self.lock, args)
+            .in_repo(repo)
+            .on_files(folder)
+            .leaving_pointers()
     }
 
     async fn abort(

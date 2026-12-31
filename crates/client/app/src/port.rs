@@ -2,22 +2,26 @@ use std::collections::BTreeMap;
 use std::future::Future;
 
 use plumage_client_domain::{
-    AskedQuestion, Brief, Card, CheckRun, ItemDetail, Links, MoneyError, ThreadView, parse_dollars,
+    AskedQuestion, Brief, Card, CheckRun, ItemDetail, LinkedIssue, Links, MoneyError, parse_dollars,
 };
 use plumage_kernel::{
-    AnswerText, BranchName, CommitId, Craft, Decision, DecisionId, DesignerSeen, DraftItem,
-    DraftLabels, Fault, ItemCost, ItemLevel, ItemName, Micros, Phase, PlumeName, PlumePresence,
-    ProposalId, ProposedRepo, ProposedThread, Prose, Question, QuestionId, ReleaseReason, Remark,
-    RepoName, Ruling, Statement, StatusSource, Tag, Thread, ThreadFiling, ThreadId, Title,
-    TokenUsage, UnixMillis, Verdict,
+    AnswerText, BranchName, ChatFiling, CommitId, Craft, DraftItem, Fault, ItemCost, ItemLevel,
+    ItemName, MergeWait, Micros, Phase, PlumeName, PlumePresence, ProjectId, Prose, Question,
+    QuestionId, ReleaseReason, Remark, RepoName, Results, ReworkReason, Ruling, Statement,
+    StatusSource, Tag, Title, TokenUsage, UnixMillis, Verdict, VerifyAgainReason, WorkId,
 };
-use plumage_kernel::{CheckCommand, ItemEdit, Line, Outcome};
+use plumage_kernel::{
+    CheckCommand, DesignVersion, DesignWait, ItemEdit, KeptDesign, Line, Outcome,
+};
 
 /// The board as the server last saw it, with the server's own clock.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Snapshot {
     pub now: UnixMillis,
     pub cards: Vec<Card>,
+    /// Finished work taken off the board after its pull request was closed, which a reopened pull
+    /// request puts back.
+    pub removed_after_closed_pull: Vec<ItemName>,
 }
 
 /// One run of a harness session on an item, as its roost tells the board.
@@ -27,6 +31,8 @@ pub struct RunReport {
     pub session: String,
     /// When the run started, which tells it from an earlier run of the same session.
     pub started_at: UnixMillis,
+    /// When the run ended, by the roost's clock.
+    pub ended_at: UnixMillis,
     pub harness: String,
     pub model: Option<String>,
     /// `None` if the harness reported no tokens.
@@ -135,6 +141,8 @@ pub struct ItemChanges {
     pub level: Option<ItemLevel>,
     /// Whether the item is taken before others.
     pub priority: Option<bool>,
+    /// The project the item belongs to, with everything that checks, reworks or splits it.
+    pub project: Option<ProjectId>,
     /// The person was told a plume holds the item and goes on: it is given back, unfinished,
     /// and starts again as changed.
     pub give_back: bool,
@@ -160,6 +168,14 @@ pub struct Assignee {
     pub craft: Option<Craft>,
 }
 
+/// The item a plume was given, with the text of the issues it links as the tracker held them when
+/// the plume was given it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Assigned {
+    pub card: Card,
+    pub issues: Vec<LinkedIssue>,
+}
+
 /// What a plume does with an item it holds.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ClaimAction {
@@ -167,6 +183,9 @@ pub enum ClaimAction {
     /// Keeps the item although nobody works on it, up to the server's limit. Renewing or claiming
     /// it again ends the pause; pausing again does not extend it.
     Pause,
+    /// Keeps handed in work while its checks run elsewhere, as long as a pause. The plume may take
+    /// other work meanwhile.
+    AwaitChecks,
     /// Giving up keeps the item from being assigned to the plume again.
     Release(ReleaseReason),
 }
@@ -244,6 +263,9 @@ pub struct Judgement {
     pub reasons: Prose,
     /// The commit that was looked at. `None` takes the one the verification names.
     pub commit: Option<CommitId>,
+    /// What was found about each point to judge, and a fault that belongs to no point. Needed
+    /// when the work has points to judge.
+    pub results: Option<Results>,
 }
 
 /// What the board made of the results of an item's checks.
@@ -307,6 +329,10 @@ pub enum BoardApiError {
     WorkNotBuilt,
     #[error("that is not the commit in question")]
     OtherCommit,
+    /// The message is the server's, which says which points have no result or what the verdict
+    /// should have been.
+    #[error("{0}")]
+    ResultsRefused(String),
     #[error("a verification is finished by its verdict and has no checks")]
     ChecksOnVerification,
     #[error("the plume has not submitted this item")]
@@ -318,8 +344,14 @@ pub enum BoardApiError {
     SplitRefused(String),
     #[error("{by} withdrew this item")]
     Withdrawn { by: PlumeName },
+    #[error("its project was suspended by {by}")]
+    Suspended { by: PlumeName },
     #[error("an item cannot need itself")]
     NeedsItself,
+    #[error("there is no project with this id")]
+    UnknownProject,
+    #[error("this is bound to {item}, which belongs to {project}, so it belongs there too")]
+    BoundElsewhere { item: ItemName, project: ProjectId },
     #[error("a verification's outcome comes from the work it verifies")]
     OutcomeOnVerification,
     #[error("a plume has claimed {item}, so it can only be withdrawn")]
@@ -330,6 +362,10 @@ pub enum BoardApiError {
     NotClaimed,
     #[error("the claim lapsed before it was renewed")]
     LeaseExpired,
+    #[error("this is not work that was verified and left as it was")]
+    NotVerified,
+    #[error("this work was verified again as often as it may be")]
+    VerifiedTooOften,
     #[error("other plumes kept changing this item")]
     Contended,
     #[error("the server rejected {}", .0.join(", "))]
@@ -344,7 +380,7 @@ pub enum BoardApiError {
 
 /// What the server says about the board changing, for as long as the client listens.
 pub trait BoardChanges: Send {
-    /// Waits until the board, its questions or its design threads may have changed, or the server
+    /// Waits until the board, its questions or its projects' chat may have changed, or the server
     /// went out of reach. `Ok` means read them again; the first one comes as soon as the server is
     /// reached. `Err` means the connection was lost: ask again to wait for it to come back, which
     /// the implementation does by itself, pausing between its attempts.
@@ -364,6 +400,21 @@ pub trait BoardApi: Send + Sync {
         &self,
         name: &ItemName,
     ) -> impl Future<Output = Result<ItemDetail, BoardApiError>> + Send;
+
+    /// The version of the awaited design that a person signed off, with its page exactly as it was
+    /// kept, or `None` while none is signed off.
+    fn signed_design(
+        &self,
+        wait: &DesignWait,
+    ) -> impl Future<Output = Result<Option<KeptDesign>, BoardApiError>> + Send;
+
+    /// The newest version of the awaited design when it was drawn after the last sign-off, or
+    /// after none, so that no person has signed it off yet. `None` when the newest version is
+    /// signed off.
+    fn unsigned_design(
+        &self,
+        wait: &DesignWait,
+    ) -> impl Future<Output = Result<Option<DesignVersion>, BoardApiError>> + Send;
 
     fn add(&self, draft: &Draft) -> impl Future<Output = Result<Card, BoardApiError>> + Send;
 
@@ -390,7 +441,7 @@ pub trait BoardApi: Send + Sync {
     fn assign_item(
         &self,
         assignee: &Assignee,
-    ) -> impl Future<Output = Result<Option<Card>, BoardApiError>> + Send;
+    ) -> impl Future<Output = Result<Option<Assigned>, BoardApiError>> + Send;
 
     fn act(
         &self,
@@ -433,6 +484,37 @@ pub trait BoardApi: Send + Sync {
         plume: &PlumeName,
         judgement: &Judgement,
     ) -> impl Future<Output = Result<Option<ItemName>, BoardApiError>> + Send;
+
+    /// Opens another verification of verified work that changed before it landed, at `commit`,
+    /// and returns it. Asking again for the same commit and reason returns the one opened before.
+    fn verify_again(
+        &self,
+        work: &ItemName,
+        commit: &CommitId,
+        reason: VerifyAgainReason,
+        by: &PlumeName,
+    ) -> impl Future<Output = Result<ItemName, BoardApiError>> + Send;
+
+    /// Opens a rework on verified work that cannot land, from `commit`, and returns it. `why` says
+    /// which check failed or what conflicts and is the rework's first progress note. Asking again
+    /// for the same commit and reason returns the one opened before.
+    fn open_rework(
+        &self,
+        work: &ItemName,
+        commit: &CommitId,
+        reason: ReworkReason,
+        why: &Prose,
+        by: &PlumeName,
+    ) -> impl Future<Output = Result<ItemName, BoardApiError>> + Send;
+
+    /// Says that verified work waits for a person to merge it, with why and where its pull request
+    /// is, or, with `None`, that its pull request is merged or closed. Saying the same again is
+    /// safe.
+    fn report_merge(
+        &self,
+        work: &ItemName,
+        wait: Option<&MergeWait>,
+    ) -> impl Future<Output = Result<(), BoardApiError>> + Send;
 
     /// Says how the checks of submitted work went, one run for each check the item names.
     /// `commit` must be the one submitted last. When the work is verified after merge,
@@ -544,322 +626,26 @@ pub trait BoardApi: Send + Sync {
         run: &RunReport,
     ) -> impl Future<Output = Result<(), BoardApiError>> + Send;
 
-    /// Tells the board what a run of a designer's session spent in a design thread, as it does for
-    /// a run on an item. Telling it again for the same run replaces the figure.
+    /// Tells the board what a run of a designer's session spent answering in a piece of work, as
+    /// it does for a run on an item. Telling it again for the same run replaces the figure.
     fn report_design_usage(
         &self,
-        thread: &ThreadId,
+        work: &WorkId,
         plume: &PlumeName,
         run: &RunReport,
     ) -> impl Future<Output = Result<(), BoardApiError>> + Send;
 }
 
-/// A design thread to start.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct NewThread {
-    /// Left out, the server names it after the first words of `first` until it is named.
-    pub title: Option<Title>,
-    pub tags: Vec<Tag>,
-    /// Where the work drafted in it goes, unless a draft names another repo.
-    pub repo: Option<RepoName>,
-    /// Other repos the work drafted in it reads, unless a draft names its own.
-    pub reads: Vec<RepoName>,
-    pub by: PlumeName,
-    /// What they say first. A thread without a title needs it.
-    pub first: Option<Prose>,
-    /// Decisions of other threads, such as the big picture's, that it follows from.
-    pub follows: Vec<DecisionId>,
-}
-
-/// The design threads as the server has them, with its own clock.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Threads {
-    pub now: UnixMillis,
-    /// Open ones first, each with the one active last first.
-    pub threads: Vec<ThreadView>,
-    /// The designer plumes that asked for replies to write, ordered by name.
-    pub designers: Vec<DesignerSeen>,
-}
-
-/// What sending a thread's drafts to the board did.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct SentDrafts {
-    pub thread: Thread,
-    /// The items put on the board; empty if an earlier send already had.
-    pub items: Vec<ItemName>,
-}
-
-/// How a person accepts a proposal.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ProposalAcceptance {
-    pub by: PlumeName,
-    /// The decision as they worded it, in place of the proposed one.
-    pub edited: Option<Ruling>,
-    /// They were told which drafts of other decisions it replaces, and go on.
-    pub replace: bool,
-    /// Proposed drafts as they filed them: tags, repo and the repos each reads.
-    pub labels: Vec<DraftLabels>,
-}
-
-/// What accepting a proposal did.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct AcceptedProposal {
-    pub thread: Thread,
-    /// The items it put on the board; empty if an earlier accept already had.
-    pub items: Vec<ItemName>,
-}
-
-/// A draft not sent yet that accepting a proposal would replace, and the other decision it
-/// carries out.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ReplacedDraft {
-    pub name: ItemName,
-    pub decision: DecisionId,
-}
-
-/// A question answered and recorded as a decision of the thread its item came from.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct DecidedQuestion {
-    pub question: Question,
-    pub thread: ThreadId,
-    pub decision: Decision,
-}
-
-/// Every answer the design part of the server can give, named by its `ErrorReason`.
-#[derive(Debug, thiserror::Error)]
-pub enum DesignApiError {
-    #[error("there is no thread with this id")]
-    ThreadNotFound,
-    #[error("{by} closed this thread")]
-    ThreadClosed { by: PlumeName },
-    #[error("there is no decision with this id")]
-    DecisionNotFound,
-    #[error("the thread has no decision {0}")]
-    UnknownDecision(DecisionId),
-    #[error("the thread has no draft named {0}")]
-    DraftNotFound(ItemName),
-    #[error("{0} was sent to the board and cannot change")]
-    DraftSent(ItemName),
-    #[error("the thread has nothing drafted to send")]
-    NothingToSend,
-    #[error("the question is about an item that did not come from a thread")]
-    NotFromAThread,
-    #[error("an item named {0} is on the board")]
-    NameTaken(ItemName),
-    #[error("there is no item or draft named {0} to finish first")]
-    UnknownNeed(ItemName),
-    #[error("there is no question with this id")]
-    QuestionNotFound,
-    #[error("{by} already answered this question")]
-    AlreadyAnswered { by: PlumeName },
-    #[error("{by} withdrew this question")]
-    QuestionWithdrawn { by: PlumeName },
-    #[error("there is no proposal with this id")]
-    ProposalNotFound,
-    #[error("{by} already took or put aside this proposal")]
-    ProposalHandled { by: PlumeName, accepted: bool },
-    #[error("{by} answers in this thread as its designer, so it may only propose")]
-    OnlyProposes { by: PlumeName },
-    #[error("nobody waits for this reply, or another plume writes it")]
-    ReplyNotAwaited { by: Option<PlumeName> },
-    #[error("{0} is proposed twice")]
-    DraftedTwice(ItemName),
-    #[error("{0} names no repo; name the one repo it changes")]
-    NoRepo(ItemName),
-    #[error("the big-picture thread drafts no work; start a feature thread from it")]
-    BigPicture,
-    #[error("accepting it replaces drafts of other decisions: {}", replaced_words(.0))]
-    ReplacesOtherDecision(Vec<ReplacedDraft>),
-    /// A person reads a reply at a glance; the detail is for when they ask for it.
-    #[error(
-        "the reply is over {max} characters; say it shorter, leave the detail out, and offer it \
-         if the person wants it"
-    )]
-    TooLong { max: usize },
-    #[error("others kept changing this thread")]
-    Contended,
-    #[error("the server rejected {}", .0.join(", "))]
-    InvalidFields(Vec<String>),
-    #[error("the server cannot reach its board")]
-    BoardUnavailable,
-    #[error("could not reach the server")]
-    Unreachable(#[source] Fault),
-    #[error("the server answered in a way this client does not understand")]
-    BadResponse(#[source] Fault),
-}
-
-/// Where people work out what to build before it goes on the board. Implemented over gRPC in
-/// `client/adapters/api`. A person writes under the name they go by; a plume, such as a design
-/// agent, would write under its own.
-pub trait DesignApi: Send + Sync {
-    fn threads(&self) -> impl Future<Output = Result<Threads, DesignApiError>> + Send;
-
-    /// The standing big-picture thread, started by `by` if it is not there yet.
-    fn open_big_picture(
-        &self,
-        by: &PlumeName,
-    ) -> impl Future<Output = Result<Thread, DesignApiError>> + Send;
-
-    /// Starting the very same thread again returns the first.
-    fn start_thread(
-        &self,
-        new: &NewThread,
-    ) -> impl Future<Output = Result<Thread, DesignApiError>> + Send;
-
-    fn say(
-        &self,
-        id: &ThreadId,
-        by: &PlumeName,
-        text: &Prose,
-    ) -> impl Future<Output = Result<Thread, DesignApiError>> + Send;
-
-    /// Closes the thread, or opens it again with `reopen`. Safe to repeat.
-    fn close(
-        &self,
-        id: &ThreadId,
-        by: &PlumeName,
-        reopen: bool,
-    ) -> impl Future<Output = Result<Thread, DesignApiError>> + Send;
-
-    /// Names and files an open thread: only what the filing sets changes. Safe to repeat.
-    fn file(
-        &self,
-        id: &ThreadId,
-        filing: &ThreadFiling,
-    ) -> impl Future<Output = Result<Thread, DesignApiError>> + Send;
-
-    /// Recording the very same decision again returns the first.
-    fn record_decision(
-        &self,
-        id: &ThreadId,
-        by: &PlumeName,
-        ruling: &Ruling,
-    ) -> impl Future<Output = Result<Decision, DesignApiError>> + Send;
-
-    /// Words a decision anew and keeps the earlier wordings. Safe to repeat.
-    fn edit_decision(
-        &self,
-        id: &DecisionId,
-        by: &PlumeName,
-        ruling: &Ruling,
-    ) -> impl Future<Output = Result<Decision, DesignApiError>> + Send;
-
-    /// Drafts work in the thread, or replaces the unsent draft with its name.
-    fn draft(
-        &self,
-        id: &ThreadId,
-        draft: &DraftItem,
-    ) -> impl Future<Output = Result<Thread, DesignApiError>> + Send;
-
-    fn discard(
-        &self,
-        id: &ThreadId,
-        name: &ItemName,
-    ) -> impl Future<Output = Result<Thread, DesignApiError>> + Send;
-
-    /// Puts every draft on the board, each linked to its decision, or none. Safe to repeat.
-    fn send(
-        &self,
-        id: &ThreadId,
-        by: &PlumeName,
-    ) -> impl Future<Output = Result<SentDrafts, DesignApiError>> + Send;
-
-    /// Answers a question about an item from a thread and records the answer as a decision there.
-    fn decide_question(
-        &self,
-        id: &QuestionId,
-        by: &PlumeName,
-        answer: &AnswerText,
-        ruling: &Ruling,
-    ) -> impl Future<Output = Result<DecidedQuestion, DesignApiError>> + Send;
-
-    /// Turns the thread's designer on or off. Safe to repeat.
-    fn switch_design_agent(
-        &self,
-        id: &ThreadId,
-        on: bool,
-    ) -> impl Future<Output = Result<Thread, DesignApiError>> + Send;
-
-    /// Records the proposal's decision under the person's name, worded as they edited it, and puts
-    /// its drafts on the board linked to it, filed as they labelled them, all or none. Drafts it
-    /// would replace that carry out other decisions are refused as `ReplacesOtherDecision` unless
-    /// the acceptance says to replace them. Safe to repeat.
-    fn accept_proposal(
-        &self,
-        id: &ProposalId,
-        acceptance: &ProposalAcceptance,
-    ) -> impl Future<Output = Result<AcceptedProposal, DesignApiError>> + Send;
-
-    /// Puts the proposal aside. Safe to repeat.
-    fn discard_proposal(
-        &self,
-        id: &ProposalId,
-        by: &PlumeName,
-    ) -> impl Future<Output = Result<Thread, DesignApiError>> + Send;
-}
-
-/// What a designer plume answers in a thread: a message, and what it proposes for a person to
-/// accept. With a ruling, the drafts carry it out, whatever decision they name.
+/// What a designer plume answers in a work's chat: a message, and what it proposes for a person
+/// to accept. With a ruling, the drafts carry it out, whatever decision they name.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Reply {
     pub text: Prose,
     pub ruling: Option<Ruling>,
     pub drafts: Vec<DraftItem>,
-    /// Feature threads to split the conversation into, each following decisions of the thread.
-    pub threads: Vec<ProposedThread>,
-    /// Repos its roost does not hold that the work lives in, added once a person accepts.
-    pub repos: Vec<ProposedRepo>,
-}
-
-/// The design threads as a designer plume sees them: the one reply it writes, held on a lease.
-/// Implemented over gRPC in `client/adapters/api`. It can only ever propose.
-pub trait Replies: Send + Sync {
-    /// The thread whose reply the plume writes now, held for it, or `None` if none waits in any of
-    /// these repos or in none. Asking also tells people that the plume is around. The first repo
-    /// is all that servers older than many repos look at.
-    fn take_reply(
-        &self,
-        assignee: &Assignee,
-    ) -> impl Future<Output = Result<Option<Thread>, DesignApiError>> + Send;
-
-    /// Renews the plume's hold on the reply, or lets go of it.
-    fn keep_reply(
-        &self,
-        id: &ThreadId,
-        plume: &PlumeName,
-        let_go: bool,
-    ) -> impl Future<Output = Result<Thread, DesignApiError>> + Send;
-
-    /// The questions plumes asked about the thread's items that are not settled yet, oldest first,
-    /// with what a person has to know to answer them.
-    fn open_questions(
-        &self,
-        id: &ThreadId,
-    ) -> impl Future<Output = Result<Vec<AskedQuestion>, DesignApiError>> + Send;
-
-    /// Names and files the thread whose reply the plume holds, as a person could. Safe to repeat.
-    fn file_thread(
-        &self,
-        id: &ThreadId,
-        filing: &ThreadFiling,
-    ) -> impl Future<Output = Result<Thread, DesignApiError>> + Send;
-
-    /// Writes the reply the plume holds. Safe to repeat.
-    fn reply(
-        &self,
-        id: &ThreadId,
-        plume: &PlumeName,
-        reply: &Reply,
-    ) -> impl Future<Output = Result<Thread, DesignApiError>> + Send;
-}
-
-/// The drafts named with their decisions, such as `rotate (tokens-d1), audit (tokens-d1)`.
-pub fn replaced_words(replaced: &[ReplacedDraft]) -> String {
-    let named: Vec<String> = replaced
-        .iter()
-        .map(|it| format!("{} ({})", it.name, it.decision))
-        .collect();
-    named.join(", ")
+    /// For a message a person wrote without naming work: the work it goes under, where the
+    /// answer is written.
+    pub filing: Option<ChatFiling>,
 }
 
 fn needing(items: &[ItemName]) -> String {

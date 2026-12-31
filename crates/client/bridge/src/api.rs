@@ -1,34 +1,38 @@
+use std::num::NonZeroU32;
 use std::path::PathBuf;
 use std::sync::{Mutex, OnceLock};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 pub mod brain;
+pub mod feature_page;
+pub mod folds;
+pub mod pieces;
+pub mod planned;
 pub mod project;
+pub mod under_way;
+pub mod updates;
 
 use crate::brain_state::BrainState;
 use crate::frb_generated::StreamSink;
 use flutter_rust_bridge::frb;
 use plumage_client_api::{GrpcBoardApi, is_on_this_machine};
+use plumage_client_app::Outcome as CommandOutcome;
 use plumage_client_app::{
-    AddProposedReposError, AnswerQuestionError, Area, AreaFocus, AreaLink, AskedQuestion,
-    AtlasActions, BoardActions, BoardApi, BoardChanges, BoardView, Card, CardLinks, CardState,
-    CloseThreadError, Clusters, Column, ColumnKind, DecideQuestionError, DecisionGroup,
-    DeleteItemsError, DesignActions, DesignView, Designing, DiscardDraftError, DraftWorkError,
-    EditDecisionError, ItemChanges, ItemDetail, LineageGraph, ListPlumesError, ListQuestionsError,
-    LoadBoardError, LoadClustersError, LoadFocusError, LoadLineageError, LoadThreadsError,
-    LocalServices, Machine, ModelPrice, NewThread, PlumeActivity, PlumeRow, PlumesActions,
-    PlumesView, PriceChange, ProposalAcceptance, ProposalActionError, QuestionsView,
-    RecordDecisionError, RequestContextError, SayInThreadError, SendDraftsError, ServiceState,
-    StartThreadError, SwitchDesignAgentError, ThreadView, add_proposed_repos, age_label,
-    date_label, full_reason, price_dollars, replaced_words, total_text,
+    AnswerQuestionError, Area, AreaFocus, AreaLink, AskedQuestion, AtlasActions, BoardActions,
+    BoardApi, BoardChanges, BoardView, Card, CardLinks, CardState, Clusters, Column, ColumnKind,
+    DecisionGroup, DeleteItemsError, ItemChanges, ItemDetail, LineageGraph, ListPlumesError,
+    ListQuestionsError, LoadBoardError, LoadClustersError, LoadFocusError, LoadLineageError,
+    LocalServices, Machine, ModelPrice, Pace, PlumeActivity, PlumeRow, PlumesActions, PlumesView,
+    PriceChange, Pulse, QuestionsView, RequestContextError, RoostControl as _, RoostControlError,
+    ServiceState, SessionRead, WatchActions, Watched, WatchedPlume, WatchedWhat, age_label,
+    date_label, full_reason, price_dollars, span_label, took_words, total_text, waiting_work,
 };
 use plumage_client_control::{RoostSocket, default_home};
 use plumage_client_systemd::SystemdUnits;
 use plumage_kernel::{
-    AnswerText, CheckCommand, Decision, DecisionId, DraftItem, DraftLabels, ItemField, ItemKind,
-    ItemLevel, ItemName, Line, Outcome, PlumeName, Proposal, ProposalId, Prose, QuestionId,
-    Recorded, Remark, RepoName, Ruling, Stage, Statement, Step, Tag, TextError, ThreadFiling,
-    ThreadId, ThreadKind, Title, Turn, UnixMillis,
+    AnswerText, CheckCommand, Decision, ItemField, ItemKind, ItemLevel, ItemName, Line, Outcome,
+    PlumeName, QuestionId, Remark, RepoName, Stage, Statement, Step, Tag, TextError, Turn,
+    UnixMillis,
 };
 use tokio::runtime::Runtime;
 
@@ -84,10 +88,12 @@ pub enum ColumnId {
     InProgress,
     Open,
     DoneRecently,
+    Withdrawn,
 }
 
 pub struct CardDto {
     pub name: String,
+    pub title: String,
     pub subtitle: String,
     pub kind: CardKind,
     pub level: CardLevel,
@@ -98,7 +104,12 @@ pub struct CardDto {
     pub when: String,
     pub tags: Vec<String>,
     pub question_id: Option<String>,
+    pub merge_why: Option<String>,
+    pub merge_gate: Option<String>,
+    pub merge_pull_request: Option<String>,
     pub withdrawn: bool,
+    pub can_delete: bool,
+    pub project_suspended: bool,
     pub link_lines: Vec<String>,
     pub waits_summary: Option<String>,
     pub chain: Vec<String>,
@@ -124,6 +135,7 @@ pub struct ColumnDto {
 pub struct BoardDto {
     pub waiting: ColumnDto,
     pub columns: Vec<ColumnDto>,
+    pub withdrawn: ColumnDto,
     pub decisions: Vec<DecisionGroupDto>,
 }
 
@@ -166,10 +178,9 @@ pub struct QuestionDto {
     pub item: String,
     pub item_title: String,
     pub outcome: Option<String>,
-    pub plume: String,
     pub age: String,
     pub stage: QuestionStage,
-    pub awaited_plume: Option<String>,
+    pub awaited_context: Option<String>,
     pub statement: StatementDto,
     pub turns: Vec<TurnDto>,
 }
@@ -248,6 +259,38 @@ fn local_midnight(now: UnixMillis) -> UnixMillis {
     match jiff::ZonedDateTime::new(instant, jiff::tz::TimeZone::system()).start_of_day() {
         Ok(start) => UnixMillis::new(start.timestamp().as_millisecond()),
         Err(_unrepresentable) => day_start_utc(now),
+    }
+}
+
+fn local_time(at: UnixMillis) -> Option<jiff::ZonedDateTime> {
+    match jiff::Timestamp::from_millisecond(at.get()) {
+        Ok(instant) => Some(jiff::ZonedDateTime::new(
+            instant,
+            jiff::tz::TimeZone::system(),
+        )),
+        Err(_unrepresentable) => None,
+    }
+}
+
+pub(crate) fn clock(at: UnixMillis) -> String {
+    match local_time(at) {
+        Some(zoned) => zoned.strftime("%H:%M").to_string(),
+        None => String::new(),
+    }
+}
+
+pub(crate) fn day_label(now: UnixMillis, at: UnixMillis) -> String {
+    let midnight = local_midnight(now).get();
+    const MILLIS_PER_DAY: i64 = 86_400_000;
+    if at.get() >= midnight {
+        return "Today".to_owned();
+    }
+    if at.get() >= midnight - MILLIS_PER_DAY {
+        return "Yesterday".to_owned();
+    }
+    match local_time(at) {
+        Some(zoned) => zoned.strftime("%a %-d %b").to_string(),
+        None => String::new(),
     }
 }
 
@@ -452,7 +495,7 @@ fn questions_dto(view: &QuestionsView) -> QuestionsDto {
     }
 }
 
-fn statement_dto(statement: &Statement) -> StatementDto {
+pub(crate) fn statement_dto(statement: &Statement) -> StatementDto {
     let choices = statement.choices.as_slice().iter().map(|choice| ChoiceDto {
         text: choice.text.to_string(),
         leads_to: choice.leads_to.to_string(),
@@ -488,9 +531,9 @@ fn turn_dto(turn: &Turn, is_first: bool, now: UnixMillis) -> TurnDto {
 
 fn question_dto(asked: &AskedQuestion, now: UnixMillis) -> QuestionDto {
     let question = &asked.question;
-    let (stage, awaited_plume) = match question.stage() {
+    let (stage, awaited_context) = match question.stage() {
         Stage::AwaitsPerson => (QuestionStage::AwaitsPerson, None),
-        Stage::AwaitsPlume { .. } => (QuestionStage::AwaitsPlume, Some(asked.awaited_plume())),
+        Stage::AwaitsPlume { .. } => (QuestionStage::AwaitsPlume, Some(asked.awaited_context())),
         Stage::Settled(_) => (QuestionStage::Settled, None),
     };
     let turns = question.turns().enumerate();
@@ -499,10 +542,9 @@ fn question_dto(asked: &AskedQuestion, now: UnixMillis) -> QuestionDto {
         item: question.item.to_string(),
         item_title: asked.title.as_str().to_owned(),
         outcome: asked.outcome.as_ref().map(ToString::to_string),
-        plume: question.asked_by().to_string(),
         age: format!("{} ago", age_label(now, question.opening.at)),
         stage,
-        awaited_plume,
+        awaited_context,
         statement: statement_dto(question.statement()),
         turns: turns
             .map(|(number, turn)| turn_dto(&turn, number == 0, now))
@@ -518,6 +560,7 @@ fn board_dto(view: &BoardView) -> BoardDto {
             .iter()
             .map(|column| column_dto(column, view))
             .collect(),
+        withdrawn: column_dto(&view.withdrawn, view),
         decisions: view
             .decisions
             .iter()
@@ -531,6 +574,10 @@ fn decision_group_dto(group: &DecisionGroup, view: &BoardView) -> DecisionGroupD
         (Some(wording), _) => wording.to_string(),
         (None, Some(id)) => id.to_string(),
         (None, None) => "No decision".to_owned(),
+    };
+    let heading = match &group.project {
+        Some(project) => format!("{project}: {heading}"),
+        None => heading,
     };
     DecisionGroupDto {
         heading,
@@ -556,6 +603,7 @@ fn column_dto(column: &Column, view: &BoardView) -> ColumnDto {
             ColumnKind::InProgress => ColumnId::InProgress,
             ColumnKind::Open => ColumnId::Open,
             ColumnKind::DoneRecently => ColumnId::DoneRecently,
+            ColumnKind::Withdrawn => ColumnId::Withdrawn,
         },
         heading: column.kind.heading().to_owned(),
         cards: column
@@ -586,6 +634,7 @@ fn card_dto(card: &Card, view: &BoardView) -> CardDto {
     let links = view.links.get(&card.name);
     CardDto {
         name: card.name.to_string(),
+        title: card.title.as_str().to_owned(),
         subtitle: card.subtitle(),
         kind: match card.kind {
             ItemKind::Work => CardKind::Work,
@@ -604,7 +653,19 @@ fn card_dto(card: &Card, view: &BoardView) -> CardDto {
         when: card.when(view.now),
         tags: card.tags.iter().map(ToString::to_string).collect(),
         question_id: card.question().map(|question| question.id.to_string()),
+        merge_why: card.merge_wait.as_ref().map(|wait| wait.why.to_string()),
+        merge_gate: card
+            .merge_wait
+            .as_ref()
+            .and_then(|wait| wait.gate)
+            .map(|gate| gate.title().to_owned()),
+        merge_pull_request: card
+            .merge_wait
+            .as_ref()
+            .map(|wait| wait.pull_request.to_string()),
         withdrawn: card.withdrawn.is_some(),
+        can_delete: card.can_delete(),
+        project_suspended: card.suspended.is_some(),
         link_lines: links.map_or_else(Vec::new, CardLinks::lines),
         waits_summary: links.and_then(CardLinks::summary),
         chain: links.map_or_else(Vec::new, |links| {
@@ -613,974 +674,12 @@ fn card_dto(card: &Card, view: &BoardView) -> CardDto {
     }
 }
 
-pub enum DesignProblem {
-    Blank,
-    TooLong,
-    Unreadable,
-    BadName,
-    ThreadGone,
-    Closed,
-    DecisionGone,
-    UnknownDecision,
-    DraftSent,
-    NoSuchDraft,
-    NothingToSend,
-    NameTaken,
-    UnknownNeed,
-    QuestionGone,
-    AlreadyAnswered,
-    Withdrawn,
-    NotFromAThread,
-    OnlyProposes,
-    ProposalGone,
-    ProposalHandled,
-    Contended,
-    RuntimeUnavailable,
-    ServerUnreachable,
-    BoardUnavailable,
-    ServerMisbehaved,
-    BigPicture,
-    ReplacesOtherDecision,
-    NoRepo,
-    RepoNotAdded,
-}
-
-pub struct DesignFailure {
-    pub problem: DesignProblem,
-    pub field: Option<String>,
-    pub by: Option<String>,
-    pub named: Option<String>,
-}
-
-pub struct MessageDto {
-    pub by: String,
-    pub age: String,
-    pub text: String,
-    pub designer: bool,
-}
-
-pub struct ProposalDto {
-    pub id: String,
-    pub by: String,
-    pub age: String,
-    pub decided: Option<String>,
-    pub why: Option<String>,
-    pub considered: Vec<String>,
-    pub drafts: Vec<DraftDto>,
-    pub threads: Vec<ProposedThreadDto>,
-    pub repos: Vec<ProposedRepoDto>,
-    pub handled_by: Option<String>,
-    pub accepted: bool,
-    pub refused_by: Option<String>,
-    pub refusal: Option<String>,
-}
-
-pub struct ProposedRepoDto {
-    pub name: String,
-    pub remote: String,
-}
-
-pub struct ProposedThreadDto {
-    pub title: String,
-    pub about: String,
-    pub follows: Vec<String>,
-}
-
-pub enum DesigningKind {
-    Off,
-    Ready,
-    Writing,
-    Waiting,
-    NobodyAround,
-}
-
-pub struct WordingDto {
-    pub by: String,
-    pub age: String,
-    pub decided: String,
-    pub why: String,
-    pub considered: Vec<String>,
-}
-
-pub struct DecisionDto {
-    pub id: String,
-    pub answers: Option<String>,
-    pub first_by: String,
-    pub first_age: String,
-    pub now: WordingDto,
-    pub earlier: Vec<WordingDto>,
-}
-
-pub struct DraftDto {
-    pub name: String,
-    pub title: String,
-    pub decision: String,
-    pub outcome: String,
-    pub why: Option<String>,
-    pub repo: Option<String>,
-    pub tags: Vec<String>,
-    pub checks: Vec<String>,
-    pub paths: Vec<String>,
-    pub out_of_scope: Vec<String>,
-    pub needs: Vec<String>,
-    pub reads: Vec<String>,
-}
-
-pub struct SentDto {
-    pub draft: DraftDto,
-    pub by: String,
-    pub age: String,
-}
-
-pub enum EntryKind {
-    Message,
-    Decision,
-    Question,
-    Proposal,
-}
-
-pub struct EntryDto {
-    pub kind: EntryKind,
-    pub message: Option<MessageDto>,
-    pub decision: Option<DecisionDto>,
-    pub question: Option<QuestionDto>,
-    pub proposal: Option<ProposalDto>,
-}
-
-pub struct ThreadDto {
-    pub id: String,
-    pub title: String,
-    pub untitled: bool,
-    pub big_picture: bool,
-    pub follows: Vec<String>,
-    pub tags: Vec<String>,
-    pub repo: Option<String>,
-    pub reads: Vec<String>,
-    pub started_by: String,
-    pub active: String,
-    pub closed_by: Option<String>,
-    pub summary: String,
-    pub entries: Vec<EntryDto>,
-    pub decisions: Vec<DecisionDto>,
-    pub open_questions: Vec<QuestionDto>,
-    pub drafts: Vec<DraftDto>,
-    pub sent: Vec<SentDto>,
-    pub design_agent: bool,
-    pub designing: DesigningKind,
-    pub designing_by: Option<String>,
-    pub open_proposals: Vec<ProposalDto>,
-}
-
-pub struct DesignDto {
-    pub threads: Vec<ThreadDto>,
-    pub waiting_questions: u32,
-    pub longest_waiting: Option<String>,
-}
-
-pub struct DraftInput {
-    pub name: String,
-    pub title: String,
-    pub decision: String,
-    pub outcome: String,
-    pub why: String,
-    pub repo: String,
-    pub tags: String,
-    pub checks: Vec<String>,
-    pub paths: Vec<String>,
-    pub out_of_scope: Vec<String>,
-    pub needs: String,
-}
-
-pub struct FilingInput {
-    pub title: String,
-    pub tags: String,
-}
-
-pub struct LabelsInput {
-    pub name: String,
-    pub tags: Vec<String>,
-    pub repo: String,
-    pub reads: Vec<String>,
-}
-
-pub struct RulingInput {
-    pub decided: String,
-    pub why: String,
-    pub considered: Vec<String>,
-}
-
-impl BoardClient {
-    pub fn design(&self) -> Result<DesignDto, BoardFailure> {
-        let view = runtime()?
-            .block_on(DesignActions { api: &self.api }.load())
-            .map_err(|error| match error {
-                LoadThreadsError::ServerUnreachable(_) => BoardFailure::ServerUnreachable,
-                LoadThreadsError::BoardUnavailable => BoardFailure::BoardUnavailable,
-                LoadThreadsError::ServerMisbehaved(_) => BoardFailure::ServerMisbehaved,
-            })?;
-        Ok(design_dto(&view))
-    }
-
-    pub fn open_big_picture(&self) -> Result<String, DesignFailure> {
-        let opened = design_runtime()?
-            .block_on(DesignActions { api: &self.api }.open_big_picture(&person()));
-        opened
-            .map(|thread| thread.id.to_string())
-            .map_err(|error| start_thread_refused(&error))
-    }
-
-    pub fn start_thread(
-        &self,
-        first: &str,
-        tags: &str,
-        follows: Vec<String>,
-    ) -> Result<String, DesignFailure> {
-        let new = NewThread {
-            title: None,
-            tags: words(tags, "tags", Tag::parse)?,
-            repo: None,
-            reads: Vec::new(),
-            by: person(),
-            first: Some(text_in(first, "what you say", Prose::parse)?),
-            follows: follows
-                .iter()
-                .map(|raw| name_in(raw, "follows", DecisionId::parse))
-                .collect::<Result<_, _>>()?,
-        };
-        let started = design_runtime()?.block_on(DesignActions { api: &self.api }.start(&new));
-        started
-            .map(|thread| thread.id.to_string())
-            .map_err(|error| start_thread_refused(&error))
-    }
-
-    pub fn file_thread(&self, thread: &str, filing: FilingInput) -> Result<(), DesignFailure> {
-        let id = thread_id(thread)?;
-        let title = Title::parse(&filing.title)
-            .map_err(|_untitled| field(DesignProblem::Blank, "title"))?;
-        let filing = ThreadFiling {
-            title: Some(title),
-            tags: Some(
-                words(&filing.tags, "tags", Tag::parse)?
-                    .into_iter()
-                    .collect(),
-            ),
-            repo: None,
-            reads: None,
-            issues: Default::default(),
-        };
-        let filed = design_runtime()?.block_on(DesignActions { api: &self.api }.file(&id, &filing));
-        filed
-            .map(|_thread| ())
-            .map_err(|error| say_in_thread_refused(&error))
-    }
-
-    pub fn say(&self, thread: &str, text: &str) -> Result<(), DesignFailure> {
-        let (id, text) = (thread_id(thread)?, text_in(text, "text", Prose::parse)?);
-        let said =
-            design_runtime()?.block_on(DesignActions { api: &self.api }.say(&id, &person(), &text));
-        said.map(|_thread| ())
-            .map_err(|error| say_in_thread_refused(&error))
-    }
-
-    pub fn close_thread(&self, thread: &str, reopen: bool) -> Result<(), DesignFailure> {
-        let id = thread_id(thread)?;
-        let closed = design_runtime()?.block_on(DesignActions { api: &self.api }.close(
-            &id,
-            &person(),
-            reopen,
-        ));
-        closed
-            .map(|_thread| ())
-            .map_err(|error| close_thread_refused(&error))
-    }
-
-    pub fn switch_design_agent(&self, thread: &str, on: bool) -> Result<(), DesignFailure> {
-        let id = thread_id(thread)?;
-        let switched = design_runtime()?
-            .block_on(DesignActions { api: &self.api }.switch_design_agent(&id, on));
-        switched
-            .map(|_thread| ())
-            .map_err(|error| switch_refused(&error))
-    }
-
-    pub fn accept_proposal(
-        &self,
-        proposal: &str,
-        edited: Option<RulingInput>,
-        replace: bool,
-        labels: Vec<LabelsInput>,
-    ) -> Result<Vec<String>, DesignFailure> {
-        let id = name_in(proposal, "proposal", ProposalId::parse)?;
-        let acceptance = ProposalAcceptance {
-            by: person(),
-            edited: edited.as_ref().map(ruling_in).transpose()?,
-            replace,
-            labels: labels.iter().map(labels_in).collect::<Result<_, _>>()?,
-        };
-        let runtime = design_runtime()?;
-        let accepted = runtime
-            .block_on(DesignActions { api: &self.api }.accept_proposal(&id, &acceptance))
-            .map_err(|error| proposal_refused(&error))?;
-        let proposed = accepted.thread.proposal(&id);
-        match (proposed, &self.local) {
-            (Some(proposal), Some(local)) => {
-                let added = runtime.block_on(add_proposed_repos(&local.roost, proposal));
-                added.map_err(|error| match error {
-                    AddProposedReposError::NotAdded { repo, .. } => {
-                        naming(DesignProblem::RepoNotAdded, &repo)
-                    }
-                })?;
-            }
-            (Some(proposal), None) => {
-                if let Some(repo) = proposal.repos.first() {
-                    return Err(naming(DesignProblem::RepoNotAdded, &repo.name));
-                }
-            }
-            (None, Some(_) | None) => {}
-        }
-        Ok(all(&accepted.items))
-    }
-
-    pub fn rename_thread(&self, thread: &str, title: &str) -> Result<(), DesignFailure> {
-        let id = thread_id(thread)?;
-        let filing = ThreadFiling {
-            title: Some(
-                Title::parse(title).map_err(|_untitled| field(DesignProblem::Blank, "title"))?,
-            ),
-            ..ThreadFiling::default()
-        };
-        let filed = design_runtime()?.block_on(DesignActions { api: &self.api }.file(&id, &filing));
-        filed
-            .map(|_thread| ())
-            .map_err(|error| say_in_thread_refused(&error))
-    }
-
-    pub fn discard_proposal(&self, proposal: &str) -> Result<(), DesignFailure> {
-        let id = name_in(proposal, "proposal", ProposalId::parse)?;
-        let discarded = design_runtime()?
-            .block_on(DesignActions { api: &self.api }.discard_proposal(&id, &person()));
-        discarded
-            .map(|_thread| ())
-            .map_err(|error| proposal_refused(&error))
-    }
-
-    pub fn record_decision(
-        &self,
-        thread: &str,
-        ruling: RulingInput,
-    ) -> Result<String, DesignFailure> {
-        let (id, ruling) = (thread_id(thread)?, ruling_in(&ruling)?);
-        let decided = design_runtime()?.block_on(DesignActions { api: &self.api }.decide(
-            &id,
-            &person(),
-            &ruling,
-        ));
-        decided
-            .map(|decision| decision.id.to_string())
-            .map_err(|error| record_decision_refused(&error))
-    }
-
-    pub fn edit_decision(&self, decision: &str, ruling: RulingInput) -> Result<(), DesignFailure> {
-        let id = name_in(decision, "decision", DecisionId::parse)?;
-        let ruling = ruling_in(&ruling)?;
-        let edited = design_runtime()?.block_on(DesignActions { api: &self.api }.edit(
-            &id,
-            &person(),
-            &ruling,
-        ));
-        edited
-            .map(|_decision| ())
-            .map_err(|error| edit_decision_refused(&error))
-    }
-
-    pub fn draft_work(&self, thread: &str, draft: DraftInput) -> Result<(), DesignFailure> {
-        let id = thread_id(thread)?;
-        let draft = DraftItem {
-            name: name_in(&draft.name, "name", ItemName::parse)?,
-            title: Title::parse(&draft.title)
-                .map_err(|_untitled| field(DesignProblem::Unreadable, "title"))?,
-            decision: name_in(&draft.decision, "decision", DecisionId::parse)?,
-            tags: words(&draft.tags, "tags", Tag::parse)?
-                .into_iter()
-                .collect(),
-            outcome: text_in(&draft.outcome, "outcome", Outcome::parse)?,
-            why: given(&draft.why, "why", Prose::parse)?,
-            repo: given(&draft.repo, "repo", RepoName::parse)?,
-            checks: lines(&draft.checks, "checks", CheckCommand::parse)?,
-            paths: lines(&draft.paths, "paths", Line::parse)?,
-            out_of_scope: lines(&draft.out_of_scope, "out_of_scope", Line::parse)?,
-            reads: std::collections::BTreeSet::new(),
-            needs: words(&draft.needs, "needs", ItemName::parse)?
-                .into_iter()
-                .collect(),
-            issues: Default::default(),
-            priority: false,
-        };
-        let drafted =
-            design_runtime()?.block_on(DesignActions { api: &self.api }.draft(&id, &draft));
-        drafted
-            .map(|_thread| ())
-            .map_err(|error| draft_work_refused(&error))
-    }
-
-    pub fn discard_draft(&self, thread: &str, name: &str) -> Result<(), DesignFailure> {
-        let (id, name) = (thread_id(thread)?, name_in(name, "name", ItemName::parse)?);
-        let discarded =
-            design_runtime()?.block_on(DesignActions { api: &self.api }.discard(&id, &name));
-        discarded
-            .map(|_thread| ())
-            .map_err(|error| discard_draft_refused(&error))
-    }
-
-    pub fn send_drafts(&self, thread: &str) -> Result<Vec<String>, DesignFailure> {
-        let id = thread_id(thread)?;
-        let sent =
-            design_runtime()?.block_on(DesignActions { api: &self.api }.send(&id, &person()));
-        sent.map(|sent| sent.items.iter().map(ToString::to_string).collect())
-            .map_err(|error| send_drafts_refused(&error))
-    }
-
-    pub fn decide_question(
-        &self,
-        question_id: &str,
-        answer: &str,
-        ruling: RulingInput,
-    ) -> Result<(), DesignFailure> {
-        let question = name_in(question_id, "question", QuestionId::parse)?;
-        let answer = text_in(answer, "answer", AnswerText::parse)?;
-        let ruling = ruling_in(&ruling)?;
-        let actions = DesignActions { api: &self.api };
-        let decided = design_runtime()?.block_on(actions.decide_question(
-            &question,
-            &person(),
-            &answer,
-            &ruling,
-        ));
-        decided
-            .map(|_decided| ())
-            .map_err(|error| decide_question_refused(&error))
-    }
-}
-
-fn refused(problem: DesignProblem) -> DesignFailure {
-    DesignFailure {
-        problem,
-        field: None,
-        by: None,
-        named: None,
-    }
-}
-
-fn field(problem: DesignProblem, name: &str) -> DesignFailure {
-    DesignFailure {
-        field: Some(name.to_owned()),
-        ..refused(problem)
-    }
-}
-
-fn by_whom(problem: DesignProblem, by: &PlumeName) -> DesignFailure {
-    DesignFailure {
-        by: Some(by.to_string()),
-        ..refused(problem)
-    }
-}
-
-fn naming(problem: DesignProblem, named: &impl ToString) -> DesignFailure {
-    DesignFailure {
-        named: Some(named.to_string()),
-        ..refused(problem)
-    }
-}
-
-fn design_runtime() -> Result<&'static Runtime, DesignFailure> {
-    runtime().map_err(|_unstartable| refused(DesignProblem::RuntimeUnavailable))
-}
-
-fn text_problem(error: &TextError) -> DesignProblem {
-    match error {
-        TextError::Blank => DesignProblem::Blank,
-        TextError::TooLong { .. } => DesignProblem::TooLong,
-        TextError::Space
-        | TextError::ControlCharacter(_)
-        | TextError::NotABranch
-        | TextError::NotOneSentence
-        | TextError::NamesACommit
-        | TextError::NamesAnItem => DesignProblem::Unreadable,
-    }
-}
-
-fn text_in<T>(
-    raw: &str,
-    name: &str,
-    parse: impl Fn(&str) -> Result<T, TextError>,
-) -> Result<T, DesignFailure> {
-    parse(raw.trim()).map_err(|error| field(text_problem(&error), name))
-}
-
-fn given<T>(
-    raw: &str,
-    name: &str,
-    parse: impl Fn(&str) -> Result<T, TextError>,
-) -> Result<Option<T>, DesignFailure> {
-    (!raw.trim().is_empty())
-        .then(|| text_in(raw, name, &parse))
-        .transpose()
-}
-
-fn lines<T>(
-    raw: &[String],
-    name: &str,
-    parse: impl Fn(&str) -> Result<T, TextError>,
-) -> Result<Vec<T>, DesignFailure> {
-    raw.iter()
-        .filter(|line| !line.trim().is_empty())
-        .map(|line| text_in(line, name, &parse))
-        .collect()
-}
-
-fn name_in<T, E>(
-    raw: &str,
-    name: &str,
-    parse: impl Fn(&str) -> Result<T, E>,
-) -> Result<T, DesignFailure> {
-    parse(raw.trim()).map_err(|_bad_name| field(DesignProblem::BadName, name))
-}
-
-fn words<T, E>(
-    raw: &str,
-    name: &str,
-    parse: impl Fn(&str) -> Result<T, E>,
-) -> Result<Vec<T>, DesignFailure> {
-    raw.split([' ', ','])
-        .filter(|word| !word.is_empty())
-        .map(|word| name_in(word, name, &parse))
-        .collect()
-}
-
-fn labels_in(input: &LabelsInput) -> Result<DraftLabels, DesignFailure> {
-    let many = |raw: &[String], name| words(&raw.join(" "), name, RepoName::parse);
-    Ok(DraftLabels {
-        name: name_in(&input.name, "name", ItemName::parse)?,
-        tags: words(&input.tags.join(" "), "tags", Tag::parse)?
-            .into_iter()
-            .collect(),
-        repo: given(&input.repo, "repo", RepoName::parse)?,
-        reads: many(&input.reads, "reads")?.into_iter().collect(),
-    })
-}
-
-fn thread_id(raw: &str) -> Result<ThreadId, DesignFailure> {
-    ThreadId::parse(raw).map_err(|_not_an_id| refused(DesignProblem::ThreadGone))
-}
-
-fn ruling_in(ruling: &RulingInput) -> Result<Ruling, DesignFailure> {
-    Ok(Ruling {
-        decided: text_in(&ruling.decided, "decided", Line::parse)?,
-        why: text_in(&ruling.why, "why", Prose::parse)?,
-        considered: lines(&ruling.considered, "considered", Line::parse)?,
-    })
-}
-
-fn start_thread_refused(error: &StartThreadError) -> DesignFailure {
-    match error {
-        StartThreadError::Contended => refused(DesignProblem::Contended),
-        StartThreadError::UnknownDecision(decision) => {
-            naming(DesignProblem::UnknownDecision, decision)
-        }
-        StartThreadError::InvalidFields(_) => refused(DesignProblem::ServerMisbehaved),
-        StartThreadError::ServerUnreachable(_) => refused(DesignProblem::ServerUnreachable),
-        StartThreadError::BoardUnavailable => refused(DesignProblem::BoardUnavailable),
-        StartThreadError::ServerMisbehaved(_) => refused(DesignProblem::ServerMisbehaved),
-    }
-}
-
-fn say_in_thread_refused(error: &SayInThreadError) -> DesignFailure {
-    match error {
-        SayInThreadError::NotFound => refused(DesignProblem::ThreadGone),
-        SayInThreadError::Closed { by } => by_whom(DesignProblem::Closed, by),
-        SayInThreadError::Contended => refused(DesignProblem::Contended),
-        SayInThreadError::InvalidFields(_) => refused(DesignProblem::ServerMisbehaved),
-        SayInThreadError::ServerUnreachable(_) => refused(DesignProblem::ServerUnreachable),
-        SayInThreadError::BoardUnavailable => refused(DesignProblem::BoardUnavailable),
-        SayInThreadError::ServerMisbehaved(_) => refused(DesignProblem::ServerMisbehaved),
-    }
-}
-
-fn close_thread_refused(error: &CloseThreadError) -> DesignFailure {
-    match error {
-        CloseThreadError::NotFound => refused(DesignProblem::ThreadGone),
-        CloseThreadError::Contended => refused(DesignProblem::Contended),
-        CloseThreadError::InvalidFields(_) => refused(DesignProblem::ServerMisbehaved),
-        CloseThreadError::ServerUnreachable(_) => refused(DesignProblem::ServerUnreachable),
-        CloseThreadError::BoardUnavailable => refused(DesignProblem::BoardUnavailable),
-        CloseThreadError::ServerMisbehaved(_) => refused(DesignProblem::ServerMisbehaved),
-    }
-}
-
-fn switch_refused(error: &SwitchDesignAgentError) -> DesignFailure {
-    match error {
-        SwitchDesignAgentError::NotFound => refused(DesignProblem::ThreadGone),
-        SwitchDesignAgentError::Closed { by } => by_whom(DesignProblem::Closed, by),
-        SwitchDesignAgentError::Contended => refused(DesignProblem::Contended),
-        SwitchDesignAgentError::InvalidFields(_) => refused(DesignProblem::ServerMisbehaved),
-        SwitchDesignAgentError::ServerUnreachable(_) => refused(DesignProblem::ServerUnreachable),
-        SwitchDesignAgentError::BoardUnavailable => refused(DesignProblem::BoardUnavailable),
-        SwitchDesignAgentError::ServerMisbehaved(_) => refused(DesignProblem::ServerMisbehaved),
-    }
-}
-
-fn proposal_refused(error: &ProposalActionError) -> DesignFailure {
-    match error {
-        ProposalActionError::NotFound => refused(DesignProblem::ProposalGone),
-        ProposalActionError::Closed { by } => by_whom(DesignProblem::Closed, by),
-        ProposalActionError::OnlyProposes { by } => by_whom(DesignProblem::OnlyProposes, by),
-        ProposalActionError::AlreadyHandled { by, .. } => {
-            by_whom(DesignProblem::ProposalHandled, by)
-        }
-        ProposalActionError::NameTaken(item) => naming(DesignProblem::NameTaken, item),
-        ProposalActionError::UnknownNeed(item) => naming(DesignProblem::UnknownNeed, item),
-        ProposalActionError::NoRepo(item) => naming(DesignProblem::NoRepo, item),
-        ProposalActionError::Replaces(replaced) => naming(
-            DesignProblem::ReplacesOtherDecision,
-            &replaced_words(replaced),
-        ),
-        ProposalActionError::Contended => refused(DesignProblem::Contended),
-        ProposalActionError::InvalidFields(_) => refused(DesignProblem::ServerMisbehaved),
-        ProposalActionError::ServerUnreachable(_) => refused(DesignProblem::ServerUnreachable),
-        ProposalActionError::BoardUnavailable => refused(DesignProblem::BoardUnavailable),
-        ProposalActionError::ServerMisbehaved(_) => refused(DesignProblem::ServerMisbehaved),
-    }
-}
-
-fn record_decision_refused(error: &RecordDecisionError) -> DesignFailure {
-    match error {
-        RecordDecisionError::NotFound => refused(DesignProblem::ThreadGone),
-        RecordDecisionError::Closed { by } => by_whom(DesignProblem::Closed, by),
-        RecordDecisionError::OnlyProposes { by } => by_whom(DesignProblem::OnlyProposes, by),
-        RecordDecisionError::Contended => refused(DesignProblem::Contended),
-        RecordDecisionError::InvalidFields(_) => refused(DesignProblem::ServerMisbehaved),
-        RecordDecisionError::ServerUnreachable(_) => refused(DesignProblem::ServerUnreachable),
-        RecordDecisionError::BoardUnavailable => refused(DesignProblem::BoardUnavailable),
-        RecordDecisionError::ServerMisbehaved(_) => refused(DesignProblem::ServerMisbehaved),
-    }
-}
-
-fn edit_decision_refused(error: &EditDecisionError) -> DesignFailure {
-    match error {
-        EditDecisionError::NotFound => refused(DesignProblem::DecisionGone),
-        EditDecisionError::OnlyProposes { by } => by_whom(DesignProblem::OnlyProposes, by),
-        EditDecisionError::Contended => refused(DesignProblem::Contended),
-        EditDecisionError::InvalidFields(_) => refused(DesignProblem::ServerMisbehaved),
-        EditDecisionError::ServerUnreachable(_) => refused(DesignProblem::ServerUnreachable),
-        EditDecisionError::BoardUnavailable => refused(DesignProblem::BoardUnavailable),
-        EditDecisionError::ServerMisbehaved(_) => refused(DesignProblem::ServerMisbehaved),
-    }
-}
-
-fn draft_work_refused(error: &DraftWorkError) -> DesignFailure {
-    match error {
-        DraftWorkError::NotFound => refused(DesignProblem::ThreadGone),
-        DraftWorkError::Closed { by } => by_whom(DesignProblem::Closed, by),
-        DraftWorkError::UnknownDecision(decision) => {
-            naming(DesignProblem::UnknownDecision, decision)
-        }
-        DraftWorkError::AlreadySent(item) => naming(DesignProblem::DraftSent, item),
-        DraftWorkError::NameTaken(item) => naming(DesignProblem::NameTaken, item),
-        DraftWorkError::UnknownNeed(item) => naming(DesignProblem::UnknownNeed, item),
-        DraftWorkError::BigPicture => refused(DesignProblem::BigPicture),
-        DraftWorkError::Contended => refused(DesignProblem::Contended),
-        DraftWorkError::InvalidFields(_) => refused(DesignProblem::ServerMisbehaved),
-        DraftWorkError::ServerUnreachable(_) => refused(DesignProblem::ServerUnreachable),
-        DraftWorkError::BoardUnavailable => refused(DesignProblem::BoardUnavailable),
-        DraftWorkError::ServerMisbehaved(_) => refused(DesignProblem::ServerMisbehaved),
-    }
-}
-
-fn discard_draft_refused(error: &DiscardDraftError) -> DesignFailure {
-    match error {
-        DiscardDraftError::NotFound => refused(DesignProblem::ThreadGone),
-        DiscardDraftError::Closed { by } => by_whom(DesignProblem::Closed, by),
-        DiscardDraftError::AlreadySent(item) => naming(DesignProblem::DraftSent, item),
-        DiscardDraftError::NoSuchDraft(item) => naming(DesignProblem::NoSuchDraft, item),
-        DiscardDraftError::Contended => refused(DesignProblem::Contended),
-        DiscardDraftError::InvalidFields(_) => refused(DesignProblem::ServerMisbehaved),
-        DiscardDraftError::ServerUnreachable(_) => refused(DesignProblem::ServerUnreachable),
-        DiscardDraftError::BoardUnavailable => refused(DesignProblem::BoardUnavailable),
-        DiscardDraftError::ServerMisbehaved(_) => refused(DesignProblem::ServerMisbehaved),
-    }
-}
-
-fn send_drafts_refused(error: &SendDraftsError) -> DesignFailure {
-    match error {
-        SendDraftsError::NotFound => refused(DesignProblem::ThreadGone),
-        SendDraftsError::Closed { by } => by_whom(DesignProblem::Closed, by),
-        SendDraftsError::NothingToSend => refused(DesignProblem::NothingToSend),
-        SendDraftsError::OnlyProposes { by } => by_whom(DesignProblem::OnlyProposes, by),
-        SendDraftsError::NameTaken(item) => naming(DesignProblem::NameTaken, item),
-        SendDraftsError::UnknownNeed(item) => naming(DesignProblem::UnknownNeed, item),
-        SendDraftsError::NoRepo(item) => naming(DesignProblem::NoRepo, item),
-        SendDraftsError::Contended => refused(DesignProblem::Contended),
-        SendDraftsError::InvalidFields(_) => refused(DesignProblem::ServerMisbehaved),
-        SendDraftsError::ServerUnreachable(_) => refused(DesignProblem::ServerUnreachable),
-        SendDraftsError::BoardUnavailable => refused(DesignProblem::BoardUnavailable),
-        SendDraftsError::ServerMisbehaved(_) => refused(DesignProblem::ServerMisbehaved),
-    }
-}
-
-fn decide_question_refused(error: &DecideQuestionError) -> DesignFailure {
-    match error {
-        DecideQuestionError::NotFound => refused(DesignProblem::QuestionGone),
-        DecideQuestionError::NotFromAThread => refused(DesignProblem::NotFromAThread),
-        DecideQuestionError::AlreadyAnswered { by } => by_whom(DesignProblem::AlreadyAnswered, by),
-        DecideQuestionError::Withdrawn { by } => by_whom(DesignProblem::Withdrawn, by),
-        DecideQuestionError::Closed { by } => by_whom(DesignProblem::Closed, by),
-        DecideQuestionError::OnlyProposes { by } => by_whom(DesignProblem::OnlyProposes, by),
-        DecideQuestionError::Contended => refused(DesignProblem::Contended),
-        DecideQuestionError::InvalidFields(_) => refused(DesignProblem::ServerMisbehaved),
-        DecideQuestionError::ServerUnreachable(_) => refused(DesignProblem::ServerUnreachable),
-        DecideQuestionError::BoardUnavailable => refused(DesignProblem::BoardUnavailable),
-        DecideQuestionError::ServerMisbehaved(_) => refused(DesignProblem::ServerMisbehaved),
-    }
-}
-
-fn ago(now: UnixMillis, at: UnixMillis) -> String {
-    format!("{} ago", age_label(now, at))
-}
-
-fn wording_dto(wording: &Recorded, now: UnixMillis) -> WordingDto {
-    WordingDto {
-        by: wording.by.to_string(),
-        age: ago(now, wording.at),
-        decided: wording.ruling.decided.to_string(),
-        why: wording.ruling.why.to_string(),
-        considered: wording
-            .ruling
-            .considered
-            .iter()
-            .map(ToString::to_string)
-            .collect(),
-    }
-}
-
-fn decision_dto(decision: &Decision, now: UnixMillis) -> DecisionDto {
-    let earlier = decision.wordings().take(decision.edits.len());
-    DecisionDto {
-        id: decision.id.to_string(),
-        answers: decision.answers.as_ref().map(ToString::to_string),
-        first_by: decision.first.by.to_string(),
-        first_age: ago(now, decision.first.at),
-        now: wording_dto(decision.latest(), now),
-        earlier: earlier.map(|wording| wording_dto(wording, now)).collect(),
-    }
-}
-
 fn all<T: ToString>(values: impl IntoIterator<Item = T>) -> Vec<String> {
     values.into_iter().map(|value| value.to_string()).collect()
 }
 
-fn draft_dto(draft: &DraftItem) -> DraftDto {
-    DraftDto {
-        name: draft.name.to_string(),
-        title: draft.title.as_str().to_owned(),
-        decision: draft.decision.to_string(),
-        outcome: draft.outcome.to_string(),
-        why: draft.why.as_ref().map(ToString::to_string),
-        repo: draft.repo.as_ref().map(ToString::to_string),
-        tags: all(&draft.tags),
-        checks: all(&draft.checks),
-        paths: all(&draft.paths),
-        out_of_scope: all(&draft.out_of_scope),
-        needs: all(&draft.needs),
-        reads: all(&draft.reads),
-    }
-}
-
-fn counted(count: usize, one: &str, many: &str) -> Option<String> {
-    match count {
-        0 => None,
-        1 => Some(format!("1 {one}")),
-        count => Some(format!("{count} {many}")),
-    }
-}
-
-fn proposal_dto(proposal: &Proposal, now: UnixMillis) -> ProposalDto {
-    let ruling = proposal.ruling.as_ref();
-    ProposalDto {
-        id: proposal.id.to_string(),
-        by: proposal.by.to_string(),
-        age: ago(now, proposal.at),
-        decided: ruling.map(|ruling| ruling.decided.to_string()),
-        why: ruling.map(|ruling| ruling.why.to_string()),
-        considered: ruling
-            .map(|ruling| all(&ruling.considered))
-            .unwrap_or_default(),
-        drafts: proposal.drafts.iter().map(draft_dto).collect(),
-        threads: proposal
-            .threads
-            .iter()
-            .map(|split| ProposedThreadDto {
-                title: split.title.as_str().to_owned(),
-                about: split.about.to_string(),
-                follows: all(&split.follows),
-            })
-            .collect(),
-        repos: proposal
-            .repos
-            .iter()
-            .map(|repo| ProposedRepoDto {
-                name: repo.name.to_string(),
-                remote: repo.remote.to_string(),
-            })
-            .collect(),
-        handled_by: proposal
-            .handled
-            .as_ref()
-            .map(|handled| handled.by.to_string()),
-        accepted: proposal
-            .handled
-            .as_ref()
-            .is_some_and(|handled| handled.accepted),
-        refused_by: proposal.refused.as_ref().map(|it| it.by.to_string()),
-        refusal: proposal.refused.as_ref().map(|it| it.reason.to_string()),
-    }
-}
-
-fn thread_dto(view: &ThreadView, design: &DesignView) -> ThreadDto {
-    let now = design.now;
-    let thread = &view.thread;
-    let (designing, designing_by) = match design.designing(view) {
-        Designing::Off => (DesigningKind::Off, None),
-        Designing::Ready => (DesigningKind::Ready, None),
-        Designing::Writing { by } => (DesigningKind::Writing, Some(by.to_string())),
-        Designing::Waiting => (DesigningKind::Waiting, None),
-        Designing::NobodyAround => (DesigningKind::NobodyAround, None),
-    };
-    let waiting = view.open_questions().count();
-    let summary = [
-        thread
-            .closed
-            .as_ref()
-            .map(|closing| format!("closed by {}", closing.by)),
-        counted(thread.decisions.len(), "decision", "decisions"),
-        counted(waiting, "question", "questions"),
-        (!thread.drafts.is_empty()).then(|| "drafting".to_owned()),
-    ];
-    let summary: Vec<String> = summary.into_iter().flatten().collect();
-    let entry = |kind| EntryDto {
-        kind,
-        message: None,
-        decision: None,
-        question: None,
-        proposal: None,
-    };
-    let mut timed: Vec<(UnixMillis, EntryDto)> = Vec::new();
-    for message in &thread.messages {
-        let said = MessageDto {
-            by: message.by.to_string(),
-            age: ago(now, message.at),
-            text: message.text.to_string(),
-            designer: message.designer,
-        };
-        timed.push((
-            message.at,
-            EntryDto {
-                message: Some(said),
-                ..entry(EntryKind::Message)
-            },
-        ));
-    }
-    for decision in &thread.decisions {
-        let shown = decision_dto(decision, now);
-        timed.push((
-            decision.first.at,
-            EntryDto {
-                decision: Some(shown),
-                ..entry(EntryKind::Decision)
-            },
-        ));
-    }
-    for asked in &view.questions {
-        let shown = question_dto(asked, now);
-        timed.push((
-            asked.question.opening.at,
-            EntryDto {
-                question: Some(shown),
-                ..entry(EntryKind::Question)
-            },
-        ));
-    }
-    for proposal in &thread.proposals {
-        let shown = proposal_dto(proposal, now);
-        timed.push((
-            proposal.at,
-            EntryDto {
-                proposal: Some(shown),
-                ..entry(EntryKind::Proposal)
-            },
-        ));
-    }
-    timed.sort_by_key(|(at, _entry)| *at);
-    ThreadDto {
-        id: thread.id.to_string(),
-        title: thread.title.as_str().to_owned(),
-        untitled: thread.untitled,
-        big_picture: thread.kind == ThreadKind::BigPicture,
-        follows: all(&thread.follows),
-        tags: all(&thread.tags),
-        repo: thread.repo.as_ref().map(ToString::to_string),
-        reads: all(&thread.reads),
-        started_by: thread.started_by.to_string(),
-        active: ago(now, thread.last_active()),
-        closed_by: thread.closed.as_ref().map(|closing| closing.by.to_string()),
-        summary: if summary.is_empty() {
-            "Nothing decided yet".to_owned()
-        } else {
-            summary.join(", ")
-        },
-        entries: timed.into_iter().map(|(_at, entry)| entry).collect(),
-        decisions: thread
-            .decisions
-            .iter()
-            .map(|decision| decision_dto(decision, now))
-            .collect(),
-        open_questions: view
-            .open_questions()
-            .map(|asked| question_dto(asked, now))
-            .collect(),
-        drafts: thread.drafts.iter().map(draft_dto).collect(),
-        sent: thread
-            .sent
-            .iter()
-            .map(|sent| SentDto {
-                draft: draft_dto(&sent.draft),
-                by: sent.by.to_string(),
-                age: ago(now, sent.at),
-            })
-            .collect(),
-        design_agent: thread.design_agent,
-        designing,
-        designing_by,
-        open_proposals: thread
-            .proposals
-            .iter()
-            .filter(|proposal| proposal.handled.is_none())
-            .map(|proposal| proposal_dto(proposal, now))
-            .collect(),
-    }
-}
-
-fn design_dto(view: &DesignView) -> DesignDto {
-    DesignDto {
-        threads: view
-            .threads
-            .iter()
-            .map(|thread| thread_dto(thread, view))
-            .collect(),
-        waiting_questions: u32::try_from(view.waiting_questions()).unwrap_or(u32::MAX),
-        longest_waiting: view
-            .longest_waiting()
-            .map(|waiting| waiting.thread.id.to_string()),
-    }
+pub(crate) fn ago(now: UnixMillis, at: UnixMillis) -> String {
+    format!("{} ago", age_label(now, at))
 }
 
 #[derive(Clone)]
@@ -1622,14 +721,12 @@ pub struct ItemDto {
     pub withdrawn: Option<WithdrawnDto>,
     pub can_change: bool,
     pub can_delete: bool,
-    pub held_by: Option<String>,
+    pub is_held: bool,
     pub current: EditInput,
     pub sections: Vec<SectionDto>,
     pub repo: Option<String>,
     pub reads: Vec<String>,
     pub tags: Vec<String>,
-    pub found_by: Option<String>,
-    pub proposal: Option<String>,
 }
 
 pub struct PriceDto {
@@ -1711,14 +808,12 @@ impl BoardClient {
         let detail = curate_runtime()?
             .block_on(BoardActions { api: &self.api }.show(&name))
             .map_err(|error| curate_refused(&error))?;
-        let came_from = curate_runtime()?
-            .block_on(DesignActions { api: &self.api }.proposal_of(&name))
-            .map_err(|error| curate_refused(&error))?;
-        Ok(ItemDto {
-            found_by: came_from.as_ref().map(|it| it.by.to_string()),
-            proposal: came_from.as_ref().map(|it| it.id.to_string()),
-            ..item_dto(&detail)
-        })
+        let happening = curate_runtime()?.block_on(waiting_work(self.roost.as_ref(), &name));
+        let mut dto = item_dto(&detail);
+        if let Some(words) = happening {
+            dto.state = format!("{}; {words}", dto.state);
+        }
+        Ok(dto)
     }
 
     pub fn withdraw(&self, name: &str, reason: &str) -> Result<(), CurateFailure> {
@@ -1769,7 +864,7 @@ fn unreadable(field: &str, error: &impl std::fmt::Display) -> CurateFailure {
     }
 }
 
-fn curate_refused(error: &dyn std::error::Error) -> CurateFailure {
+pub(crate) fn curate_refused(error: &dyn std::error::Error) -> CurateFailure {
     CurateFailure {
         reason: full_reason(error),
         needed_by: Vec::new(),
@@ -1837,6 +932,7 @@ fn changes_in(input: &EditInput) -> Result<ItemChanges, CurateFailure> {
             .transpose()?,
         level: input.level.map(item_level),
         priority: None,
+        project: None,
         give_back: input.give_back,
     })
 }
@@ -1883,6 +979,12 @@ fn goal_and_scope(detail: &ItemDetail) -> [Option<SectionDto>; 3] {
             [
                 vec![
                     Some(row("level", card.level)),
+                    Some(row(
+                        "project",
+                        card.project
+                            .as_ref()
+                            .map_or_else(|| "none".to_owned(), ToString::to_string),
+                    )),
                     brief.repo.as_ref().map(|one| row("repo", one)),
                 ],
                 many(each_row("reads", &brief.reads)),
@@ -1933,6 +1035,20 @@ fn links_section(detail: &ItemDetail) -> Option<SectionDto> {
                 links.reworks.as_ref().map(|one| row("reworks", one)),
                 links.decision.as_ref().map(|one| row("decision", one)),
                 links.decided_in.as_ref().map(|one| row("decided in", one)),
+                card.design.as_ref().map(|design| {
+                    let state = if design.signed_off {
+                        "it no longer holds the work".to_owned()
+                    } else {
+                        format!(
+                            "held at the gate {} until a person signs it off",
+                            plumage_kernel::GateKind::DesignSignOff.title()
+                        )
+                    };
+                    row(
+                        "waits for design",
+                        format!("{} in {}, {state}", design.wait.name, design.wait.project),
+                    )
+                }),
             ],
         ]
         .concat(),
@@ -1943,7 +1059,7 @@ fn decision_section(detail: &ItemDetail) -> Option<SectionDto> {
     let decision = detail.decision.as_ref()?;
     let latest = decision.latest();
     section(
-        &format!("Decided in design thread {}", decision.id.thread()),
+        &format!("Decided on work {}", decision.id.work()),
         [
             vec![
                 Some(row("decided", &latest.ruling.decided)),
@@ -1969,9 +1085,8 @@ fn claim_section(detail: &ItemDetail) -> Option<SectionDto> {
         | CardState::Claimed { .. }
         | CardState::Done { .. } => None,
     };
-    let holder = detail.card.holder().map(|plume| row("held by", plume));
     let craft = detail.card.craft().map(|craft| row("worked with", craft));
-    section("Claim", vec![holder, craft, failed])
+    section("Claim", vec![craft, failed])
 }
 
 fn questions_section(detail: &ItemDetail) -> Option<SectionDto> {
@@ -1986,14 +1101,18 @@ fn questions_section(detail: &ItemDetail) -> Option<SectionDto> {
                 Step::Answered(answer) => format!("answered: {answer}"),
                 Step::Withdrawn(reason) => format!("withdrawn: {reason}"),
             };
-            row(&format!("  {}", turn.by), said)
+            row("  latest", said)
         });
+        let waits = match question.stage() {
+            Stage::AwaitsPerson => "waits for your answer",
+            Stage::AwaitsPlume { .. } => "waits for more context, nothing for you to do yet",
+            Stage::Settled(_) => "settled",
+        };
         let asked = row(
-            question.id.as_str(),
+            waits,
             format!(
-                "{}, asked by {} {}",
+                "{}, asked {}",
                 question.statement().question,
-                question.asked_by(),
                 ago(detail.now, question.opening.at)
             ),
         );
@@ -2072,7 +1191,31 @@ fn field_label(field: ItemField) -> &'static str {
         ItemField::Repo => "repo was",
         ItemField::Level => "level was",
         ItemField::Priority => "priority was",
+        ItemField::Project => "project was",
     }
+}
+
+fn taking_section(detail: &ItemDetail) -> Option<SectionDto> {
+    let taking = detail.taking?;
+    section(
+        "Time",
+        vec![
+            Some(row(
+                "First picked up",
+                format!("{} ago", age_label(detail.now, taking.started_at)),
+            )),
+            Some(row("Total", span_label(taking.total))),
+            taking
+                .split
+                .map(|split| row("Building", span_label(split.building))),
+            taking
+                .split
+                .map(|split| row("Checking", span_label(split.checking))),
+            taking
+                .split
+                .map(|split| row("Waiting", span_label(split.waiting))),
+        ],
+    )
 }
 
 fn cost_section(detail: &ItemDetail) -> Option<SectionDto> {
@@ -2123,9 +1266,11 @@ fn waiting_section(detail: &ItemDetail) -> Option<SectionDto> {
                 detail
                     .needs_person_reason()
                     .map(|why| row("needs a person", why)),
+                detail.card.suspended_reason().map(|why| row("why", why)),
                 detail.waits_for_repos().map(|why| row("why", why)),
             ],
             many(each_row("given back", &detail.given_back())),
+            many(each_row("held back", &detail.held_back())),
         ]
         .concat(),
     )
@@ -2146,6 +1291,7 @@ fn item_dto(detail: &ItemDetail) -> ItemDto {
         questions_section(detail),
         progress_section(detail),
         result_section(detail),
+        taking_section(detail),
         cost_section(detail),
         edits_section(detail),
     ];
@@ -2165,16 +1311,10 @@ fn item_dto(detail: &ItemDetail) -> ItemDto {
         }),
         can_change: card.can_change(),
         can_delete: card.can_delete(),
-        held_by: match (&card.state, &card.withdrawn) {
-            (CardState::Claimed { plume, .. }, None) => Some(plume.to_string()),
-            (
-                CardState::Claimed { .. }
-                | CardState::Open
-                | CardState::Waiting(_)
-                | CardState::Done { .. },
-                _,
-            ) => None,
-        },
+        is_held: matches!(
+            (&card.state, &card.withdrawn),
+            (CardState::Claimed { .. }, None)
+        ),
         current: EditInput {
             outcome: detail.brief.outcome.as_ref().map(ToString::to_string),
             checks: Some(joined_lines(&detail.brief.checks)),
@@ -2191,8 +1331,6 @@ fn item_dto(detail: &ItemDetail) -> ItemDto {
         repo: detail.brief.repo.as_ref().map(ToString::to_string),
         reads: all(&detail.brief.reads),
         tags: all(&card.tags),
-        found_by: None,
-        proposal: None,
     }
 }
 
@@ -2244,11 +1382,17 @@ pub struct FocusDto {
     pub links: Vec<AreaLinkDto>,
 }
 
+pub struct LineageRulingDto {
+    pub why: String,
+    pub considered: Vec<String>,
+    pub author: String,
+}
+
 pub struct LineageDecisionDto {
     pub id: String,
     pub decided: Option<String>,
+    pub ruling: Option<LineageRulingDto>,
     pub work: Vec<String>,
-    pub follows: Vec<String>,
 }
 
 pub struct LineageItemDto {
@@ -2359,7 +1503,27 @@ fn focus_dto(focus: &AreaFocus) -> FocusDto {
     }
 }
 
-fn lineage_dto(graph: &LineageGraph) -> LineageDto {
+fn ruling_dto(decision: &Decision, now: UnixMillis) -> LineageRulingDto {
+    let latest = decision.latest();
+    let author = if decision.edits.is_empty() {
+        format!("Decided by {}, {}", latest.by, ago(now, latest.at))
+    } else {
+        format!(
+            "Worded by {}, {} (first by {}, {})",
+            latest.by,
+            ago(now, latest.at),
+            decision.first.by,
+            ago(now, decision.first.at)
+        )
+    };
+    LineageRulingDto {
+        why: latest.ruling.why.to_string(),
+        considered: all(&latest.ruling.considered),
+        author,
+    }
+}
+
+fn lineage_dto(graph: &LineageGraph, now: UnixMillis) -> LineageDto {
     LineageDto {
         decisions: graph
             .decisions
@@ -2370,8 +1534,11 @@ fn lineage_dto(graph: &LineageGraph) -> LineageDto {
                     .decision
                     .as_ref()
                     .map(|decision| decision.latest().ruling.decided.to_string()),
+                ruling: node
+                    .decision
+                    .as_ref()
+                    .map(|decision| ruling_dto(decision, now)),
                 work: all(&node.work),
-                follows: all(&node.follows),
             })
             .collect(),
         work: graph
@@ -2427,10 +1594,7 @@ fn lineage_dto(graph: &LineageGraph) -> LineageDto {
 
 impl BoardClient {
     pub fn atlas_clusters(&self) -> Result<ClustersDto, AtlasFailure> {
-        let actions = AtlasActions {
-            board: &self.api,
-            design: &self.api,
-        };
+        let actions = AtlasActions { board: &self.api };
         let clusters = atlas_runtime()?
             .block_on(actions.clusters())
             .map_err(|error| {
@@ -2446,10 +1610,7 @@ impl BoardClient {
     pub fn atlas_focus(&self, tag: &str) -> Result<FocusDto, AtlasFailure> {
         let tag = Tag::parse(tag.trim())
             .map_err(|_unreadable| atlas_failed(AtlasProblem::UnknownArea))?;
-        let actions = AtlasActions {
-            board: &self.api,
-            design: &self.api,
-        };
+        let actions = AtlasActions { board: &self.api };
         let focus = atlas_runtime()?
             .block_on(actions.focus(&tag))
             .map_err(|error| {
@@ -2464,10 +1625,7 @@ impl BoardClient {
     }
 
     pub fn atlas_lineage(&self) -> Result<LineageDto, AtlasFailure> {
-        let actions = AtlasActions {
-            board: &self.api,
-            design: &self.api,
-        };
+        let actions = AtlasActions { board: &self.api };
         let graph = atlas_runtime()?
             .block_on(actions.lineage())
             .map_err(|error| {
@@ -2477,7 +1635,7 @@ impl BoardClient {
                     LoadLineageError::ServerMisbehaved(_) => AtlasProblem::ServerMisbehaved,
                 })
             })?;
-        Ok(lineage_dto(&graph))
+        Ok(lineage_dto(&graph, now_millis()))
     }
 }
 
@@ -2499,6 +1657,12 @@ pub struct PlumeRowDto {
 pub struct PlumesDto {
     pub paused: Option<String>,
     pub plumes: Vec<PlumeRowDto>,
+    pub here: bool,
+    pub limit: Option<u32>,
+}
+
+pub struct LimitFailure {
+    pub reason: String,
 }
 
 fn plume_row_dto(row: &PlumeRow) -> PlumeRowDto {
@@ -2522,6 +1686,8 @@ fn plumes_dto(view: &PlumesView) -> PlumesDto {
             .paused_since
             .map(|since| format!("Paused since {} ago", age_label(view.now, since))),
         plumes: view.plumes.iter().map(plume_row_dto).collect(),
+        here: view.roost_here,
+        limit: view.work_limit.map(NonZeroU32::get),
     }
 }
 
@@ -2541,6 +1707,369 @@ impl BoardClient {
                 ListPlumesError::ServerMisbehaved(_) => BoardFailure::ServerMisbehaved,
             })?;
         Ok(plumes_dto(&view))
+    }
+}
+
+pub enum WatchKindDto {
+    Thought,
+    Said,
+    Command,
+}
+
+pub enum WatchOutcomeDto {
+    Waiting,
+    Running,
+    Passed,
+    Failed,
+    Paused,
+}
+
+pub struct WatchLineDto {
+    pub at: i64,
+    pub kind: WatchKindDto,
+    pub text: String,
+    pub output: String,
+    pub outcome: Option<WatchOutcomeDto>,
+    pub result: String,
+}
+
+pub struct WatchEntryDto {
+    pub plume: String,
+    pub title: String,
+    pub doing: String,
+    pub is_quiet: bool,
+    pub is_paused: bool,
+    pub here: bool,
+}
+
+pub enum WatchPulseDto {
+    Live,
+    Quiet,
+    Paused,
+    Over,
+    Elsewhere,
+}
+
+pub struct WatchDto {
+    pub plume: String,
+    pub title: String,
+    pub sub: String,
+    pub lines: Vec<WatchLineDto>,
+    pub pulse: WatchPulseDto,
+    pub live: String,
+    pub thread: Option<String>,
+}
+
+fn watch_entry_dto(entry: &plumage_client_app::WatchEntry) -> WatchEntryDto {
+    WatchEntryDto {
+        plume: entry.plume.to_string(),
+        title: entry
+            .work
+            .clone()
+            .unwrap_or_else(|| entry.plume.to_string()),
+        doing: entry.doing.clone(),
+        is_quiet: entry.is_quiet,
+        is_paused: entry.is_paused,
+        here: entry.here,
+    }
+}
+
+fn watch_sub(opened: &WatchedPlume) -> String {
+    let Some(work) = &opened.work else {
+        return format!("{} has no work", opened.plume);
+    };
+    let mut parts = vec![format!(
+        "{} {}",
+        if work.checking {
+            "Being checked by"
+        } else {
+            "Being built by"
+        },
+        opened.plume
+    )];
+    if let Some(craft) = &work.craft {
+        parts.push(format!("on {craft}"));
+    }
+    if let Some(span) = work.for_how_long {
+        parts.push(format!("for {}", span_label(span)));
+    }
+    if let Some(cost) = &work.cost {
+        parts.push(cost.clone());
+    }
+    parts.join(", ")
+}
+
+fn watch_lines(session: &Watched) -> Vec<WatchLineDto> {
+    session
+        .lines
+        .iter()
+        .map(|line| match &line.what {
+            WatchedWhat::Thought(text) => WatchLineDto {
+                at: line.at.get(),
+                kind: WatchKindDto::Thought,
+                text: text.clone(),
+                output: String::new(),
+                outcome: None,
+                result: String::new(),
+            },
+            WatchedWhat::Said(text) => WatchLineDto {
+                at: line.at.get(),
+                kind: WatchKindDto::Said,
+                text: text.clone(),
+                output: String::new(),
+                outcome: None,
+                result: String::new(),
+            },
+            WatchedWhat::Command(command) => {
+                let took = took_words(command.took);
+                let (outcome, result) = match command.outcome {
+                    CommandOutcome::Waiting => (WatchOutcomeDto::Waiting, "waiting".to_owned()),
+                    CommandOutcome::Running => (WatchOutcomeDto::Running, "running".to_owned()),
+                    CommandOutcome::Passed => (WatchOutcomeDto::Passed, format!("passed, {took}")),
+                    CommandOutcome::Failed => (WatchOutcomeDto::Failed, format!("failed, {took}")),
+                    CommandOutcome::Paused => (WatchOutcomeDto::Paused, "paused".to_owned()),
+                };
+                WatchLineDto {
+                    at: line.at.get(),
+                    kind: WatchKindDto::Command,
+                    text: command.title.clone(),
+                    output: command.output.clone(),
+                    outcome: Some(outcome),
+                    result,
+                }
+            }
+        })
+        .collect()
+}
+
+fn watch_dto(opened: &WatchedPlume) -> WatchDto {
+    let title = opened
+        .work
+        .as_ref()
+        .map_or_else(|| opened.plume.to_string(), |work| work.title.clone());
+    let thread = opened.work.as_ref().and_then(|work| work.thread.clone());
+    let Some(session) = &opened.session else {
+        return WatchDto {
+            plume: opened.plume.to_string(),
+            title,
+            sub: format!("{}: {}", opened.plume, opened.status),
+            lines: Vec::new(),
+            pulse: WatchPulseDto::Elsewhere,
+            thread,
+            live: format!(
+                "{} works on another machine, so only its status is shown here. What a session \
+                 prints stays on the machine that runs it.",
+                opened.plume
+            ),
+        };
+    };
+    let sub = watch_sub(opened);
+    let lines = watch_lines(session);
+    WatchDto {
+        plume: opened.plume.to_string(),
+        title,
+        sub,
+        thread,
+        lines,
+        pulse: match session.pulse {
+            Pulse::Live => WatchPulseDto::Live,
+            Pulse::Quiet { .. } => WatchPulseDto::Quiet,
+            Pulse::Paused => WatchPulseDto::Paused,
+            Pulse::Over => WatchPulseDto::Over,
+        },
+        live: session.pulse_words(),
+    }
+}
+
+impl BoardClient {
+    pub fn watch_list(&self) -> Result<Vec<WatchEntryDto>, BoardFailure> {
+        let now = now_millis();
+        let pace = Pace::default();
+        let actions = WatchActions {
+            board: &self.api,
+            roost: self.roost.as_ref(),
+            pace: &pace,
+        };
+        let entries = runtime()?
+            .block_on(actions.list(local_midnight(now), now))
+            .map_err(list_plumes_failure)?;
+        Ok(entries.iter().map(watch_entry_dto).collect())
+    }
+
+    pub fn watch_plume(&self, plume: String) -> Result<WatchDto, BoardFailure> {
+        let now = now_millis();
+        let pace = Pace::default();
+        let plume =
+            PlumeName::parse(&plume).map_err(|_unparsable| BoardFailure::BoardUnavailable)?;
+        let actions = WatchActions {
+            board: &self.api,
+            roost: self.roost.as_ref(),
+            pace: &pace,
+        };
+        let opened = runtime()?
+            .block_on(actions.open(&plume, local_midnight(now), now))
+            .map_err(list_plumes_failure)?;
+        Ok(watch_dto(&opened))
+    }
+}
+
+fn read_dto(plume: &str, title: &str, began: i64, read: &SessionRead) -> WatchDto {
+    let sub = format!(
+        "{plume}'s session that began {}",
+        plumage_client_app::date_label(UnixMillis::new(began))
+    );
+    let (lines, pulse, live) = match read {
+        SessionRead::Kept(session) => (
+            watch_lines(session),
+            WatchPulseDto::Over,
+            session.pulse_words(),
+        ),
+        SessionRead::NotKept => (
+            Vec::new(),
+            WatchPulseDto::Over,
+            format!(
+                "This machine ran {plume}'s session but no longer has it. It keeps the last few \
+                 sessions of each plume until Plumage stops."
+            ),
+        ),
+        SessionRead::Elsewhere => (
+            Vec::new(),
+            WatchPulseDto::Elsewhere,
+            format!(
+                "{plume} ran this session on another machine. What a session prints stays on the \
+                 machine that ran it, so it can only be read there."
+            ),
+        ),
+    };
+    WatchDto {
+        plume: plume.to_owned(),
+        title: title.to_owned(),
+        sub,
+        lines,
+        pulse,
+        live,
+        thread: None,
+    }
+}
+
+impl BoardClient {
+    pub fn read_session(
+        &self,
+        plume: String,
+        began: i64,
+        title: String,
+    ) -> Result<WatchDto, BoardFailure> {
+        let now = now_millis();
+        let pace = Pace::default();
+        let named =
+            PlumeName::parse(&plume).map_err(|_unparsable| BoardFailure::BoardUnavailable)?;
+        let actions = WatchActions {
+            board: &self.api,
+            roost: self.roost.as_ref(),
+            pace: &pace,
+        };
+        let read = runtime()?
+            .block_on(actions.read_session(
+                &named,
+                UnixMillis::new(began),
+                local_midnight(now),
+                now,
+            ))
+            .map_err(list_plumes_failure)?;
+        Ok(read_dto(&plume, &title, began, &read))
+    }
+}
+
+impl BoardClient {
+    pub fn pause_plume(&self, plume: String) -> Result<(), PauseFailure> {
+        let (roost, plume) = self.roost_and_plume(&plume)?;
+        runtime()
+            .map_err(|_unstartable| PauseFailure {
+                reason: "the app has no async runtime".to_owned(),
+            })?
+            .block_on(roost.pause_plume(&plume))
+            .map_err(|error| PauseFailure {
+                reason: error.pause_refusal_words(),
+            })
+    }
+
+    pub fn resume_plume(&self, plume: String) -> Result<(), PauseFailure> {
+        let (roost, plume) = self.roost_and_plume(&plume)?;
+        runtime()
+            .map_err(|_unstartable| PauseFailure {
+                reason: "the app has no async runtime".to_owned(),
+            })?
+            .block_on(roost.resume_plume(&plume))
+            .map_err(|error| PauseFailure {
+                reason: error.pause_refusal_words(),
+            })
+    }
+
+    pub fn resume_roost(&self) -> Result<(), PauseFailure> {
+        let Some(roost) = self.roost.as_ref() else {
+            return Err(PauseFailure {
+                reason: RoostControlError::NotRunning.pause_refusal_words(),
+            });
+        };
+        runtime()
+            .map_err(|_unstartable| PauseFailure {
+                reason: "the app has no async runtime".to_owned(),
+            })?
+            .block_on(roost.resume())
+            .map_err(|error| PauseFailure {
+                reason: error.pause_refusal_words(),
+            })
+    }
+
+    fn roost_and_plume(&self, plume: &str) -> Result<(&RoostSocket, PlumeName), PauseFailure> {
+        let Some(roost) = self.roost.as_ref() else {
+            return Err(PauseFailure {
+                reason: RoostControlError::NotRunning.pause_refusal_words(),
+            });
+        };
+        let plume = PlumeName::parse(plume).map_err(|_unparsable| PauseFailure {
+            reason: "that is not a plume's name".to_owned(),
+        })?;
+        Ok((roost, plume))
+    }
+}
+
+pub struct PauseFailure {
+    pub reason: String,
+}
+
+fn list_plumes_failure(error: ListPlumesError) -> BoardFailure {
+    match error {
+        ListPlumesError::ServerUnreachable(_) => BoardFailure::ServerUnreachable,
+        ListPlumesError::BoardUnavailable => BoardFailure::BoardUnavailable,
+        ListPlumesError::ServerMisbehaved(_) => BoardFailure::ServerMisbehaved,
+    }
+}
+
+impl BoardClient {
+    pub fn set_plume_limit(&self, limit: Option<u32>) -> Result<(), LimitFailure> {
+        let Some(roost) = self.roost.as_ref() else {
+            return Err(LimitFailure {
+                reason: "no roost runs on this computer".to_owned(),
+            });
+        };
+        let limit = match limit.map(NonZeroU32::new) {
+            Some(None) => {
+                return Err(LimitFailure {
+                    reason: "at least one plume has to be allowed to work".to_owned(),
+                });
+            }
+            Some(Some(count)) => Some(count),
+            None => None,
+        };
+        runtime()
+            .map_err(|_unstartable| LimitFailure {
+                reason: "the app has no async runtime".to_owned(),
+            })?
+            .block_on(roost.set_work_limit(limit))
+            .map_err(|error| LimitFailure {
+                reason: full_reason(&error),
+            })
     }
 }
 
@@ -2582,13 +2111,40 @@ pub fn init_app() {
 
 #[cfg(test)]
 mod tests {
-    use plumage_client_app::{Brief, Card, CardState, GaveUp, ItemDetail, Links, ProgressEntry};
+    use plumage_client_app::{
+        BoardView, Brief, Card, CardState, GaveUp, HeldBack, ItemDetail, Links, ProgressEntry,
+    };
     use plumage_kernel::{
         Choices, ItemCost, ItemKind, ItemName, Opening, PlumeName, Prose, Question, QuestionId,
         Statement, Title, UnixMillis,
     };
 
-    use super::item_dto;
+    use super::{WatchPulseDto, card_dto, item_dto, read_dto};
+
+    #[test]
+    fn a_session_this_machine_did_not_run_says_it_can_only_be_read_where_it_ran() {
+        let dto = read_dto(
+            "wren",
+            "Built",
+            0,
+            &plumage_client_app::SessionRead::Elsewhere,
+        );
+        assert!(matches!(dto.pulse, WatchPulseDto::Elsewhere));
+        assert!(dto.lines.is_empty());
+        assert!(dto.live.contains("can only be read there"), "{}", dto.live);
+    }
+
+    #[test]
+    fn a_session_this_machine_no_longer_has_says_it_ended_and_was_not_kept() {
+        let dto = read_dto(
+            "wren",
+            "Built",
+            0,
+            &plumage_client_app::SessionRead::NotKept,
+        );
+        assert!(matches!(dto.pulse, WatchPulseDto::Over));
+        assert!(dto.live.contains("no longer has it"), "{}", dto.live);
+    }
 
     fn bare() -> ItemDetail {
         ItemDetail {
@@ -2605,13 +2161,21 @@ mod tests {
                 to_explain: None,
                 withdrawn: None,
                 waits_on_withdrawn: Vec::new(),
+                suspended: None,
+                waits_on_suspended: Vec::new(),
+                repo_gap: None,
                 needs: Vec::new(),
                 reworks: None,
                 decided_in: None,
+                project: None,
                 decision: None,
                 claimed_before: false,
+                picked_up_at: None,
                 given_up: Vec::new(),
+                held_back: Vec::new(),
                 after_merge: None,
+                merge_wait: None,
+                design: None,
                 level: plumage_kernel::ItemLevel::Standard,
                 priority: false,
             },
@@ -2620,12 +2184,15 @@ mod tests {
             progress: Vec::new(),
             result: None,
             questions: Vec::new(),
+            answered_by: Vec::new(),
             decision: None,
             edits: Vec::new(),
             repos: Vec::new(),
             sessions: Vec::new(),
             cost: ItemCost::default(),
             shared_design: Vec::new(),
+            taking: None,
+            steps: Vec::new(),
             reported: None,
             observed: None,
         }
@@ -2636,14 +2203,67 @@ mod tests {
         dto.sections
             .into_iter()
             .find(|section| section.heading == "Waiting")
-            .map(|section| {
+            .map_or_else(Default::default, |section| {
                 section
                     .rows
                     .into_iter()
                     .map(|row| (row.label, row.value))
                     .collect()
             })
-            .unwrap_or_default()
+    }
+
+    #[test]
+    fn a_card_of_a_suspended_project_is_marked_and_one_waiting_on_it_says_so() {
+        let mut idle = bare().card;
+        let view = BoardView::arrange(UnixMillis::new(120_000), vec![idle.clone()]);
+        assert!(!card_dto(&idle, &view).project_suspended);
+
+        idle.project = Some("finch".parse().unwrap());
+        idle.suspended = Some(Box::new(plumage_kernel::Suspension {
+            by: PlumeName::parse("ana").unwrap(),
+            at: UnixMillis::new(0),
+            ends_sessions: false,
+        }));
+        let marked = card_dto(&idle, &view);
+        assert!(marked.project_suspended);
+        assert_eq!(marked.subtitle, "finch was suspended by ana");
+
+        let mut behind = bare().card;
+        behind.waits_on_suspended =
+            vec![(ItemName::parse("song").unwrap(), "finch".parse().unwrap())];
+        let shown = card_dto(&behind, &view);
+        assert!(!shown.project_suspended);
+        assert_eq!(shown.subtitle, "Waits on song in finch, which is suspended");
+    }
+
+    #[test]
+    fn a_held_back_card_says_which_work_it_waits_for() {
+        let mut held = bare();
+        held.card.held_back = vec![HeldBack {
+            plume: PlumeName::parse("wren").unwrap(),
+            until: UnixMillis::new(120_000 + 4 * 60_000),
+            behind: vec![ItemName::parse("other").unwrap()],
+        }];
+        let view = BoardView::arrange(UnixMillis::new(120_000), vec![held.card.clone()]);
+
+        assert_eq!(card_dto(&held.card, &view).when, "waits for other to end");
+    }
+
+    #[test]
+    fn item_detail_says_which_work_a_held_back_item_waits_for() {
+        let mut held = bare();
+        held.card.held_back = vec![HeldBack {
+            plume: PlumeName::parse("wren").unwrap(),
+            until: UnixMillis::new(120_000 + 4 * 60_000),
+            behind: vec![ItemName::parse("other").unwrap()],
+        }];
+        assert_eq!(
+            waiting_rows(&held),
+            vec![(
+                "held back".to_owned(),
+                "A plume put it back because it changes the same files as other; it is not offered it until that work ends, or after 4 min more".to_owned(),
+            )]
+        );
     }
 
     #[test]
@@ -2661,7 +2281,7 @@ mod tests {
             waiting_rows(&once),
             vec![(
                 "given back".to_owned(),
-                "wren is not offered it for 30 min more, unless it changes first".to_owned(),
+                "A plume that gave it up is not offered it for 30 min more, unless it changes first".to_owned(),
             )]
         );
 
@@ -2680,7 +2300,7 @@ mod tests {
         flagged.progress = vec![ProgressEntry {
             plume: snowy.clone(),
             at: UnixMillis::new(100_000),
-            done: Prose::given_up_by_several(&[&snowy, &wren]),
+            done: Prose::given_up_by_several(2),
             learned: None,
             left: None,
             branch: None,
@@ -2691,17 +2311,16 @@ mod tests {
             vec![
                 (
                     "needs a person".to_owned(),
-                    "snowy, wren each gave this item up, so no plume may take it until a person \
-                     allows it."
+                    "2 plumes each gave this feature up, so no plume may take it until a person allows it."
                         .to_owned(),
                 ),
                 (
                     "given back".to_owned(),
-                    "snowy is not offered it for 45 min more, unless it changes first".to_owned(),
+                    "A plume that gave it up is not offered it for 45 min more, unless it changes first".to_owned(),
                 ),
                 (
                     String::new(),
-                    "wren is not offered it for 30 min more, unless it changes first".to_owned(),
+                    "A plume that gave it up is not offered it for 30 min more, unless it changes first".to_owned(),
                 ),
             ]
         );
@@ -2730,6 +2349,31 @@ mod tests {
             vec![(
                 "needs a person".to_owned(),
                 "waits for an answer to token-rotation-q1: Hello or hi?".to_owned(),
+            )]
+        );
+    }
+
+    #[test]
+    fn item_detail_says_why_and_where_work_waits_for_a_person_to_merge_it() {
+        let mut unmerged = bare();
+        unmerged.card.state = CardState::Done {
+            plume: PlumeName::parse("wren").unwrap(),
+            at: UnixMillis::new(60_000),
+            verdict: None,
+            craft: None,
+        };
+        unmerged.card.merge_wait = Some(plumage_kernel::MergeWait {
+            why: plumage_kernel::Line::parse("it changes guarded files: Cargo.toml").unwrap(),
+            pull_request: plumage_kernel::Line::parse("https://forge.test/pull/7").unwrap(),
+            gate: None,
+        });
+        assert_eq!(
+            waiting_rows(&unmerged),
+            vec![(
+                "needs a person".to_owned(),
+                "waits for a person to merge its pull request, https://forge.test/pull/7: it \
+                 changes guarded files: Cargo.toml"
+                    .to_owned(),
             )]
         );
     }

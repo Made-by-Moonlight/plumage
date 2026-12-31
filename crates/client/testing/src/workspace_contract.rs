@@ -1,11 +1,15 @@
 use std::path::{Path, PathBuf};
 
 use plumage_client_app::{
-    CheckoutError, CheckoutOrder, DeleteBranchError, DiscardError, Leftovers, Needed, Opening,
-    Place, PrepareError, Prepared, PublishError, ReadOrder, RepoSource, ResumeError, Review,
-    ReviewError, ReviewOrder, SavedKind, SharedCopy, StartFrom, UnsavedWork, WorkOrder, Workspaces,
+    CheckoutError, CheckoutOrder, DeleteBranchError, DesignOrder, DiscardError, Leftovers, Needed,
+    Opening, Place, PrepareError, Prepared, PublishError, ReadOrder, RepoSource, ResumeError,
+    Review, ReviewError, ReviewOrder, SavedKind, SharedCopy, StartFrom, UnsavedWork, WorkOrder,
+    Workspaces,
 };
-use plumage_kernel::{BranchName, CommitId, ItemName, PlumeName, RepoName};
+use plumage_kernel::{
+    BranchName, CommitId, DesignVersion, ItemName, KeptDesign, Line, PlumeName, RepoName,
+    UnixMillis,
+};
 
 pub use crate::contract::Breach;
 use crate::contract::{ensure, must};
@@ -40,6 +44,13 @@ fn item(name: &str) -> Result<ItemName, Breach> {
 
 fn plume(name: &str) -> Result<PlumeName, Breach> {
     must(PlumeName::parse(name), "the contract's names are valid")
+}
+
+fn subject() -> Result<Line, Breach> {
+    must(
+        Line::parse("feat: finish it"),
+        "the contract's subject is valid",
+    )
 }
 
 fn no_commit() -> Breach {
@@ -92,6 +103,9 @@ pub async fn run<W: Workspaces, H: Hands>(
     scene.a_review_is_exact_and_separate().await?;
     scene.a_session_stays_in_one_folder().await?;
     scene.a_repo_to_read_is_fresh_apart_and_never_kept().await?;
+    scene
+        .a_signed_design_is_written_whole_beside_the_work()
+        .await?;
     scene.checks_run_on_exactly_one_commit().await?;
     scene
         .a_workspace_is_packed_up_before_it_is_discarded()
@@ -383,7 +397,7 @@ impl<W: Workspaces, H: Hands> Scene<'_, W, H> {
         let saved = must(self.workspaces.save(&self.place()).await, check)?;
         ensure(saved.merge_open == expected, check, &saved)?;
         let submitted = must(
-            self.workspaces.save_submitted(&self.place()).await,
+            self.workspaces.save_submitted(&self.place(), None).await,
             "submitting tells whether a merge is still open",
         )?;
         ensure(
@@ -437,8 +451,19 @@ impl<W: Workspaces, H: Hands> Scene<'_, W, H> {
     async fn submitted_work_is_kept_without_a_saved_branch(&self) -> Result<(), Breach> {
         let held = self.prepare("submitted", StartFrom::DefaultBranch).await?;
         self.hands.write(&held.path, "draft", "finished");
+        let refused = must(
+            self.workspaces.save_submitted(&self.place(), None).await,
+            "uncommitted files are looked for",
+        )?;
+        ensure(
+            refused.commit.is_none() && !refused.merge_open && refused.uncommitted == ["draft"],
+            "without a subject uncommitted files are named and nothing is captured",
+            &refused,
+        )?;
         let first = must(
-            self.workspaces.save_submitted(&self.place()).await,
+            self.workspaces
+                .save_submitted(&self.place(), Some(&subject()?))
+                .await,
             "uncommitted work can be submitted",
         )?;
         let commit = first.commit.clone().ok_or_else(no_commit)?;
@@ -449,7 +474,9 @@ impl<W: Workspaces, H: Hands> Scene<'_, W, H> {
             &first,
         )?;
         let again = must(
-            self.workspaces.save_submitted(&self.place()).await,
+            self.workspaces
+                .save_submitted(&self.place(), Some(&subject()?))
+                .await,
             "submitting twice gives the same commit",
         )?;
         ensure(again == first, "submitting twice is idempotent", &again)?;
@@ -474,8 +501,21 @@ impl<W: Workspaces, H: Hands> Scene<'_, W, H> {
             .prepare("edited-after", StartFrom::DefaultBranch)
             .await?;
         self.hands.write(&held.path, "draft", "one");
+        let own = self.commit(&held.path)?;
+        let handed_in = must(
+            self.workspaces.save_submitted(&self.place(), None).await,
+            "committed work needs no subject",
+        )?;
+        ensure(
+            handed_in.commit == Some(own) && handed_in.uncommitted.is_empty(),
+            "committed work is submitted as it is",
+            &handed_in,
+        )?;
+        self.hands.write(&held.path, "draft", "more");
         must(
-            self.workspaces.save_submitted(&self.place()).await,
+            self.workspaces
+                .save_submitted(&self.place(), Some(&subject()?))
+                .await,
             "work can be submitted",
         )?;
         self.hands.write(&held.path, "late", "two");
@@ -808,6 +848,60 @@ impl<W: Workspaces, H: Hands> Scene<'_, W, H> {
         )
     }
 
+    async fn a_signed_design_is_written_whole_beside_the_work(&self) -> Result<(), Breach> {
+        let held = self.prepare("designed", StartFrom::DefaultBranch).await?;
+        let order = |html: &str| -> Result<DesignOrder, Breach> {
+            Ok(DesignOrder {
+                plume: self.plume.clone(),
+                beside: self.repo.name.clone(),
+                design: KeptDesign {
+                    version: DesignVersion {
+                        name: must(Line::parse("login"), "the contract's names are valid")?,
+                        version: 2,
+                        by: self.other.clone(),
+                        at: UnixMillis::new(1),
+                    },
+                    html: html.to_owned(),
+                },
+            })
+        };
+        let page = "<!doctype html>\r\n<p>caf\u{e9}  </p>\n\n\t";
+        let file = must(
+            self.workspaces.put_design(&order(page)?).await,
+            "a signed-off design is put beside the work",
+        )?;
+        let folder = file.parent().map(Path::to_path_buf).unwrap_or_default();
+        let name = file
+            .file_name()
+            .map(|name| name.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        ensure(
+            !file.starts_with(&held.path)
+                && self.hands.read(&folder, &name).as_deref() == Some(page),
+            "the page is kept byte for byte, apart from the work",
+            &file,
+        )?;
+        let other = "<p>newer</p>";
+        let again = must(
+            self.workspaces.put_design(&order(other)?).await,
+            "a design is put again",
+        )?;
+        ensure(
+            again == file && self.hands.read(&folder, &name).as_deref() == Some(other),
+            "putting a design again replaces the page at the same path",
+            &again,
+        )?;
+        must(
+            self.workspaces.close_reads(&self.place()).await,
+            "the design is closed with the repos to read",
+        )?;
+        ensure(
+            self.hands.read(&folder, &name).is_none(),
+            "a closed design is gone",
+            &file,
+        )
+    }
+
     async fn a_session_stays_in_one_folder(&self) -> Result<(), Breach> {
         let held = self.prepare("kept", StartFrom::DefaultBranch).await?;
         self.hands.write(&held.path, "draft", "unfinished");
@@ -1002,7 +1096,9 @@ impl<W: Workspaces, H: Hands> Scene<'_, W, H> {
             .await?;
         self.hands.write(&done.path, "draft", "submitted");
         must(
-            self.workspaces.save_submitted(&self.place()).await,
+            self.workspaces
+                .save_submitted(&self.place(), Some(&subject()?))
+                .await,
             "finished work is submitted",
         )?;
         let packed = self.pack_up(None).await?;
@@ -1023,7 +1119,9 @@ impl<W: Workspaces, H: Hands> Scene<'_, W, H> {
         self.hands
             .write(&mid_check.path, "draft", "awaiting checks");
         must(
-            self.workspaces.save_submitted(&self.place()).await,
+            self.workspaces
+                .save_submitted(&self.place(), Some(&subject()?))
+                .await,
             "work awaiting checks is submitted",
         )?;
         let packed = self.pack_up(Some(&mid_item)).await?;

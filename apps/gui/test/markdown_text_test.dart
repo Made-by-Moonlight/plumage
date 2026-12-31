@@ -1,7 +1,7 @@
 import 'package:core_bridge/core_bridge.dart';
+import 'package:plumage_gui/chat_messages.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:plumage_gui/design_screen.dart';
 import 'package:plumage_gui/main.dart';
 import 'package:plumage_gui/markdown_text.dart';
 
@@ -132,18 +132,39 @@ void main() {
     );
   });
 
-  testWidgets('a designer message in a thread is rendered, not raw', (
+  testWidgets('a message in the project chat is rendered, not raw', (
     tester,
   ) async {
     await tester.pumpWidget(
-      const PlumageApp(
+      PlumageApp(
         home: Scaffold(
-          body: MessageBubble(
-            message: MessageDto(
-              by: 'owl',
-              age: 'just now',
-              text: '**Folding #158 in.** Keep `token.rs`.',
-              designer: true,
+          body: Messages(
+            waiting: const [],
+            focused: null,
+            onWork: (_) {},
+            isBusy: false,
+            onAcceptProposal: (_) {},
+            onDiscardProposal: (_) {},
+            chat: ProjectDto(
+              id: 'plumage',
+              title: 'Plumage',
+              open: const [],
+              messages: const [
+                ChatMessageDto(
+                  work: 'tray',
+                  by: 'heron',
+                  isMe: false,
+                  ago: 'just now',
+                  clock: '10:00',
+                  atMillis: 0,
+                  day: 'Today',
+                  text: '**Folding #158 in.** Keep `token.rs`.',
+                  images: [],
+                  designs: [],
+                  proposals: [],
+                  sent: [],
+                ),
+              ],
             ),
           ),
         ),

@@ -6,7 +6,11 @@ use plumage_backend_domain::{
 };
 use plumage_kernel::{Fault, ItemName, PlumeName, ReleaseReason};
 
-use crate::{Change, Clock, ItemStore, ItemStoreError, MAX_ATTEMPTS, NewItem, UpdateError};
+use crate::following::{follow_changes, held};
+use crate::{
+    Change, ChatStore, Clock, ItemStore, ItemStoreError, MAX_ATTEMPTS, NewItem, UpdateError,
+    UsageStore,
+};
 
 #[derive(Debug, thiserror::Error)]
 pub enum SplitItemError {
@@ -54,8 +58,9 @@ pub struct Split {
 /// back to wait for them, all in one write: either every part is on the board, the note is in the
 /// log and the claim is released, or nothing changed.
 ///
-/// Every part is work with an outcome and checks, its own or its repo's default ones. Each is
-/// linked to the item it was split from, and may need the other parts or anything on the board. The
+/// Every part is work with an outcome and checks, its own or its repo's default ones. A part that
+/// names no repo is about the item's own, and every part is as urgent as the item and belongs to
+/// its project. Each is linked to the item it was split from, and may need the other parts or anything on the board. The
 /// item needs every part, so it is offered again only once they are all finished.
 pub struct SplitItem<'a, S, C> {
     pub store: &'a S,
@@ -63,7 +68,7 @@ pub struct SplitItem<'a, S, C> {
     pub default_checks: &'a DefaultChecks,
 }
 
-impl<S: ItemStore, C: Clock> SplitItem<'_, S, C> {
+impl<S: ItemStore + UsageStore + ChatStore, C: Clock> SplitItem<'_, S, C> {
     pub async fn run(
         &self,
         name: &ItemName,
@@ -99,7 +104,7 @@ impl<S: ItemStore, C: Clock> SplitItem<'_, S, C> {
                 if board.iter().any(|stored| stored.item.name == part.name) {
                     return Err(SplitItemError::NameTaken(part.name.clone()));
                 }
-                made.push(self.part(name, part.clone(), &names, &board)?);
+                made.push(self.part(&stored.item, part.clone(), &names, &board)?);
             }
             let existing = board.iter().map(|stored| &stored.item);
             let made = flag_splits(made, existing.clone());
@@ -114,8 +119,12 @@ impl<S: ItemStore, C: Clock> SplitItem<'_, S, C> {
                 ..Change::to(parent.clone(), Some(stored.revision))
             }];
             changes.extend(made.iter().cloned().map(|item| Change::to(item, None)));
+            let before = held(self.store, &changes).await.map_err(unavailable)?;
             match self.store.apply(&changes).await {
                 Ok(()) => {
+                    follow_changes(self.store, now, &before, &changes)
+                        .await
+                        .map_err(unavailable)?;
                     return Ok(Split {
                         parent,
                         parts: made,
@@ -132,7 +141,7 @@ impl<S: ItemStore, C: Clock> SplitItem<'_, S, C> {
 
     fn part(
         &self,
-        parent: &ItemName,
+        parent: &Item,
         mut new: NewItem,
         siblings: &BTreeSet<ItemName>,
         board: &[crate::Stored],
@@ -141,11 +150,15 @@ impl<S: ItemStore, C: Clock> SplitItem<'_, S, C> {
         if !matches!(new.task, Task::Work) {
             return Err(SplitItemError::NotWork(name));
         }
+        if new.brief.repo.is_none() {
+            new.brief.repo.clone_from(&parent.brief.repo);
+        }
         new.brief = self.default_checks.fill(new.brief);
         if new.brief.checks.is_empty() {
             return Err(SplitItemError::MissingChecks(name));
         }
-        new.links.parent = Some(parent.clone());
+        new.links.parent = Some(parent.name.clone());
+        new.links.project.clone_from(&parent.links.project);
         for linked in new.links.items() {
             let known =
                 siblings.contains(linked) || board.iter().any(|stored| &stored.item.name == linked);
@@ -153,7 +166,7 @@ impl<S: ItemStore, C: Clock> SplitItem<'_, S, C> {
                 return Err(SplitItemError::UnknownLinkedItem(linked.clone()));
             }
         }
-        Item::new(
+        let made = Item::new(
             new.name,
             new.title,
             new.task,
@@ -164,6 +177,10 @@ impl<S: ItemStore, C: Clock> SplitItem<'_, S, C> {
         )
         .map_err(|refusal| match refusal {
             NewItemError::MissingOutcome => SplitItemError::MissingOutcome(name),
+        })?;
+        Ok(Item {
+            priority: parent.priority,
+            ..made
         })
     }
 }

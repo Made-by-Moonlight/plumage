@@ -1,3 +1,4 @@
+mod forges;
 mod ports;
 mod running;
 mod surroundings;
@@ -11,8 +12,10 @@ use plumage_client_acp::{
 };
 use plumage_client_api::{BadServerUrl, GrpcBoardApi};
 use plumage_client_app::{
-    Forge, HarnessDefinition, LoadRecordError, Pace, Roost, Sandbox, SandboxError, full_reason,
+    Forge, HarnessDefinition, LoadRecordError, Pace, PlumageCommand, ResourceGovernor, Roost,
+    Sandbox, SandboxError, full_reason,
 };
+use plumage_client_browser::Browsers;
 use plumage_client_bubblewrap::Bubblewrap;
 use plumage_client_control::{SOCKET, run_folder, serve};
 use plumage_client_git::{GitWorkspaces, Identity, Limits};
@@ -20,15 +23,23 @@ use plumage_client_mcp::{Door, OpenDoorError, PrivateFolder};
 use plumage_client_records::RecordFiles;
 use plumage_client_seatbelt::Seatbelt;
 
+pub use forges::Forges;
 use ports::{Outside, SystemClock};
 use running::Running;
 use surroundings::{Surroundings, ssh_agent, variable};
+
+fn applications_folders() -> Vec<PathBuf> {
+    let mut folders = vec![PathBuf::from("/Applications")];
+    folders.extend(variable("HOME").map(|home| home.join("Applications")));
+    folders
+}
 
 #[derive(Debug, Clone)]
 pub struct Options {
     pub server: String,
     pub home: PathBuf,
     pub relay: PathBuf,
+    pub plumage: Option<PathBuf>,
     pub packages: Option<PathBuf>,
     pub definitions: Vec<HarnessDefinition>,
     pub pace: Pace,
@@ -88,19 +99,33 @@ fn shared_cache(mut pace: Pace, home: &Path) -> Pace {
     pace
 }
 
-pub async fn run<F: Forge + 'static>(
+pub async fn run<F: Forge + 'static, G: ResourceGovernor + 'static>(
     options: Options,
     forge: F,
+    governor: G,
     stop: impl Future<Output = ()>,
 ) -> Result<(), RunError> {
     let Options {
         server,
         home,
         relay,
+        plumage,
         packages,
         definitions,
         pace,
     } = options;
+    let command = plumage
+        .as_deref()
+        .filter(|program| program.is_file())
+        .and_then(Path::parent)
+        .map(|folder| PlumageCommand {
+            folder: folder.to_owned(),
+            server: server.clone(),
+            home: home.clone(),
+        });
+    if command.is_none() {
+        eprintln!("plumage-roost: designers cannot run plumage: it is not beside this program");
+    }
     let board = GrpcBoardApi::new(&server).map_err(RunError::Server)?;
     let Some(program) = relay.to_str().filter(|_| relay.is_file()) else {
         return Err(RunError::NoRelay(relay));
@@ -141,16 +166,27 @@ pub async fn run<F: Forge + 'static>(
             .with_programs(programs),
         checks: ShellChecks::new(CheckLimits::default(), confinement),
         forge,
+        pictures: Browsers::new(
+            home.join("browser"),
+            std::env::var_os("PATH"),
+            applications_folders(),
+        ),
         records: RecordFiles::new(home.join("records")),
         door,
+        governor,
         clock: SystemClock,
         definitions,
         pace,
+        command,
     };
     let (roost, keepers) = Roost::open(outside).await.map_err(RunError::Records)?;
     let (_socket, listener) = folder.listen(SOCKET).map_err(no_folder)?;
-    eprintln!("plumage-roost: running {} plumes", keepers.len());
+    eprintln!(
+        "plumage-roost: running {} plumes",
+        roost.status().plumes.len()
+    );
     let running = Arc::new(Running::start(roost, keepers, surroundings));
+    running.hold_to_its_limit().await;
     if let Err(error) = running.ensure_designer() {
         eprintln!(
             "plumage-roost: no designer could be added: {}",

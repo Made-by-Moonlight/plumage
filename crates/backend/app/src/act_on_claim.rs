@@ -1,7 +1,10 @@
 use plumage_backend_domain::{HoldError, Item, Lease, PauseLimit, ProgressEntry, ProgressNote};
 use plumage_kernel::{Fault, ItemName, PlumeName, Prose, ReleaseReason};
 
-use crate::{Change, Clock, ItemStore, ItemStoreError, MAX_ATTEMPTS, UpdateError};
+use crate::following::follow;
+use crate::{
+    Change, ChatStore, Clock, ItemStore, ItemStoreError, MAX_ATTEMPTS, UpdateError, UsageStore,
+};
 
 /// What a plume does with an item it holds.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -11,6 +14,9 @@ pub enum ClaimAction {
     /// Keep the item although nobody works on it, for at most the server's limit. Renewing or
     /// claiming it again ends the pause; pausing again does not extend it.
     Pause,
+    /// Keep the item, which is handed in, while its checks run elsewhere. It lasts as long as a
+    /// pause and ends like one, but the plume may take other work meanwhile.
+    AwaitChecks,
     /// Give the item back to the board, unfinished. Giving up keeps it from being assigned to the plume again.
     Release(ReleaseReason),
 }
@@ -42,7 +48,7 @@ pub struct ActOnClaim<'a, S, C> {
     pub pause_limit: PauseLimit,
 }
 
-impl<S: ItemStore, C: Clock> ActOnClaim<'_, S, C> {
+impl<S: ItemStore + UsageStore + ChatStore, C: Clock> ActOnClaim<'_, S, C> {
     pub async fn run(
         &self,
         name: &ItemName,
@@ -60,6 +66,7 @@ impl<S: ItemStore, C: Clock> ActOnClaim<'_, S, C> {
             let changed = match action {
                 ClaimAction::Renew => stored.item.renew(plume, now, self.lease),
                 ClaimAction::Pause => stored.item.pause(plume, now, self.pause_limit),
+                ClaimAction::AwaitChecks => stored.item.await_checks(plume, now, self.pause_limit),
                 ClaimAction::Release(reason) => stored.item.release(plume, now, reason),
             }
             .map_err(|refusal| match refusal {
@@ -70,12 +77,12 @@ impl<S: ItemStore, C: Clock> ActOnClaim<'_, S, C> {
             })?;
             let mut change = Change::to(changed.clone(), Some(stored.revision));
             if changed.needs_person && !stored.item.needs_person {
-                let givers: Vec<&PlumeName> = changed.given_up_by.keys().collect();
+                let givers = changed.given_up_by.len();
                 change.progress = Some(ProgressEntry {
                     by: plume.clone(),
                     at: now,
                     note: ProgressNote {
-                        done: Prose::given_up_by_several(&givers),
+                        done: Prose::given_up_by_several(givers),
                         learned: None,
                         left: None,
                         branch: None,
@@ -84,7 +91,15 @@ impl<S: ItemStore, C: Clock> ActOnClaim<'_, S, C> {
                 });
             }
             match self.store.apply(&[change]).await {
-                Ok(()) => return Ok(changed),
+                Ok(()) => {
+                    follow(self.store, now, Some(&stored.item), &changed)
+                        .await
+                        .map_err(unavailable)?;
+                    return Ok(Item {
+                        state: changed.state_at(now),
+                        ..changed
+                    });
+                }
                 Err(UpdateError::Stale) => {}
                 Err(UpdateError::Unavailable(fault)) => {
                     return Err(ActOnClaimError::Unavailable(fault));

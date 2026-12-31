@@ -1,3 +1,4 @@
+mod governor;
 mod list;
 
 use std::ffi::OsStr;
@@ -8,6 +9,7 @@ use plumage_client_app::{Program, ServiceError, ServiceManager, ServiceState};
 use plumage_kernel::Fault;
 use tokio::process::Command;
 
+pub use governor::SystemdGovernor;
 pub use list::BadServices;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -135,6 +137,12 @@ impl ServiceManager for SystemdUnits {
                 ServiceError::Refused("something started it again".to_owned()),
             ),
         }
+    }
+
+    async fn restart(&self, program: Program) -> Result<(), ServiceError> {
+        let unit = self.needed(program)?;
+        let options = ["restart", "--no-block"];
+        self.ask(&options, unit.name.as_ref()).await.map(|_| ())
     }
 }
 

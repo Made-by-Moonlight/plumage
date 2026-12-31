@@ -1,0 +1,9 @@
+---
+source: apps/server/src/status.rs
+expression: "table(&[(\"VerifyAgainError::NotFound\",\nsuper::verify_again(&VerifyAgainError::NotFound),),\n(\"VerifyAgainError::NotVerified\",\nsuper::verify_again(&VerifyAgainError::NotVerified),),\n(\"VerifyAgainError::TooOften\",\nsuper::verify_again(&VerifyAgainError::TooOften),),\n(\"VerifyAgainError::Contended\",\nsuper::verify_again(&VerifyAgainError::Contended),),\n(\"VerifyAgainError::Unavailable\",\nsuper::verify_again(&VerifyAgainError::Unavailable(fault())),),])"
+---
+VerifyAgainError::NotFound             NotFound             ERROR_REASON_ITEM_NOT_FOUND            []
+VerifyAgainError::NotVerified          FailedPrecondition   ERROR_REASON_NOT_VERIFIED              []
+VerifyAgainError::TooOften             FailedPrecondition   ERROR_REASON_VERIFIED_TOO_OFTEN        []
+VerifyAgainError::Contended            Aborted              ERROR_REASON_CONTENDED                 []
+VerifyAgainError::Unavailable          Unavailable          ERROR_REASON_BOARD_UNAVAILABLE         []

@@ -1,5 +1,4 @@
 mod brain;
-mod design;
 mod project;
 mod status;
 mod wire;
@@ -9,19 +8,19 @@ use std::net::IpAddr;
 use std::time::Duration;
 
 use plumage_client_app::{
-    Asking, Assignee, BoardApi, BoardApiError, BoardChanges, CheckReport, ClaimAction, Draft,
-    Edited, ItemChanges, Judgement, ModelPrice, PriceChange, ProgressNote, Questions, RunReport,
-    Snapshot, SplitMade, Splitting, StatusSaid, Submission,
+    Asking, Assigned, Assignee, BoardApi, BoardApiError, BoardChanges, CheckReport, ClaimAction,
+    Draft, Edited, ItemChanges, Judgement, ModelPrice, PriceChange, ProgressNote, ProjectApi,
+    ProjectApiError, Questions, RunReport, Snapshot, SplitMade, Splitting, StatusSaid, Submission,
 };
 use plumage_client_domain::{Card, CheckRun, ItemDetail};
 use plumage_kernel::{
-    AnswerText, CommitId, Fault, ItemCost, ItemName, PlumeName, PlumePresence, Question,
-    QuestionId, Remark, ThreadId, UnixMillis,
+    AnswerText, CommitId, DesignVersion, DesignWait, Fault, ItemCost, ItemName, KeptDesign,
+    MergeWait, PlumeName, PlumePresence, Prose, Question, QuestionId, Remark, ReworkReason,
+    UnixMillis, VerifyAgainReason, WorkId, awaiting_sign_off,
 };
 use plumage_protocol::board::v1 as pb;
 use plumage_protocol::board::v1::board_service_client::BoardServiceClient;
 use plumage_protocol::brain::v1::brain_service_client::BrainServiceClient;
-use plumage_protocol::design::v1::design_service_client::DesignServiceClient;
 use plumage_protocol::project::v1::project_service_client::ProjectServiceClient;
 use tonic::Streaming;
 use tonic::codegen::http::Uri;
@@ -29,12 +28,13 @@ use tonic::transport::{Channel, Endpoint};
 
 pub use status::{
     into_api_error as status_to_api_error, into_brain_error as status_to_brain_error,
-    into_design_error as status_to_design_error, into_project_error as status_to_project_error,
+    into_project_error as status_to_project_error,
 };
 pub use wire::WireError;
 
 const TO_CONNECT: Duration = Duration::from_secs(5);
 const TO_ANSWER: Duration = Duration::from_secs(10);
+const MAX_MESSAGE_BYTES: usize = 128 * 1024 * 1024;
 const BEFORE_RECONNECTING: Duration = Duration::from_secs(1);
 
 #[derive(Debug, thiserror::Error)]
@@ -57,7 +57,6 @@ pub fn is_on_this_machine(server: &str) -> bool {
 #[derive(Debug, Clone)]
 pub struct GrpcBoardApi {
     client: BoardServiceClient<Channel>,
-    design: DesignServiceClient<Channel>,
     brain: BrainServiceClient<Channel>,
     project: ProjectServiceClient<Channel>,
 }
@@ -74,9 +73,9 @@ impl GrpcBoardApi {
         let channel = endpoint.connect_lazy();
         Ok(Self {
             client: BoardServiceClient::new(channel.clone()),
-            design: DesignServiceClient::new(channel.clone()),
             brain: BrainServiceClient::new(channel.clone()),
-            project: ProjectServiceClient::new(channel),
+            project: ProjectServiceClient::new(channel)
+                .max_decoding_message_size(MAX_MESSAGE_BYTES),
         })
     }
 }
@@ -141,6 +140,27 @@ impl BoardChanges for GrpcBoardChanges {
     }
 }
 
+fn design_unread(error: ProjectApiError) -> BoardApiError {
+    match error {
+        ProjectApiError::InvalidFields(fields) => BoardApiError::InvalidFields(fields),
+        ProjectApiError::BoardUnavailable => BoardApiError::BoardUnavailable,
+        ProjectApiError::Unreachable(fault) => BoardApiError::Unreachable(fault),
+        ProjectApiError::BadResponse(fault) => BoardApiError::BadResponse(fault),
+        ProjectApiError::UnknownProject
+        | ProjectApiError::UnknownWork
+        | ProjectApiError::ProposalNotFound
+        | ProjectApiError::ProposalHandled { .. }
+        | ProjectApiError::ProposalRefused(_)
+        | ProjectApiError::AerieTurnedOff { .. }
+        | ProjectApiError::WorkWaitLoop(_)
+        | ProjectApiError::NotAPerson { .. }
+        | ProjectApiError::Contended
+        | ProjectApiError::NotHeld { .. }
+        | ProjectApiError::BrainRefused
+        | ProjectApiError::Unimplemented => BoardApiError::BadResponse(Fault::new(error)),
+    }
+}
+
 impl BoardApi for GrpcBoardApi {
     type Changes = GrpcBoardChanges;
 
@@ -166,10 +186,51 @@ impl BoardApi for GrpcBoardApi {
             .map(wire::card)
             .collect::<Result<Vec<_>, _>>()
             .map_err(|error| BoardApiError::BadResponse(Fault::new(error)))?;
+        let removed_after_closed_pull = response
+            .removed_after_closed_pull
+            .iter()
+            .map(|raw| wire::name("removed_after_closed_pull", raw))
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(|error| BoardApiError::BadResponse(Fault::new(error)))?;
         Ok(Snapshot {
             now: UnixMillis::new(response.now_ms),
             cards,
+            removed_after_closed_pull,
         })
+    }
+
+    async fn signed_design(&self, wait: &DesignWait) -> Result<Option<KeptDesign>, BoardApiError> {
+        let signed = self
+            .list_sign_offs(&wait.project)
+            .await
+            .map_err(design_unread)?;
+        let Some(sign_off) = signed
+            .into_iter()
+            .find(|sign_off| sign_off.name == wait.name)
+        else {
+            return Ok(None);
+        };
+        self.read_design(&wait.project, &wait.name, sign_off.version)
+            .await
+            .map(Some)
+            .map_err(design_unread)
+    }
+
+    async fn unsigned_design(
+        &self,
+        wait: &DesignWait,
+    ) -> Result<Option<DesignVersion>, BoardApiError> {
+        let signed = self
+            .list_sign_offs(&wait.project)
+            .await
+            .map_err(design_unread)?;
+        let versions = self
+            .list_designs(&wait.project)
+            .await
+            .map_err(design_unread)?;
+        Ok(awaiting_sign_off(&versions, &signed)
+            .into_iter()
+            .find(|newest| newest.name == wait.name))
     }
 
     async fn detail(&self, name: &ItemName) -> Result<ItemDetail, BoardApiError> {
@@ -242,19 +303,25 @@ impl BoardApi for GrpcBoardApi {
         card(response.into_inner().item)
     }
 
-    async fn assign_item(&self, assignee: &Assignee) -> Result<Option<Card>, BoardApiError> {
+    async fn assign_item(&self, assignee: &Assignee) -> Result<Option<Assigned>, BoardApiError> {
         let response = self
             .client
             .clone()
             .assign_item(wire::assign_request(assignee))
             .await
-            .map_err(status::into_api_error)?;
-        response
-            .into_inner()
-            .item
-            .map(wire::card)
-            .transpose()
-            .map_err(|error| BoardApiError::BadResponse(Fault::new(error)))
+            .map_err(status::into_api_error)?
+            .into_inner();
+        let Some(item) = response.item else {
+            return Ok(None);
+        };
+        let card = wire::card(item).map_err(unreadable)?;
+        let issues = response
+            .linked_issues
+            .into_iter()
+            .map(wire::linked_issue)
+            .collect::<Result<_, _>>()
+            .map_err(unreadable)?;
+        Ok(Some(Assigned { card, issues }))
     }
 
     async fn act(
@@ -270,8 +337,12 @@ impl BoardApi for GrpcBoardApi {
                 .renew_claim(pb::RenewClaimRequest { name, plume })
                 .await
                 .map(|response| response.into_inner().item),
-            ClaimAction::Pause => client
-                .pause_claim(pb::PauseClaimRequest { name, plume })
+            ClaimAction::Pause | ClaimAction::AwaitChecks => client
+                .pause_claim(pb::PauseClaimRequest {
+                    name,
+                    plume,
+                    awaits_checks: action == ClaimAction::AwaitChecks,
+                })
                 .await
                 .map(|response| response.into_inner().item),
             ClaimAction::Release(reason) => client
@@ -330,6 +401,7 @@ impl BoardApi for GrpcBoardApi {
                 summary: submission.summary.to_string(),
                 final_commit: wire::sent(submission.final_commit.as_ref()),
                 verdict: pb::Verdict::Unspecified.into(),
+                results: None,
             })
             .await
             .map(|_recorded| ())
@@ -352,10 +424,71 @@ impl BoardApi for GrpcBoardApi {
                 summary: judgement.reasons.to_string(),
                 final_commit: wire::sent(judgement.commit.as_ref()),
                 verdict: wire::verdict_request(judgement.verdict).into(),
+                results: judgement.results.as_ref().map(wire::results_request),
             })
             .await
             .map_err(status::into_api_error)?;
         wire::maybe_name("rework", &response.into_inner().rework).map_err(unreadable)
+    }
+
+    async fn open_rework(
+        &self,
+        work: &ItemName,
+        commit: &CommitId,
+        reason: ReworkReason,
+        why: &Prose,
+        by: &PlumeName,
+    ) -> Result<ItemName, BoardApiError> {
+        let response = self
+            .client
+            .clone()
+            .open_rework(pb::OpenReworkRequest {
+                work: work.to_string(),
+                commit: commit.to_string(),
+                reason: wire::rework_reason(reason).into(),
+                why: why.to_string(),
+                by: by.to_string(),
+            })
+            .await
+            .map_err(status::into_api_error)?;
+        wire::name("rework", &response.into_inner().rework).map_err(unreadable)
+    }
+
+    async fn verify_again(
+        &self,
+        work: &ItemName,
+        commit: &CommitId,
+        reason: VerifyAgainReason,
+        by: &PlumeName,
+    ) -> Result<ItemName, BoardApiError> {
+        let response = self
+            .client
+            .clone()
+            .verify_again(pb::VerifyAgainRequest {
+                work: work.to_string(),
+                commit: commit.to_string(),
+                reason: wire::verify_again_reason(reason).into(),
+                by: by.to_string(),
+            })
+            .await
+            .map_err(status::into_api_error)?;
+        wire::name("verification", &response.into_inner().verification).map_err(unreadable)
+    }
+
+    async fn report_merge(
+        &self,
+        work: &ItemName,
+        wait: Option<&MergeWait>,
+    ) -> Result<(), BoardApiError> {
+        self.client
+            .clone()
+            .report_merge(pb::ReportMergeRequest {
+                item: work.to_string(),
+                wait: wait.map(wire::merge_wait),
+            })
+            .await
+            .map_err(status::into_api_error)?;
+        Ok(())
     }
 
     async fn report_checks(
@@ -627,13 +760,13 @@ impl BoardApi for GrpcBoardApi {
 
     async fn report_design_usage(
         &self,
-        thread: &ThreadId,
+        work: &WorkId,
         plume: &PlumeName,
         run: &RunReport,
     ) -> Result<(), BoardApiError> {
         self.client
             .clone()
-            .report_design_usage(wire::design_usage_request(thread, plume, run))
+            .report_design_usage(wire::design_usage_request(work, plume, run))
             .await
             .map_err(status::into_api_error)?;
         Ok(())

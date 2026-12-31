@@ -3,6 +3,7 @@ syntax = "proto3";
 package plumage.project.v1;
 
 import "plumage/board/v1/board.proto";
+import "plumage/brain/v1/brain.proto";
 
 // What people are building and the one chat each project has. Every message is filed under a piece
 // of work of the project.
@@ -14,8 +15,22 @@ service ProjectService {
   // A project's open work, each with the question of a plume that waits on a person for it, and its
   // chat, whole or of one piece of work.
   rpc ReadProject(ReadProjectRequest) returns (ReadProjectResponse);
-  // Says something in a project's chat, filed under one of its pieces of work.
+  // Says something in a project's chat. Said in a thread, it stays there. Said without naming a
+  // thread, it starts a new one that waits for the designer, who answers there and only gives it a
+  // title.
   rpc SayInProject(SayInProjectRequest) returns (SayInProjectResponse);
+  // Puts pieces of work away, all or none, keeping their messages and decisions. Nothing is put
+  // away, and the pieces a plume waits on a person for are named, unless the caller says to archive
+  // anyway.
+  rpc ArchiveWork(ArchiveWorkRequest) returns (ArchiveWorkResponse);
+  // Brings archived work back, all or none, as it was.
+  rpc RestoreWork(RestoreWorkRequest) returns (RestoreWorkResponse);
+  // Joins two threads that are really one: every message, decision, proposal and sent item of
+  // `from` moves into `into` in time order, the items on the board keep their link to their
+  // decision, and `from` is gone. Refused if a plume waits on a person in both, and with
+  // ERROR_REASON_WORK_WAIT_LOOP if the features they wait on would then make a feature wait on
+  // itself.
+  rpc JoinWork(JoinWorkRequest) returns (JoinWorkResponse);
   // Removes a piece of work with its messages, after a summary of it is written to the brain. The
   // server chooses where and as whom: the first repo on the board, the commit of its latest merged
   // work, and the person as author. If the brain refuses, nothing is removed.
@@ -23,6 +38,104 @@ service ProjectService {
   // Removes a project with its work and chat, after its decisions and a summary of it are written to
   // the brain. If the brain refuses, nothing is removed.
   rpc RemoveProject(RemoveProjectRequest) returns (RemoveProjectResponse);
+  // Gives a designer plume the one piece of work it answers in now, held for it on a lease: the one
+  // it holds, or else the one that has waited longest for the designer, in any project. Not set if
+  // nothing waits.
+  rpc TakeChatReply(TakeChatReplyRequest) returns (TakeChatReplyResponse);
+  // Renews the designer's hold on the work it answers in, or lets go of it so that another designer
+  // may take it.
+  rpc KeepChatReply(KeepChatReplyRequest) returns (KeepChatReplyResponse);
+  // The designer that holds a piece of work answers in its chat, which clears the mark that the
+  // work waits for the designer. A thread without a title is first given the title named, in one
+  // step; a titled one is never moved.
+  // The answer may propose a decision and drafts, which count once a person accepts them.
+  rpc AnswerChatReply(AnswerChatReplyRequest) returns (AnswerChatReplyResponse);
+  // The versions of the project's designs, which designers attach to their replies.
+  rpc ListDesigns(ListDesignsRequest) returns (ListDesignsResponse);
+  // One version of a design as it was kept, or its latest. Earlier versions stay.
+  rpc ReadDesign(ReadDesignRequest) returns (ReadDesignResponse);
+  // Keeps what a roost made of one version of a design: its picture, or why there is none. Keeping
+  // another for the same version replaces it.
+  rpc KeepDesignPreview(KeepDesignPreviewRequest) returns (KeepDesignPreviewResponse);
+  // The versions of the project's designs that have a preview, picture or failure.
+  rpc ListPreviewedDesigns(ListPreviewedDesignsRequest) returns (ListPreviewedDesignsResponse);
+  // The preview of one version of a design.
+  rpc ReadDesignPreview(ReadDesignPreviewRequest) returns (ReadDesignPreviewResponse);
+  // A person signs off one version of a design, or picks it from several: it takes the place of the
+  // version signed off before. A designer or a plume is refused with ERROR_REASON_NOT_A_PERSON.
+  rpc SignOffDesign(SignOffDesignRequest) returns (SignOffDesignResponse);
+  // The sign-off of each design of the project that has one.
+  rpc ListDesignSignOffs(ListDesignSignOffsRequest) returns (ListDesignSignOffsResponse);
+  // The project's merge gates in order, with every change made to them.
+  rpc ListMergeGates(ListMergeGatesRequest) returns (ListMergeGatesResponse);
+  // Adds, sets, removes or moves one gate of the project, and keeps who did it and when. A plume is
+  // refused with ERROR_REASON_NOT_A_PERSON; a change the rules of the gates refuse is
+  // ERROR_REASON_INVALID_FIELD on "gate" or "place".
+  rpc ChangeMergeGates(ChangeMergeGatesRequest) returns (ChangeMergeGatesResponse);
+  // Puts a project aside. No plume takes work of it any more; what is being done is finished and
+  // handed in first, unless `ends_sessions` has its sessions save their work and end at once. Asked
+  // again, it keeps who suspended the project and when, and can still have the sessions end. A plume
+  // is refused with ERROR_REASON_NOT_A_PERSON.
+  rpc SuspendProject(SuspendProjectRequest) returns (SuspendProjectResponse);
+  // Takes a suspended project up again where it stopped: every claim, pause and wait of its items
+  // has as long left as it had. A project that is not suspended stays as it is.
+  rpc UnsuspendProject(UnsuspendProjectRequest) returns (UnsuspendProjectResponse);
+  // What Aerie did by itself in the project, newest first and at most 50, with the kinds of it a
+  // person turned off.
+  rpc ReadAerie(ReadAerieRequest) returns (ReadAerieResponse);
+  // A person turns one kind of what Aerie does by itself off for the project, or allows it again.
+  // A plume, or the designer acting for a person, is refused with ERROR_REASON_NOT_A_PERSON.
+  rpc SetAerieAllowed(SetAerieAllowedRequest) returns (SetAerieAllowedResponse);
+  rpc SetAerieLimit(SetAerieLimitRequest) returns (SetAerieLimitResponse);
+  // Keeps what Aerie did by itself. Refused with ERROR_REASON_AERIE_TURNED_OFF when a person
+  // turned that kind off for the project.
+  rpc RecordAerieAct(RecordAerieActRequest) returns (RecordAerieActResponse);
+  // The gates an item must pass: those of the project it belongs to, or the standard five.
+  rpc ReadItemMergeGates(ReadItemMergeGatesRequest) returns (ReadItemMergeGatesResponse);
+  // What a designer needs to answer in one piece of work, without taking it.
+  rpc ReadWorkBrief(ReadWorkBriefRequest) returns (ReadWorkBriefResponse);
+  // A person takes what a designer proposed in a piece of work, in one step: its decision is
+  // recorded as `<work>-dN` under their name and its drafts go on the board linked to it, all or
+  // none. Taking it again changes nothing.
+  rpc AcceptChatProposal(AcceptChatProposalRequest) returns (AcceptChatProposalResponse);
+  // A person puts aside what a designer proposed. Doing it again changes nothing.
+  rpc DiscardChatProposal(DiscardChatProposalRequest) returns (DiscardChatProposalResponse);
+  // A designer adds a line to a piece of work's spec, linked to what caused it: a decision of the
+  // work, an answered question, or an item that failed a check. A cause that does not exist is
+  // refused with ERROR_REASON_INVALID_FIELD.
+  rpc WriteSpecLine(WriteSpecLineRequest) returns (WriteSpecLineResponse);
+  // A designer rewrites a line because an answer or a failed check changed what is built. The old
+  // wording stays and the new one links its cause. Rewriting to the words it has is refused.
+  rpc RewriteSpecLine(RewriteSpecLineRequest) returns (RewriteSpecLineResponse);
+  // A piece of work's spec as it is now: each line with every wording and its cause, who gave each
+  // answer behind a rewrite, and what was built differently. Work from before specs were kept has
+  // no lines.
+  rpc ReadSpec(ReadSpecRequest) returns (ReadSpecResponse);
+  // A plume says it built something other than a spec line says. It is kept with the decision that
+  // agreed to it or the question the plume asked about it, and with nothing else.
+  rpc ReportBuiltDifferently(ReportBuiltDifferentlyRequest) returns (ReportBuiltDifferentlyResponse);
+  // Says that one feature waits for another to merge first. The two may be of different projects.
+  // A link that would make a feature wait on itself, straight or through others, is refused with
+  // ERROR_REASON_WORK_WAIT_LOOP and the features of the loop named. Saying it again changes
+  // nothing.
+  rpc AddWorkWait(AddWorkWaitRequest) returns (AddWorkWaitResponse);
+  // Says that one feature no longer waits for another. A link that is not kept is refused with
+  // ERROR_REASON_INVALID_FIELD.
+  rpc RemoveWorkWait(RemoveWorkWaitRequest) returns (RemoveWorkWaitResponse);
+  // What a feature waits on and what waits on it, in any project.
+  rpc ReadWorkWaits(ReadWorkWaitsRequest) returns (ReadWorkWaitsResponse);
+  // A person names the GitHub repo a project's ideas come from, and the people whose issues and
+  // labels count there. Issues open now come in as Keep. Plumes and designers are refused with
+  // ERROR_REASON_NOT_A_PERSON. Saying it again starts over.
+  rpc ConnectIdeas(ConnectIdeasRequest) returns (ConnectIdeasResponse);
+  // A person stops a project taking ideas in, and forgets the ones it had. A project that took
+  // none is refused with ERROR_REASON_INVALID_FIELD.
+  rpc DisconnectIdeas(DisconnectIdeasRequest) returns (DisconnectIdeasResponse);
+  // A person sets how far an idea goes. A level label put on the issue later by one of the
+  // people sets it again.
+  rpc SetIdeaLevel(SetIdeaLevelRequest) returns (SetIdeaLevelResponse);
+  // Where a project's ideas come from and the ideas it has, by issue number.
+  rpc ReadIdeas(ReadIdeasRequest) returns (ReadIdeasResponse);
 }
 
 enum WorkState {
@@ -35,6 +148,8 @@ message Project {
   string id = 1;
   string title = 2;
   int64 created_at_ms = 3;
+  // Set while the project is suspended.
+  plumage.board.v1.Suspension suspended = 4;
 }
 
 message Work {
@@ -45,6 +160,35 @@ message Work {
   WorkState state = 4;
   // The id of the question of a plume that waits for a person's answer. Empty if none does.
   string waiting = 5;
+  // Put away; left out unless a read asks for archived work.
+  bool archived = 6;
+}
+
+// A picture attached to a chat message. Only PNG, JPEG, GIF and WebP are kept, found from the
+// bytes and not from the name.
+message ChatImage {
+  // What people see it called, such as `screenshot.png`.
+  string name = 1;
+  // Set by the server when it answers; ignored in a request.
+  string media_type = 2;
+  bytes data = 3;
+}
+
+// A self-contained HTML page a designer attaches to a reply. It must hold everything itself: a page
+// with a script, one that loads anything from outside the page, an empty one, or one over 1 MiB is
+// refused with the reason. At most eight to a reply.
+message Design {
+  // What the design is called. A page sent under a name that exists is its next version.
+  string name = 1;
+  string html = 2;
+}
+
+// One kept version of a design. The first is 1.
+message DesignVersion {
+  string name = 1;
+  uint32 version = 2;
+  string by = 3;
+  int64 at_ms = 4;
 }
 
 message ChatMessage {
@@ -52,18 +196,31 @@ message ChatMessage {
   string by = 2;
   int64 at_ms = 3;
   string text = 4;
+  repeated ChatImage images = 5;
 }
 
 message OpenWork {
   Work work = 1;
-  // Not set unless a plume waits on a person for this work.
-  plumage.board.v1.AskedQuestion asked = 2;
+  reserved 2;
+  reserved "asked";
+  // Messages of the thread after the one that started it.
+  uint32 replies = 3;
+  // The last of the replies. Not set while there are none.
+  ChatMessage latest_reply = 4;
+  // The designer holding this work to write a reply now. Empty if none does.
+  string designer = 5;
+  // The questions of plumes that wait on a person for this work, oldest first.
+  repeated plumage.board.v1.AskedQuestion questions = 6;
+  // The latest version of each design made in this thread that waits for a person's sign-off.
+  repeated DesignVersion awaiting_sign_off = 7;
 }
 
 message ReadProjectRequest {
   string project = 1;
   // Not set, the chat is whole. Work that is done can be filtered by too.
   optional string work = 2;
+  // Includes archived work and its messages.
+  bool archived = 3;
 }
 
 message ReadProjectResponse {
@@ -73,18 +230,116 @@ message ReadProjectResponse {
   repeated OpenWork open = 3;
   // Oldest first.
   repeated ChatMessage messages = 4;
+  // The decisions, proposals and sent items of the work shown, for each that has any.
+  repeated WorkIdeas ideas = 5;
+}
+
+// A work item a designer drafts in the chat of a piece of work. Empty strings and lists mean not
+// given.
+message ChatDraft {
+  // What it is called on the board.
+  string name = 1;
+  string title = 2;
+  // The decision of the work it carries out, such as `chat-store-d1`. Ignored in a proposal that
+  // has a ruling.
+  string decision = 3;
+  repeated string tags = 4;
+  string outcome = 5;
+  string why = 6;
+  // The one repo the item changes. A proposed draft must name it.
+  string repo = 7;
+  // Left empty, the repo's default checks apply.
+  repeated string checks = 8;
+  repeated string paths = 9;
+  repeated string out_of_scope = 10;
+  // Items on the board, or other drafts of the proposal, to finish first.
+  repeated string needs = 11;
+  // Other repos to read beside the item's own.
+  repeated string reads = 12;
+  // Tracker issues the work is about, as issue URLs.
+  repeated string issues = 13;
+  // True when the item is taken before others once it is sent.
+  bool priority = 14;
+  // Points for the verifier to judge, apart from the commands in `checks`.
+  repeated string judge = 15;
+}
+
+message SentDraft {
+  ChatDraft draft = 1;
+  string by = 2;
+  int64 at_ms = 3;
+}
+
+// What a designer suggests in a piece of work. None of it counts until a person accepts it.
+message ChatProposal {
+  // Such as `chat-store-p1`.
+  string id = 1;
+  string by = 2;
+  int64 at_ms = 3;
+  // A decision to record, which the drafts then carry out. Not set if it proposes none.
+  plumage.board.v1.Ruling ruling = 4;
+  repeated ChatDraft drafts = 5;
+  // Empty until a person accepts it or puts it aside.
+  string handled_by = 6;
+  int64 handled_at_ms = 7;
+  bool accepted = 8;
+}
+
+// What a piece of work has decided, proposed and sent to the board.
+message WorkIdeas {
+  string work = 1;
+  // In the order they were recorded.
+  repeated plumage.board.v1.Decision decisions = 2;
+  repeated ChatProposal proposals = 3;
+  repeated SentDraft sent = 4;
 }
 
 message SayInProjectRequest {
   string project = 1;
+  // Empty: the message starts a new thread.
   string work = 2;
   string by = 3;
+  // May be blank when the message holds pictures.
   string text = 4;
+  // At most four, each at most 5 MiB.
+  repeated ChatImage images = 5;
+  // Empty: the message answers the oldest question that waits in the thread. Otherwise the one
+  // question it answers, if that still waits there.
+  string question = 6;
 }
 
 message SayInProjectResponse {
   ChatMessage message = 1;
 }
+
+message ArchiveWorkRequest {
+  string project = 1;
+  repeated string work = 2;
+  // Archives work even if a plume waits on a person for it.
+  bool anyway = 3;
+}
+
+message ArchiveWorkResponse {
+  // The work a plume waits on a person for, when anyway is not set; then none was archived.
+  repeated string waiting = 1;
+}
+
+message RestoreWorkRequest {
+  string project = 1;
+  repeated string work = 2;
+}
+
+message RestoreWorkResponse {}
+
+message JoinWorkRequest {
+  string project = 1;
+  // The thread that goes away.
+  string from = 2;
+  // The thread that keeps everything.
+  string into = 3;
+}
+
+message JoinWorkResponse {}
 
 message RemoveWorkRequest {
   string project = 1;
@@ -109,7 +364,10 @@ message ProjectOpen {
   repeated OpenWork open = 2;
 }
 
-message ListProjectsRequest {}
+message ListProjectsRequest {
+  // Includes archived work.
+  bool archived = 1;
+}
 
 message ListProjectsResponse {
   int64 now_ms = 1;
@@ -124,3 +382,552 @@ message StartProjectRequest {
 message StartProjectResponse {
   Project project = 1;
 }
+
+message OtherWork {
+  string id = 1;
+  string label = 2;
+}
+
+// One piece of work with what a designer needs to answer in it, and a line for each other piece
+// of the project that is open.
+message WorkBrief {
+  Project project = 1;
+  Work work = 2;
+  // Those taken on the work, in the order they were recorded.
+  repeated plumage.board.v1.Decision decisions = 3;
+  // Oldest first.
+  repeated ChatMessage messages = 4;
+  // The board items sent from the work, with where each stands.
+  repeated plumage.brain.v1.FeatureItem items = 5;
+  // The questions about those items that are not settled, and the one the work waits on.
+  repeated plumage.board.v1.Question questions = 6;
+  // In the order the work was added, leaving out work that keeps a message not filed yet.
+  repeated OtherWork others = 7;
+}
+
+message TakeChatReplyRequest {
+  string plume = 1;
+  // Every repo the plume's roost has, noted with the ask so people can see it. May be left out.
+  repeated string repos = 2;
+  // What the plume is good at, noted with the ask. May be left out.
+  repeated string tags = 3;
+  // What the plume works with, shown beside it. Not set by older roosts.
+  plumage.board.v1.Craft craft = 4;
+}
+
+message TakeChatReplyResponse {
+  // Not set if no work waits for the designer.
+  optional WorkBrief brief = 1;
+}
+
+message KeepChatReplyRequest {
+  string project = 1;
+  string work = 2;
+  string plume = 3;
+  // Lets go of the work instead of renewing the hold on it.
+  bool let_go = 4;
+}
+
+message KeepChatReplyResponse {}
+
+message AnswerChatReplyRequest {
+  string project = 1;
+  string work = 2;
+  string plume = 3;
+  string text = 4;
+  reserved 5;
+  reserved "into";
+  // Only for a thread a person started in the main chat: the title it is given before the answer
+  // is written in it.
+  oneof file_under {
+    string new_work = 6;
+  }
+  // A decision to propose. Not set if it proposes none.
+  plumage.board.v1.Ruling ruling = 7;
+  // Drafts to propose. With a ruling they carry it out and their decision is ignored.
+  repeated ChatDraft drafts = 8;
+  // Pages to keep with the answer, each unchanged as the next version of the design of its name.
+  // If any is refused, nothing is kept and the answer is not written.
+  repeated Design designs = 9;
+}
+
+message AnswerChatReplyResponse {
+  ChatMessage message = 1;
+  // The versions the answer made, in the order of the designs sent.
+  repeated DesignVersion designs = 2;
+}
+
+message ListDesignsRequest {
+  string project = 1;
+}
+
+message ListDesignsResponse {
+  // Every version of every design, by name and then version. The pages are not included.
+  repeated DesignVersion designs = 1;
+}
+
+message ReadDesignRequest {
+  string project = 1;
+  string name = 2;
+  // 0: the latest version.
+  uint32 version = 3;
+}
+
+message ReadDesignResponse {
+  DesignVersion design = 1;
+  // The page exactly as it was kept.
+  string html = 2;
+}
+
+// Why a version of a design has no picture.
+message DesignPreviewFailure {
+  string reason = 1;
+  // Where its full page is.
+  string link = 2;
+}
+
+// What a roost made of one version of a design.
+message DesignPreview {
+  string name = 1;
+  uint32 version = 2;
+  oneof preview {
+    ChatImage picture = 3;
+    DesignPreviewFailure failure = 4;
+  }
+}
+
+message KeepDesignPreviewRequest {
+  string project = 1;
+  DesignPreview preview = 2;
+}
+
+message KeepDesignPreviewResponse {}
+
+message ListPreviewedDesignsRequest {
+  string project = 1;
+}
+
+message ListPreviewedDesignsResponse {
+  // The name and version of each previewed design. The previews are not included.
+  repeated DesignVersion designs = 1;
+}
+
+message ReadDesignPreviewRequest {
+  string project = 1;
+  string name = 2;
+  uint32 version = 3;
+}
+
+message ReadDesignPreviewResponse {
+  DesignPreview preview = 1;
+}
+
+message DesignSignOff {
+  string name = 1;
+  uint32 version = 2;
+  string by = 3;
+  int64 at_ms = 4;
+}
+
+message SignOffDesignRequest {
+  string project = 1;
+  string name = 2;
+  // 0: the latest version.
+  uint32 version = 3;
+  // The person who signs off.
+  string by = 4;
+}
+
+message SignOffDesignResponse {
+  DesignSignOff sign_off = 1;
+}
+
+message ListDesignSignOffsRequest {
+  string project = 1;
+}
+
+message ListDesignSignOffsResponse {
+  // By name.
+  repeated DesignSignOff sign_offs = 1;
+}
+
+message GateChangeRecord {
+  string by = 1;
+  int64 at_ms = 2;
+  // What was done, in words.
+  string what = 3;
+}
+
+message ListMergeGatesRequest {
+  string project = 1;
+}
+
+message ListMergeGatesResponse {
+  // In order, by slug: fits-on-main, checks-are-green, matches-its-spec, design-sign-off,
+  // your-approval. Gates a project added carry a setting after a colon: run-command:just test,
+  // cost-limit:5.00 (dollars).
+  repeated string gates = 1;
+  // Oldest first.
+  repeated GateChangeRecord changes = 2;
+}
+
+message ChangeMergeGatesRequest {
+  string project = 1;
+  // Who changes the gates.
+  string by = 2;
+  enum Operation {
+    OPERATION_UNSPECIFIED = 0;
+    OPERATION_ADD = 1;
+    OPERATION_REMOVE = 2;
+    OPERATION_MOVE = 3;
+    OPERATION_SET = 4;
+  }
+  Operation operation = 3;
+  // The slug of the gate to remove or move. For adding or setting, the gate with its setting,
+  // such as run-command:just test or cost-limit:5.00.
+  string gate = 4;
+  // Counted from 1. For adding, 0 puts the gate last. Moving needs one.
+  uint32 place = 5;
+}
+
+message ChangeMergeGatesResponse {
+  repeated string gates = 1;
+  repeated GateChangeRecord changes = 2;
+}
+
+message SuspendProjectRequest {
+  string project = 1;
+  // Who suspends it.
+  string by = 2;
+  bool ends_sessions = 3;
+}
+
+message SuspendProjectResponse {
+  plumage.board.v1.Suspension suspension = 1;
+  // False if the project was suspended already.
+  bool began = 2;
+}
+
+message UnsuspendProjectRequest {
+  string project = 1;
+  // Who takes it up again.
+  string by = 2;
+}
+
+message UnsuspendProjectResponse {
+  // The suspension that ended; not set if the project was not suspended.
+  plumage.board.v1.Suspension ended = 1;
+}
+
+message ReadItemMergeGatesRequest {
+  string item = 1;
+}
+
+message ReadItemMergeGatesResponse {
+  repeated string gates = 1;
+}
+
+message ReadWorkBriefRequest {
+  string project = 1;
+  string work = 2;
+}
+
+message ReadWorkBriefResponse {
+  WorkBrief brief = 1;
+}
+
+message AcceptChatProposalRequest {
+  string project = 1;
+  // The proposal's id, such as `chat-store-p1`.
+  string id = 2;
+  string by = 3;
+}
+
+message AcceptChatProposalResponse {
+  // The decision it recorded. Not set if it proposed none or an earlier accept recorded it.
+  optional plumage.board.v1.Decision decision = 1;
+  // The items this put on the board; empty if an earlier accept already had.
+  repeated string items = 2;
+}
+
+message DiscardChatProposalRequest {
+  string project = 1;
+  string id = 2;
+  string by = 3;
+}
+
+message DiscardChatProposalResponse {}
+
+// What a spec line or a built-differently note points at. `kind` and `name` are:
+//   cause:      "agreed" (a decision id), "answered" (a question id), "failed-check" (an item name)
+//   settlement: "agreed" (a decision id), "asked" (a question id)
+message SpecLink {
+  string kind = 1;
+  string name = 2;
+}
+
+message SpecWording {
+  string by = 1;
+  int64 at_ms = 2;
+  string text = 3;
+  SpecLink cause = 4;
+}
+
+message SpecLine {
+  string id = 1;
+  SpecWording first = 2;
+  // Oldest first. The last wording of the line is what holds now.
+  repeated SpecWording rewrites = 3;
+}
+
+// An answer behind a rewrite, with who gave it.
+message SpecAnswer {
+  string question = 1;
+  // The name the answer was given under.
+  string by = 2;
+  // True when a plume or the designer gave it, not a person.
+  bool by_agent = 3;
+  // Whom an agent answered for, when its name says; empty otherwise.
+  string for_person = 4;
+  int64 at_ms = 5;
+  string text = 6;
+}
+
+message SpecBuiltDifferently {
+  string line = 1;
+  string item = 2;
+  string by = 3;
+  int64 at_ms = 4;
+  string how = 5;
+  SpecLink settled = 6;
+}
+
+message WriteSpecLineRequest {
+  string project = 1;
+  string work = 2;
+  string by = 3;
+  string text = 4;
+  SpecLink cause = 5;
+}
+
+message WriteSpecLineResponse {
+  SpecLine line = 1;
+}
+
+message RewriteSpecLineRequest {
+  string project = 1;
+  string line = 2;
+  string by = 3;
+  string text = 4;
+  SpecLink cause = 5;
+}
+
+message RewriteSpecLineResponse {
+  SpecLine line = 1;
+}
+
+message ReadSpecRequest {
+  string project = 1;
+  string work = 2;
+}
+
+message ReadSpecResponse {
+  repeated SpecLine lines = 1;
+  repeated SpecAnswer answers = 2;
+  repeated SpecBuiltDifferently built_differently = 3;
+}
+
+message ReportBuiltDifferentlyRequest {
+  string project = 1;
+  string item = 2;
+  string by = 3;
+  string line = 4;
+  string how = 5;
+  SpecLink settled = 6;
+}
+
+message ReportBuiltDifferentlyResponse {
+  SpecBuiltDifferently built_differently = 1;
+}
+
+message WorkRef {
+  string project = 1;
+  string work = 2;
+}
+
+message NamedWorkRef {
+  WorkRef work = 1;
+  // The name a person knows the feature by.
+  string label = 2;
+}
+
+message AddWorkWaitRequest {
+  // The feature that waits.
+  WorkRef work = 1;
+  // The feature it waits for.
+  WorkRef needs = 2;
+}
+
+message AddWorkWaitResponse {}
+
+message RemoveWorkWaitRequest {
+  WorkRef work = 1;
+  WorkRef needs = 2;
+}
+
+message RemoveWorkWaitResponse {}
+
+message ReadWorkWaitsRequest {
+  WorkRef work = 1;
+}
+
+message ReadWorkWaitsResponse {
+  // What the feature waits for, ordered by project and then work id.
+  repeated NamedWorkRef needs = 1;
+  // What waits for the feature, in the same order.
+  repeated NamedWorkRef needed_by = 2;
+}
+
+enum IdeaLevel {
+  IDEA_LEVEL_UNSPECIFIED = 0;
+  // Nothing happens.
+  IDEA_LEVEL_KEEP = 1;
+  // The designer writes the spec, then waits for the person's OK.
+  IDEA_LEVEL_WORK_IT_OUT = 2;
+  // The same, then it is built and merged without waiting, unless a gate stops it.
+  IDEA_LEVEL_BUILD_IT = 3;
+}
+
+enum IdeaTold {
+  IDEA_TOLD_UNSPECIFIED = 0;
+  IDEA_TOLD_NOTHING = 1;
+  IDEA_TOLD_STARTED = 2;
+  IDEA_TOLD_NEEDS_PERSON = 3;
+  IDEA_TOLD_CLOSED = 4;
+}
+
+enum IdeaHost {
+  // Taken as GitHub, for callers from before there was a choice.
+  IDEA_HOST_UNSPECIFIED = 0;
+  IDEA_HOST_GITHUB = 1;
+  IDEA_HOST_GITLAB = 2;
+  IDEA_HOST_LINEAR = 3;
+}
+
+message ConnectIdeasRequest {
+  string project = 1;
+  string by = 2;
+  // A GitLab owner may be a group inside others, written as GROUP/SUBGROUP.
+  string owner = 3;
+  string repo = 4;
+  // At least one.
+  repeated string people = 5;
+  IdeaHost host = 6;
+}
+
+message ConnectIdeasResponse {}
+
+message DisconnectIdeasRequest {
+  string project = 1;
+  string by = 2;
+}
+
+message DisconnectIdeasResponse {}
+
+message SetIdeaLevelRequest {
+  string project = 1;
+  string by = 2;
+  uint64 number = 3;
+  IdeaLevel level = 4;
+}
+
+message SetIdeaLevelResponse {}
+
+message ReadIdeasRequest {
+  string project = 1;
+}
+
+message IdeaSource {
+  string owner = 1;
+  string repo = 2;
+  repeated string people = 3;
+  int64 connected_at_ms = 4;
+  IdeaHost host = 5;
+}
+
+message Idea {
+  uint64 number = 1;
+  IdeaLevel level = 2;
+  // The title of the text a person wrote or approved; empty while no text is.
+  string title = 3;
+  // The text now is not one a person wrote or approved, so nothing of it is acted on.
+  bool held = 4;
+  // The feature it became; empty before the designer has it.
+  string work = 5;
+  IdeaTold told = 6;
+  repeated uint64 blocked_by = 7;
+  string url = 8;
+}
+
+message ReadIdeasResponse {
+  // Unset when the project takes no ideas in.
+  IdeaSource source = 1;
+  repeated Idea ideas = 2;
+}
+
+// What Aerie did by itself, in three lines.
+message AerieAct {
+  // The slug of the kind: answer-questions, get-stuck-work-going or put-fixes-on-board.
+  string kind = 1;
+  int64 at_ms = 2;
+  // What woke Aerie.
+  string woken_by = 3;
+  // What it did.
+  string did = 4;
+  // Why.
+  string why = 5;
+}
+
+message ReadAerieRequest {
+  string project = 1;
+}
+
+message ReadAerieResponse {
+  // Newest first.
+  repeated AerieAct acts = 1;
+  // The slugs of the kinds a person turned off.
+  repeated string turned_off = 2;
+}
+
+message SetAerieAllowedRequest {
+  string project = 1;
+  // Who decides.
+  string by = 2;
+  // The slug of the kind.
+  string kind = 3;
+  bool allowed = 4;
+}
+
+message SetAerieAllowedResponse {
+  // The slugs of the kinds now turned off.
+  repeated string turned_off = 1;
+}
+
+message SetAerieLimitRequest {
+  string project = 1;
+  // Who decides.
+  string by = 2;
+  // How many sessions of Aerie the project allows in a day. Zero allows none.
+  uint32 wakes_a_day = 3;
+}
+
+message SetAerieLimitResponse {
+  uint32 wakes_a_day = 1;
+}
+
+message RecordAerieActRequest {
+  string project = 1;
+  AerieAct act = 2;
+}
+
+message RecordAerieActResponse {}

@@ -1,8 +1,20 @@
+import 'dart:async';
+
 import 'package:core_bridge/core_bridge.dart';
 import 'package:design_system/design_system.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'failures.dart';
+
+abstract interface class PlumeLimitDesk {
+  Future<LimitFailure?> setLimit(int? limit);
+}
+
+String limitWords(int? limit) => switch (limit) {
+  null => 'No limit on how many plumes work at once.',
+  1 => 'At most 1 plume works at once.',
+  final count => 'At most $count plumes work at once.',
+};
 
 class PlumesScreen extends StatelessWidget {
   const PlumesScreen({
@@ -10,9 +22,13 @@ class PlumesScreen extends StatelessWidget {
     required this.plumes,
     required this.failure,
     required this.offer,
+    required this.limitDesk,
+    required this.onWatch,
   });
 
   final PlumesDto? plumes;
+  final void Function(String plume) onWatch;
+  final PlumeLimitDesk limitDesk;
   final BoardFailure? failure;
   final StartOffer offer;
 
@@ -52,6 +68,10 @@ class PlumesScreen extends StatelessWidget {
             ),
           ),
           const SizedBox(height: 18),
+          if (shown != null && shown.here) ...[
+            PlumeLimitRow(limit: shown.limit, desk: limitDesk),
+            const SizedBox(height: 18),
+          ],
           if (shown == null)
             Expanded(
               child: Center(
@@ -73,7 +93,7 @@ class PlumesScreen extends StatelessWidget {
           else
             Expanded(
               child: SingleChildScrollView(
-                child: PlumesTable(rows: shown.plumes),
+                child: PlumesTable(rows: shown.plumes, onWatch: onWatch),
               ),
             ),
         ],
@@ -82,10 +102,89 @@ class PlumesScreen extends StatelessWidget {
   }
 }
 
+class PlumeLimitRow extends StatefulWidget {
+  const PlumeLimitRow({super.key, required this.limit, required this.desk});
+
+  final int? limit;
+  final PlumeLimitDesk desk;
+
+  @override
+  State<PlumeLimitRow> createState() => _PlumeLimitRowState();
+}
+
+class _PlumeLimitRowState extends State<PlumeLimitRow> {
+  String? refusal;
+  bool isSaving = false;
+
+  Future<void> choose(int? limit) async {
+    setState(() {
+      isSaving = true;
+      refusal = null;
+    });
+    final failure = await widget.desk.setLimit(limit);
+    if (mounted) {
+      setState(() {
+        isSaving = false;
+        refusal = failure?.reason;
+      });
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = PlumageTheme.of(context);
+    final limit = widget.limit;
+    final enabled = !isSaving;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Row(
+          children: [
+            Expanded(
+              child: Text(
+                '${limitWords(limit)} Plumes at work keep their work when '
+                'it is lowered.',
+                key: const Key('plume-limit-words'),
+                style: TextStyle(color: colors.text2, fontSize: 13),
+              ),
+            ),
+            IconButton(
+              key: const Key('plume-limit-less'),
+              tooltip: 'Allow one plume fewer',
+              onPressed: enabled && limit != null && limit > 1
+                  ? () => unawaited(choose(limit - 1))
+                  : null,
+              icon: const Icon(Icons.remove, size: 16),
+            ),
+            IconButton(
+              key: const Key('plume-limit-more'),
+              tooltip: 'Allow one plume more',
+              onPressed: enabled && limit != null
+                  ? () => unawaited(choose(limit + 1))
+                  : null,
+              icon: const Icon(Icons.add, size: 16),
+            ),
+            TextButton(
+              key: const Key('plume-limit-toggle'),
+              onPressed: enabled
+                  ? () => unawaited(choose(limit == null ? 1 : null))
+                  : null,
+              child: Text(limit == null ? 'Set a limit' : 'Remove the limit'),
+            ),
+          ],
+        ),
+        if (refusal case final why?)
+          Text(why, style: TextStyle(color: colors.attention, fontSize: 12)),
+      ],
+    );
+  }
+}
+
 class PlumesTable extends StatelessWidget {
-  const PlumesTable({super.key, required this.rows});
+  const PlumesTable({super.key, required this.rows, required this.onWatch});
 
   final List<PlumeRowDto> rows;
+  final void Function(String plume) onWatch;
 
   @override
   Widget build(BuildContext context) {
@@ -118,12 +217,26 @@ class PlumesTable extends StatelessWidget {
                   horizontal: 8,
                   vertical: 10,
                 ),
-                child: Text(
-                  row.plume,
-                  style: TextStyle(
-                    color: colors.text,
-                    fontSize: 13,
-                    fontWeight: FontWeight.w600,
+                child: Align(
+                  alignment: Alignment.centerLeft,
+                  child: TextButton(
+                    key: Key('watch-${row.plume}'),
+                    style: TextButton.styleFrom(
+                      padding: EdgeInsets.zero,
+                      minimumSize: const Size(0, 32),
+                      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                    ),
+                    onPressed: () => onWatch(row.plume),
+                    child: Text(
+                      row.plume,
+                      style: TextStyle(
+                        color: colors.text,
+                        fontSize: 13,
+                        fontWeight: FontWeight.w600,
+                        decoration: TextDecoration.underline,
+                        decorationColor: colors.textMuted,
+                      ),
+                    ),
                   ),
                 ),
               ),

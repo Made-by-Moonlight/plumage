@@ -7,7 +7,7 @@ use plumage_client_app::{
 };
 use plumage_client_testing::workspace_contract::Hands;
 
-use super::bench::{Bench, git, item, of_kind, only, raw_git, status};
+use super::bench::{Bench, git, item, of_kind, only, raw_git, status, subject};
 
 #[tokio::test]
 async fn staged_changed_and_untracked_files_are_all_saved() {
@@ -366,7 +366,7 @@ async fn submitted_uncommitted_work_is_named_as_submitted_and_not_saved_on_a_sav
     bench.write(&path, "new_file", "from codex");
     bench.write(&path, "build/output", "cache");
 
-    let submitted = Workspaces::save_submitted(&bench.workspaces, &bench.place())
+    let submitted = Workspaces::save_submitted(&bench.workspaces, &bench.place(), Some(&subject()))
         .await
         .unwrap();
     assert!(!submitted.merge_open);
@@ -376,7 +376,7 @@ async fn submitted_uncommitted_work_is_named_as_submitted_and_not_saved_on_a_sav
         &bench.mirror(),
         &["log", "-1", "--format=%B", commit.as_str()],
     );
-    assert!(message.starts_with("Submitted work on first"), "{message}");
+    assert!(message.starts_with("feat: hand it in"), "{message}");
     assert!(!message.contains("Unfinished work"), "{message}");
     assert!(!message.contains("Staged work"), "{message}");
     assert_eq!(
@@ -468,7 +468,7 @@ async fn work_edited_after_submit_or_packed_while_still_held_is_saved_as_unfinis
     let bench = Bench::new();
     let path = bench.prepare("first").await.path;
     bench.write(&path, "draft", "one");
-    let commit = Workspaces::save_submitted(&bench.workspaces, &bench.place())
+    let commit = Workspaces::save_submitted(&bench.workspaces, &bench.place(), Some(&subject()))
         .await
         .unwrap()
         .commit
@@ -490,7 +490,7 @@ async fn work_edited_after_submit_or_packed_while_still_held_is_saved_as_unfinis
     let bench = Bench::new();
     let path = bench.prepare("second").await.path;
     bench.write(&path, "draft", "submitted");
-    Workspaces::save_submitted(&bench.workspaces, &bench.place())
+    Workspaces::save_submitted(&bench.workspaces, &bench.place(), Some(&subject()))
         .await
         .unwrap();
     bench.write(&path, "late", "after submit");
@@ -502,4 +502,44 @@ async fn work_edited_after_submit_or_packed_while_still_held_is_saved_as_unfinis
         bench.saved_file(work, "late").as_deref(),
         Some("after submit")
     );
+}
+
+#[tokio::test]
+async fn files_nobody_committed_are_named_and_nothing_is_captured_without_a_subject() {
+    let bench = Bench::new();
+    let path = bench.prepare("first").await.path;
+    bench.write(&path, "feature", "done");
+    let own = bench.commit(&path);
+    bench.write(&path, "readme", "rewritten by a tool");
+    git(&path, &["add", "readme"]);
+    bench.write(&path, "art/new file", "made by a tool");
+    bench.write(&path, "build/output", "cache");
+    let refs = || git(&bench.mirror(), &["for-each-ref"]);
+    let before = refs();
+
+    let refused = Workspaces::save_submitted(&bench.workspaces, &bench.place(), None)
+        .await
+        .unwrap();
+
+    assert_eq!(refused.commit, None);
+    assert!(!refused.merge_open);
+    assert_eq!(refused.uncommitted, ["art/new file", "readme"]);
+    assert_eq!(refs(), before);
+
+    git(
+        &path,
+        &[
+            "restore",
+            "--source=HEAD",
+            "--staged",
+            "--worktree",
+            "readme",
+        ],
+    );
+    fs::remove_dir_all(path.join("art")).unwrap();
+    let handed_in = Workspaces::save_submitted(&bench.workspaces, &bench.place(), None)
+        .await
+        .unwrap();
+    assert_eq!(handed_in.commit, own);
+    assert_eq!(handed_in.uncommitted.len(), 0);
 }

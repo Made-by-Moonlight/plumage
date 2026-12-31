@@ -1,7 +1,13 @@
 use plumage_backend_domain::{Backlog, CheckError, CheckRuns, HoldError};
 use plumage_kernel::{CommitId, Fault, ItemName, PlumeName};
 
-use crate::{Change, Clock, ItemStore, ItemStoreError, MAX_ATTEMPTS, Stored, UpdateError};
+use crate::following::merged;
+use crate::following::{follow_changes, held};
+use crate::small_differences::file_on_merge;
+use crate::{
+    Change, ChatStore, Clock, ItemStore, ItemStoreError, MAX_ATTEMPTS, Stored, UpdateError,
+    UsageStore,
+};
 
 /// What the board made of the results.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -53,7 +59,7 @@ pub struct ReportChecks<'a, S, C> {
     pub clock: &'a C,
 }
 
-impl<S: ItemStore, C: Clock> ReportChecks<'_, S, C> {
+impl<S: ItemStore + UsageStore + ChatStore, C: Clock> ReportChecks<'_, S, C> {
     pub async fn run(
         &self,
         name: &ItemName,
@@ -105,8 +111,20 @@ impl<S: ItemStore, C: Clock> ReportChecks<'_, S, C> {
                 result: Some(tested.result),
                 ..Change::to(tested.item, Some(stored.revision))
             });
+            let before = held(self.store, &changes).await.map_err(unavailable)?;
             match self.store.apply(&changes).await {
-                Ok(()) => return Ok(report),
+                Ok(()) => {
+                    follow_changes(self.store, now, &before, &changes)
+                        .await
+                        .map_err(unavailable)?;
+                    if tested.passed && merged_commit.is_some() {
+                        file_on_merge(self.store, name, now)
+                            .await
+                            .map_err(unavailable)?;
+                        merged(self.store, name, now).await.map_err(unavailable)?;
+                    }
+                    return Ok(report);
+                }
                 Err(UpdateError::Stale) => {}
                 Err(UpdateError::Unavailable(fault)) => {
                     return Err(ReportChecksError::Unavailable(fault));

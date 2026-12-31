@@ -3,8 +3,9 @@ mod sqlite {
     use plumage_backend_app::{ItemStore, UsageStore};
     use plumage_backend_sqlite::SqliteItemStore;
     use plumage_backend_testing::{
-        chat_store_contract, item_store_contract, presence_store_contract, thread_store_contract,
-        usage_store_contract,
+        aerie_store_contract, belonging_contract, chat_store_contract, idea_store_contract,
+        item_store_contract, moved_design_contract, presence_store_contract, spec_store_contract,
+        suspension_contract, usage_store_contract, work_wait_store_contract,
     };
     use sqlx::SqlitePool;
 
@@ -12,21 +13,13 @@ mod sqlite {
         claimed_at, renewed_at, expires_at, revision) \
         VALUES ('old-claim', 'Rotate tokens', '', 'They rotate.', 5, 'claimed', 'tawny', 10, 20, 30, 4)";
 
-    const OLD_THREADS: [&str; 2] = [
-        "INSERT INTO threads (id, title, tags, started_by, started_at, closed_by, closed_at, revision) \
-         VALUES ('old-open', 'Old thread', '', 'ethan', 4, NULL, NULL, 1), \
-         ('old-closed', 'Old thread', '', 'ethan', 3, 'ethan', 9, 1)",
-        "INSERT INTO thread_messages (thread, number, by_name, at, body) \
-         VALUES ('old-open', 1, 'heron', 5, 'first words'), ('old-open', 2, 'heron', 6, 'reply')",
-    ];
-
     #[tokio::test]
     async fn keeps_the_item_store_contract() {
         let dir = tempfile::tempdir().unwrap();
         let url = format!("sqlite://{}", dir.path().join("board.db").display());
         let store = SqliteItemStore::open(&url).await.unwrap();
 
-        assert_eq!(item_store_contract::run(&store).await, Ok(()));
+        assert_eq!(Box::pin(item_store_contract::run(&store)).await, Ok(()));
     }
 
     #[tokio::test]
@@ -36,6 +29,42 @@ mod sqlite {
         let store = SqliteItemStore::open(&url).await.unwrap();
 
         assert_eq!(presence_store_contract::run(&store).await, Ok(()));
+    }
+
+    #[tokio::test]
+    async fn keeps_the_spec_store_contract() {
+        let dir = tempfile::tempdir().unwrap();
+        let url = format!("sqlite://{}", dir.path().join("board.db").display());
+        let store = SqliteItemStore::open(&url).await.unwrap();
+
+        assert_eq!(spec_store_contract::run(&store).await, Ok(()));
+    }
+
+    #[tokio::test]
+    async fn keeps_the_idea_store_contract() {
+        let dir = tempfile::tempdir().unwrap();
+        let url = format!("sqlite://{}", dir.path().join("board.db").display());
+        let store = SqliteItemStore::open(&url).await.unwrap();
+
+        assert_eq!(idea_store_contract::run(&store).await, Ok(()));
+    }
+
+    #[tokio::test]
+    async fn keeps_the_aerie_store_contract() {
+        let dir = tempfile::tempdir().unwrap();
+        let url = format!("sqlite://{}", dir.path().join("board.db").display());
+        let store = SqliteItemStore::open(&url).await.unwrap();
+
+        assert_eq!(aerie_store_contract::run(&store).await, Ok(()));
+    }
+
+    #[tokio::test]
+    async fn keeps_the_work_wait_store_contract() {
+        let dir = tempfile::tempdir().unwrap();
+        let url = format!("sqlite://{}", dir.path().join("board.db").display());
+        let store = SqliteItemStore::open(&url).await.unwrap();
+
+        assert_eq!(work_wait_store_contract::run(&store).await, Ok(()));
     }
 
     #[tokio::test]
@@ -75,35 +104,94 @@ mod sqlite {
     }
 
     #[tokio::test]
-    async fn threads_stored_before_projects_stay_out_of_the_chat() {
+    async fn items_there_already_are_given_a_project() {
         let dir = tempfile::tempdir().unwrap();
         let url = format!("sqlite://{}", dir.path().join("board.db").display());
         let pool = SqlitePool::connect(&format!("{url}?mode=rwc"))
             .await
             .unwrap();
         sqlx::migrate!("./migrations")
-            .run_to(26, &pool)
+            .run_to(46, &pool)
             .await
             .unwrap();
-        for statement in OLD_THREADS {
+        for statement in belonging_contract::BEFORE_ITEMS_HAD_A_PROJECT {
             sqlx::query(statement).execute(&pool).await.unwrap();
         }
         pool.close().await;
 
         let store = SqliteItemStore::open(&url).await.unwrap();
         assert_eq!(
-            chat_store_contract::starts_chats_empty(&store).await,
+            belonging_contract::gives_the_items_there_already_a_project(&store).await,
             Ok(())
         );
     }
 
     #[tokio::test]
-    async fn keeps_the_thread_store_contract() {
+    async fn a_removed_project_leaves_its_items_with_none() {
         let dir = tempfile::tempdir().unwrap();
         let url = format!("sqlite://{}", dir.path().join("board.db").display());
         let store = SqliteItemStore::open(&url).await.unwrap();
+        assert_eq!(
+            belonging_contract::keeps_the_items_of_a_removed_project(&store).await,
+            Ok(())
+        );
+    }
 
-        assert_eq!(thread_store_contract::run(&store).await, Ok(()));
+    #[tokio::test]
+    async fn a_suspended_project_is_put_aside_and_taken_up_again() {
+        let dir = tempfile::tempdir().unwrap();
+        let url = format!("sqlite://{}", dir.path().join("board.db").display());
+        let store = SqliteItemStore::open(&url).await.unwrap();
+        assert_eq!(
+            suspension_contract::puts_a_project_aside_and_takes_it_up_again(&store).await,
+            Ok(())
+        );
+    }
+
+    #[tokio::test]
+    async fn old_design_moves_into_project_plumage() {
+        let dir = tempfile::tempdir().unwrap();
+        let url = format!("sqlite://{}", dir.path().join("board.db").display());
+        let pool = SqlitePool::connect(&format!("{url}?mode=rwc"))
+            .await
+            .unwrap();
+        sqlx::migrate!("./migrations")
+            .run_to(30, &pool)
+            .await
+            .unwrap();
+        for statement in moved_design_contract::BEFORE {
+            sqlx::query(statement).execute(&pool).await.unwrap();
+        }
+        pool.close().await;
+
+        let store = SqliteItemStore::open(&url).await.unwrap();
+        assert_eq!(
+            moved_design_contract::moves_old_design_into_plumage(&store).await,
+            Ok(())
+        );
+    }
+
+    #[tokio::test]
+    async fn finished_work_from_before_time_was_kept_shows_no_made_up_split() {
+        let dir = tempfile::tempdir().unwrap();
+        let url = format!("sqlite://{}", dir.path().join("board.db").display());
+        let pool = SqlitePool::connect(&format!("{url}?mode=rwc"))
+            .await
+            .unwrap();
+        sqlx::migrate!("./migrations")
+            .run_to(31, &pool)
+            .await
+            .unwrap();
+        for statement in item_store_contract::BEFORE_TIME_WAS_KEPT {
+            sqlx::query(statement).execute(&pool).await.unwrap();
+        }
+        pool.close().await;
+
+        let store = SqliteItemStore::open(&url).await.unwrap();
+        assert_eq!(
+            item_store_contract::reads_finished_work_from_before_time_was_kept(&store).await,
+            Ok(())
+        );
     }
 
     #[tokio::test]
@@ -111,11 +199,11 @@ mod sqlite {
         let dir = tempfile::tempdir().unwrap();
         let url = format!("sqlite://{}", dir.path().join("board.db").display());
         let first = SqliteItemStore::open(&url).await.unwrap();
-        item_store_contract::run(&first).await.unwrap();
+        Box::pin(item_store_contract::run(&first)).await.unwrap();
         drop(first);
 
         let reopened = SqliteItemStore::open(&url).await.unwrap();
-        assert_eq!(reopened.list().await.unwrap().len(), 8);
+        assert_eq!(reopened.list().await.unwrap().len(), 9);
     }
 
     #[tokio::test]
@@ -290,26 +378,74 @@ mod sqlite {
     }
 
     #[tokio::test]
-    async fn designers_noted_before_repos_still_load() {
+    async fn only_work_held_for_overlap_alone_is_released_by_the_held_back_migration() {
         let dir = tempfile::tempdir().unwrap();
         let url = format!("sqlite://{}", dir.path().join("board.db").display());
         let pool = SqlitePool::connect(&format!("{url}?mode=rwc"))
             .await
             .unwrap();
         sqlx::migrate!("./migrations")
-            .run_to(9, &pool)
+            .run_to(33, &pool)
             .await
             .unwrap();
-        sqlx::query("INSERT INTO designers (plume, repo, seen_at) VALUES ('tawny', 'plumage', 5)")
+        sqlx::query(
+            "INSERT INTO items (name, title, tags, added_at, state, revision, needs_person, given_up_by) \
+             VALUES ('overlap-only', 'A', '', 5, 'open', 1, 1, 'barn@600 owl@500'), \
+             ('failed-checks', 'B', '', 5, 'open', 1, 1, 'barn@600 owl@500'), \
+             ('mixed', 'C', '', 5, 'open', 1, 1, 'barn@600 owl@500'), \
+             ('asked', 'D', '', 5, 'open', 1, 1, 'barn@600')",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        sqlx::query("INSERT INTO questions (id, item) VALUES ('q1', 'asked')")
             .execute(&pool)
             .await
             .unwrap();
-        pool.close().await;
+        let overlap =
+            "Gave this item back, because it changes most of the same files as work in progress: x";
+        let failed = "Gave this item back: checks failed 3 times";
+        for (revision, (item, plume, done)) in [
+            ("overlap-only", "barn", overlap),
+            ("overlap-only", "owl", overlap),
+            ("failed-checks", "barn", failed),
+            ("failed-checks", "owl", failed),
+            ("mixed", "barn", overlap),
+            ("mixed", "owl", overlap),
+            ("mixed", "owl", failed),
+            ("asked", "barn", overlap),
+        ]
+        .into_iter()
+        .zip(1_i64..)
+        .map(|(row, revision)| (revision, row))
+        {
+            sqlx::query(
+                "INSERT INTO item_progress (item, revision, plume, logged_at, done) \
+                 VALUES (?, ?, ?, 1, ?)",
+            )
+            .bind(item)
+            .bind(revision)
+            .bind(plume)
+            .bind(done)
+            .execute(&pool)
+            .await
+            .unwrap();
+        }
+        sqlx::migrate!("./migrations").run(&pool).await.unwrap();
 
-        let store = SqliteItemStore::open(&url).await.unwrap();
+        let rows: Vec<(String, i64)> =
+            sqlx::query_as("SELECT name, needs_person FROM items ORDER BY name")
+                .fetch_all(&pool)
+                .await
+                .unwrap();
         assert_eq!(
-            thread_store_contract::reads_designers_from_before_repos(&store).await,
-            Ok(())
+            rows,
+            vec![
+                ("asked".to_owned(), 1),
+                ("failed-checks".to_owned(), 1),
+                ("mixed".to_owned(), 1),
+                ("overlap-only".to_owned(), 0),
+            ]
         );
     }
 

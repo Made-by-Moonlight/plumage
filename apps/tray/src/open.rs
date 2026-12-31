@@ -98,6 +98,16 @@ impl Surroundings {
         }
     }
 
+    pub fn browser(&self, address: &str) -> Option<Opener> {
+        let program = self.program("xdg-open").or_else(|| self.program("open"))?;
+        let opener = Opener {
+            window: Window::App,
+            program,
+            args: vec![address.into()],
+        };
+        Some(self.outside_the_service(opener))
+    }
+
     pub fn opener(&self) -> Option<Opener> {
         self.mac_app()
             .or_else(|| self.linux_app())
@@ -214,6 +224,24 @@ mod tests {
             words(&opener.on_questions(), folder),
             "open Applications/Plumage.app --args --server=http://127.0.0.1:1 --design-questions"
         );
+    }
+
+    #[test]
+    fn opens_a_pull_request_with_the_desktops_own_opener() {
+        let folder = tempfile::tempdir().unwrap();
+        let folder = folder.path();
+        let address = "https://forge.test/pull/7";
+        assert_eq!(surroundings(folder, false).browser(address), None);
+        write(folder.join("open"), "").unwrap();
+        let opener = surroundings(folder, false).browser(address).unwrap();
+        assert_eq!(words(&opener, folder), format!("open {address}"));
+        write(folder.join("xdg-open"), "").unwrap();
+        let opener = surroundings(folder, false).browser(address).unwrap();
+        assert_eq!(words(&opener, folder), format!("xdg-open {address}"));
+        write(folder.join("systemd-run"), "").unwrap();
+        let opener = surroundings(folder, true).browser(address).unwrap();
+        let outside = format!("systemd-run --user --collect --quiet -- xdg-open {address}");
+        assert_eq!(words(&opener, folder), outside);
     }
 
     #[tokio::test]

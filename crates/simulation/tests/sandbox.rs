@@ -88,6 +88,7 @@ mod sandbox {
             },
             workspace: machine.workspace.path().to_owned(),
             mcp_servers: Vec::new(),
+            command: None,
             instructions: String::new(),
             model: None,
             mode: None,

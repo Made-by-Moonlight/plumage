@@ -1,4 +1,4 @@
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::future::ready;
 use std::pin::pin;
 use std::time::Duration;
@@ -24,8 +24,8 @@ pub const ASK: &str = "You ended your turn, but your item is still open. Do one 
      `submit`, with your verdict if you are the verifier. If somebody has to carry on, call \
      `save_handoff`. If only a person can decide how to go on, call `ask`. If you cannot do it, \
      call `release` and say why. Then end your turn.";
-/// For a designer's agent that ended its turn without replying.
-pub const ASK_REPLY: &str = "You ended your turn, but you have not replied in the thread. Call `reply` now with your \
+/// For a designer's agent that ended its turn without answering.
+pub const ASK_REPLY: &str = "You ended your turn, but you have not answered in the chat. Call `reply` now with your \
      answer, then end your turn.";
 pub const PROMPT: &str = "You are a plume. Call `whoami` and follow what it returns.";
 const LONGEST_LAST_WORDS: usize = 300;
@@ -58,14 +58,18 @@ pub enum Ending {
     Quiet,
     RanTooLong,
     ClaimLost,
+    /// The item's project was suspended, and its sessions are to end at once.
+    Suspended,
 }
 
 #[derive(Default)]
 struct Seen {
     open_tools: HashSet<String>,
     current: Option<(String, ToolKind)>,
-    last_call: Option<(String, ToolKind)>,
-    repeats: u32,
+    named: HashMap<String, (String, ToolKind)>,
+    latest: Option<String>,
+    streak_of: Option<(String, ToolKind)>,
+    streak: u32,
     failing: Option<(String, ToolKind)>,
     failures: u32,
     last_words: String,
@@ -73,7 +77,16 @@ struct Seen {
 
 impl Seen {
     fn is_looping(&self, after: u32) -> bool {
-        self.repeats >= after
+        self.repeats() >= after
+    }
+
+    fn repeats(&self) -> u32 {
+        let latest = self.latest.as_ref().and_then(|id| self.named.get(id));
+        match latest {
+            None => 0,
+            Some(this) if self.streak_of.as_ref() == Some(this) => self.streak + 1,
+            Some(_) => 1,
+        }
     }
 
     fn is_failing(&self, after: u32) -> bool {
@@ -81,7 +94,11 @@ impl Seen {
     }
 
     fn count_outcome(&mut self, call: &ToolCall) {
-        let this = (call.title.clone(), call.kind);
+        let this = self
+            .named
+            .get(&call.id)
+            .cloned()
+            .unwrap_or_else(|| (call.title.clone(), call.kind));
         match call.status {
             ToolStatus::Failed => {
                 if self.failing.as_ref() == Some(&this) {
@@ -137,21 +154,30 @@ impl Seen {
         })
     }
 
-    fn count_repeat(&mut self, call: &ToolCall) {
-        let this = (call.title.clone(), call.kind);
-        if self.last_call.as_ref() == Some(&this) {
-            self.repeats += 1;
-        } else {
-            self.repeats = 1;
-            self.last_call = Some(this);
+    fn name_call(&mut self, call: &ToolCall, started: bool) {
+        if started {
+            let finished = self
+                .latest
+                .take()
+                .and_then(|id| self.named.get(&id).cloned());
+            if let Some(finished) = finished {
+                if self.streak_of.as_ref() == Some(&finished) {
+                    self.streak += 1;
+                } else {
+                    self.streak_of = Some(finished);
+                    self.streak = 1;
+                }
+            }
+            self.latest = Some(call.id.clone());
         }
+        self.named
+            .insert(call.id.clone(), (call.title.clone(), call.kind));
     }
 
     fn take_in(&mut self, event: HarnessEvent) {
-        if let HarnessEvent::ToolStarted(call) = &event {
-            self.count_repeat(call);
-        }
         if let HarnessEvent::ToolStarted(call) | HarnessEvent::ToolUpdated(call) = &event {
+            let started = matches!(event, HarnessEvent::ToolStarted(_));
+            self.name_call(call, started);
             self.count_outcome(call);
         }
         match event {
@@ -169,6 +195,7 @@ impl Seen {
                     }
                 }
             }
+            HarnessEvent::Thought(_) => {}
             HarnessEvent::Text(text) => {
                 self.last_words.push_str(&text);
                 let excess = self
@@ -220,8 +247,8 @@ fn is_over(standing: &Standing) -> bool {
         Standing::NothingAsked
         | Standing::Unanswered { .. }
         | Standing::Working { .. }
-        | Standing::Designing { .. } => false,
-        Standing::Replied { .. }
+        | Standing::Chatting { .. } => false,
+        Standing::Answered { .. }
         | Standing::NoWork
         | Standing::Submitted { .. }
         | Standing::Judged { .. }
@@ -249,11 +276,11 @@ fn reminder(standing: &Standing) -> Option<&'static str> {
             handed_off: false,
             ..
         } => Some(ASK),
-        Standing::Designing { unheard: None, .. } => Some(ASK_REPLY),
+        Standing::Chatting { .. } => Some(ASK_REPLY),
         Standing::NothingAsked
         | Standing::Unanswered { .. }
         | Standing::Working { .. }
-        | Standing::Designing { .. }
+        | Standing::Answered { .. }
         | Standing::NoWork
         | Standing::Submitted { .. }
         | Standing::Judged { .. }
@@ -262,8 +289,7 @@ fn reminder(standing: &Standing) -> Option<&'static str> {
         | Standing::Split { .. }
         | Standing::WorkspaceFailed { .. }
         | Standing::RemoteUnreachable { .. }
-        | Standing::ClaimLost { .. }
-        | Standing::Replied { .. } => None,
+        | Standing::ClaimLost { .. } => None,
     }
 }
 
@@ -274,7 +300,9 @@ impl<P: RoostPorts> Keeper<P> {
         S: HarnessSession,
         A: Admittance<P::Board, P::Workspaces>,
     {
-        let (clock, pace) = (self.ports.clock(), self.ports.pace());
+        let clock = self.ports.clock();
+        let stretched = self.pace_now();
+        let pace = &stretched;
         self.ledger.begin_transcript();
         let mut turn = Box::pin(running.prompt(prompt));
         let mut idle = Idle {
@@ -356,18 +384,26 @@ impl<P: RoostPorts> Keeper<P> {
                 && renewed.is_none_or(|at| now.since(at) >= pace.renew)
             {
                 renewed = Some(now);
-                if let Duty::Working { item, .. } = self.ledger.record().duty
-                    && matches!(self.keep_hold(&item).await, Ok(Hold::Done | Hold::Lost))
-                {
-                    return Ending::ClaimLost;
+                if let Duty::Working { item, .. } = self.ledger.record().duty {
+                    match self.keep_hold(&item).await {
+                        Ok(Hold::Ours) | Err(_) => {}
+                        Ok(Hold::OursToEnd) => return Ending::Suspended,
+                        Ok(Hold::Done | Hold::Lost) => return Ending::ClaimLost,
+                    }
                 }
-                if let Some(thread) = &self.replying
-                    && !self.keep_reply(thread).await
-                {
+                if !self.keep_designer_holds().await {
                     return Ending::ClaimLost;
                 }
             }
         }
+    }
+
+    /// Renews the hold on the work a designer's session answers in. False once lost.
+    async fn keep_designer_holds(&self) -> bool {
+        if let Some((project, work)) = &self.chatting {
+            return self.keep_chat(project, work).await;
+        }
+        true
     }
 
     /// Whether the agent may be asked to carry on after a turn that left its item open.
@@ -422,11 +458,12 @@ impl<P: RoostPorts> Keeper<P> {
         let Duty::Working { item, .. } = self.ledger.record().duty else {
             return false;
         };
+        let pace = self.pace_now();
         let looks = Looks {
             quiet: watch.quiet,
             ran: watch.ran,
             patience,
-            pace: self.ports.pace(),
+            pace: &pace,
         };
         if let Ok(said) = seen.observed(&looks) {
             match self

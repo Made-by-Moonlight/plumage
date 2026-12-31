@@ -21,14 +21,17 @@ members = [
   "crates/client/testing",
   "crates/client/adapters/acp",
   "crates/client/adapters/api",
+  "crates/client/adapters/browser",
   "crates/client/adapters/bubblewrap",
   "crates/client/adapters/seatbelt",
   "crates/client/adapters/control",
   "crates/client/adapters/git",
   "crates/client/adapters/github",
+  "crates/client/adapters/gitlab",
   "crates/client/adapters/mcp",
   "crates/client/adapters/records",
   "crates/client/adapters/systemd",
+  "crates/client/adapters/homebrew",
   "crates/client/bridge",
   "crates/simulation",
   "apps/server",
@@ -40,7 +43,7 @@ members = [
 ]
 
 [workspace.package]
-version = "0.7.16"
+version = "0.0.0"
 edition = "2024"
 rust-version = "1.99"
 license = "MIT"
@@ -58,13 +61,16 @@ plumage-client-testing = { path = "crates/client/testing" }
 plumage-server = { path = "apps/server" }
 plumage-client-acp = { path = "crates/client/adapters/acp" }
 plumage-client-api = { path = "crates/client/adapters/api" }
+plumage-client-browser = { path = "crates/client/adapters/browser" }
 plumage-client-bubblewrap = { path = "crates/client/adapters/bubblewrap" }
 plumage-client-seatbelt = { path = "crates/client/adapters/seatbelt" }
 plumage-client-control = { path = "crates/client/adapters/control" }
 plumage-client-git = { path = "crates/client/adapters/git" }
 plumage-client-github = { path = "crates/client/adapters/github" }
+plumage-client-gitlab = { path = "crates/client/adapters/gitlab" }
 plumage-client-mcp = { path = "crates/client/adapters/mcp" }
 plumage-client-records = { path = "crates/client/adapters/records" }
+plumage-client-homebrew = { path = "crates/client/adapters/homebrew" }
 plumage-client-systemd = { path = "crates/client/adapters/systemd" }
 plumage-roost = { path = "apps/roost" }
 plumage-backend-sqlite = { path = "crates/backend/adapters/sqlite" }

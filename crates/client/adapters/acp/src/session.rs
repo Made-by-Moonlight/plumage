@@ -19,7 +19,7 @@ use crate::confinement::{Confinement, Launch};
 use crate::connection::{Answer, Connection, TurnRefused, read_messages, write_messages};
 use crate::leash::{
     IncompleteChild, LaunchError, Leash, TIME_TO_DRAIN, Tail, remove_scratch_of, with_identity,
-    with_toolchain,
+    with_plumage, with_toolchain,
 };
 use crate::lookup::{Program, Programs, is_program};
 use crate::permission::Gatekeeper;
@@ -93,6 +93,7 @@ impl Harness {
             toolchain: &launch.toolchain,
             login_files: &launch.harness.login_files,
             mcp_servers: &launch.mcp_servers,
+            command: launch.command.as_ref(),
             program,
             arguments: &arguments,
         };
@@ -109,6 +110,9 @@ impl Harness {
                 command.envs(build_env.iter().map(|var| (&var.name, &var.value)));
             }
             with_identity(command, &launch.identity);
+            if let Some(access) = &launch.command {
+                with_plumage(command, &launch.toolchain, access);
+            }
         };
         let (leash, mut child, lookout) = Leash::launch(confinement, &to_run, configure, witness)
             .map_err(|error| match error {

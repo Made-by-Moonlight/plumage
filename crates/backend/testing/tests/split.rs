@@ -5,15 +5,16 @@ mod split {
 
     use futures_executor::block_on;
     use plumage_backend_app::{
-        AddItem, AddItemError, ClaimItem, GetItem, NewItem, ReportChecks, Split, SplitItem,
-        SplitItemError, Submission, SubmitItem, SuggestItem,
+        AddItem, AddItemError, Change, ClaimItem, GetItem, ItemStore, NewItem, ReportChecks, Split,
+        SplitItem, SplitItemError, Submission, SubmitItem, SuggestItem,
     };
     use plumage_backend_domain::{
         Brief, CheckRuns, DefaultChecks, Item, ItemState, Lease, Links, ProgressNote, Task,
     };
     use plumage_backend_testing::{FixedClock, InMemoryItemStore};
     use plumage_kernel::{
-        CheckCommand, CommitId, ItemName, Outcome, PlumeName, Prose, RepoName, Title, UnixMillis,
+        CheckCommand, CommitId, ItemName, Outcome, PlumeName, ProjectId, Prose, RepoName, Title,
+        UnixMillis,
     };
 
     const LEASE: Lease = Lease {
@@ -217,6 +218,39 @@ mod split {
     }
 
     #[test]
+    fn a_part_is_about_the_repo_and_project_of_its_item_and_as_urgent() {
+        let world = World::holding("big");
+        let own = RepoName::parse("plumage").unwrap();
+        let other = RepoName::parse("plumage-design").unwrap();
+        let stored = block_on(world.store.list()).unwrap().remove(0);
+        let mut big = stored.item.clone();
+        big.priority = true;
+        big.brief.repo = Some(own.clone());
+        big.links.project = Some(ProjectId::parse("finch").unwrap());
+        block_on(world.store.apply(&[Change::to(big, Some(stored.revision))])).unwrap();
+        let elsewhere = NewItem {
+            brief: Brief {
+                repo: Some(other.clone()),
+                ..brief(true)
+            },
+            ..part("two")
+        };
+
+        world
+            .split("big", "tawny", vec![part("one"), elsewhere])
+            .unwrap();
+
+        let one = world.item("one").unwrap();
+        assert_eq!(one.brief.repo, Some(own));
+        assert!(one.priority);
+        let two = world.item("two").unwrap();
+        assert_eq!(two.brief.repo, Some(other));
+        for part in [one, two] {
+            assert_eq!(part.links.project, Some(ProjectId::parse("finch").unwrap()));
+        }
+    }
+
+    #[test]
     fn default_checks_fill_a_part_that_names_a_repo() {
         let mut world = World::holding("big");
         let repo = RepoName::parse("plumage").unwrap();
@@ -337,6 +371,7 @@ mod split {
             summary: Prose::parse("Done.").unwrap(),
             final_commit: Some(CommitId::parse(&"a".repeat(40)).unwrap()),
             verdict: None,
+            results: None,
         };
         block_on(submit.run(&name("big"), &plume("tawny"), &submission)).unwrap();
         let report = ReportChecks {

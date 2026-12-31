@@ -1,14 +1,14 @@
 use std::fmt::Display;
 
 use plumage_client_app::{
-    Card, CardState, CheckRun, ItemDetail, ProgressEntry, WorkResult, age_label, total_text,
+    Card, CardState, CheckRun, ItemDetail, ProgressEntry, Taking, WorkResult, age_label, total_text,
 };
-use plumage_kernel::{ItemEdit, UnixMillis};
+use plumage_kernel::{Decision, GateKind, ItemEdit, UnixMillis};
 
 use crate::commands::field_word;
 
-use crate::design::decision_text;
-use crate::questions::question_rows;
+use crate::markdown::plain;
+use crate::questions::{needs, question_rows};
 
 fn section(heading: &str, rows: impl IntoIterator<Item = Option<String>>) -> String {
     let body: String = rows.into_iter().flatten().collect();
@@ -96,11 +96,16 @@ fn run_rows(run: &CheckRun) -> [Option<String>; 2] {
 }
 
 fn scope_text(card: &Card, brief: &plumage_client_app::Brief) -> String {
+    let project = card
+        .project
+        .as_ref()
+        .map_or_else(|| "none".to_owned(), ToString::to_string);
     section(
         "Scope",
         [
             row("level", Some(&card.level)),
             row("priority", card.priority.then_some(&"yes")),
+            row("project", Some(&project)),
             row("repo", brief.repo.as_ref()),
             rows("reads", &brief.reads),
             row("base commit", brief.base_commit.as_ref()),
@@ -111,7 +116,7 @@ fn scope_text(card: &Card, brief: &plumage_client_app::Brief) -> String {
     )
 }
 
-pub fn item_text(item: &ItemDetail) -> String {
+pub fn item_text(item: &ItemDetail, happening: Option<&str>) -> String {
     let ItemDetail {
         now,
         card,
@@ -122,20 +127,26 @@ pub fn item_text(item: &ItemDetail) -> String {
         observed: _,
         result,
         questions,
+        answered_by: _,
         decision,
         edits,
         repos: _,
         sessions: _,
         cost: _,
         shared_design: _,
+        taking,
+        steps: _,
     } = item;
     [
         format!(
-            "{}: {}\n{}\n",
-            card.name,
+            "{} ({})\n{}\n",
             card.title.as_str(),
+            card.name,
             state(card, *now)
         ),
+        happening
+            .map(|words| format!("{words}\n"))
+            .unwrap_or_default(),
         withdrawn_text(card),
         waiting_text(item),
         status_text(item),
@@ -156,26 +167,27 @@ pub fn item_text(item: &ItemDetail) -> String {
             ],
         ),
         links_text(item),
-        decision
-            .as_ref()
-            .map(|decision| {
-                format!(
-                    "\nDecided in design thread {}\n{}",
-                    decision.id.thread(),
-                    decision_text(decision, *now)
-                )
-            })
-            .unwrap_or_default(),
+        decision.as_ref().map_or_else(Default::default, |decision| {
+            format!(
+                "\nDecided on work {}\n{}",
+                decision.id.work(),
+                decision_text(decision, *now)
+            )
+        }),
         section(
             "Questions",
             questions.iter().flat_map(|question| {
                 let asked = format!(
-                    "  {}, {} asked {} ago\n",
+                    "  {}, asked {} ago; {}\n",
                     question.id,
-                    question.asked_by(),
-                    age_label(*now, question.opening.at)
+                    age_label(*now, question.opening.at),
+                    needs(question)
                 );
-                std::iter::once(Some(asked)).chain(question_rows(question, *now))
+                std::iter::once(Some(asked)).chain(question_rows(
+                    question,
+                    item.answerer(&question.id),
+                    *now,
+                ))
             }),
         ),
         section(
@@ -184,8 +196,8 @@ pub fn item_text(item: &ItemDetail) -> String {
         ),
         result
             .as_ref()
-            .map(|result| result_text(result, card, *now))
-            .unwrap_or_default(),
+            .map_or_else(Default::default, |result| result_text(result, card, *now)),
+        taking_text(taking.as_ref(), *now),
         cost_text(item),
         section(
             "Edits",
@@ -213,7 +225,39 @@ fn links_text(item: &ItemDetail) -> String {
             row("decision", links.decision.as_ref()),
             row("decided in", links.decided_in.as_ref()),
             rows("issues", &links.issues.iter().collect::<Vec<_>>()),
+            design_row(card),
         ],
+    )
+}
+
+fn design_row(card: &Card) -> Option<String> {
+    let design = card.design.as_ref()?;
+    let state = if design.signed_off {
+        "it no longer holds the work".to_owned()
+    } else {
+        format!(
+            "held at the gate {} until a person signs it off",
+            GateKind::DesignSignOff.title()
+        )
+    };
+    Some(format!(
+        "  waits for design: {} in {}, {state}\n",
+        design.wait.name, design.wait.project
+    ))
+}
+
+fn taking_text(taking: Option<&Taking>, now: UnixMillis) -> String {
+    section(
+        "Time",
+        taking.into_iter().flat_map(|taking| {
+            [
+                Some(format!(
+                    "  first picked up {} ago\n",
+                    age_label(now, taking.started_at)
+                )),
+                Some(format!("  {}\n", taking.summary())),
+            ]
+        }),
     )
 }
 
@@ -252,14 +296,30 @@ fn status_text(item: &ItemDetail) -> String {
 }
 
 fn waiting_text(item: &ItemDetail) -> String {
+    let suspended = suspended_text(&item.card, item.now);
     let waits = item.waits_for_repos();
+    let person = item.needs_person_reason();
     section(
         "Waiting",
         [
+            row("needs a person", person.as_ref()),
+            row("why", suspended.as_ref()),
             row("why", waits.as_ref()),
             rows("given back", &item.given_back()),
+            rows("held back", &item.held_back()),
         ],
     )
+}
+
+fn suspended_text(card: &Card, now: UnixMillis) -> Option<String> {
+    let reason = card.suspended_reason()?;
+    Some(match &card.suspended {
+        Some(suspension) => format!(
+            "{reason} {} ago; no plume takes it until `plumage unsuspend`",
+            age_label(now, suspension.at)
+        ),
+        None => reason,
+    })
 }
 
 fn withdrawn_text(card: &Card) -> String {
@@ -288,18 +348,46 @@ fn edit_text(edit: &ItemEdit, now: UnixMillis) -> String {
         .collect()
 }
 
+fn decision_text(decision: &Decision, now: UnixMillis) -> String {
+    let latest = decision.latest();
+    let mut text = format!(
+        "  {}, {} decided {} ago\n",
+        decision.id,
+        decision.first.by,
+        age_label(now, decision.first.at)
+    );
+    let mut lines = vec![
+        row("decided", Some(&latest.ruling.decided)),
+        row("why", Some(&plain(latest.ruling.why.as_str()))),
+        rows("considered", &latest.ruling.considered),
+        row("answers", decision.answers.as_ref()),
+    ];
+    for earlier in decision.wordings().take(decision.edits.len()) {
+        lines.push(row("worded once", Some(&earlier.ruling.decided)));
+    }
+    if !decision.edits.is_empty() {
+        lines.push(Some(format!(
+            "    edited by {} {} ago\n",
+            latest.by,
+            age_label(now, latest.at)
+        )));
+    }
+    text.extend(lines.into_iter().flatten());
+    text
+}
+
 #[cfg(test)]
 mod tests {
     use plumage_client_app::{
-        Brief, Card, CardState, CheckRun, Checked, GaveUp, ItemDetail, Links, ProgressEntry,
-        RepoWanted, WorkResult,
+        Brief, Card, CardState, CheckRun, Checked, GaveUp, HeldBack, ItemDetail, Links,
+        ProgressEntry, RepoWanted, WorkResult,
     };
     use plumage_client_app::{RunCost, SharedDesign};
     use plumage_kernel::ItemCost;
     use plumage_kernel::{
         CommitId, Craft, Decision, FieldChange, ItemEdit, ItemField, ItemKind, ItemLevel, ItemName,
-        Micros, PlumeName, Recorded, Ruling, SessionCost, Tag, ThreadId, Title, TokenUsage,
-        UnixMillis, VerifyWhen, Withdrawal,
+        Micros, PlumeName, Recorded, Ruling, SessionCost, Suspension, Tag, Title, TokenUsage,
+        UnixMillis, VerifyWhen, Withdrawal, WorkId,
     };
 
     use plumage_client_app::ShownStatus;
@@ -313,10 +401,15 @@ mod tests {
             sessions: Vec::new(),
             cost: plumage_kernel::ItemCost::default(),
             shared_design: Vec::new(),
+            taking: None,
+            steps: Vec::new(),
             now: UnixMillis::new(120_000),
             card: Card {
                 given_up: Vec::new(),
+                held_back: Vec::new(),
                 after_merge: None,
+                merge_wait: None,
+                design: None,
                 name: ItemName::parse("token-rotation").unwrap(),
                 title: Title::parse("Rotate plume tokens daily").unwrap(),
                 kind: ItemKind::Work,
@@ -329,11 +422,16 @@ mod tests {
                 to_explain: None,
                 withdrawn: None,
                 waits_on_withdrawn: Vec::new(),
+                suspended: None,
+                waits_on_suspended: Vec::new(),
+                repo_gap: None,
                 needs: Vec::new(),
                 reworks: None,
                 decided_in: None,
+                project: None,
                 decision: None,
                 claimed_before: false,
+                picked_up_at: None,
                 priority: false,
             },
             brief: Brief::default(),
@@ -343,6 +441,7 @@ mod tests {
             observed: None,
             result: None,
             questions: Vec::new(),
+            answered_by: Vec::new(),
             decision: None,
             edits: Vec::new(),
             repos: Vec::new(),
@@ -373,7 +472,7 @@ mod tests {
         item.reported = Some(said(Phase::Building, "Writing the job.", None, 90));
         item.observed = Some(said(Phase::Stuck, "in a tool", Some("gone quiet"), 5));
 
-        let text = item_text(&item);
+        let text = item_text(&item, None);
 
         assert!(text.contains("Status\n"));
         assert!(text.contains("reported       building: Writing the job., 1 min ago"));
@@ -386,18 +485,18 @@ mod tests {
         let mut item = bare();
         item.observed = Some(said(Phase::Reading, "between tool calls", None, 2));
 
-        let text = item_text(&item);
+        let text = item_text(&item, None);
 
         assert!(text.contains("observed       reading: between tool calls, 2 s ago"));
         assert!(!text.contains("reported"));
-        assert!(!item_text(&bare()).contains("Status"));
+        assert!(!item_text(&bare(), None).contains("Status"));
     }
 
     #[test]
     fn prints_what_each_session_cost_and_says_so_when_one_reported_nothing() {
         let run = |tokens: Option<u64>, cost: SessionCost| RunCost {
             item: None,
-            thread: None,
+            work: None,
             plume: PlumeName::parse("wren").unwrap(),
             harness: "claude".to_owned(),
             model: Some("claude-sonnet-5-5".to_owned()),
@@ -419,7 +518,7 @@ mod tests {
             not_reported: 1,
         };
 
-        let text = item_text(&item);
+        let text = item_text(&item, None);
 
         assert!(text.contains("\nCost\n"));
         assert!(text.contains("wren, claude, claude-sonnet-5-5: tokens 41k, cost $0.09"));
@@ -435,7 +534,7 @@ mod tests {
     fn prints_design_shared_with_other_items_apart_from_the_total() {
         let mut item = bare();
         item.shared_design = vec![SharedDesign {
-            thread: ThreadId::parse("plume-identity").unwrap(),
+            work: WorkId::parse("plume-identity").unwrap(),
             items: 3,
             cost: ItemCost {
                 priced: Micros(120_000),
@@ -444,16 +543,61 @@ mod tests {
             },
         }];
 
-        let text = item_text(&item);
+        let text = item_text(&item, None);
 
         assert!(text.contains("\nCost\n"));
-        assert!(text.contains("design, shared with 3 items (not in the total): $0.12 + 1 not reported, in thread plume-identity"));
+        assert!(text.contains("design, shared with 3 items (not in the total): $0.12 + 1 not reported, on work plume-identity"));
         assert!(text.contains("total: $0.00"));
     }
 
     #[test]
+    fn says_a_design_that_holds_the_work_is_held_at_its_gate() {
+        let mut item = bare();
+        let wait = plumage_kernel::DesignWait {
+            project: "shop".parse().unwrap(),
+            name: "checkout".parse().unwrap(),
+        };
+        item.card.design = Some(Box::new(plumage_client_app::AwaitedDesign {
+            wait: wait.clone(),
+            signed_off: false,
+        }));
+        assert!(item_text(&item, None).contains(
+            "waits for design: checkout in shop, held at the gate Design sign-off until a person signs it off"
+        ));
+
+        item.card.design = Some(Box::new(plumage_client_app::AwaitedDesign {
+            wait,
+            signed_off: true,
+        }));
+        assert!(item_text(&item, None).contains("checkout in shop, it no longer holds the work"));
+    }
+
+    #[test]
+    fn says_that_the_project_is_suspended_or_which_suspended_work_it_needs() {
+        let mut item = bare();
+        item.now = UnixMillis::new(120_000);
+        item.card.state = CardState::Open;
+        item.card.waits_on_suspended =
+            vec![(ItemName::parse("song").unwrap(), "finch".parse().unwrap())];
+        assert!(item_text(&item, None).contains("Waits on song in finch, which is suspended"));
+        item.card.project = Some("wren".parse().unwrap());
+        item.card.suspended = Some(Box::new(Suspension {
+            by: PlumeName::parse("ana").unwrap(),
+            at: UnixMillis::new(0),
+            ends_sessions: false,
+        }));
+        assert!(
+            item_text(&item, None).contains(
+                "wren was suspended by ana 2 min ago; no plume takes it until `plumage unsuspend`"
+            ),
+            "{}",
+            item_text(&item, None)
+        );
+    }
+
+    #[test]
     fn prints_no_cost_for_an_item_no_session_worked_on() {
-        assert!(!item_text(&bare()).contains("Cost"));
+        assert!(!item_text(&bare(), None).contains("Cost"));
     }
 
     #[test]
@@ -485,7 +629,7 @@ mod tests {
             ],
         }];
         item.card.level = ItemLevel::Deep;
-        insta::assert_snapshot!(item_text(&item));
+        insta::assert_snapshot!(item_text(&item, None));
     }
 
     #[test]
@@ -495,15 +639,51 @@ mod tests {
             plume: PlumeName::parse("wren").unwrap(),
             until: UnixMillis::new(120_000 + 30 * 60_000),
         }];
-        insta::assert_snapshot!(item_text(&item), @r"
-        token-rotation: Rotate plume tokens daily
+        insta::assert_snapshot!(item_text(&item, None), @r"
+        Rotate plume tokens daily (token-rotation)
         unclaimed, added 2 min ago
 
         Waiting
-          given back     wren is not offered it for 30 min more, unless it changes first
+          given back     A plume that gave it up is not offered it for 30 min more, unless it changes first
 
         Scope
           level          standard
+          project        none
+        ");
+    }
+
+    #[test]
+    fn says_what_happens_to_work_no_plume_is_at() {
+        let merging = "merging token-rotation: waiting for its checks";
+        insta::assert_snapshot!(item_text(&bare(), Some(merging)), @"
+        Rotate plume tokens daily (token-rotation)
+        unclaimed, added 2 min ago
+        merging token-rotation: waiting for its checks
+
+        Scope
+          level          standard
+          project        none
+        ");
+    }
+
+    #[test]
+    fn says_which_work_a_held_back_item_waits_for() {
+        let mut item = bare();
+        item.card.held_back = vec![HeldBack {
+            plume: PlumeName::parse("wren").unwrap(),
+            until: UnixMillis::new(120_000 + 4 * 60_000),
+            behind: vec![ItemName::parse("other").unwrap()],
+        }];
+        insta::assert_snapshot!(item_text(&item, None), @r"
+        Rotate plume tokens daily (token-rotation)
+        unclaimed, waits for other to end
+
+        Waiting
+          held back      A plume put it back because it changes the same files as other; it is not offered it until that work ends, or after 4 min more
+
+        Scope
+          level          standard
+          project        none
         ");
     }
 
@@ -522,15 +702,16 @@ mod tests {
                 asked_at: None,
             },
         ];
-        insta::assert_snapshot!(item_text(&item), @r"
-        token-rotation: Rotate plume tokens daily
+        insta::assert_snapshot!(item_text(&item, None), @r"
+        Rotate plume tokens daily (token-rotation)
         unclaimed, added 2 min ago
 
         Waiting
-          why            it waits for a roost with every repo it needs; none asked for work lately in design (never); add a repo to a roost with `plumage repo add NAME REMOTE`
+          why            it waits for a machine with every repo it needs; none asked for work lately in design (never); add the repo with `plumage repo add NAME REMOTE`
 
         Scope
           level          standard
+          project        none
           repo           plumage
           reads          design
         ");
@@ -538,7 +719,7 @@ mod tests {
 
     #[test]
     fn prints_an_item_from_before_briefs() {
-        insta::assert_snapshot!(item_text(&bare()));
+        insta::assert_snapshot!(item_text(&bare(), None));
     }
 
     #[test]
@@ -568,13 +749,16 @@ mod tests {
                 reason: "The install trial runs on main".parse().unwrap(),
             },
         };
+        item.card.project = Some("finch".parse().unwrap());
         item.links = Links {
             parent: Some("auth-overhaul".parse().unwrap()),
             needs: vec!["clock-port".parse().unwrap()],
             reworks: Some("old-rotation".parse().unwrap()),
             decision: Some("docs/repo-design.md".parse().unwrap()),
             decided_in: Some("token-lives-d1".parse().unwrap()),
+            project: Some("finch".parse().unwrap()),
             issues: std::collections::BTreeSet::default(),
+            design: None,
         };
         item.decision = Some(Decision {
             id: "token-lives-d1".parse().unwrap(),
@@ -610,6 +794,23 @@ mod tests {
 
         item.questions = vec![answered("token-rotation", 1)];
 
-        insta::assert_snapshot!(item_text(&item));
+        insta::assert_snapshot!(item_text(&item, None));
+    }
+
+    #[test]
+    fn says_who_answered_each_question_and_that_an_agent_did_for_a_person() {
+        use plumage_kernel::{Giver, QuestionId};
+        let mut item = bare();
+        item.questions = vec![answered("token-rotation", 1)];
+        assert!(!item_text(&item, None).contains("answered by"));
+        let question = QuestionId::of(&ItemName::parse("token-rotation").unwrap(), 1);
+        item.answered_by = vec![(
+            question,
+            Giver::Agent {
+                plume: PlumeName::parse("kite").unwrap(),
+                for_person: Some(PlumeName::parse("tawny").unwrap()),
+            },
+        )];
+        assert!(item_text(&item, None).contains("answered by    kite, an agent, for tawny"));
     }
 }

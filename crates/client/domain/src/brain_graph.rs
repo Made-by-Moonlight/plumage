@@ -127,16 +127,14 @@ pub fn build_graph(view: &BrainView, scope: &Scope) -> Graph {
         Scope::Clusters(by) => Some(*by),
         Scope::Neighbourhood { .. } | Scope::Everything => None,
     };
-    let groups: Vec<String> = by
-        .map(|by| {
-            shown
-                .iter()
-                .filter_map(|entry| group_key(entry, by))
-                .collect::<BTreeSet<_>>()
-                .into_iter()
-                .collect()
-        })
-        .unwrap_or_default();
+    let groups: Vec<String> = by.map_or_else(Vec::new, |by| {
+        shown
+            .iter()
+            .filter_map(|entry| group_key(entry, by))
+            .collect::<BTreeSet<_>>()
+            .into_iter()
+            .collect()
+    });
     let index: BTreeMap<&EntryName, usize> = shown
         .iter()
         .enumerate()

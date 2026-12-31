@@ -10,7 +10,8 @@ mod curation {
         WithdrawItemError,
     };
     use plumage_backend_domain::{
-        Asking, Assignee, Brief, DefaultChecks, Item, ItemChanges, Lease, Links, Statement, Task,
+        Asking, Assignee, Brief, DefaultChecks, Item, ItemChanges, Lease, Links, Listing,
+        Statement, Task,
     };
     use plumage_backend_testing::{FixedClock, InMemoryItemStore};
     use plumage_kernel::ItemField;
@@ -322,6 +323,66 @@ mod curation {
     }
 
     #[test]
+    fn a_withdrawn_item_once_claimed_is_removed_from_the_board_and_keeps_its_history() {
+        let world = World::new();
+        world.add("taken", &[]);
+        world.add("needy", &["taken"]);
+        world.claim("taken", "tawny").unwrap();
+        world.clock.advance(Duration::from_mins(5));
+        world.withdraw("taken", "kit").unwrap();
+        assert!(matches!(
+            world.delete(&["taken"]),
+            Err(DeleteItemsError::NeededBy { item, by }) if item == name("taken") && by == [name("needy")]
+        ));
+        world.delete(&["needy"]).unwrap();
+        world.delete(&["taken"]).unwrap();
+        world.delete(&["taken"]).unwrap();
+        let board = block_on(
+            plumage_backend_app::ListBoard {
+                store: &world.store,
+                clock: &world.clock,
+            }
+            .run(),
+        )
+        .unwrap();
+        assert_eq!(board.items.len(), 0);
+        let kept = block_on(world.store.list()).unwrap();
+        assert_eq!(kept.len(), 1);
+        assert!(kept[0].item.listing == Listing::Removed && kept[0].item.claimed_before);
+    }
+
+    #[test]
+    fn a_withdrawn_item_goes_after_the_item_that_needed_it_was_removed_first() {
+        let world = World::new();
+        world.add("first", &[]);
+        world.add("second", &["first"]);
+        for raw in ["first", "second"] {
+            world.claim(raw, "tawny").unwrap();
+            world.clock.advance(Duration::from_mins(5));
+            world.withdraw(raw, "kit").unwrap();
+        }
+        world.delete(&["second"]).unwrap();
+        world.delete(&["first"]).unwrap();
+        let kept = block_on(world.store.list()).unwrap();
+        assert!(kept.iter().all(|one| one.item.listing == Listing::Removed));
+    }
+
+    #[test]
+    fn removing_a_claimed_and_an_unclaimed_item_together_hides_one_and_deletes_the_other() {
+        let world = World::new();
+        world.add("first", &[]);
+        world.add("second", &["first"]);
+        world.claim("first", "tawny").unwrap();
+        world.clock.advance(Duration::from_mins(5));
+        world.withdraw("first", "kit").unwrap();
+        world.delete(&["first", "second"]).unwrap();
+        let kept = block_on(world.store.list()).unwrap();
+        assert_eq!(kept.len(), 1);
+        assert_eq!(kept[0].item.name, name("first"));
+        assert_eq!(kept[0].item.listing, Listing::Removed);
+    }
+
+    #[test]
     fn an_item_waiting_for_an_answer_or_done_is_not_withdrawn_or_edited() {
         let world = World::new();
         world.add("asked", &[]);
@@ -368,5 +429,96 @@ mod curation {
             world.edit("first", "kit", &checks("x")),
             Err(EditItemError::AlreadyDone)
         ));
+        assert_eq!(
+            WithdrawItemError::AlreadyDone.to_string(),
+            "this item is done and merged"
+        );
+    }
+
+    #[test]
+    fn done_work_that_waits_to_be_merged_can_be_withdrawn_and_keeps_its_history() {
+        let world = World::new();
+        world.add("first", &[]);
+        let mut stored = block_on(world.store.get(&name("first"))).unwrap().unwrap();
+        stored.item.state =
+            plumage_backend_domain::ItemState::Done(plumage_backend_domain::Completion {
+                craft: None,
+                by: plume("tawny"),
+                at: UnixMillis::new(1),
+                verdict: None,
+            });
+        stored.item.claimed_before = true;
+        stored.item.merge_wait = Some(Box::new(plumage_kernel::MergeWait {
+            why: "guarded".parse().unwrap(),
+            pull_request: "https://forge.test/pull/1".parse().unwrap(),
+            gate: None,
+        }));
+        block_on(world.store.update(&stored.item, stored.revision)).unwrap();
+
+        world.withdraw("first", "kit").unwrap();
+
+        let after = block_on(world.store.get(&name("first")))
+            .unwrap()
+            .unwrap()
+            .item;
+        assert!(matches!(
+            after.state,
+            plumage_backend_domain::ItemState::Done(_)
+        ));
+        assert!(after.claimed_before);
+        assert_eq!(after.merge_wait, None);
+        assert_eq!(after.withdrawn.unwrap().by, plume("kit"));
+    }
+
+    #[test]
+    fn the_board_lists_removed_done_work_withdrawn_for_a_closed_pull_request_apart_from_its_items()
+    {
+        let world = World::new();
+        for raw in ["closed", "other"] {
+            world.add(raw, &[]);
+            let mut stored = block_on(world.store.get(&name(raw))).unwrap().unwrap();
+            stored.item.state =
+                plumage_backend_domain::ItemState::Done(plumage_backend_domain::Completion {
+                    craft: None,
+                    by: plume("tawny"),
+                    at: UnixMillis::new(1),
+                    verdict: None,
+                });
+            stored.item.claimed_before = true;
+            stored.item.merge_wait = Some(Box::new(plumage_kernel::MergeWait {
+                why: "guarded".parse().unwrap(),
+                pull_request: "https://forge.test/pull/1".parse().unwrap(),
+                gate: None,
+            }));
+            block_on(world.store.update(&stored.item, stored.revision)).unwrap();
+        }
+        let withdraw = WithdrawItem {
+            store: &world.store,
+            clock: &world.clock,
+        };
+        block_on(withdraw.run(
+            &name("closed"),
+            &plume("kit"),
+            &Remark::pull_request_closed(),
+        ))
+        .unwrap();
+        world.withdraw("other", "kit").unwrap();
+        let listed = || {
+            block_on(
+                ListBoard {
+                    store: &world.store,
+                    clock: &world.clock,
+                }
+                .run(),
+            )
+            .unwrap()
+        };
+        assert_eq!(listed().removed_after_closed_pull, []);
+
+        world.delete(&["closed", "other"]).unwrap();
+
+        let board = listed();
+        assert_eq!(board.items.len(), 0);
+        assert_eq!(board.removed_after_closed_pull, [name("closed")]);
     }
 }

@@ -103,7 +103,7 @@ impl<B: BoardApi + BrainApi, W: Workspaces> AgentSession<B, W> {
             paths: learn.paths,
             tags: learn.tags,
             links: learn.links,
-            confirmed_by: commit,
+            confirmed_by: Some(commit),
         };
         let base = self.seen_entries.get(&learn.name).cloned();
         let author = self.brain_author(item);
@@ -162,9 +162,9 @@ impl<B: BoardApi + BrainApi, W: Workspaces> AgentSession<B, W> {
         if let Stage::Over(_) = self.stage {
             return Err(BrainCallError::SessionOver);
         }
-        if let Some(thread) = &self.replying {
+        if let Some(brief) = &self.chatting {
             return Ok(Context::Design {
-                item: ItemName::from_thread(thread),
+                item: ItemName::from_work(&brief.work.id),
                 default_repo: self.seat.repo.name.clone(),
             });
         }

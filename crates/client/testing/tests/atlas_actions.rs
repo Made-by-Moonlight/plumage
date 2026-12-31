@@ -4,11 +4,11 @@ mod atlas_actions {
 
     use futures_executor::block_on;
     use plumage_client_app::{
-        AtlasActions, BoardActions, BoardApiError, DesignActions, DesignApiError, Draft,
-        LoadClustersError, LoadFocusError, LoadLineageError, NewThread,
+        AtlasActions, BoardActions, BoardApiError, Draft, LoadClustersError, LoadFocusError,
+        LoadLineageError,
     };
     use plumage_client_domain::{Brief, Links};
-    use plumage_client_testing::{FakeBoardApi, FakeClock, FakeDesignApi, InjectedFault};
+    use plumage_client_testing::{FakeBoardApi, FakeClock, InjectedFault};
     use plumage_kernel::{
         Fault, ItemName, Outcome, PlumeName, PlumePresence, PlumeRole, Ruling, Tag, Title,
         UnixMillis,
@@ -60,7 +60,6 @@ mod atlas_actions {
 
     struct Atlas {
         board: FakeBoardApi,
-        design: FakeDesignApi,
     }
 
     impl Atlas {
@@ -68,7 +67,6 @@ mod atlas_actions {
             let clock = FakeClock::at(NOW);
             Self {
                 board: FakeBoardApi::leasing(&clock, std::time::Duration::from_secs(600)),
-                design: FakeDesignApi::new(&clock),
             }
         }
 
@@ -77,11 +75,8 @@ mod atlas_actions {
                 .unwrap();
         }
 
-        fn actions(&self) -> AtlasActions<'_, FakeBoardApi, FakeDesignApi> {
-            AtlasActions {
-                board: &self.board,
-                design: &self.design,
-            }
+        fn actions(&self) -> AtlasActions<'_, FakeBoardApi> {
+            AtlasActions { board: &self.board }
         }
     }
 
@@ -233,28 +228,24 @@ mod atlas_actions {
         ));
     }
 
-    fn decided(atlas: &Atlas) -> plumage_kernel::Decision {
-        let designing = DesignActions { api: &atlas.design };
-        let thread = block_on(designing.start(&NewThread {
-            reads: Vec::new(),
-            title: Some(Title::parse("Token lives").unwrap()),
-            tags: Vec::new(),
-            repo: None,
-            by: tawny(),
-            first: None,
-            follows: Vec::new(),
-        }))
-        .unwrap();
-        block_on(designing.decide(
-            &thread.id,
-            &tawny(),
-            &Ruling {
-                decided: "Tokens live a day.".parse().unwrap(),
-                why: "A leak lasts no longer.".parse().unwrap(),
-                considered: Vec::new(),
+    fn decided() -> plumage_kernel::Decision {
+        plumage_kernel::Decision {
+            id: plumage_kernel::DecisionId::of(
+                &plumage_kernel::WorkId::parse("tokens").unwrap(),
+                1,
+            ),
+            answers: None,
+            first: plumage_kernel::Recorded {
+                by: tawny(),
+                at: NOW,
+                ruling: Ruling {
+                    decided: "Tokens live a day.".parse().unwrap(),
+                    why: "A leak lasts no longer.".parse().unwrap(),
+                    considered: Vec::new(),
+                },
             },
-        ))
-        .unwrap()
+            edits: Vec::new(),
+        }
     }
 
     #[test]
@@ -262,24 +253,13 @@ mod atlas_actions {
         let atlas = Atlas::new();
         atlas.add("rotate", &[]);
         atlas.add("unrelated", &[]);
-        let decision = decided(&atlas);
+        let decision = decided();
         atlas.board.carry_out(&name("rotate"), &decision);
         let lineage = block_on(atlas.actions().lineage()).unwrap();
         assert_eq!(lineage.decisions.len(), 1);
         assert_eq!(lineage.decisions[0].id, decision.id);
         assert_eq!(lineage.decisions[0].work, [name("rotate")]);
         assert_eq!(lineage.work.len(), 2);
-    }
-
-    #[test]
-    fn lineage_keeps_a_decision_no_work_carries_out() {
-        let atlas = Atlas::new();
-        let decision = decided(&atlas);
-        let lineage = block_on(atlas.actions().lineage()).unwrap();
-        assert_eq!(lineage.decisions.len(), 1);
-        assert_eq!(lineage.decisions[0].id, decision.id);
-        assert_eq!(lineage.decisions[0].work, Vec::new());
-        assert_eq!(lineage.work, Vec::new());
     }
 
     #[test]
@@ -299,26 +279,6 @@ mod atlas_actions {
         assert!(matches!(
             block_on(atlas.actions().lineage()),
             Err(LoadLineageError::ServerMisbehaved(Some(_)))
-        ));
-        atlas.design.fail_next(DesignApiError::Unreachable(fault()));
-        assert!(matches!(
-            block_on(atlas.actions().lineage()),
-            Err(LoadLineageError::ServerUnreachable(_))
-        ));
-        atlas.design.fail_next(DesignApiError::BoardUnavailable);
-        assert!(matches!(
-            block_on(atlas.actions().lineage()),
-            Err(LoadLineageError::BoardUnavailable)
-        ));
-        atlas.design.fail_next(DesignApiError::BadResponse(fault()));
-        assert!(matches!(
-            block_on(atlas.actions().lineage()),
-            Err(LoadLineageError::ServerMisbehaved(Some(_)))
-        ));
-        atlas.design.fail_next(DesignApiError::Contended);
-        assert!(matches!(
-            block_on(atlas.actions().lineage()),
-            Err(LoadLineageError::ServerMisbehaved(None))
         ));
     }
 

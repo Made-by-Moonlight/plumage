@@ -1,16 +1,24 @@
 import 'dart:async';
 
 import 'package:core_bridge/core_bridge.dart';
+import 'package:core_bridge/core_bridge.dart' as core show updates;
 import 'package:material_ui/material_ui.dart';
 
 import 'app_shell.dart';
 import 'atlas_screen.dart';
 import 'brain_desk.dart';
 import 'brain_screen.dart';
-import 'design_screen.dart';
 import 'failures.dart';
+import 'feature_page.dart';
 import 'item_sheet.dart';
+import 'piece_pages.dart';
+import 'project_screen.dart';
+import 'plume_watch_screen.dart';
+import 'plumes_screen.dart';
 import 'settings_screen.dart';
+import 'updates.dart';
+
+const plumesRefresh = Duration(seconds: 3);
 
 class HomePage extends StatefulWidget {
   const HomePage({
@@ -30,7 +38,10 @@ class _HomePageState extends State<HomePage> {
   BoardClient? client;
   BoardDto? board;
   BoardFailure? boardFailure;
-  DesignDto? design;
+  UnderWayDto? underWay;
+  BoardFailure? underWayFailure;
+  QuestionsDto? questions;
+  int designSignOffs = 0;
   BoardFailure? designFailure;
   ClustersDto? clusters;
   BoardFailure? atlasFailure;
@@ -40,17 +51,41 @@ class _HomePageState extends State<HomePage> {
   bool isStarting = false;
   String? startFailure;
   StreamSubscription<BoardPulse>? pulses;
+  Timer? plumesTimer;
   bool isLoading = false;
   bool isStale = false;
+  int revision = 0;
 
   @override
   void initState() {
     super.initState();
     unawaited(start());
+    plumesTimer = Timer.periodic(
+      plumesRefresh,
+      (_) => unawaited(loadPlumesIfIdle()),
+    );
+  }
+
+  Future<void> loadPlumesIfIdle() async {
+    final current = client;
+    if (current != null && !isLoading) {
+      await loadPlumes(current);
+    }
+  }
+
+  Future<String?> resumeAll() async {
+    final current = client;
+    if (current == null) {
+      return 'Plumage is not connected.';
+    }
+    final failure = await _ClientPausing.run(current.resumeRoost);
+    await load();
+    return failure;
   }
 
   @override
   void dispose() {
+    plumesTimer?.cancel();
     unawaited(pulses?.cancel());
     super.dispose();
   }
@@ -65,6 +100,7 @@ class _HomePageState extends State<HomePage> {
           designFailure = connectFailure;
           atlasFailure = connectFailure;
           plumesFailure = connectFailure;
+          underWayFailure = connectFailure;
         });
       }
       return;
@@ -89,11 +125,16 @@ class _HomePageState extends State<HomePage> {
         isStale = false;
         await Future.wait([
           loadBoard(current),
-          loadDesign(current),
+          loadUnderWay(current),
+          loadQuestions(current),
+          loadSignOffs(current),
           loadAtlas(current),
           loadPlumes(current),
         ]);
       } while (isStale && mounted);
+      if (mounted) {
+        setState(() => revision += 1);
+      }
     } finally {
       isLoading = false;
     }
@@ -117,6 +158,24 @@ class _HomePageState extends State<HomePage> {
           boardFailure = failure;
           serverHere = here;
         });
+      }
+    }
+  }
+
+  Future<void> loadUnderWay(BoardClient current) async {
+    try {
+      final loaded = await current.underWay();
+      if (mounted) {
+        setState(() {
+          underWay = loaded;
+          underWayFailure = null;
+        });
+      }
+    } on UnderWayFailure catch (failure) {
+      if (mounted) {
+        setState(
+          () => underWayFailure = boardFailureOfUnderWay(failure.problem),
+        );
       }
     }
   }
@@ -145,12 +204,12 @@ class _HomePageState extends State<HomePage> {
     }
   }
 
-  Future<void> loadDesign(BoardClient current) async {
+  Future<void> loadQuestions(BoardClient current) async {
     try {
-      final loaded = await current.design();
+      final loaded = await current.questions();
       if (mounted) {
         setState(() {
-          design = loaded;
+          questions = loaded;
           designFailure = null;
         });
       }
@@ -158,6 +217,23 @@ class _HomePageState extends State<HomePage> {
       if (mounted) {
         setState(() => designFailure = failure);
       }
+    }
+  }
+
+  Future<void> loadSignOffs(BoardClient current) async {
+    try {
+      final loaded = await current.listProjects(archived: false);
+      if (mounted) {
+        setState(() {
+          designSignOffs = [
+            for (final project in loaded)
+              for (final work in project.open)
+                if (!work.archived) work.awaitingSignOff.length,
+          ].fold(0, (sum, count) => sum + count);
+        });
+      }
+    } on ProjectFailure {
+      return;
     }
   }
 
@@ -199,18 +275,27 @@ class _HomePageState extends State<HomePage> {
       server: widget.server,
       board: board,
       boardFailure: boardFailure,
-      design: design,
+      underWay: underWay,
+      underWayFailure: underWayFailure,
+      questions: questions,
+      designSignOffs: designSignOffs,
       designFailure: designFailure,
       clusters: clusters,
       atlasFailure: atlasFailure,
       plumes: plumes,
       plumesFailure: plumesFailure,
-      desk: ClientDesk(client: () => client, reload: load),
+      projectDesk: ClientProjectDesk(client: () => client, reload: load),
+      revision: revision,
       boardDesk: ClientBoardDesk(client: () => client, reload: load),
       atlasDesk: ClientAtlasDesk(client: () => client),
       pricesDesk: ClientPricesDesk(client: () => client),
+      limitDesk: ClientPlumeLimitDesk(client: () => client, reload: loadPlumes),
+      watchDesk: ClientPlumeWatchDesk(client: () => client),
       brainDesk: ClientBrainDesk(client: () => client),
       brainRefresh: brainRefresh,
+      projectRefresh: brainRefresh,
+      updatesDesk: const ClientUpdatesDesk(),
+      onResume: resumeAll,
       offer: StartOffer(
         server: serverHere,
         isStarting: isStarting,
@@ -222,30 +307,15 @@ class _HomePageState extends State<HomePage> {
   }
 }
 
-DesignProblem designProblemOf(AnswerProblem problem) => switch (problem) {
-  AnswerProblem.blank => DesignProblem.blank,
-  AnswerProblem.tooLong => DesignProblem.tooLong,
-  AnswerProblem.unreadable => DesignProblem.unreadable,
-  AnswerProblem.questionGone => DesignProblem.questionGone,
-  AnswerProblem.alreadyAnswered => DesignProblem.alreadyAnswered,
-  AnswerProblem.withdrawn => DesignProblem.withdrawn,
-  AnswerProblem.contextAlreadyWanted => DesignProblem.alreadyAnswered,
-  AnswerProblem.contended => DesignProblem.contended,
-  AnswerProblem.runtimeUnavailable => DesignProblem.runtimeUnavailable,
-  AnswerProblem.serverUnreachable => DesignProblem.serverUnreachable,
-  AnswerProblem.boardUnavailable => DesignProblem.boardUnavailable,
-  AnswerProblem.serverMisbehaved => DesignProblem.serverMisbehaved,
-};
-
-class ClientDesk implements DesignDesk {
-  const ClientDesk({required this.client, required this.reload});
+class ClientProjectDesk implements ProjectDesk {
+  const ClientProjectDesk({required this.client, required this.reload});
 
   final BoardClient? Function() client;
   final Future<void> Function() reload;
 
-  static const away = DesignFailure(problem: DesignProblem.serverUnreachable);
+  static const away = ProjectFailure(problem: ProjectProblem.serverUnreachable);
 
-  Future<DesignFailure?> call(
+  Future<ProjectFailure?> call(
     Future<void> Function(BoardClient client) action,
   ) async {
     final current = client();
@@ -254,108 +324,216 @@ class ClientDesk implements DesignDesk {
     }
     try {
       await action(current);
-    } on DesignFailure catch (failure) {
+    } on ProjectFailure catch (failure) {
       return failure;
-    } on AnswerFailure catch (failure) {
-      return DesignFailure(
-        problem: designProblemOf(failure.problem),
-        by: failure.settledBy,
-      );
     }
     unawaited(reload());
     return null;
   }
 
   @override
-  Future<Started> startThread(
-    String first,
-    String tags, {
-    List<String> follows = const [],
+  Future<Set<String>> folded(String project) async {
+    try {
+      return (await foldedThreads(project: project)).toSet();
+    } on FoldsFailure {
+      return {};
+    }
+  }
+
+  @override
+  Future<void> fold(
+    String project,
+    String work, {
+    required bool isFolded,
   }) async {
-    String? started;
-    final failure = await call((client) async {
-      started = await client.startThread(
-        first: first,
-        tags: tags,
-        follows: follows,
+    try {
+      await foldThread(project: project, work: work, folded: isFolded);
+    } on FoldsFailure {
+      return;
+    }
+  }
+
+  @override
+  Future<ProjectList> list({bool archived = false}) async {
+    final current = client();
+    if (current == null) {
+      return (projects: null, failure: away);
+    }
+    try {
+      return (
+        projects: await current.listProjects(archived: archived),
+        failure: null,
       );
-    });
-    return (thread: started, failure: failure);
+    } on ProjectFailure catch (failure) {
+      return (projects: null, failure: failure);
+    }
   }
 
   @override
-  Future<Started> openBigPicture() async {
-    String? opened;
-    final failure = await call((client) async {
-      opened = await client.openBigPicture();
-    });
-    return (thread: opened, failure: failure);
+  Future<ProjectRead> read(
+    String project, {
+    String? only,
+    bool archived = false,
+  }) async {
+    final current = client();
+    if (current == null) {
+      return (project: null, failure: away);
+    }
+    try {
+      return (
+        project: await current.readProject(
+          project: project,
+          only: only,
+          archived: archived,
+        ),
+        failure: null,
+      );
+    } on ProjectFailure catch (failure) {
+      return (project: null, failure: failure);
+    }
   }
 
   @override
-  Future<DesignFailure?> rename(String thread, String title) =>
-      call((client) => client.renameThread(thread: thread, title: title));
+  Future<ProjectStarted> start(String title) async {
+    final current = client();
+    if (current == null) {
+      return (project: null, failure: away);
+    }
+    try {
+      final started = await current.startProject(title: title);
+      unawaited(reload());
+      return (project: started, failure: null);
+    } on ProjectFailure catch (failure) {
+      return (project: null, failure: failure);
+    }
+  }
 
   @override
-  Future<DesignFailure?> switchAgent(String thread, {required bool on}) =>
-      call((client) => client.switchDesignAgent(thread: thread, on_: on));
-
-  @override
-  Future<DesignFailure?> accept(
-    String proposal,
-    RulingInput? edited, {
-    bool replace = false,
-    List<LabelsInput> labels = const [],
+  Future<ProjectFailure?> say(
+    String project,
+    String? work,
+    String text,
+    List<ImageDto> images, {
+    String? question,
   }) => call(
-    (client) => client.acceptProposal(
-      proposal: proposal,
-      edited: edited,
-      replace: replace,
-      labels: labels,
+    (client) => client.sayInProject(
+      project: project,
+      work: work,
+      question: question,
+      text: text,
+      images: images,
     ),
   );
 
   @override
-  Future<DesignFailure?> putAside(String proposal) =>
-      call((client) => client.discardProposal(proposal: proposal));
-
-  @override
-  Future<DesignFailure?> say(String thread, String text) =>
-      call((client) => client.say(thread: thread, text: text));
-
-  @override
-  Future<DesignFailure?> close(String thread, {required bool reopen}) =>
-      call((client) => client.closeThread(thread: thread, reopen: reopen));
-
-  @override
-  Future<DesignFailure?> decide(String thread, RulingInput ruling) =>
-      call((client) => client.recordDecision(thread: thread, ruling: ruling));
-
-  @override
-  Future<DesignFailure?> edit(String decision, RulingInput ruling) =>
-      call((client) => client.editDecision(decision: decision, ruling: ruling));
-
-  @override
-  Future<DesignFailure?> draft(String thread, DraftInput draft) =>
-      call((client) => client.draftWork(thread: thread, draft: draft));
-
-  @override
-  Future<DesignFailure?> discard(String thread, String name) =>
-      call((client) => client.discardDraft(thread: thread, name: name));
-
-  @override
-  Future<SentItems> send(String thread) async {
-    var items = <String>[];
-    final failure = await call((client) async {
-      items = await client.sendDrafts(thread: thread);
-    });
-    return (items: items, failure: failure);
+  Future<ProjectFailure?> checkImage(ImageDto image) async {
+    final current = client();
+    if (current == null) {
+      return away;
+    }
+    try {
+      await current.checkChatImage(image: image);
+    } on ProjectFailure catch (failure) {
+      return failure;
+    }
+    return null;
   }
 
   @override
-  Future<DesignFailure?> moreContext(String question) => call(
-    (client) => client.requestContext(questionId: question, missing: ''),
+  Future<ProjectArchived> archive(
+    String project,
+    List<String> work, {
+    bool anyway = false,
+  }) async {
+    final current = client();
+    if (current == null) {
+      return (waiting: const <String>[], failure: away);
+    }
+    try {
+      final waiting = await current.archiveWork(
+        project: project,
+        work: work,
+        anyway: anyway,
+      );
+      if (waiting.isEmpty) {
+        unawaited(reload());
+      }
+      return (waiting: waiting, failure: null);
+    } on ProjectFailure catch (failure) {
+      return (waiting: const <String>[], failure: failure);
+    }
+  }
+
+  @override
+  Future<ProjectFailure?> restore(String project, List<String> work) =>
+      call((client) => client.restoreWork(project: project, work: work));
+
+  @override
+  Future<ProjectFailure?> removeWork(String project, String work) =>
+      call((client) => client.removeWork(project: project, work: work));
+
+  @override
+  Future<ProjectFailure?> signOffDesign(
+    String project,
+    String name,
+    int version,
+  ) => call(
+    (client) =>
+        client.signOffDesign(project: project, name: name, version: version),
   );
+
+  @override
+  Future<ProjectFailure?> changeMergeGates(
+    String project,
+    GateOperation operation,
+    String gate,
+    int place,
+  ) => call(
+    (client) => client.changeMergeGates(
+      project: project,
+      operation: operation,
+      gate: gate,
+      place: place,
+    ),
+  );
+
+  @override
+  Future<ProjectFailure?> setAerieAllowed(
+    String project,
+    String kind,
+    bool allowed,
+  ) => call(
+    (client) =>
+        client.setAerieAllowed(project: project, kind: kind, allowed: allowed),
+  );
+
+  @override
+  Future<ProjectFailure?> suspendProject(
+    String project, {
+    required bool suspend,
+  }) => call(
+    (client) => suspend
+        ? client.suspendProject(project: project)
+        : client.unsuspendProject(project: project),
+  );
+
+  @override
+  Future<ProjectFailure?> acceptProposal(String project, String proposal) =>
+      call(
+        (client) =>
+            client.acceptChatProposal(project: project, proposal: proposal),
+      );
+
+  @override
+  Future<ProjectFailure?> discardProposal(String project, String proposal) =>
+      call(
+        (client) =>
+            client.discardChatProposal(project: project, proposal: proposal),
+      );
+
+  @override
+  Future<ProjectFailure?> removeProject(String project) =>
+      call((client) => client.removeProject(project: project));
 }
 
 class ClientBoardDesk implements BoardDesk {
@@ -396,6 +574,137 @@ class ClientBoardDesk implements BoardDesk {
     } on CurateFailure catch (failure) {
       return (item: null, failure: failure);
     }
+  }
+
+  @override
+  Future<FeatureOpened> openFeature(String name) async {
+    final current = client();
+    if (current == null) {
+      return (
+        page: null,
+        failure: const FeaturePageFailure(
+          problem: FeaturePageProblem.serverUnreachable,
+        ),
+      );
+    }
+    try {
+      return (page: await current.featurePage(name: name), failure: null);
+    } on FeaturePageFailure catch (failure) {
+      return (page: null, failure: failure);
+    }
+  }
+
+  @override
+  Future<PiecesOpened> openPieces(String feature) async {
+    final current = client();
+    if (current == null) {
+      return (
+        pieces: null,
+        failure: const FeaturePageFailure(
+          problem: FeaturePageProblem.serverUnreachable,
+        ),
+      );
+    }
+    try {
+      return (
+        pieces: await current.featurePieces(feature: feature),
+        failure: null,
+      );
+    } on FeaturePageFailure catch (failure) {
+      return (pieces: null, failure: failure);
+    }
+  }
+
+  @override
+  Future<PieceOpened> openPiece(String piece, String feature) async {
+    final current = client();
+    if (current == null) {
+      return (
+        piece: null,
+        failure: const FeaturePageFailure(
+          problem: FeaturePageProblem.serverUnreachable,
+        ),
+      );
+    }
+    try {
+      return (
+        piece: await current.piece(piece: piece, feature: feature),
+        failure: null,
+      );
+    } on FeaturePageFailure catch (failure) {
+      return (piece: null, failure: failure);
+    }
+  }
+
+  @override
+  Future<SessionOpened> readSession(
+    String plume,
+    int began,
+    String title,
+  ) async {
+    final current = client();
+    if (current == null) {
+      return (watched: null, failed: true);
+    }
+    try {
+      return (
+        watched: await current.readSession(
+          plume: plume,
+          began: began,
+          title: title,
+        ),
+        failed: false,
+      );
+    } on BoardFailure {
+      return (watched: null, failed: true);
+    }
+  }
+
+  @override
+  Future<PlannedOpened> openPlanned(String? only, String? aim) async {
+    final current = client();
+    if (current == null) {
+      return (
+        planned: null,
+        failure: const PlannedFailure(
+          problem: PlannedProblem.serverUnreachable,
+        ),
+      );
+    }
+    try {
+      return (
+        planned: await current.planned(only: only, aim: aim),
+        failure: null,
+      );
+    } on PlannedFailure catch (failure) {
+      return (planned: null, failure: failure);
+    }
+  }
+
+  @override
+  Future<CurateFailure?> aimFor(String name, bool on) =>
+      call((client) => client.aimFor(name: name, on_: on));
+
+  @override
+  Future<ProjectFailure?> setIdeaLevel(
+    String project,
+    int number,
+    IdeaLevelDto level,
+  ) async {
+    final current = client();
+    if (current == null) {
+      return const ProjectFailure(problem: ProjectProblem.serverUnreachable);
+    }
+    try {
+      await current.setIdeaLevel(
+        project: project,
+        number: number,
+        level: level,
+      );
+    } on ProjectFailure catch (failure) {
+      return failure;
+    }
+    return null;
   }
 
   @override
@@ -490,6 +799,122 @@ class ClientPricesDesk implements PricesDesk {
       return (price: await current.setPrice(input: input), failure: null);
     } on PriceFailure catch (failure) {
       return (price: null, failure: failure);
+    }
+  }
+}
+
+class ClientPlumeLimitDesk implements PlumeLimitDesk {
+  const ClientPlumeLimitDesk({required this.client, required this.reload});
+
+  final BoardClient? Function() client;
+  final Future<void> Function(BoardClient) reload;
+
+  @override
+  Future<LimitFailure?> setLimit(int? limit) async {
+    final current = client();
+    if (current == null) {
+      return const LimitFailure(reason: 'Cannot reach the server.');
+    }
+    try {
+      await current.setPlumeLimit(limit: limit);
+    } on LimitFailure catch (failure) {
+      return failure;
+    }
+    await reload(current);
+    return null;
+  }
+}
+
+class ClientPlumeWatchDesk implements PlumeWatchDesk {
+  const ClientPlumeWatchDesk({required this.client});
+
+  final BoardClient? Function() client;
+
+  @override
+  Future<List<WatchEntryDto>?> list() async {
+    final current = client();
+    if (current == null) {
+      return null;
+    }
+    try {
+      return await current.watchList();
+    } on BoardFailure {
+      return null;
+    }
+  }
+
+  @override
+  Future<WatchDto?> open(String plume) async {
+    final current = client();
+    if (current == null) {
+      return null;
+    }
+    try {
+      return await current.watchPlume(plume: plume);
+    } on BoardFailure {
+      return null;
+    }
+  }
+
+  @override
+  Future<String?> pause(String plume) async {
+    final current = client();
+    if (current == null) {
+      return 'Plumage is not connected.';
+    }
+    return _ClientPausing.run(() => current.pausePlume(plume: plume));
+  }
+
+  @override
+  Future<String?> resume(String plume) async {
+    final current = client();
+    if (current == null) {
+      return 'Plumage is not connected.';
+    }
+    return _ClientPausing.run(() => current.resumePlume(plume: plume));
+  }
+}
+
+class _ClientPausing {
+  static Future<String?> run(Future<void> Function() ask) async {
+    try {
+      await ask();
+      return null;
+    } on PauseFailure catch (failure) {
+      return failure.reason;
+    }
+  }
+}
+
+class ClientUpdatesDesk implements UpdatesDesk {
+  const ClientUpdatesDesk();
+
+  @override
+  Future<UpdatesState> updates() async {
+    try {
+      return (updates: await core.updates(), failure: null);
+    } on UpdatesFailure catch (failure) {
+      return (updates: null, failure: failure.reason);
+    }
+  }
+
+  @override
+  Future<String?> turn({required bool isOn}) async {
+    try {
+      await setUpdates(isOn: isOn);
+      return null;
+    } on UpdatesFailure catch (failure) {
+      return failure.reason;
+    }
+  }
+
+  @override
+  Future<String?> restart() async {
+    try {
+      await restartApp();
+      return null;
+    } on UpdatesFailure catch (failure) {
+      return failure.reason;
     }
   }
 }

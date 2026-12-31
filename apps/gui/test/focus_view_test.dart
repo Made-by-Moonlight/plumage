@@ -15,7 +15,6 @@ Finder _rail(Section section) =>
 
 Future<void> _openFocus(
   WidgetTester tester, {
-  DesignDto? design,
   BoardDto? board,
   FakeAtlasDesk? desk,
   Size size = const Size(1280, 800),
@@ -26,7 +25,6 @@ Future<void> _openFocus(
   await tester.pumpWidget(
     app(
       clusters: richClusters,
-      design: design,
       board: board,
       atlasDesk:
           desk ??
@@ -42,14 +40,17 @@ Future<void> _openFocus(
 CardDto _waitingCard(String name, String subtitle, List<String> tags) =>
     CardDto(
       name: name,
+      title: subtitle,
       subtitle: subtitle,
       kind: CardKind.work,
       level: CardLevel.standard,
       priority: false,
       status: CardStatus.waiting,
-      when: 'tawny asked 3 min ago',
+      when: 'waits for your answer, asked 3 min ago',
       tags: tags,
       withdrawn: false,
+      canDelete: false,
+      projectSuspended: false,
       linkLines: [],
       chain: [],
     );
@@ -145,7 +146,6 @@ void main() {
           _waitingCard('rejoin', 'Paused on: keep its token?', ['auth']),
           _waitingCard('lag', 'Paused on: which lag?', ['presence']),
         ]),
-        design: designWith([thread()]),
       );
 
       expect(find.textContaining('Paused on: keep its token?'), findsOneWidget);
@@ -224,28 +224,14 @@ void main() {
       expect(desk.calls, ['focus auth', 'lineage', 'focus sessions']);
     });
 
-    testWidgets('Discuss in design opens the area\'s thread', (tester) async {
-      await _openFocus(tester, design: designWith([thread()]));
+    testWidgets('Discuss in design opens the design page', (tester) async {
+      await _openFocus(tester);
 
       await tester.tap(find.byKey(const Key('focus-discuss')));
       await tester.pumpAndSettle();
 
-      expect(find.text('Plume identity at scale'), findsWidgets);
-      expect(find.text('Start the thread'), findsNothing);
+      expect(designPage, findsOneWidget);
     });
-
-    testWidgets(
-      'Discuss in design starts a thread tagged with the area when none exists',
-      (tester) async {
-        await _openFocus(tester, design: designWith([]));
-
-        await tester.tap(find.byKey(const Key('focus-discuss')));
-        await tester.pumpAndSettle();
-
-        expect(find.text('Start the thread'), findsOneWidget);
-        expect(find.widgetWithText(TextField, 'About auth: '), findsOneWidget);
-      },
-    );
   });
 
   group('focus graph', () {

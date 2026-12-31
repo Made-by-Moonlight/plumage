@@ -23,3 +23,6 @@ impl fmt::Display for ReworkReason {
         f.write_str(self.as_str())
     }
 }
+
+/// How often verified work that cannot land goes back to be put right before a person is asked.
+pub const MOST_REWORKS_TO_LAND: usize = 2;

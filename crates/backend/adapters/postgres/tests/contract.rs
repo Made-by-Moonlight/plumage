@@ -7,8 +7,9 @@ mod postgres {
     use plumage_backend_app::ItemStore;
     use plumage_backend_postgres::PgItemStore;
     use plumage_backend_testing::{
-        chat_store_contract, item_store_contract, presence_store_contract, thread_store_contract,
-        usage_store_contract,
+        aerie_store_contract, belonging_contract, chat_store_contract, idea_store_contract,
+        item_store_contract, moved_design_contract, presence_store_contract, spec_store_contract,
+        suspension_contract, usage_store_contract, work_wait_store_contract,
     };
     use sqlx::PgPool;
     use tempfile::TempDir;
@@ -16,14 +17,6 @@ mod postgres {
     const OLD_CLAIM: &str = "INSERT INTO items (name, title, tags, outcome, added_at, state, plume, \
         claimed_at, renewed_at, expires_at, revision) \
         VALUES ('old-claim', 'Rotate tokens', '', 'They rotate.', 5, 'claimed', 'tawny', 10, 20, 30, 4)";
-
-    const OLD_THREADS: [&str; 2] = [
-        "INSERT INTO threads (id, title, tags, started_by, started_at, closed_by, closed_at, revision) \
-         VALUES ('old-open', 'Old thread', '', 'ethan', 4, NULL, NULL, 1), \
-         ('old-closed', 'Old thread', '', 'ethan', 3, 'ethan', 9, 1)",
-        "INSERT INTO thread_messages (thread, number, by_name, at, body) \
-         VALUES ('old-open', 1, 'heron', 5, 'first words'), ('old-open', 2, 'heron', 6, 'reply')",
-    ];
 
     struct Cluster {
         dir: TempDir,
@@ -104,7 +97,7 @@ mod postgres {
         let cluster = Cluster::start();
         let store = PgItemStore::open(&cluster.url()).await.unwrap();
 
-        assert_eq!(item_store_contract::run(&store).await, Ok(()));
+        assert_eq!(Box::pin(item_store_contract::run(&store)).await, Ok(()));
     }
 
     #[tokio::test]
@@ -113,6 +106,38 @@ mod postgres {
         let store = PgItemStore::open(&cluster.url()).await.unwrap();
 
         assert_eq!(presence_store_contract::run(&store).await, Ok(()));
+    }
+
+    #[tokio::test]
+    async fn keeps_the_spec_store_contract() {
+        let cluster = Cluster::start();
+        let store = PgItemStore::open(&cluster.url()).await.unwrap();
+
+        assert_eq!(spec_store_contract::run(&store).await, Ok(()));
+    }
+
+    #[tokio::test]
+    async fn keeps_the_idea_store_contract() {
+        let cluster = Cluster::start();
+        let store = PgItemStore::open(&cluster.url()).await.unwrap();
+
+        assert_eq!(idea_store_contract::run(&store).await, Ok(()));
+    }
+
+    #[tokio::test]
+    async fn keeps_the_aerie_store_contract() {
+        let cluster = Cluster::start();
+        let store = PgItemStore::open(&cluster.url()).await.unwrap();
+
+        assert_eq!(aerie_store_contract::run(&store).await, Ok(()));
+    }
+
+    #[tokio::test]
+    async fn keeps_the_work_wait_store_contract() {
+        let cluster = Cluster::start();
+        let store = PgItemStore::open(&cluster.url()).await.unwrap();
+
+        assert_eq!(work_wait_store_contract::run(&store).await, Ok(()));
     }
 
     #[tokio::test]
@@ -132,43 +157,99 @@ mod postgres {
     }
 
     #[tokio::test]
-    async fn threads_stored_before_projects_stay_out_of_the_chat() {
+    async fn items_there_already_are_given_a_project() {
         let cluster = Cluster::start();
         let url = cluster.url();
         let pool = PgPool::connect(&url).await.unwrap();
         sqlx::migrate!("./migrations")
-            .run_to(26, &pool)
+            .run_to(46, &pool)
             .await
             .unwrap();
-        for statement in OLD_THREADS {
+        for statement in belonging_contract::BEFORE_ITEMS_HAD_A_PROJECT {
             sqlx::query(statement).execute(&pool).await.unwrap();
         }
         pool.close().await;
 
         let store = PgItemStore::open(&url).await.unwrap();
         assert_eq!(
-            chat_store_contract::starts_chats_empty(&store).await,
+            belonging_contract::gives_the_items_there_already_a_project(&store).await,
             Ok(())
         );
     }
 
     #[tokio::test]
-    async fn keeps_the_thread_store_contract() {
+    async fn a_removed_project_leaves_its_items_with_none() {
         let cluster = Cluster::start();
-        let store = PgItemStore::open(&cluster.url()).await.unwrap();
+        let url = cluster.url();
+        let store = PgItemStore::open(&url).await.unwrap();
+        assert_eq!(
+            belonging_contract::keeps_the_items_of_a_removed_project(&store).await,
+            Ok(())
+        );
+    }
 
-        assert_eq!(Box::pin(thread_store_contract::run(&store)).await, Ok(()));
+    #[tokio::test]
+    async fn a_suspended_project_is_put_aside_and_taken_up_again() {
+        let cluster = Cluster::start();
+        let url = cluster.url();
+        let store = PgItemStore::open(&url).await.unwrap();
+        assert_eq!(
+            suspension_contract::puts_a_project_aside_and_takes_it_up_again(&store).await,
+            Ok(())
+        );
+    }
+
+    #[tokio::test]
+    async fn old_design_moves_into_project_plumage() {
+        let cluster = Cluster::start();
+        let url = cluster.url();
+        let pool = PgPool::connect(&url).await.unwrap();
+        sqlx::migrate!("./migrations")
+            .run_to(30, &pool)
+            .await
+            .unwrap();
+        for statement in moved_design_contract::BEFORE {
+            sqlx::query(statement).execute(&pool).await.unwrap();
+        }
+        pool.close().await;
+
+        let store = PgItemStore::open(&url).await.unwrap();
+        assert_eq!(
+            moved_design_contract::moves_old_design_into_plumage(&store).await,
+            Ok(())
+        );
+    }
+
+    #[tokio::test]
+    async fn finished_work_from_before_time_was_kept_shows_no_made_up_split() {
+        let cluster = Cluster::start();
+        let url = cluster.url();
+        let pool = PgPool::connect(&url).await.unwrap();
+        sqlx::migrate!("./migrations")
+            .run_to(31, &pool)
+            .await
+            .unwrap();
+        for statement in item_store_contract::BEFORE_TIME_WAS_KEPT {
+            sqlx::query(statement).execute(&pool).await.unwrap();
+        }
+        pool.close().await;
+
+        let store = PgItemStore::open(&url).await.unwrap();
+        assert_eq!(
+            item_store_contract::reads_finished_work_from_before_time_was_kept(&store).await,
+            Ok(())
+        );
     }
 
     #[tokio::test]
     async fn keeps_items_across_reconnecting() {
         let cluster = Cluster::start();
         let first = PgItemStore::open(&cluster.url()).await.unwrap();
-        item_store_contract::run(&first).await.unwrap();
+        Box::pin(item_store_contract::run(&first)).await.unwrap();
         drop(first);
 
         let reopened = PgItemStore::open(&cluster.url()).await.unwrap();
-        assert_eq!(reopened.list().await.unwrap().len(), 8);
+        assert_eq!(reopened.list().await.unwrap().len(), 9);
     }
 
     #[tokio::test]
@@ -328,28 +409,6 @@ mod postgres {
         let store = PgItemStore::open(&url).await.unwrap();
         assert_eq!(
             item_store_contract::knows_which_items_from_before_curation_were_claimed(&store).await,
-            Ok(())
-        );
-    }
-
-    #[tokio::test]
-    async fn designers_noted_before_repos_still_load() {
-        let cluster = Cluster::start();
-        let url = cluster.url();
-        let pool = PgPool::connect(&url).await.unwrap();
-        sqlx::migrate!("./migrations")
-            .run_to(9, &pool)
-            .await
-            .unwrap();
-        sqlx::query("INSERT INTO designers (plume, repo, seen_at) VALUES ('tawny', 'plumage', 5)")
-            .execute(&pool)
-            .await
-            .unwrap();
-        pool.close().await;
-
-        let store = PgItemStore::open(&url).await.unwrap();
-        assert_eq!(
-            thread_store_contract::reads_designers_from_before_repos(&store).await,
             Ok(())
         );
     }

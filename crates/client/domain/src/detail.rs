@@ -3,12 +3,12 @@ use std::time::Duration;
 
 use plumage_kernel::ItemCost;
 use plumage_kernel::{
-    BranchName, CheckCommand, CheckOutput, CommitId, Decision, DecisionId, IssueRef, ItemEdit,
-    ItemName, Line, Outcome, Phase, PlumeName, Prose, Question, RepoName, SessionCost, ThreadId,
-    TokenUsage, UnixMillis, VerifyWhen,
+    BranchName, CheckCommand, CheckOutput, CommitId, Decision, DecisionId, DesignWait, Giver,
+    IssueRef, ItemEdit, ItemName, Line, Outcome, Phase, PlumeName, ProjectId, Prose, Question,
+    QuestionId, RepoName, SessionCost, StepKind, TokenUsage, UnixMillis, VerifyWhen, WorkId,
 };
 
-use crate::{Card, CardState, age_label};
+use crate::{Card, CardState, RepoGap, age_label, span_label};
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Brief {
@@ -31,7 +31,9 @@ pub struct Links {
     pub reworks: Option<ItemName>,
     pub decision: Option<Line>,
     pub decided_in: Option<DecisionId>,
+    pub project: Option<ProjectId>,
     pub issues: BTreeSet<IssueRef>,
+    pub design: Option<DesignWait>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -76,12 +78,51 @@ pub struct ItemDetail {
     pub observed: Option<ShownStatus>,
     pub result: Option<WorkResult>,
     pub questions: Vec<Question>,
+    pub answered_by: Vec<(QuestionId, Giver)>,
     pub decision: Option<Decision>,
     pub edits: Vec<ItemEdit>,
     pub repos: Vec<RepoWanted>,
     pub sessions: Vec<RunCost>,
     pub cost: ItemCost,
     pub shared_design: Vec<SharedDesign>,
+    pub taking: Option<Taking>,
+    pub steps: Vec<ItemStep>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ItemStep {
+    pub kind: StepKind,
+    pub started_at: UnixMillis,
+    pub ended_at: Option<UnixMillis>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Taking {
+    pub started_at: UnixMillis,
+    pub total: Duration,
+    pub split: Option<Split>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Split {
+    pub building: Duration,
+    pub checking: Duration,
+    pub waiting: Duration,
+}
+
+impl Taking {
+    pub fn summary(&self) -> String {
+        match &self.split {
+            Some(split) => format!(
+                "{} in all: building {}, checking {}, waiting {}",
+                span_label(self.total),
+                span_label(split.building),
+                span_label(split.checking),
+                span_label(split.waiting)
+            ),
+            None => format!("{} in all, not split", span_label(self.total)),
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -115,7 +156,7 @@ impl ShownStatus {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RunCost {
     pub item: Option<ItemName>,
-    pub thread: Option<ThreadId>,
+    pub work: Option<WorkId>,
     pub plume: PlumeName,
     pub harness: String,
     pub model: Option<String>,
@@ -126,7 +167,7 @@ pub struct RunCost {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SharedDesign {
-    pub thread: ThreadId,
+    pub work: WorkId,
     pub items: u32,
     pub cost: ItemCost,
 }
@@ -137,9 +178,15 @@ pub struct RepoWanted {
     pub asked_at: Option<UnixMillis>,
 }
 
-pub const ROOST_SILENT: Duration = Duration::from_mins(10);
+pub use plumage_kernel::ROOST_SILENT;
 
 impl ItemDetail {
+    pub fn answerer(&self, question: &QuestionId) -> Option<&Giver> {
+        self.answered_by
+            .iter()
+            .find_map(|(id, giver)| (id == question).then_some(giver))
+    }
+
     pub fn status_rows(&self) -> Vec<StatusRow> {
         [(&self.reported, "reported"), (&self.observed, "observed")]
             .into_iter()
@@ -162,7 +209,24 @@ impl ItemDetail {
     }
 
     pub fn waits_for_repos(&self) -> Option<String> {
-        let unserved = self.repos_unserved();
+        if self.card.repo_gap == Some(RepoGap::NamesNone) {
+            return Some(
+                "it names no repo, so no plume can take it; give it one with `plumage edit NAME \
+                 --repo REPO`"
+                    .to_owned(),
+            );
+        }
+        if let Some(gap @ RepoGap::Busy { .. }) = &self.card.repo_gap {
+            return Some(gap.reason());
+        }
+        let unserved: Vec<&RepoWanted> = self
+            .repos_unserved()
+            .into_iter()
+            .filter(|wanted| match &self.card.repo_gap {
+                Some(RepoGap::Unserved(names)) => names.contains(&wanted.repo),
+                None | Some(RepoGap::NamesNone | RepoGap::Busy { .. }) => true,
+            })
+            .collect();
         if unserved.is_empty() {
             return None;
         }
@@ -174,8 +238,8 @@ impl ItemDetail {
             })
             .collect();
         Some(format!(
-            "it waits for a roost with every repo it needs; none asked for work lately in {}; \
-             add a repo to a roost with `plumage repo add NAME REMOTE`",
+            "it waits for a machine with every repo it needs; none asked for work lately in {}; \
+             add the repo with `plumage repo add NAME REMOTE`",
             each.join(" or ")
         ))
     }
@@ -186,9 +250,32 @@ impl ItemDetail {
             .iter()
             .map(|gave_up| {
                 format!(
-                    "{} is not offered it for {} more, unless it changes first",
-                    gave_up.plume,
+                    "A plume that gave it up is not offered it for {} more, unless it changes first",
                     age_label(gave_up.until, self.now)
+                )
+            })
+            .collect()
+    }
+
+    pub fn held_back(&self) -> Vec<String> {
+        self.card
+            .held_back
+            .iter()
+            .map(|held| {
+                let behind = held
+                    .behind
+                    .iter()
+                    .map(ToString::to_string)
+                    .collect::<Vec<_>>();
+                let work = if behind.is_empty() {
+                    "work in progress".to_owned()
+                } else {
+                    behind.join(", ")
+                };
+                format!(
+                    "A plume put it back because it changes the same files as {work}; it is not \
+                     offered it until that work ends, or after {} more",
+                    age_label(held.until, self.now)
                 )
             })
             .collect()
@@ -209,17 +296,27 @@ impl ItemDetail {
                     return Some(entry.done.to_string());
                 }
                 if self.card.given_up.len() >= 2 {
-                    let givers: Vec<&PlumeName> = self
-                        .card
-                        .given_up
-                        .iter()
-                        .map(|gave_up| &gave_up.plume)
-                        .collect();
-                    return Some(Prose::given_up_by_several(&givers).to_string());
+                    let givers = self.card.given_up.len();
+                    return Some(Prose::given_up_by_several(givers).to_string());
                 }
                 Some("No plume may take this item until a person allows it.".to_owned())
             }
-            CardState::Open | CardState::Claimed { .. } | CardState::Done { .. } => None,
+            CardState::Done { .. } => self.card.merge_wait.as_ref().map(|wait| {
+                let gate = wait
+                    .gate
+                    .map_or_else(String::new, |gate| format!(" at the gate {}", gate.title()));
+                let link = wait.pull_request.as_str();
+                let what = if link.contains("/-/merge_requests/") {
+                    "merge request"
+                } else {
+                    "pull request"
+                };
+                format!(
+                    "waits{gate} for a person to merge its {what}, {link}: {}",
+                    wait.why
+                )
+            }),
+            CardState::Open | CardState::Claimed { .. } => None,
         }
     }
 }
@@ -238,20 +335,53 @@ mod tests {
         Remark, RepoName, Statement, Title, UnixMillis, Withdrawal,
     };
 
-    use super::{Brief, ItemDetail, Links, ProgressEntry, ROOST_SILENT, RepoWanted, ShownStatus};
-    use crate::{Card, CardState, GaveUp};
+    use std::time::Duration;
+
+    use super::{
+        Brief, ItemDetail, Links, ProgressEntry, ROOST_SILENT, RepoWanted, ShownStatus, Split,
+        Taking,
+    };
+    use crate::{Card, CardState, GaveUp, HeldBack, RepoGap};
 
     const MINUTE: i64 = 60_000;
+
+    #[test]
+    fn a_taking_without_a_split_says_only_its_total() {
+        let total = Duration::from_mins(72);
+        let unsplit = Taking {
+            started_at: UnixMillis::new(0),
+            total,
+            split: None,
+        };
+        assert_eq!(unsplit.summary(), "1 h 12 min in all, not split");
+        let split = Taking {
+            split: Some(Split {
+                building: Duration::from_mins(60),
+                checking: Duration::from_mins(10),
+                waiting: Duration::from_mins(2),
+            }),
+            ..unsplit
+        };
+        assert_eq!(
+            split.summary(),
+            "1 h 12 min in all: building 1 h, checking 10 min, waiting 2 min"
+        );
+    }
 
     fn detail(state: CardState, repos: &[(&str, Option<i64>)]) -> ItemDetail {
         ItemDetail {
             sessions: Vec::new(),
             cost: plumage_kernel::ItemCost::default(),
             shared_design: Vec::new(),
+            taking: None,
+            steps: Vec::new(),
             now: UnixMillis::new(60 * MINUTE),
             card: Card {
                 given_up: Vec::new(),
+                held_back: Vec::new(),
                 after_merge: None,
+                merge_wait: None,
+                design: None,
                 name: ItemName::parse("frame").unwrap(),
                 title: Title::parse("Frame the board").unwrap(),
                 kind: ItemKind::Work,
@@ -264,11 +394,16 @@ mod tests {
                 to_explain: None,
                 withdrawn: None,
                 waits_on_withdrawn: Vec::new(),
+                suspended: None,
+                waits_on_suspended: Vec::new(),
+                repo_gap: None,
                 needs: Vec::new(),
                 reworks: None,
                 decided_in: None,
+                project: None,
                 decision: None,
                 claimed_before: false,
+                picked_up_at: None,
                 priority: false,
             },
             brief: Brief::default(),
@@ -278,6 +413,7 @@ mod tests {
             observed: None,
             result: None,
             questions: Vec::new(),
+            answered_by: Vec::new(),
             decision: None,
             edits: Vec::new(),
             repos: repos
@@ -352,9 +488,54 @@ mod tests {
         assert_eq!(claimed.waits_for_repos(), None);
         assert_eq!(
             open.waits_for_repos().unwrap(),
-            "it waits for a roost with every repo it needs; none asked for work lately in design \
-             (last 10 min ago) or docs (never); add a repo to a roost with `plumage repo add NAME \
-             REMOTE`"
+            "it waits for a machine with every repo it needs; none asked for work lately in design \
+             (last 10 min ago) or docs (never); add the repo with `plumage repo add NAME REMOTE`"
+        );
+    }
+
+    #[test]
+    fn an_open_item_names_only_the_repo_no_machine_has_when_others_are_busy() {
+        let silent = i64::try_from(ROOST_SILENT.as_millis()).unwrap();
+        let mut mixed = detail(
+            CardState::Open,
+            &[("plumage", Some(60 * MINUTE - silent - 1)), ("docs", None)],
+        );
+        mixed.card.repo_gap = Some(RepoGap::Unserved(vec![RepoName::parse("docs").unwrap()]));
+        assert_eq!(
+            mixed.waits_for_repos().unwrap(),
+            "it waits for a machine with every repo it needs; none asked for work lately in docs \
+             (never); add the repo with `plumage repo add NAME REMOTE`"
+        );
+    }
+
+    #[test]
+    fn an_open_item_whose_repos_are_busy_says_all_plumes_are_busy_or_plumage_is_paused() {
+        let silent = i64::try_from(ROOST_SILENT.as_millis()).unwrap();
+        let mut busy = detail(
+            CardState::Open,
+            &[("plumage", Some(60 * MINUTE - silent - 1))],
+        );
+        busy.card.repo_gap = Some(RepoGap::Busy { paused: false });
+        assert_eq!(
+            busy.waits_for_repos().unwrap(),
+            "All plumes that have the repo are busy, so none can take it yet"
+        );
+        busy.card.repo_gap = Some(RepoGap::Busy { paused: true });
+        assert_eq!(
+            busy.waits_for_repos().unwrap(),
+            "Plumage is paused, so none of the plumes that have the repo can take it"
+        );
+    }
+
+    #[test]
+    fn an_open_item_naming_no_repo_says_no_plume_can_take_it() {
+        let mut nameless = detail(CardState::Open, &[]);
+        assert_eq!(nameless.waits_for_repos(), None);
+        nameless.card.repo_gap = Some(RepoGap::NamesNone);
+        assert_eq!(
+            nameless.waits_for_repos().unwrap(),
+            "it names no repo, so no plume can take it; give it one with `plumage edit NAME \
+             --repo REPO`"
         );
     }
 
@@ -372,11 +553,82 @@ mod tests {
                 until: UnixMillis::new(60 * MINUTE + 15 * MINUTE),
             },
         ];
+        let mut unmerged = detail(
+            CardState::Done {
+                plume: PlumeName::parse("tawny").unwrap(),
+                at: UnixMillis::new(MINUTE),
+                verdict: None,
+                craft: None,
+            },
+            &[],
+        );
+        assert_eq!(unmerged.needs_person_reason(), None);
+        unmerged.card.merge_wait = Some(plumage_kernel::MergeWait {
+            why: Line::parse("it changes guarded files: Cargo.toml").unwrap(),
+            pull_request: Line::parse("https://forge.test/pull/7").unwrap(),
+            gate: None,
+        });
+        assert_eq!(
+            unmerged.needs_person_reason().as_deref(),
+            Some(
+                "waits for a person to merge its pull request, https://forge.test/pull/7: it \
+                 changes guarded files: Cargo.toml"
+            )
+        );
+        unmerged.card.merge_wait = Some(plumage_kernel::MergeWait {
+            why: Line::parse("it changes guarded files: Cargo.toml").unwrap(),
+            pull_request: Line::parse("https://forge.test/pull/7").unwrap(),
+            gate: Some(plumage_kernel::GateKind::YourApproval),
+        });
+        assert_eq!(
+            unmerged.needs_person_reason().as_deref(),
+            Some(
+                "waits at the gate Your approval for a person to merge its pull request, \
+                 https://forge.test/pull/7: it changes guarded files: Cargo.toml"
+            )
+        );
+        unmerged.card.merge_wait = Some(plumage_kernel::MergeWait {
+            why: Line::parse("it is a draft").unwrap(),
+            pull_request: Line::parse("https://gitlab.test/a/b/-/merge_requests/7").unwrap(),
+            gate: None,
+        });
+        assert_eq!(
+            unmerged.needs_person_reason().as_deref(),
+            Some(
+                "waits for a person to merge its merge request, \
+                 https://gitlab.test/a/b/-/merge_requests/7: it is a draft"
+            )
+        );
         assert_eq!(
             open.given_back(),
             [
-                "snowy is not offered it for 30 min more, unless it changes first",
-                "tawny is not offered it for 15 min more, unless it changes first",
+                "A plume that gave it up is not offered it for 30 min more, unless it changes first",
+                "A plume that gave it up is not offered it for 15 min more, unless it changes first",
+            ]
+        );
+    }
+
+    #[test]
+    fn says_which_work_a_held_back_item_waits_for() {
+        let mut open = detail(CardState::Open, &[]);
+        assert_eq!(open.held_back(), Vec::<String>::new());
+        open.card.held_back = vec![
+            HeldBack {
+                plume: PlumeName::parse("snowy").unwrap(),
+                until: UnixMillis::new(60 * MINUTE + 4 * MINUTE),
+                behind: vec![ItemName::parse("a").unwrap(), ItemName::parse("b").unwrap()],
+            },
+            HeldBack {
+                plume: PlumeName::parse("tawny").unwrap(),
+                until: UnixMillis::new(60 * MINUTE + 2 * MINUTE),
+                behind: Vec::new(),
+            },
+        ];
+        assert_eq!(
+            open.held_back(),
+            [
+                "A plume put it back because it changes the same files as a, b; it is not offered it until that work ends, or after 4 min more",
+                "A plume put it back because it changes the same files as work in progress; it is not offered it until that work ends, or after 2 min more",
             ]
         );
     }
@@ -393,7 +645,7 @@ mod tests {
         recorded.progress = vec![ProgressEntry {
             plume: snowy.clone(),
             at: UnixMillis::new(55 * MINUTE),
-            done: Prose::given_up_by_several(&[&snowy, &tawny]),
+            done: Prose::given_up_by_several(2),
             learned: None,
             left: None,
             branch: None,
@@ -402,8 +654,7 @@ mod tests {
         assert_eq!(
             recorded.needs_person_reason().as_deref(),
             Some(
-                "snowy, tawny each gave this item up, so no plume may take it until a person \
-                 allows it."
+                "2 plumes each gave this feature up, so no plume may take it until a person allows it."
             )
         );
 
@@ -422,8 +673,7 @@ mod tests {
         assert_eq!(
             from_give_ups.needs_person_reason().as_deref(),
             Some(
-                "snowy, tawny each gave this item up, so no plume may take it until a person \
-                 allows it."
+                "2 plumes each gave this feature up, so no plume may take it until a person allows it."
             )
         );
 

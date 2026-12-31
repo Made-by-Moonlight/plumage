@@ -1,7 +1,9 @@
 use std::collections::BTreeMap;
 
+use crate::Item;
+
 use plumage_kernel::{
-    ItemCost, ItemName, Micros, PlumeName, SessionCost, ThreadId, TokenUsage, UnixMillis,
+    ItemCost, ItemName, Micros, PlumeName, SessionCost, TokenUsage, UnixMillis, WorkId,
 };
 
 const PER_MILLION: u128 = 1_000_000;
@@ -48,6 +50,7 @@ pub struct SessionUsage {
     pub plume: PlumeName,
     pub session: String,
     pub started_at: UnixMillis,
+    pub ended_at: Option<UnixMillis>,
     pub harness: String,
     pub model: Option<String>,
     pub usage: Option<TokenUsage>,
@@ -61,10 +64,11 @@ impl SessionUsage {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DesignUsage {
-    pub thread: ThreadId,
+    pub work: WorkId,
     pub plume: PlumeName,
     pub session: String,
     pub started_at: UnixMillis,
+    pub ended_at: Option<UnixMillis>,
     pub harness: String,
     pub model: Option<String>,
     pub usage: Option<TokenUsage>,
@@ -110,7 +114,6 @@ pub fn design_cost(designs: &[DesignUsage], prices: &[ModelPrice]) -> ItemCost {
 
 pub fn plume_costs(
     sessions: &[SessionUsage],
-    designs: &[DesignUsage],
     prices: &[ModelPrice],
 ) -> BTreeMap<PlumeName, ItemCost> {
     let mut costs: BTreeMap<PlumeName, ItemCost> = BTreeMap::new();
@@ -118,11 +121,31 @@ pub fn plume_costs(
         let total = costs.entry(session.plume.clone()).or_default();
         *total = total.with(session.cost(prices));
     }
-    for design in designs {
-        let total = costs.entry(design.plume.clone()).or_default();
-        *total = total.with(design.cost(prices));
-    }
     costs
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum DesignShare<'i> {
+    Sole(&'i ItemName),
+    Shared(Vec<&'i ItemName>),
+    Nobody,
+}
+
+pub fn design_share<'i>(work: &WorkId, items: &[&'i Item]) -> DesignShare<'i> {
+    let mut sent: Vec<&'i ItemName> = items
+        .iter()
+        .filter(|item| {
+            let decision = item.links.decided_in.as_ref();
+            decision.is_some_and(|decision| decision.work() == work)
+        })
+        .map(|item| &item.name)
+        .collect();
+    sent.sort();
+    match sent.as_slice() {
+        [] => DesignShare::Nobody,
+        [only] => DesignShare::Sole(only),
+        _ => DesignShare::Shared(sent),
+    }
 }
 
 #[cfg(test)]
@@ -150,6 +173,7 @@ mod tests {
             plume: PlumeName::parse("wren").expect("valid"),
             session: "s".to_owned(),
             started_at: UnixMillis::new(1),
+            ended_at: None,
             harness: "claude".to_owned(),
             model: model.map(str::to_owned),
             usage,
@@ -207,10 +231,11 @@ mod tests {
     #[test]
     fn design_runs_add_to_the_cost_and_count_as_unreported_when_silent() {
         let design = |usage| DesignUsage {
-            thread: plumage_kernel::ThreadId::parse("thread-1").expect("valid"),
+            work: plumage_kernel::WorkId::parse("work-1").expect("valid"),
             plume: PlumeName::parse("finch").expect("valid"),
             session: "d".to_owned(),
             started_at: UnixMillis::new(1),
+            ended_at: None,
             harness: "claude".to_owned(),
             model: Some("m".to_owned()),
             usage,
@@ -234,7 +259,7 @@ mod tests {
             session(Some("m"), None),
             finch,
         ];
-        let costs = plume_costs(&sessions, &[], &[price()]);
+        let costs = plume_costs(&sessions, &[price()]);
         let wren = costs[&PlumeName::parse("wren").expect("valid")];
         assert_eq!(wren.priced, Micros(10_000_000));
         assert_eq!(wren.not_reported, 1);

@@ -2,7 +2,11 @@ mod checkout;
 mod cleaning;
 mod command;
 mod disk;
+mod inspect;
+mod large;
+mod logins;
 mod mirror;
+mod programs;
 mod record;
 mod replay;
 mod snapshot;
@@ -20,18 +24,20 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use plumage_client_app::{
-    Changes, CheckoutError, CheckoutOrder, CleanError, DeleteBranchError, DiscardError,
-    GitIdentity, Leftovers, Mergeability, MergeabilityError, Opening, Place, PrepareError,
-    Prepared, PublishError, Published, Reach, ReachError, ReadOrder, ReadingOrder, RemoteAddress,
-    ReplayError, ReplayOrder, Replayed, RepoSource, ResumeError, Resumed, Review, ReviewError,
-    ReviewOrder, SaveError, Saved, SharedCopy, StartFrom, Submitted, Trimmed, UnsavedWork,
-    WorkOrder, Workspaces,
+    Changes, CheckoutError, CheckoutOrder, CleanError, DeleteBranchError, DesignOrder,
+    DiscardError, Freshness, GitIdentity, InspectError, Leftovers, Mergeability, MergeabilityError,
+    Opening, PICTURES_FOLDER, Picture, Place, PrepareError, Prepared, PublishError, Published,
+    Reach, ReachError, ReadOrder, Reading, ReadingOrder, RemoteAddress, ReplayError, ReplayOrder,
+    Replayed, RepoProblem, RepoSource, ResumeError, Resumed, Review, ReviewError, ReviewOrder,
+    SaveError, Saved, SharedCopy, StartFrom, Submitted, Toolchain, Trimmed, UnsavedWork, WorkOrder,
+    Workspaces,
 };
-use plumage_kernel::{BranchName, CommitId, Craft, ItemName, PlumeName, RepoName};
+use plumage_kernel::{BranchName, CommitId, Craft, ItemName, Line, PlumeName, RepoName};
 
 use checkout::{Checkout, Purpose};
 use command::Git;
 use disk::Lock;
+use logins::Logins;
 use mirror::{Mirror, format_of};
 use record::{Held, Record};
 use replay::Replay;
@@ -50,6 +56,7 @@ pub struct Identity {
 pub struct Limits {
     pub first_answer: Duration,
     pub network: Duration,
+    pub large_files: Duration,
     pub local: Duration,
     pub lock: Duration,
     pub running_git: Duration,
@@ -60,6 +67,7 @@ impl Default for Limits {
         Self {
             first_answer: Duration::from_secs(30),
             network: Duration::from_mins(5),
+            large_files: Duration::from_hours(4),
             local: Duration::from_mins(10),
             lock: Duration::from_mins(15),
             running_git: Duration::from_secs(10),
@@ -90,6 +98,7 @@ const SCRATCH: &str = "scratch-";
 const CHECKS: &str = "checks";
 const KEPT: &str = "kept";
 const READS: &str = "reads";
+const DESIGN: &str = ".plumage-design";
 
 impl GitWorkspaces {
     pub fn new(root: &Path, identity: Identity, limits: Limits) -> io::Result<Self> {
@@ -99,6 +108,7 @@ impl GitWorkspaces {
                 identity,
                 limits,
                 steps: Steps::default(),
+                logins: Logins::default(),
             },
             identities: Arc::default(),
             crafts: Arc::default(),
@@ -339,14 +349,14 @@ impl GitWorkspaces {
             record.store(&desk.record)?;
         }
         let checkout = self.checkout(desk);
-        checkout.create_repo(&mirror, plume, start, purpose).await?;
+        let large = checkout.create_repo(&mirror, plume, start, purpose).await?;
         drop(mirror);
         checkout.take_out_old_repo().await?;
         if !record.hidden.is_empty() {
             let overwritten = checkout.overwrites().await?;
             self.note_dropped(desk, record, &overwritten).await?;
         }
-        checkout.match_files().await?;
+        checkout.match_files(large).await?;
         let strangers = checkout.strangers().await?;
         self.note_dropped(desk, record, &strangers).await?;
         self.remove_strangers(desk, strangers).await
@@ -402,6 +412,9 @@ impl GitWorkspaces {
             .refresh(&opening.repo.remote)
             .await?
             .ok_or(Trouble::NoDefaultBranch)?;
+        mirror
+            .bring_large_files(&opening.repo.remote, &[&default])
+            .await?;
         let plume = &opening.plume;
         let mut record = self
             .keep_work(&desk, &mirror, plume, None, SaveMode::Vacate)
@@ -432,6 +445,11 @@ impl GitWorkspaces {
             }
             StartFrom::DefaultBranch | StartFrom::Commit(_) => start,
         };
+        let mut wanted = vec![&start, &default];
+        wanted.extend(order.needs.iter().map(|need| &need.commit));
+        mirror
+            .bring_large_files(&order.repo.remote, &wanted)
+            .await?;
         let mut record = self
             .keep_work(
                 &desk,
@@ -533,7 +551,11 @@ impl GitWorkspaces {
         })
     }
 
-    async fn save_submitted(&self, place: &Place) -> Result<Submitted, Trouble> {
+    async fn save_submitted(
+        &self,
+        place: &Place,
+        subject: Option<&Line>,
+    ) -> Result<Submitted, Trouble> {
         let desk = self.desk(&place.plume, &place.repo).await?;
         let mut record = Record::load(&desk.record)?.unwrap_or_default();
         let Some(held) = record.held.clone().filter(|_| !record.disposable) else {
@@ -560,7 +582,7 @@ impl GitWorkspaces {
             scratch: &desk.scratch,
             keep_in: &desk.kept,
         }
-        .submit()
+        .submit(subject)
         .await?;
         if let Some(commit) = &submitted.commit
             && let Some(held) = record.held.as_mut()
@@ -637,7 +659,7 @@ impl GitWorkspaces {
             return Err(Trouble::Damaged(format!("{commit} is not a commit")));
         }
         view.offer(&commit).await?;
-        mirror.receive(&view.dir, plume).await?;
+        view.hand_over(&mirror, plume).await?;
         mirror.publish(&repo.remote, &branch, &commit).await?;
         self.tidy(&desk).await?;
         Ok(Published { branch, commit })
@@ -726,7 +748,10 @@ impl GitWorkspaces {
                 return Err(Trouble::UnknownCommit(commit.clone()));
             }
         }
-        mirror.only_merges_in(&tip, verified, head).await
+        if mirror.only_merges_in(&tip, verified, head).await? {
+            return Ok(true);
+        }
+        mirror.has_same_own_changes(&tip, verified, head).await
     }
 
     async fn changes(&self, repo: &RepoSource, commit: &CommitId) -> Result<Changes, Trouble> {
@@ -738,9 +763,22 @@ impl GitWorkspaces {
         if mirror.resolve(commit.as_str()).await?.as_ref() != Some(commit) {
             return Err(Trouble::UnknownCommit(commit.clone()));
         }
+        let files = mirror.changed_files(&tip, commit).await?;
+        let mut scripts = Vec::new();
+        for file in files.iter().filter(|file| {
+            file.extension()
+                .is_some_and(|ext| ext.eq_ignore_ascii_case("sql"))
+        }) {
+            if let Some(text) = mirror.text_at(commit, &file.display().to_string()).await? {
+                scripts.push((file.clone(), text));
+            }
+        }
         Ok(Changes {
-            files: mirror.changed_files(&tip, commit).await?,
-            rules: mirror.text_at(commit, "tools/rules.toml").await?,
+            files,
+            rules: mirror.text_at(&tip, "tools/rules.toml").await?,
+            subjects: mirror.subjects(&tip, commit).await?,
+            on_default: mirror.is_ancestor(commit, &tip).await?,
+            scripts,
         })
     }
 
@@ -830,6 +868,9 @@ impl GitWorkspaces {
         if mirror.resolve(commit.as_str()).await?.as_ref() != Some(commit) {
             return Err(Trouble::UnknownCommit(commit.clone()));
         }
+        mirror
+            .bring_large_files(&order.repo.remote, &[commit])
+            .await?;
         let mut record = self
             .keep_work(
                 &desk,
@@ -952,6 +993,9 @@ impl GitWorkspaces {
             }
         }
         self.git.steps.next().await;
+        for tree in [&desk.tree, &checks] {
+            disk::remove(&disk::index_beside(tree))?;
+        }
         disk::remove(&desk.record.with_extension("new"))?;
         disk::remove(&desk.record)?;
         self.tidy(&desk).await?;
@@ -1001,6 +1045,7 @@ impl GitWorkspaces {
             self.git.steps.next().await;
             disk::move_entry(&desk.tree, &desk.scratch.join("last-checks"))?;
         }
+        disk::remove(&disk::index_beside(&desk.tree))?;
         Ok(())
     }
 
@@ -1014,16 +1059,19 @@ impl GitWorkspaces {
         if mirror.resolve(commit.as_str()).await?.as_ref() != Some(commit) {
             return Err(Trouble::UnknownCommit(commit.clone()));
         }
+        mirror
+            .bring_large_files(&order.repo.remote, &[commit])
+            .await?;
         if !order.keep_ignored || !disk::is_folder(&desk.tree)? {
             self.remove_tree(&desk).await?;
         }
         let checkout = self.checkout(&desk);
-        checkout
+        let large = checkout
             .create_repo(&mirror, &order.plume, commit, Purpose::Idle)
             .await?;
         drop(mirror);
         checkout.take_out_old_repo().await?;
-        checkout.match_files().await?;
+        checkout.match_files(large).await?;
         let strangers = checkout.strangers().await?;
         self.remove_strangers(&desk, strangers).await?;
         checkout.put_in_repo().await?;
@@ -1031,12 +1079,21 @@ impl GitWorkspaces {
         Ok(desk.tree)
     }
 
-    async fn open_reading(&self, order: &ReadingOrder) -> Result<PathBuf, Trouble> {
+    async fn open_reading(&self, order: &ReadingOrder) -> Result<Reading, Trouble> {
         let mirror = self.mirror(&order.repo.name).await?;
-        let commit = mirror
-            .refresh(&order.repo.remote)
-            .await?
-            .ok_or(Trouble::NoDefaultBranch)?;
+        let (commit, freshness) = match mirror.refresh(&order.repo.remote).await {
+            Ok(commit) => (commit.ok_or(Trouble::NoDefaultBranch)?, Freshness::Latest),
+            Err(Trouble::Remote(why)) => {
+                let Some(copy) = mirror.default_tip().await? else {
+                    drop(mirror);
+                    let path = self.open_empty_reading(order).await?;
+                    let freshness = Freshness::Missing { why };
+                    return Ok(Reading { path, freshness });
+                };
+                (copy, Freshness::Behind { why })
+            }
+            Err(other) => return Err(other),
+        };
         drop(mirror);
         let checkout = CheckoutOrder {
             plume: order.plume.clone(),
@@ -1044,7 +1101,31 @@ impl GitWorkspaces {
             commit,
             keep_ignored: false,
         };
-        self.open_checkout(&checkout).await
+        let path = self.open_checkout(&checkout).await?;
+        Self::put_pictures(&path, &order.pictures)?;
+        Ok(Reading { path, freshness })
+    }
+
+    fn put_pictures(tree: &Path, pictures: &[Picture]) -> Result<(), Trouble> {
+        if pictures.is_empty() {
+            return Ok(());
+        }
+        let folder = tree.join(PICTURES_FOLDER);
+        at(&folder, std::fs::create_dir_all(&folder))?;
+        for picture in pictures {
+            let file = folder.join(&picture.file);
+            at(&file, std::fs::write(&file, &picture.bytes))?;
+        }
+        Ok(())
+    }
+
+    async fn open_empty_reading(&self, order: &ReadingOrder) -> Result<PathBuf, Trouble> {
+        let desk = self.checks_desk(&order.plume, &order.repo.name).await?;
+        self.remove_tree(&desk).await?;
+        at(&desk.tree, std::fs::create_dir_all(&desk.tree))?;
+        self.tidy(&desk).await?;
+        Self::put_pictures(&desk.tree, &order.pictures)?;
+        Ok(desk.tree)
     }
 
     async fn close_checkout(&self, place: &Place) -> Result<(), Trouble> {
@@ -1054,30 +1135,75 @@ impl GitWorkspaces {
     }
 
     async fn open_read(&self, order: &ReadOrder) -> Result<PathBuf, Trouble> {
+        let reading = self.read_beside(order, false).await?;
+        Ok(reading.path)
+    }
+
+    async fn open_reading_beside(&self, order: &ReadOrder) -> Result<Reading, Trouble> {
+        self.read_beside(order, true).await
+    }
+
+    async fn read_beside(&self, order: &ReadOrder, from_copy: bool) -> Result<Reading, Trouble> {
         let desk = self.desk(&order.plume, &order.beside).await?;
         let reads = desk.lock.folder().join(READS);
         let tree = reads.join(disk::folder_name(order.repo.name.as_str()));
         disk::wait_for_git_in(&tree, self.git.limits.running_git).await?;
         let desk = Desk { tree, ..desk };
         let mirror = self.mirror(&order.repo.name).await?;
-        let commit = mirror
-            .refresh(&order.repo.remote)
-            .await?
-            .ok_or(Trouble::NoDefaultBranch)?;
+        let (commit, freshness) = match mirror.refresh(&order.repo.remote).await {
+            Ok(commit) => (commit.ok_or(Trouble::NoDefaultBranch)?, Freshness::Latest),
+            Err(Trouble::Remote(why)) if from_copy => {
+                let Some(copy) = mirror.default_tip().await? else {
+                    drop(mirror);
+                    self.remove_tree(&desk).await?;
+                    at(&desk.tree, std::fs::create_dir_all(&desk.tree))?;
+                    self.tidy(&desk).await?;
+                    let freshness = Freshness::Missing { why };
+                    return Ok(Reading {
+                        path: desk.tree,
+                        freshness,
+                    });
+                };
+                (copy, Freshness::Behind { why })
+            }
+            Err(other) => return Err(other),
+        };
+        mirror
+            .bring_large_files(&order.repo.remote, &[&commit])
+            .await?;
         self.remove_tree(&desk).await?;
         at(&reads, std::fs::create_dir_all(&reads))?;
         let checkout = self.checkout(&desk);
-        checkout
+        let large = checkout
             .create_repo(&mirror, &order.plume, &commit, Purpose::Review)
             .await?;
         drop(mirror);
         checkout.take_out_old_repo().await?;
-        checkout.match_files().await?;
+        checkout.match_files(large).await?;
         let strangers = checkout.strangers().await?;
         self.remove_strangers(&desk, strangers).await?;
         checkout.put_in_repo().await?;
         self.tidy(&desk).await?;
-        Ok(desk.tree)
+        Ok(Reading {
+            path: desk.tree,
+            freshness,
+        })
+    }
+
+    async fn put_design(&self, order: &DesignOrder) -> Result<PathBuf, Trouble> {
+        let desk = self.desk(&order.plume, &order.beside).await?;
+        let folder = desk.lock.folder().join(READS).join(DESIGN);
+        if disk::exists(&folder)? {
+            at(&folder, std::fs::remove_dir_all(&folder))?;
+        }
+        at(&folder, std::fs::create_dir_all(&folder))?;
+        let file = folder.join(format!(
+            "{}.html",
+            disk::folder_name(order.design.version.name.as_str())
+        ));
+        at(&file, std::fs::write(&file, order.design.html.as_bytes()))?;
+        self.tidy(&desk).await?;
+        Ok(file)
     }
 
     async fn close_reads(&self, place: &Place) -> Result<(), Trouble> {
@@ -1123,6 +1249,19 @@ fn dropped(strangers: &[PathBuf], hidden: &[PathBuf]) -> Vec<PathBuf> {
 }
 
 impl Workspaces for GitWorkspaces {
+    async fn inspect(
+        &self,
+        repo: &RepoSource,
+        near: Option<&Path>,
+    ) -> Result<Vec<RepoProblem>, InspectError> {
+        let mirror = Mirror::open(&self.git, &self.root.join(inspect::CHECKING), &repo.name)
+            .await
+            .map_err(trouble::inspecting)?;
+        inspect::problems_of(&mirror, &self.git.logins.programs, repo, near)
+            .await
+            .map_err(trouble::inspecting)
+    }
+
     async fn clear_build_output(&self, place: &Place) -> Result<(), CleanError> {
         self.clear_build_output(place)
             .await
@@ -1137,8 +1276,12 @@ impl Workspaces for GitWorkspaces {
     async fn machine_identity(&self) -> Option<GitIdentity> {
         let found = self.git.machine_identity().await?;
         GitIdentity::parse(&found.name, &found.email)
-            .map(Some)
-            .unwrap_or_default()
+            .into_iter()
+            .next()
+    }
+
+    fn use_toolchain(&self, toolchain: &Toolchain) {
+        self.git.logins.programs.look_in(toolchain);
     }
 
     fn use_craft(&self, plume: &PlumeName, craft: &Craft) {
@@ -1176,8 +1319,14 @@ impl Workspaces for GitWorkspaces {
         self.save(place).await.map_err(trouble::saving)
     }
 
-    async fn save_submitted(&self, place: &Place) -> Result<Submitted, SaveError> {
-        self.save_submitted(place).await.map_err(trouble::saving)
+    async fn save_submitted(
+        &self,
+        place: &Place,
+        subject: Option<&Line>,
+    ) -> Result<Submitted, SaveError> {
+        self.save_submitted(place, subject)
+            .await
+            .map_err(trouble::saving)
     }
 
     async fn reach(
@@ -1274,7 +1423,7 @@ impl Workspaces for GitWorkspaces {
             .map_err(trouble::checking_out)
     }
 
-    async fn open_reading(&self, order: &ReadingOrder) -> Result<PathBuf, CheckoutError> {
+    async fn open_reading(&self, order: &ReadingOrder) -> Result<Reading, CheckoutError> {
         self.open_reading(order)
             .await
             .map_err(trouble::checking_out)
@@ -1288,6 +1437,16 @@ impl Workspaces for GitWorkspaces {
 
     async fn open_read(&self, order: &ReadOrder) -> Result<PathBuf, CheckoutError> {
         self.open_read(order).await.map_err(trouble::checking_out)
+    }
+
+    async fn open_reading_beside(&self, order: &ReadOrder) -> Result<Reading, CheckoutError> {
+        self.open_reading_beside(order)
+            .await
+            .map_err(trouble::checking_out)
+    }
+
+    async fn put_design(&self, order: &DesignOrder) -> Result<PathBuf, CheckoutError> {
+        self.put_design(order).await.map_err(trouble::checking_out)
     }
 
     async fn close_reads(&self, place: &Place) -> Result<(), CheckoutError> {

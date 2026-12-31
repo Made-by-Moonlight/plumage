@@ -4,9 +4,7 @@ import 'package:plumage_gui/arrivals.dart';
 import 'samples.dart';
 
 void main() {
-  final asking = designWith([
-    thread(id: 'greeting', asked: [first, second]),
-  ]);
+  final asking = waitingOn([first, second]);
 
   test('the first load returns none', () {
     expect(newlyArrived(null, asking), isEmpty);
@@ -22,9 +20,7 @@ void main() {
   });
 
   test('an answered question is never returned', () {
-    final settled = designWith([
-      thread(id: 'title', asked: [answered]),
-    ]);
+    final settled = waitingOn([answered]);
     expect(newlyArrived(<String>{}, settled), isEmpty);
     expect(waitingQuestionIds(settled), isEmpty);
   });

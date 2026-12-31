@@ -1,27 +1,60 @@
 import 'dart:typed_data';
 
+import 'package:flutter/widgets.dart';
+import 'package:flutter_test/flutter_test.dart';
 import 'package:core_bridge/core_bridge.dart';
 import 'package:design_system/design_system.dart';
 import 'package:plumage_gui/app_shell.dart';
 import 'package:plumage_gui/atlas_screen.dart';
 import 'package:plumage_gui/brain_desk.dart';
-import 'package:plumage_gui/design_screen.dart';
+import 'package:plumage_gui/feature_page.dart';
+import 'package:plumage_gui/image_sources.dart';
+import 'package:plumage_gui/plume_watch_screen.dart';
+import 'package:plumage_gui/project_screen.dart';
 import 'package:plumage_gui/failures.dart';
 import 'package:plumage_gui/item_sheet.dart';
 import 'package:plumage_gui/main.dart';
+import 'package:plumage_gui/markdown_text.dart';
+import 'package:plumage_gui/piece_pages.dart';
+import 'package:plumage_gui/plumes_screen.dart';
 import 'package:plumage_gui/settings_screen.dart';
+import 'package:plumage_gui/updates.dart';
+import 'package:plumage_gui/work_screen.dart';
 
 const waitingCard = CardDto(
   name: 'greeting',
+  title: 'Greeting',
   subtitle: 'Paused on: Hello or hi?',
   kind: CardKind.work,
   level: CardLevel.standard,
   priority: false,
   status: CardStatus.waiting,
-  when: 'tawny asked 3 min ago',
+  when: 'waits for your answer, asked 3 min ago',
   tags: [],
   questionId: 'greeting-q1',
   withdrawn: false,
+  canDelete: false,
+  projectSuspended: false,
+  linkLines: [],
+  chain: [],
+);
+
+const mergeCard = CardDto(
+  name: 'token-rotation',
+  title: 'Rotate plume tokens daily',
+  subtitle: 'unused',
+  kind: CardKind.work,
+  level: CardLevel.standard,
+  priority: false,
+  status: CardStatus.done,
+  when: 'verified 1 min ago',
+  tags: [],
+  mergeWhy: 'It changes tools/rules.toml.',
+  mergeGate: 'Your approval',
+  mergePullRequest: 'https://forge.test/pull/1',
+  withdrawn: false,
+  canDelete: false,
+  projectSuspended: false,
   linkLines: [],
   chain: [],
 );
@@ -33,6 +66,7 @@ const columns = [
     cards: [
       CardDto(
         name: 'token-rotation',
+        title: 'Rotate plume tokens daily',
         subtitle: 'Rotate plume tokens daily',
         kind: CardKind.work,
         level: CardLevel.standard,
@@ -42,6 +76,8 @@ const columns = [
         when: 'renewed 20 s ago',
         tags: ['auth', 'sessions'],
         withdrawn: false,
+        canDelete: false,
+        projectSuspended: false,
         linkLines: [],
         chain: [],
       ),
@@ -53,6 +89,7 @@ const columns = [
     cards: [
       CardDto(
         name: 'verify-token-rotation',
+        title: 'Checks token-rotation',
         subtitle: 'Checks token-rotation',
         kind: CardKind.verification,
         level: CardLevel.standard,
@@ -61,6 +98,8 @@ const columns = [
         when: 'added 2 min ago',
         tags: ['auth'],
         withdrawn: false,
+        canDelete: false,
+        projectSuspended: false,
         linkLines: [],
         chain: [],
       ),
@@ -73,13 +112,21 @@ const columns = [
   ),
 ];
 
-BoardDto boardWith(List<CardDto> waiting) => BoardDto(
+BoardDto boardWith(
+  List<CardDto> waiting, {
+  List<CardDto> withdrawn = const [],
+}) => BoardDto(
   waiting: ColumnDto(
     id: ColumnId.waiting,
     heading: 'Waiting on a design decision',
     cards: waiting,
   ),
   columns: columns,
+  withdrawn: ColumnDto(
+    id: ColumnId.withdrawn,
+    heading: 'Withdrawn',
+    cards: withdrawn,
+  ),
   decisions: [],
 );
 
@@ -110,7 +157,7 @@ QuestionDto question(
   List<ChoiceDto> choices = const [],
   List<TurnDto> later = const [],
   QuestionStage stage = QuestionStage.awaitsPerson,
-  String? awaitedPlume,
+  String? awaitedContext,
 }) {
   final asked = statement(text, choices: choices);
   final turns = [turn(TurnKind.asked, 'tawny', statement: asked), ...later];
@@ -120,10 +167,9 @@ QuestionDto question(
     item: 'greeting',
     itemTitle: 'Greet the reader',
     outcome: 'The page greets whoever opens it.',
-    plume: 'tawny',
     age: '3 min ago',
     stage: stage,
-    awaitedPlume: awaitedPlume,
+    awaitedContext: awaitedContext,
     statement: latest.statement!,
     turns: turns,
   );
@@ -142,7 +188,7 @@ final unclear = question(
   choices: choices,
   later: [wanted],
   stage: QuestionStage.awaitsPlume,
-  awaitedPlume: 'Waiting for tawny to explain',
+  awaitedContext: 'Rotate tokens: waiting for more context on its question, nothing for you to do yet',
 );
 final explained = question(
   'greeting-q1',
@@ -164,43 +210,69 @@ final answered = question(
   stage: QuestionStage.settled,
 );
 
+Finder get designPage => find.byKey(const Key('new-project'));
+
 PlumageApp app({
   BoardDto? board,
   BoardFailure? boardFailure,
-  DesignDto? design,
+  UnderWayDto? underWay,
+  BoardFailure? underWayFailure,
+  WorkView workView = WorkView.planned,
+  DateTime? today,
+  QuestionsDto? questions,
+  int designSignOffs = 0,
   BoardFailure? designFailure,
   ClustersDto? clusters,
   BoardFailure? atlasFailure,
   PlumesDto? plumes,
   BoardFailure? plumesFailure,
-  DesignDesk? desk,
+  ProjectDesk? projectDesk,
   BoardDesk? boardDesk,
   AtlasDesk? atlasDesk,
   PricesDesk? pricesDesk,
+  PlumeLimitDesk? limitDesk,
+  PlumeWatchDesk? watchDesk,
   BrainDesk? brainDesk,
+  UpdatesDesk? updatesDesk,
   PlumageColors colors = PlumageColors.night,
   ServerHere server = ServerHere.unknown,
   bool isStarting = false,
   String? startFailure,
   void Function()? onStart,
   bool opensOnQuestions = false,
+  Duration? projectRefresh,
+  ImageSources? imageSources,
+  int revision = 0,
+  OpenLink? linkOpener,
+  Future<String?> Function()? onResume,
 }) => PlumageApp(
   colors: colors,
+  linkOpener: linkOpener ?? (_) async {},
   home: AppShell(
+    revision: revision,
     server: 'http://127.0.0.1:7457',
     board: board ?? boardWith(const []),
     boardFailure: boardFailure,
-    design: design,
+    underWay: underWay,
+    underWayFailure: underWayFailure,
+    workView: workView,
+    today: today,
+    questions: questions,
+    designSignOffs: designSignOffs,
     designFailure: designFailure,
     clusters: clusters,
     atlasFailure: atlasFailure,
     plumes: plumes,
     plumesFailure: plumesFailure,
-    desk: desk ?? FakeDesk(),
+    projectDesk: projectDesk ?? FakeProjectDesk(),
     boardDesk: boardDesk ?? FakeBoardDesk(),
     atlasDesk: atlasDesk ?? FakeAtlasDesk(),
     pricesDesk: pricesDesk ?? FakePricesDesk(),
+    limitDesk: limitDesk ?? FakePlumeLimitDesk(),
+    watchDesk: watchDesk ?? FakePlumeWatchDesk(),
     brainDesk: brainDesk ?? FakeBrainDesk(),
+    updatesDesk: updatesDesk,
+    onResume: onResume,
     offer: StartOffer(
       server: server,
       isStarting: isStarting,
@@ -208,6 +280,8 @@ PlumageApp app({
       onStart: onStart ?? () {},
     ),
     opensOnQuestions: opensOnQuestions,
+    projectRefresh: projectRefresh,
+    imageSources: imageSources ?? FakeImageSources(),
   ),
 );
 
@@ -217,233 +291,469 @@ final longQuestion = question(
   choices: choices,
 );
 
-class FakeDesk implements DesignDesk {
-  FakeDesk({this.failure});
+const workSample = WorkDto(
+  id: 'plume-status',
+  label: 'plume status',
+  awaitingSignOff: [],
+  archived: false,
+  replies: 0,
+  waiting: [
+    WaitingDto(
+      questionId: 'plume-status-q1',
+      itemTitle: 'Plume status',
+      by: 'wren',
+      clock: '14:02',
+      atMillis: 0,
+      statement: StatementDto(
+        question: 'Should a plume with no status yet show a blank line?',
+        whyItMatters: 'Every plume row shows it.',
+        facts: 'Both ways are used today.',
+        choices: [
+          ChoiceDto(text: 'Blank line', leadsTo: 'The row stays quiet.'),
+        ],
+      ),
+    ),
+  ],
+);
 
-  DesignFailure? failure;
+const quietWork = WorkDto(
+  id: 'tray-on-mac',
+  label: 'tray on Mac',
+  awaitingSignOff: [],
+  archived: false,
+  waiting: [],
+  replies: 0,
+);
+
+const summarySample = ProjectSummaryDto(
+  id: 'plumage',
+  title: 'Plumage',
+  open: [workSample, quietWork],
+);
+
+const chatSample = ProjectDto(
+  id: 'plumage',
+  title: 'Plumage',
+  open: [workSample, quietWork],
+  messages: [
+    ChatMessageDto(
+      work: 'plume-status',
+      by: 'ana',
+      isMe: true,
+      ago: '3 h ago',
+      clock: '10:00',
+      atMillis: 0,
+      day: 'Today',
+      text: 'What should a plume with no status show?',
+      images: [],
+      designs: [],
+      proposals: [],
+      sent: [],
+    ),
+    ChatMessageDto(
+      work: 'tray-on-mac',
+      by: 'ana',
+      isMe: true,
+      ago: '2 h ago',
+      clock: '10:00',
+      atMillis: 0,
+      day: 'Today',
+      text: 'The tray needs to work on a Mac.',
+      images: [],
+      designs: [],
+      proposals: [],
+      sent: [],
+    ),
+    ChatMessageDto(
+      work: 'plume-status',
+      by: 'heron',
+      isMe: false,
+      ago: '1 h ago',
+      clock: '14:02',
+      atMillis: 0,
+      day: 'Today',
+      text: 'Decided: keep two status lines per item.',
+      images: [],
+      designs: [],
+      proposals: [
+        ChatProposalDto(
+          id: 'plume-status-p1',
+          decided: 'Keep two status lines per item',
+          why: 'One line hides what a plume is doing.',
+          considered: ['One line'],
+          drafts: [
+            ChatDraftDto(
+              name: 'two-status-lines',
+              title: 'Two status lines',
+              outcome: 'Items show two status lines.',
+              judge: [
+                'Both lines read well at a glance.',
+                'The second line stays short.',
+              ],
+            ),
+          ],
+        ),
+      ],
+      sent: [
+        ChatSentDto(
+          name: 'status-earlier',
+          title: 'Earlier status',
+          work: 'plume-status',
+        ),
+      ],
+    ),
+  ],
+);
+
+class FakeProjectDesk implements ProjectDesk {
+  FakeProjectDesk({
+    List<ProjectSummaryDto>? projects,
+    this.chat = chatSample,
+    this.failure,
+  }) : projects = projects ?? [summarySample];
+
+  List<ProjectSummaryDto> projects;
+  ProjectDto chat;
+  ProjectFailure? failure;
   final List<String> calls = [];
-  final List<RulingInput> rulings = [];
-  final List<DraftInput> drafts = [];
+  final Set<String> archivedWork = {};
+  final Map<String, Set<String>> kept = {};
 
-  Future<DesignFailure?> did(String call) async {
+  @override
+  Future<Set<String>> folded(String project) async => {...?kept[project]};
+
+  @override
+  Future<void> fold(
+    String project,
+    String work, {
+    required bool isFolded,
+  }) async {
+    final now = kept.putIfAbsent(project, () => {});
+    if (isFolded) {
+      now.add(work);
+    } else {
+      now.remove(work);
+    }
+  }
+
+  WorkDto marked(WorkDto work) {
+    final thread = [
+      for (final message in chat.messages)
+        if (message.work == work.id) message,
+    ];
+    final latest = thread.length > 1 ? thread.last : null;
+    return WorkDto(
+      id: work.id,
+      label: work.label,
+      awaitingSignOff: const [],
+      archived: archivedWork.contains(work.id),
+      waiting: work.waiting,
+      designer: work.designer,
+      replies: thread.isEmpty ? 0 : thread.length - 1,
+      latestReply: latest == null
+          ? null
+          : LatestReplyDto(
+              by: latest.by,
+              isMe: latest.isMe,
+              clock: latest.clock,
+              text: latest.text,
+            ),
+    );
+  }
+
+  void arrives(String work, String text, {bool proposing = false}) {
+    chat = ProjectDto(
+      id: chat.id,
+      title: chat.title,
+      open: chat.open,
+      messages: [
+        ...chat.messages,
+        ChatMessageDto(
+          work: work,
+          by: 'heron',
+          isMe: false,
+          ago: 'just now',
+          clock: '10:00',
+          atMillis: 0,
+          day: 'Today',
+          text: text,
+          images: const [],
+          designs: const [],
+          proposals: [
+            if (proposing)
+              const ChatProposalDto(
+                id: 'late-proposal',
+                considered: [],
+                drafts: [],
+                decided: 'Keep it as it is',
+              ),
+          ],
+          sent: [],
+        ),
+      ],
+    );
+  }
+
+  void titles(String from, String to, String label, String answer) {
+    arrives(from, answer);
+    chat = ProjectDto(
+      id: chat.id,
+      title: chat.title,
+      open: [
+        ...chat.open,
+        WorkDto(
+          id: to,
+          label: label,
+          awaitingSignOff: const [],
+          archived: false,
+          waiting: const [],
+          replies: 0,
+        ),
+      ],
+      messages: [
+        for (final message in chat.messages)
+          message.work == from
+              ? ChatMessageDto(
+                  work: to,
+                  by: message.by,
+                  isMe: message.isMe,
+                  ago: message.ago,
+                  clock: message.clock,
+                  atMillis: message.atMillis,
+                  day: message.day,
+                  text: message.text,
+                  images: message.images,
+                  designs: message.designs,
+                  proposals: message.proposals,
+                  sent: message.sent,
+                )
+              : message,
+      ],
+    );
+  }
+
+  List<WorkDto> shown(List<WorkDto> all, bool archived) => [
+    for (final work in all)
+      if (archived || !archivedWork.contains(work.id)) marked(work),
+  ];
+
+  Future<ProjectFailure?> did(String call) async {
     calls.add(call);
     return failure;
   }
 
   @override
-  Future<Started> startThread(
-    String first,
-    String tags, {
-    List<String> follows = const [],
-  }) async {
-    final following = follows.isEmpty ? '' : ' following ${follows.join(' ')}';
-    final refused = await did('start $first|$tags$following');
-    return (thread: refused == null ? 'new-thread' : null, failure: refused);
-  }
-
-  @override
-  Future<Started> openBigPicture() async {
-    final refused = await did('open the big picture');
-    return (thread: refused == null ? 'big-picture' : null, failure: refused);
-  }
-
-  @override
-  Future<DesignFailure?> rename(String thread, String title) =>
-      did('rename $thread $title');
-
-  @override
-  Future<DesignFailure?> switchAgent(String thread, {required bool on}) =>
-      did('agent $thread ${on ? 'on' : 'off'}');
-
-  final List<List<LabelsInput>> labelled = [];
-  DesignFailure? firstAccept;
-
-  @override
-  Future<DesignFailure?> accept(
-    String proposal,
-    RulingInput? edited, {
-    bool replace = false,
-    List<LabelsInput> labels = const [],
-  }) async {
-    if (edited != null) {
-      rulings.add(edited);
-    }
-    labelled.add(labels);
-    final replacing = replace ? ' replacing' : '';
-    final refused = firstAccept;
-    if (refused != null) {
-      firstAccept = null;
-      calls.add('accept $proposal refused');
-      return refused;
-    }
-    return did(
-      'accept $proposal ${edited?.decided ?? 'as proposed'}$replacing',
+  Future<ProjectList> list({bool archived = false}) async {
+    calls.add('list ${archived ? 'with archived' : 'open'}');
+    return (
+      projects: [
+        for (final listed in projects)
+          ProjectSummaryDto(
+            id: listed.id,
+            title: listed.title,
+            open: shown(listed.open, archived),
+          ),
+      ],
+      failure: null,
     );
   }
 
   @override
-  Future<DesignFailure?> putAside(String proposal) =>
-      did('put aside $proposal');
-
-  @override
-  Future<DesignFailure?> say(String thread, String text) =>
-      did('say $thread $text');
-
-  @override
-  Future<DesignFailure?> close(String thread, {required bool reopen}) =>
-      did(reopen ? 'reopen $thread' : 'close $thread');
-
-  @override
-  Future<DesignFailure?> decide(String thread, RulingInput ruling) {
-    rulings.add(ruling);
-    return did('decide $thread ${ruling.decided}');
-  }
-
-  @override
-  Future<DesignFailure?> edit(String decision, RulingInput ruling) {
-    rulings.add(ruling);
-    return did('edit $decision ${ruling.decided}');
-  }
-
-  @override
-  Future<DesignFailure?> draft(String thread, DraftInput draft) {
-    drafts.add(draft);
-    return did('draft $thread ${draft.name}');
-  }
-
-  @override
-  Future<DesignFailure?> discard(String thread, String name) =>
-      did('discard $thread $name');
-
-  @override
-  Future<SentItems> send(String thread) async {
-    final refused = await did('send $thread');
+  Future<ProjectRead> read(
+    String project, {
+    String? only,
+    bool archived = false,
+  }) async {
+    calls.add('read $project ${only ?? 'all'}');
+    if (only != null && !chat.open.any((work) => work.id == only)) {
+      return (
+        project: null,
+        failure: const ProjectFailure(problem: ProjectProblem.unknownWork),
+      );
+    }
+    final kept = [
+      for (final message in chat.messages)
+        if (only == null
+            ? archived || !archivedWork.contains(message.work)
+            : message.work == only)
+          message,
+    ];
     return (
-      items: refused == null ? ['token-rotation'] : <String>[],
+      project: ProjectDto(
+        id: chat.id,
+        title: chat.title,
+        open: shown(chat.open, archived || only != null),
+        messages: kept,
+        notice: chat.notice,
+      ),
+      failure: null,
+    );
+  }
+
+  @override
+  Future<ProjectStarted> start(String title) async {
+    final refused = await did('start $title');
+    return (
+      project: refused == null
+          ? ProjectSummaryDto(id: 'bill-splitter', title: title, open: const [])
+          : null,
       failure: refused,
     );
   }
 
   @override
-  Future<DesignFailure?> moreContext(String question) =>
-      did('more context $question');
+  Future<ProjectFailure?> checkImage(ImageDto image) async {
+    calls.add('check ${image.name}');
+    return image.name.endsWith('.txt')
+        ? const ProjectFailure(problem: ProjectProblem.notAnImage)
+        : null;
+  }
+
+  @override
+  Future<ProjectFailure?> say(
+    String project,
+    String? work,
+    String text,
+    List<ImageDto> images, {
+    String? question,
+  }) async {
+    final refused = await did(
+      'say $project ${work ?? 'unnamed'} ${question == null ? '' : '[$question] '}$text'
+      '${images.isEmpty ? '' : ' with ${images.map((image) => image.name).join(', ')}'}',
+    );
+    if (refused == null && work != null) {
+      chat = ProjectDto(
+        id: chat.id,
+        title: chat.title,
+        open: chat.open,
+        messages: [
+          ...chat.messages,
+          ChatMessageDto(
+            work: work,
+            by: 'ana',
+            isMe: true,
+            ago: 'just now',
+            clock: '10:00',
+            atMillis: 0,
+            day: 'Today',
+            text: text,
+            images: images,
+            designs: const [],
+            proposals: const [],
+            sent: const [],
+          ),
+        ],
+      );
+    }
+    return refused;
+  }
+
+  @override
+  Future<ProjectArchived> archive(
+    String project,
+    List<String> work, {
+    bool anyway = false,
+  }) async {
+    final refused = await did(
+      'archive $project ${work.join(',')}${anyway ? ' anyway' : ''}',
+    );
+    if (refused != null) {
+      return (waiting: const <String>[], failure: refused);
+    }
+    final waiting = [
+      for (final open in chat.open)
+        if (work.contains(open.id) && open.waiting.isNotEmpty) open.id,
+    ];
+    if (waiting.isNotEmpty && !anyway) {
+      return (waiting: waiting, failure: null);
+    }
+    archivedWork.addAll(work);
+    return (waiting: const <String>[], failure: null);
+  }
+
+  @override
+  Future<ProjectFailure?> restore(String project, List<String> work) async {
+    final refused = await did('restore $project ${work.join(',')}');
+    if (refused == null) {
+      archivedWork.removeAll(work);
+    }
+    return refused;
+  }
+
+  @override
+  Future<ProjectFailure?> signOffDesign(
+    String project,
+    String name,
+    int version,
+  ) => did('sign off $project $name $version');
+
+  @override
+  Future<ProjectFailure?> changeMergeGates(
+    String project,
+    GateOperation operation,
+    String gate,
+    int place,
+  ) => did('gates $project ${operation.name} $gate $place');
+
+  @override
+  Future<ProjectFailure?> setAerieAllowed(
+    String project,
+    String kind,
+    bool allowed,
+  ) => did('aerie $project $kind $allowed');
+
+  @override
+  Future<ProjectFailure?> suspendProject(
+    String project, {
+    required bool suspend,
+  }) => did('${suspend ? 'suspend' : 'resume'} $project');
+
+  @override
+  Future<ProjectFailure?> acceptProposal(String project, String proposal) =>
+      did('accept $project $proposal');
+
+  @override
+  Future<ProjectFailure?> discardProposal(String project, String proposal) =>
+      did('discard $project $proposal');
+
+  @override
+  Future<ProjectFailure?> removeWork(String project, String work) async {
+    final refused = await did('remove work $project $work');
+    if (refused == null) {
+      projects = [
+        for (final listed in projects)
+          ProjectSummaryDto(
+            id: listed.id,
+            title: listed.title,
+            open: [
+              for (final open in listed.open)
+                if (open.id != work) open,
+            ],
+          ),
+      ];
+      chat = ProjectDto(
+        id: chat.id,
+        title: chat.title,
+        open: [
+          for (final open in chat.open)
+            if (open.id != work) open,
+        ],
+        messages: [
+          for (final message in chat.messages)
+            if (message.work != work) message,
+        ],
+      );
+    }
+    return refused;
+  }
+
+  @override
+  Future<ProjectFailure?> removeProject(String project) =>
+      did('remove project $project');
 }
 
-const ruled = WordingDto(
-  by: 'ana',
-  age: '2 min ago',
-  decided: 'Rotate plume tokens daily',
-  why: 'it limits a leaked token to a day.',
-  considered: ['Hourly rotation', 'Lifetime tokens'],
-);
-
-const decision = DecisionDto(
-  id: 'plume-identity-d1',
-  firstBy: 'ana',
-  firstAge: '5 min ago',
-  now: ruled,
-  earlier: [
-    WordingDto(
-      by: 'ana',
-      age: '5 min ago',
-      decided: 'Rotate plume tokens weekly',
-      why: 'it is simple.',
-      considered: [],
-    ),
-  ],
-);
-
-const tokenDraft = DraftDto(
-  name: 'token-rotation',
-  title: 'Rotate plume tokens daily',
-  decision: 'plume-identity-d1',
-  outcome: 'No token lives longer than a day.',
-  tags: ['auth'],
-  checks: [],
-  paths: [],
-  outOfScope: [],
-  needs: [],
-  reads: [],
-);
-
-ThreadDto thread({
-  String id = 'plume-identity',
-  String title = 'Plume identity at scale',
-  List<DraftDto> drafts = const [tokenDraft],
-  List<QuestionDto> asked = const [],
-  String? closedBy,
-  DesigningKind designing = DesigningKind.off,
-  List<ProposalDto> proposed = const [],
-  bool untitled = false,
-  bool bigPicture = false,
-}) => ThreadDto(
-  id: id,
-  title: title,
-  untitled: untitled,
-  bigPicture: bigPicture,
-  follows: const [],
-  tags: const ['auth', 'sessions'],
-  repo: 'plumage',
-  reads: const [],
-  startedBy: 'ana',
-  active: '2 min ago',
-  closedBy: closedBy,
-  summary: '1 decision',
-  entries: [
-    const EntryDto(
-      kind: EntryKind.message,
-      message: MessageDto(
-        by: 'ana',
-        age: '6 min ago',
-        text: 'Plumes keep one token for their whole life. Is that a risk?',
-        designer: false,
-      ),
-    ),
-    const EntryDto(kind: EntryKind.decision, decision: decision),
-    for (final question in asked)
-      EntryDto(kind: EntryKind.question, question: question),
-    for (final proposal in proposed)
-      EntryDto(kind: EntryKind.proposal, proposal: proposal),
-  ],
-  decisions: const [decision],
-  openQuestions: [
-    for (final question in asked)
-      if (question.stage == QuestionStage.awaitsPerson) question,
-  ],
-  drafts: drafts,
-  sent: const [],
-  designAgent: designing != DesigningKind.off,
-  designing: designing,
-  openProposals: [
-    for (final proposal in proposed)
-      if (proposal.handledBy == null) proposal,
-  ],
-);
-
-const proposal = ProposalDto(
-  id: 'plume-identity-p1',
-  by: 'owl',
-  age: '1 min ago',
-  decided: 'Rotate tokens every hour',
-  why: 'A leaked token is useless within the hour.',
-  considered: ['Daily rotation'],
-  drafts: [tokenDraft],
-  threads: [],
-  repos: [],
-  accepted: false,
-);
-
-DesignDto designWith(List<ThreadDto> threads, {String? longestWaiting}) =>
-    DesignDto(
-      threads: threads,
-      waitingQuestions: threads.fold(
-        0,
-        (sum, one) => sum + one.openQuestions.length,
-      ),
-      longestWaiting:
-          longestWaiting ??
-          threads.where((one) => one.openQuestions.isNotEmpty).firstOrNull?.id,
-    );
+QuestionsDto waitingOn(List<QuestionDto> asked) =>
+    QuestionsDto(open: asked, unclear: const [], settled: const []);
 
 const sampleItem = ItemDto(
   name: 'verify-token-rotation',
@@ -453,7 +763,7 @@ const sampleItem = ItemDto(
   state: 'unclaimed, added 2 min ago',
   canChange: true,
   canDelete: true,
-  heldBy: null,
+  isHeld: false,
   current: EditInput(
     outcome: 'No token lives longer than a day.',
     checks: 'just test',
@@ -469,8 +779,6 @@ const sampleItem = ItemDto(
   repo: 'plumage',
   reads: ['design'],
   tags: ['auth'],
-  foundBy: 'heron',
-  proposal: 'plume-identity-p1',
   sections: [
     SectionDto(
       heading: 'Goal',
@@ -489,9 +797,471 @@ const sampleItem = ItemDto(
   ],
 );
 
-class FakeBoardDesk implements BoardDesk {
-  FakeBoardDesk({this.item = sampleItem, this.failure});
+final sampleFeaturePage = FeaturePageDto(
+  name: 'tickets',
+  title: 'Idle tickets on the board',
+  project: 'Plumage',
+  what: 'The board lists only work that is really open.',
+  why: 'Half of the 17 open tickets were withdrawn.',
+  stretches: const [
+    StretchDto(kind: StepKindDto.built, from: 0, to: 800),
+    StretchDto(kind: StepKindDto.waiting, from: 800, to: 5000),
+    StretchDto(kind: StepKindDto.waitingForPerson, from: 5000, to: 9000),
+    StretchDto(kind: StepKindDto.merged, from: 9000, to: 10000),
+  ],
+  began: '2026-12-25 11:47',
+  waited: null,
+  ended: 'passed 2026-12-26 16:55',
+  events: const [
+    FeatureEventDto(
+      number: 1,
+      kind: EventKindDto.agreed,
+      place: 0,
+      title: 'You asked, and it was agreed',
+      when: '2026-12-25 11:47, in the chat',
+      body: 'Withdrawn work leaves the open list.',
+      choices: [],
+      did: 'Added 2 lines',
+    ),
+    FeatureEventDto(
+      number: 2,
+      kind: EventKindDto.question,
+      place: 5000,
+      title: 'Should tickets with no repo give a reason too?',
+      when: '2026-12-26 03:02, asked by wren',
+      body: 'Two cases still show nothing.',
+      choices: [
+        EventChoiceDto(text: 'Pass it as it is', chosen: false),
+        EventChoiceDto(text: 'Require both', chosen: true),
+      ],
+      answer: EventAnswerDto(
+        by: 'Answered by claude, an agent, for tawny, 12 h later',
+        text: 'Require both.',
+        byAgent: true,
+      ),
+      did: 'Added 1 line, changed 1 line',
+    ),
+    FeatureEventDto(
+      number: 3,
+      kind: EventKindDto.merged,
+      place: 10000,
+      title: 'It merged',
+      when: '2026-12-26 16:55',
+      body: 'Every check passed.',
+      choices: [],
+      did: 'No change to the spec',
+    ),
+  ],
+  lines: [
+    FeatureLineDto(
+      first: 'Withdrawn work is not open.',
+      now: 'Withdrawn work is not listed.',
+      was: 'Withdrawn work is not open.',
+      flag: 'Built differently: it shows a line but asks nothing.',
+      agreedAtStart: true,
+      changedBy: 2,
+      causedBy: Uint32List.fromList([1, 2]),
+    ),
+    FeatureLineDto(
+      first: 'Work with no repo says so.',
+      now: 'Work with no repo says so.',
+      agreedAtStart: false,
+      addedBy: 2,
+      causedBy: Uint32List.fromList([2]),
+    ),
+    FeatureLineDto(
+      first: 'Every ticket gives its reason.',
+      now: 'Every ticket gives its reason.',
+      agreedAtStart: true,
+      causedBy: Uint32List.fromList([1]),
+    ),
+  ],
+  leftOut: const ['The live terminal'],
+  hasSpec: true,
+);
 
+const samplePiece = PieceDto(
+  name: 'pictures',
+  title: 'Plumage draws a picture of each design',
+  feature: 'tickets',
+  project: 'Plumage',
+  summary: 'Merged Sunday 22:30. It went through three plumes and was sent back once.',
+  steps: [
+    PieceStepDto(
+      kind: StepKindDto.workedOut,
+      when: 'Fri 11:00',
+      title: 'Agreed in the chat',
+      who: 'you and Aerie',
+      took: '1 h',
+      say: 'Every design shows as a picture.',
+      log: [],
+      sessions: [],
+    ),
+    PieceStepDto(
+      kind: StepKindDto.waiting,
+      when: 'Fri 12:00',
+      title: 'Waited for a plume',
+      who: '',
+      took: '49 h',
+      say: 'It waited for a plume to take it.',
+      log: [],
+      sessions: [],
+    ),
+    PieceStepDto(
+      kind: StepKindDto.built,
+      when: 'Sun 12:00',
+      title: 'Built',
+      who: 'kite, on codex',
+      took: '4 h, \$0.84',
+      say: 'Added the picture step.',
+      log: [
+        PieceLogDto(at: '12:40', text: 'First picture drawn', failed: false),
+      ],
+      sessions: [SessionRefDto(plume: 'kite', began: 1000)],
+    ),
+    PieceStepDto(
+      kind: StepKindDto.checked,
+      when: 'Sun 16:00',
+      title: 'Checked, and sent back',
+      who: 'wren, on claude sonnet',
+      took: '1 h 30, \$0.21',
+      say: 'One of three checks failed.',
+      log: [
+        PieceLogDto(
+          at: '16:12',
+          text: 'A picture for each design: passed',
+          failed: false,
+        ),
+        PieceLogDto(
+          at: '16:48',
+          text: 'None blank: failed on 2 of 9 designs',
+          failed: true,
+        ),
+      ],
+      sessions: [SessionRefDto(plume: 'wren', began: 2000)],
+    ),
+    PieceStepDto(
+      kind: StepKindDto.merged,
+      when: 'Sun 21:30',
+      title: 'Merged',
+      who: 'Plumage',
+      took: '1 h',
+      say: 'Plumage merged it.',
+      log: [],
+      sessions: [],
+    ),
+  ],
+);
+
+const sampleFeaturePieces = FeaturePiecesDto(
+  name: 'tickets',
+  title: 'Idle tickets on the board',
+  project: 'Plumage',
+  summary: 'One of three pieces is in.',
+  rows: [
+    PieceRowDto(
+      name: 'pictures',
+      title: 'Plumage draws a picture of each design',
+      spans: [
+        PieceSpanDto(
+          stretch: StretchDto(kind: StepKindDto.waiting, from: 0, to: 4000),
+          words: 'waiting, 49 h',
+        ),
+        PieceSpanDto(
+          stretch: StretchDto(kind: StepKindDto.built, from: 4000, to: 6500),
+          who: 'kite',
+          words: 'kite, built, 4 h',
+        ),
+        PieceSpanDto(
+          stretch: StretchDto(kind: StepKindDto.merged, from: 6500, to: 7000),
+          words: 'merged, 1 h',
+        ),
+      ],
+      state: 'merged Sun 22:30',
+      merged: true,
+      atWork: false,
+    ),
+    PieceRowDto(
+      name: 'signoff',
+      title: 'A person signs off a design',
+      spans: [
+        PieceSpanDto(
+          stretch: StretchDto(kind: StepKindDto.waiting, from: 0, to: 7000),
+          words: 'waiting, 70 h',
+        ),
+        PieceSpanDto(
+          stretch: StretchDto(kind: StepKindDto.built, from: 7000, to: 10000),
+          who: 'finch',
+          words: 'finch, built, 5 h',
+        ),
+      ],
+      state: 'being built, 5 h',
+      merged: false,
+      atWork: true,
+    ),
+    PieceRowDto(
+      name: 'later',
+      title: 'A changed design needs a new sign-off',
+      spans: [
+        PieceSpanDto(
+          stretch: StretchDto(kind: StepKindDto.waiting, from: 0, to: 10000),
+          words: 'waiting, 77 h',
+        ),
+      ],
+      state: 'waiting, 77 h',
+      merged: false,
+      atWork: false,
+    ),
+  ],
+  whereTime: [
+    TimeShareDto(
+      kind: StepKindDto.built,
+      words: '9 h built',
+      millis: 9 * 3600000,
+    ),
+    TimeShareDto(
+      kind: StepKindDto.waiting,
+      words: '196 h waiting',
+      millis: 196 * 3600000,
+    ),
+  ],
+  ticks: [
+    PieceTickDto(label: 'Fri 11:00', place: 0),
+    PieceTickDto(label: 'Sat', place: 3500),
+  ],
+  said: [
+    PieceSaidDto(
+      place: 0,
+      text: 'You asked for designs you can see and change in the chat',
+    ),
+  ],
+  nowAt: 'Today 12:00',
+);
+
+WatchDto sampleSession({
+  WatchPulseDto pulse = WatchPulseDto.over,
+  String live = 'This session has ended. What is shown is where it ended.',
+  List<WatchLineDto> lines = const [
+    WatchLineDto(
+      at: 0,
+      kind: WatchKindDto.said,
+      text: 'Reading how designs are stored.',
+      output: '',
+      result: '',
+    ),
+  ],
+}) => WatchDto(
+  plume: 'kite',
+  title: 'Built',
+  sub: "kite's session that began 2026-12-27",
+  lines: lines,
+  pulse: pulse,
+  live: live,
+);
+
+RelatedDto related(
+  String name,
+  String title, {
+  String? project = 'Plumage',
+  PlannedStandingDto standing = PlannedStandingDto.waiting,
+  String note = 'waiting',
+  bool suspended = false,
+}) => RelatedDto(
+  name: name,
+  title: title,
+  project: project,
+  standing: standing,
+  note: note,
+  suspended: suspended,
+);
+
+PlannedFeatureDto plannedFeature(
+  String name,
+  String title, {
+  String? project = 'Plumage',
+  String what = '',
+  PlannedStandingDto standing = PlannedStandingDto.waiting,
+  String note = 'waiting',
+  bool held = false,
+  required int column,
+  required int row,
+  List<String> needs = const [],
+  List<RelatedDto> first = const [],
+  List<RelatedDto> frees = const [],
+  int? place,
+}) => PlannedFeatureDto(
+  name: name,
+  title: title,
+  project: project,
+  what: what,
+  standing: standing,
+  note: note,
+  held: held,
+  column: column,
+  row: row,
+  needs: needs,
+  first: first,
+  frees: frees,
+  freesCount: frees.length,
+  place: place,
+);
+
+PlannedDto plannedOf(
+  List<PlannedFeatureDto> features, {
+  String head = '4 features planned, 1 can start now',
+  String? aiming,
+  List<AloneDto> onTheirOwn = const [],
+  List<PlannedIdeaDto> ideas = const [],
+  List<String> projects = const ['Murmur', 'Plumage'],
+  String? only,
+  bool hasSuspended = false,
+}) => PlannedDto(
+  features: features,
+  onTheirOwn: onTheirOwn,
+  ideas: ideas,
+  projects: projects,
+  hasSuspended: hasSuspended,
+  only: only,
+  aiming: aiming,
+  head: head,
+  rows: features.fold(
+    0,
+    (rows, one) => one.row + 1 > rows ? one.row + 1 : rows,
+  ),
+);
+
+final samplePlanned = plannedOf(
+  [
+    plannedFeature(
+      'designs',
+      'Designs drawn in the chat',
+      standing: PlannedStandingDto.underWay,
+      note: 'being built',
+      column: 0,
+      row: 0,
+      frees: [
+        related('timeline', 'Work timeline'),
+        related('page', 'Spec page'),
+      ],
+    ),
+    plannedFeature(
+      'history',
+      'Record every step',
+      what: 'Keeps when each step began and ended.',
+      standing: PlannedStandingDto.canStart,
+      note: 'can start now',
+      column: 1,
+      row: 0,
+      frees: [
+        related('timeline', 'Work timeline'),
+        related('page', 'Spec page'),
+      ],
+    ),
+    plannedFeature(
+      'timeline',
+      'Work timeline',
+      what: 'One row per feature.',
+      column: 2,
+      row: 0,
+      needs: ['designs', 'history'],
+      first: [
+        related(
+          'designs',
+          'Designs drawn in the chat',
+          standing: PlannedStandingDto.underWay,
+          note: 'being built',
+        ),
+        related(
+          'history',
+          'Record every step',
+          standing: PlannedStandingDto.canStart,
+          note: 'can start now',
+        ),
+      ],
+      frees: [related('page', 'Spec page')],
+    ),
+    plannedFeature(
+      'page',
+      'Spec page',
+      what: 'What a feature is, how that changed, and what changed it.',
+      column: 3,
+      row: 0,
+      needs: ['timeline'],
+      first: [
+        related(
+          'designs',
+          'Designs drawn in the chat',
+          standing: PlannedStandingDto.underWay,
+          note: 'being built',
+        ),
+        related(
+          'history',
+          'Record every step',
+          standing: PlannedStandingDto.canStart,
+          note: 'can start now',
+        ),
+        related('timeline', 'Work timeline'),
+      ],
+      frees: [related('first', 'Murmur first version', project: 'Murmur')],
+    ),
+  ],
+  onTheirOwn: [
+    for (final title in [
+      'Checks token-rotation',
+      'Tests leave temp folders behind',
+      'Drafts with no checks are refused',
+      'Codex sessions end without handing in',
+      'Change a repo address in place',
+      'Show clearly that everything is paused',
+    ])
+      AloneDto(
+        name: title == 'Checks token-rotation'
+            ? 'verify-token-rotation'
+            : title.toLowerCase().replaceAll(' ', '-'),
+        title: title,
+      ),
+  ],
+  ideas: [
+    PlannedIdeaDto(
+      project: 'Plumage',
+      projectId: 'plumage',
+      number: 122,
+      title: 'Always have a designer around',
+      level: IdeaLevelDto.workItOut,
+      url: 'https://github.com/made/plumage/issues/122',
+      source: 'GitHub #122',
+    ),
+    PlannedIdeaDto(
+      project: 'Plumage',
+      projectId: 'plumage',
+      number: 162,
+      title: 'Build output is cleaned up',
+      level: IdeaLevelDto.buildIt,
+      url: 'https://github.com/made/plumage/issues/162',
+      source: 'GitHub #162',
+    ),
+  ],
+);
+
+class FakeBoardDesk implements BoardDesk {
+  FakeBoardDesk({
+    this.item = sampleItem,
+    this.failure,
+    this.featurePage,
+    this.session,
+    this.pieceList,
+    this.onePiece,
+    this.planned,
+    this.plannedFailure,
+  });
+
+  WatchDto? session;
+  FeaturePiecesDto? pieceList;
+  PieceDto? onePiece;
+  PlannedDto? planned;
+  PlannedFailure? plannedFailure;
+
+  FeaturePageDto? featurePage;
   ItemDto item;
   CurateFailure? failure;
   final List<String> calls = [];
@@ -511,6 +1281,55 @@ class FakeBoardDesk implements BoardDesk {
   }
 
   @override
+  Future<FeatureOpened> openFeature(String name) async {
+    calls.add('openFeature $name');
+    return (page: featurePage ?? sampleFeaturePage, failure: null);
+  }
+
+  @override
+  Future<PiecesOpened> openPieces(String feature) async {
+    calls.add('openPieces $feature');
+    return (pieces: pieceList ?? sampleFeaturePieces, failure: null);
+  }
+
+  @override
+  Future<PieceOpened> openPiece(String piece, String feature) async {
+    calls.add('openPiece $piece $feature');
+    return (piece: onePiece ?? samplePiece, failure: null);
+  }
+
+  @override
+  Future<SessionOpened> readSession(
+    String plume,
+    int began,
+    String title,
+  ) async {
+    calls.add('readSession $plume $began');
+    final shown = session ?? sampleSession();
+    return (watched: shown, failed: false);
+  }
+
+  @override
+  Future<PlannedOpened> openPlanned(String? only, String? aim) async {
+    calls.add('openPlanned ${only ?? '-'} ${aim ?? '-'}');
+    return (planned: planned ?? samplePlanned, failure: plannedFailure);
+  }
+
+  @override
+  Future<CurateFailure?> aimFor(String name, bool on) =>
+      did('aimFor $name $on');
+
+  @override
+  Future<ProjectFailure?> setIdeaLevel(
+    String project,
+    int number,
+    IdeaLevelDto level,
+  ) async {
+    calls.add('setIdeaLevel $project $number ${level.name}');
+    return null;
+  }
+
+  @override
   Future<CurateFailure?> withdraw(String name, String reason) async {
     final refused = await did('withdraw $name $reason');
     if (refused == null) {
@@ -524,12 +1343,11 @@ class FakeBoardDesk implements BoardDesk {
         canChange: false,
         canDelete: item.canDelete,
         current: item.current,
+        isHeld: false,
         sections: item.sections,
         repo: item.repo,
         reads: item.reads,
         tags: item.tags,
-        foundBy: item.foundBy,
-        proposal: item.proposal,
       );
     }
     return refused;
@@ -548,14 +1366,12 @@ class FakeBoardDesk implements BoardDesk {
         withdrawn: item.withdrawn,
         canChange: item.canChange,
         canDelete: item.canDelete,
-        heldBy: item.heldBy,
+        isHeld: item.isHeld,
         current: item.current,
         sections: item.sections,
         repo: item.repo,
         reads: item.reads,
         tags: item.tags,
-        foundBy: item.foundBy,
-        proposal: item.proposal,
       );
     }
     return did('edit $name');
@@ -681,7 +1497,7 @@ const sampleLineage = LineageDto(
       id: 'plume-identity-d1',
       decided: 'Rotate plume tokens daily',
       work: ['token-rotation'],
-      follows: [],
+      ruling: null,
     ),
   ],
   work: [
@@ -708,55 +1524,27 @@ const sampleLineage = LineageDto(
   reworks: [],
 );
 
-const brainsDecision = DecisionDto(
-  id: 'brains-d1',
-  firstBy: 'bob',
-  firstAge: '1 min ago',
-  now: WordingDto(
-    by: 'bob',
-    age: '1 min ago',
-    decided: 'Store brains in SQLite locally',
-    why: 'Local storage keeps every plume fast offline.',
-    considered: ['Remote object store'],
-  ),
-  earlier: [],
-);
-
-ThreadDto brainsThread() => const ThreadDto(
-  id: 'brains',
-  title: 'Where brains live',
-  untitled: false,
-  bigPicture: false,
-  follows: [],
-  tags: ['brains'],
-  repo: 'plumage',
-  reads: [],
-  startedBy: 'bob',
-  active: '1 min ago',
-  summary: '1 decision',
-  entries: [EntryDto(kind: EntryKind.decision, decision: brainsDecision)],
-  decisions: [brainsDecision],
-  openQuestions: [],
-  drafts: [],
-  sent: [],
-  designAgent: false,
-  designing: DesigningKind.off,
-  openProposals: [],
-);
-
 const reworkLineage = LineageDto(
   decisions: [
     LineageDecisionDto(
       id: 'plume-identity-d1',
       decided: 'Rotate plume tokens daily',
       work: ['token-rotation', 'token-rotation-rework-1'],
-      follows: [],
+      ruling: LineageRulingDto(
+        why: 'it limits a leaked token to a day.',
+        considered: ['Hourly rotation', 'Lifetime tokens'],
+        author: 'Worded by ana, 2 min ago (first by ana, 5 min ago)',
+      ),
     ),
     LineageDecisionDto(
       id: 'brains-d1',
       decided: 'Store brains in SQLite locally',
       work: ['brain-export'],
-      follows: [],
+      ruling: LineageRulingDto(
+        why: 'Local storage keeps every plume fast offline.',
+        considered: ['Remote object store'],
+        author: 'Decided by bob, 1 min ago',
+      ),
     ),
   ],
   work: [
@@ -908,6 +1696,52 @@ const boardFocus = FocusDto(
   neighbours: [],
   links: [],
 );
+
+class FakePlumeWatchDesk implements PlumeWatchDesk {
+  FakePlumeWatchDesk({this.entries = const [], Map<String, WatchDto>? sessions})
+    : sessions = sessions ?? {};
+
+  List<WatchEntryDto>? entries;
+  final Map<String, WatchDto> sessions;
+  final List<String> opened = [];
+  final List<String> paused = [];
+  final List<String> resumed = [];
+  String? refusal;
+
+  @override
+  Future<List<WatchEntryDto>?> list() async => entries;
+
+  @override
+  Future<String?> pause(String plume) async {
+    paused.add(plume);
+    return refusal;
+  }
+
+  @override
+  Future<String?> resume(String plume) async {
+    resumed.add(plume);
+    return refusal;
+  }
+
+  @override
+  Future<WatchDto?> open(String plume) async {
+    opened.add(plume);
+    return sessions[plume];
+  }
+}
+
+class FakePlumeLimitDesk implements PlumeLimitDesk {
+  FakePlumeLimitDesk({this.failure});
+
+  final LimitFailure? failure;
+  final List<int?> sent = [];
+
+  @override
+  Future<LimitFailure?> setLimit(int? limit) async {
+    sent.add(limit);
+    return failure;
+  }
+}
 
 class FakePricesDesk implements PricesDesk {
   FakePricesDesk({List<PriceDto>? prices, this.failure})
@@ -1420,37 +2254,41 @@ final showcaseLineage = LineageDto(
       id: 'rotate-plume-tokens-daily',
       decided: 'Rotate plume tokens daily',
       work: ['token-rotation', 'token-renewal-frame'],
-      follows: [],
+      ruling: LineageRulingDto(
+        why: 'Plume tokens expire after 24 hours and are renewed over the live connection, so a leaked token is useful for a day at most.',
+        considered: ['Rotate weekly'],
+        author: 'Decided by Ethan, with the design agent, today at 15:12',
+      ),
     ),
     LineageDecisionDto(
       id: 'claims-expire-quickly',
       decided: 'Claims expire quickly',
       work: ['claim-sweeper', 'atomic-claims', 'rejoin-replay'],
-      follows: [],
+      ruling: null,
     ),
     LineageDecisionDto(
       id: 'invitations-are-scoped',
       decided: 'Invitations are scoped',
       work: ['scoped-invitations', 'sso-invitations'],
-      follows: [],
+      ruling: null,
     ),
     LineageDecisionDto(
       id: 'plume-identity-is-token',
       decided: 'A plume is its token',
       work: ['audit-log-auth'],
-      follows: [],
+      ruling: null,
     ),
     LineageDecisionDto(
       id: 'token-revocation-on-rejoin',
       decided: 'A rejoining plume keeps or loses a rotated token',
       work: [],
-      follows: [],
+      ruling: null,
     ),
     LineageDecisionDto(
       id: 'brains-local-or-db',
       decided: 'Brains live in a local database',
       work: ['brain-export-import'],
-      follows: [],
+      ruling: null,
     ),
   ],
   work: [
@@ -1520,6 +2358,7 @@ CardDto _showcaseCard(
   String? questionId,
 }) => CardDto(
   name: name,
+  title: subtitle,
   subtitle: subtitle,
   kind: kind,
   level: CardLevel.standard,
@@ -1530,6 +2369,8 @@ CardDto _showcaseCard(
   tags: tags,
   questionId: questionId,
   withdrawn: false,
+  canDelete: false,
+  projectSuspended: false,
   linkLines: const [],
   chain: const [],
 );
@@ -1652,41 +2493,227 @@ final showcaseBoard = BoardDto(
       ],
     ),
   ],
+  withdrawn: ColumnDto(id: ColumnId.withdrawn, heading: 'Withdrawn', cards: []),
   decisions: const [],
 );
 
-const rotateDecision = DecisionDto(
-  id: 'rotate-plume-tokens-daily',
-  firstBy: 'Ethan',
-  firstAge: 'today at 15:12',
-  now: WordingDto(
-    by: 'Ethan, with the design agent',
-    age: 'today at 15:12',
-    decided: 'Rotate plume tokens daily',
-    why: 'Plume tokens expire after 24 hours and are renewed over the live connection, so a leaked token is useful for a day at most.',
-    considered: ['Rotate weekly'],
-  ),
-  earlier: [],
+class FakeUpdatesDesk implements UpdatesDesk {
+  FakeUpdatesDesk({this.isOn = true, this.last, this.restartWords});
+
+  bool isOn;
+  String? last;
+  String? restartWords;
+  String? refusal;
+  int restarts = 0;
+
+  @override
+  Future<UpdatesState> updates() async => (
+    updates: UpdatesDto(isOn: isOn, last: last, restart: restartWords),
+    failure: null,
+  );
+
+  @override
+  Future<String?> turn({required bool isOn}) async {
+    if (refusal != null) {
+      return refusal;
+    }
+    this.isOn = isOn;
+    return null;
+  }
+
+  @override
+  Future<String?> restart() async {
+    restarts += 1;
+    return refusal;
+  }
+}
+
+final pixel = Uint8List.fromList(const [
+  0x89,
+  0x50,
+  0x4e,
+  0x47,
+  0x0d,
+  0x0a,
+  0x1a,
+  0x0a,
+  0x00,
+  0x00,
+  0x00,
+  0x0d,
+  0x49,
+  0x48,
+  0x44,
+  0x52,
+  0x00,
+  0x00,
+  0x00,
+  0x01,
+  0x00,
+  0x00,
+  0x00,
+  0x01,
+  0x08,
+  0x06,
+  0x00,
+  0x00,
+  0x00,
+  0x1f,
+  0x15,
+  0xc4,
+  0x89,
+  0x00,
+  0x00,
+  0x00,
+  0x0d,
+  0x49,
+  0x44,
+  0x41,
+  0x54,
+  0x78,
+  0x9c,
+  0x63,
+  0xf8,
+  0xcf,
+  0xc0,
+  0xf0,
+  0x1f,
+  0x00,
+  0x05,
+  0x00,
+  0x01,
+  0xff,
+  0x89,
+  0x99,
+  0x3d,
+  0x1d,
+  0x00,
+  0x00,
+  0x00,
+  0x00,
+  0x49,
+  0x45,
+  0x4e,
+  0x44,
+  0xae,
+  0x42,
+  0x60,
+  0x82,
+]);
+
+class FakeImageSources implements ImageSources {
+  FakeImageSources({this.picked = const [], this.pasted = const []});
+
+  List<ImageDto> picked;
+  List<ImageDto> pasted;
+
+  @override
+  Future<List<ImageDto>> pick() async => picked;
+
+  @override
+  Future<List<ImageDto>> paste() async => pasted;
+}
+
+Uint32List emptyActivity() => Uint32List(activityBuckets * 7);
+
+FeatureDto feature(
+  String name, {
+  AttentionDto attention = AttentionDto.moving,
+  String? reason,
+  bool priority = false,
+  String waited = '3 h',
+  List<StretchDto>? stretches,
+  List<int> specChanges = const [],
+  SignOffDto? signOff,
+  GateStopDto? gate,
+}) => FeatureDto(
+  name: name,
+  title: 'Title of $name',
+  priority: priority,
+  attention: attention,
+  reason: reason,
+  waited: waited,
+  signOff: signOff,
+  gate: gate,
+  specChanges: Uint32List.fromList(specChanges),
+  stretches:
+      stretches ??
+      const [
+        StretchDto(kind: StepKindDto.built, from: 5000, to: 8000),
+        StretchDto(kind: StepKindDto.checked, from: 8000, to: 10000),
+      ],
 );
 
-ThreadDto rotateThread() => const ThreadDto(
-  id: 'rotate-plume-tokens',
-  title: 'Rotating plume tokens',
-  untitled: false,
-  bigPicture: false,
-  follows: [],
-  tags: ['auth'],
-  repo: 'plumage',
-  reads: [],
-  startedBy: 'Ethan',
-  active: 'today',
-  summary: '1 decision',
-  entries: [EntryDto(kind: EntryKind.decision, decision: rotateDecision)],
-  decisions: [rotateDecision],
-  openQuestions: [],
-  drafts: [],
-  sent: [],
-  designAgent: false,
-  designing: DesigningKind.off,
-  openProposals: [],
+ProjectFeaturesDto project(
+  String? title,
+  List<FeatureDto> features, {
+  Uint32List? activity,
+  List<GateDto> gates = const [],
+  List<GateAddDto> addable = const [],
+  AerieDto? aerie,
+  int? suspendedAt,
+  int? planned,
+  int? lastFinished,
+}) => ProjectFeaturesDto(
+  id: title?.toLowerCase(),
+  title: title,
+  features: features,
+  gates: gates,
+  addableGates: addable,
+  aerie: aerie,
+  suspendedAt: suspendedAt,
+  planned: planned,
+  lastFinished: lastFinished,
+  needingYou: suspendedAt != null
+      ? 0
+      : features.where((one) => one.attention == AttentionDto.needsYou).length,
+  waiting: features
+      .where((one) => one.attention == AttentionDto.waiting)
+      .length,
+  activity: activity ?? emptyActivity(),
 );
+
+UnderWayDto underWayOf(List<ProjectFeaturesDto> projects, {int working = 0}) =>
+    UnderWayDto(
+      projects: projects,
+      features: projects.fold(0, (sum, one) => sum + one.features.length),
+      needingYou: projects.fold(0, (sum, one) => sum + one.needingYou),
+      workingNow: working,
+    );
+
+GateDto gateOf(
+  String slug,
+  String title,
+  GateWho who, {
+  bool earlier = false,
+  bool later = false,
+  bool removable = false,
+}) => GateDto(
+  slug: slug,
+  title: title,
+  detail: 'About $title',
+  who: who,
+  canMoveEarlier: earlier,
+  canMoveLater: later,
+  canRemove: removable,
+);
+
+final standardGates = [
+  gateOf('fits-on-main', 'Fits onto main', GateWho.plumage),
+  gateOf('checks-are-green', 'Checks are green', GateWho.plumage),
+  gateOf('matches-its-spec', 'Matches its spec', GateWho.aPlume),
+  gateOf(
+    'design-sign-off',
+    'Design sign-off',
+    GateWho.you,
+    later: true,
+    removable: true,
+  ),
+  gateOf(
+    'your-approval',
+    'Your approval',
+    GateWho.you,
+    earlier: true,
+    removable: true,
+  ),
+];

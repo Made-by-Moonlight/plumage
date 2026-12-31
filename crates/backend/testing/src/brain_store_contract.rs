@@ -21,7 +21,7 @@ pub fn entry(text: &str) -> Result<Entry, Breach> {
         paths: vec![valid(Line::parse("crates/backend"))?],
         tags: vec![valid(Tag::parse("auth"))?],
         links: vec![valid(Line::parse("token-store"))?],
-        confirmed_by: valid(CommitId::parse(&"a".repeat(40)))?,
+        confirmed_by: Some(valid(CommitId::parse(&"a".repeat(40)))?),
     }))
 }
 
@@ -74,6 +74,21 @@ async fn keeps_what_is_written_ordered_by_name<S: BrainStore>(store: &S) -> Resu
         check,
         &listed,
     )
+}
+
+async fn keeps_an_entry_that_no_commit_confirms<S: BrainStore>(store: &S) -> Result<(), Breach> {
+    let check = "keeps an entry with no confirming commit as unconfirmed";
+    let name = name("unconfirmed")?;
+    let mut unconfirmed = entry("Nothing confirms this yet.")?;
+    unconfirmed.confirmed_by = None;
+    write(store, &edit(&name, None, unconfirmed.clone())?, check).await?;
+    let brain = must(store.brain().await, check)?;
+    let kept = brain
+        .entries
+        .iter()
+        .find(|kept| kept.name == name)
+        .map(|kept| kept.entry.clone());
+    ensure(kept == Some(Ok(unconfirmed)), check, &kept)
 }
 
 async fn rebases_edits_that_do_not_overlap<S: BrainStore>(store: &S) -> Result<(), Breach> {
@@ -157,6 +172,7 @@ async fn reconciles_a_second_creation<S: BrainStore>(store: &S) -> Result<(), Br
 pub async fn run<S: BrainStore>(store: &S) -> Result<(), Breach> {
     starts_empty(store).await?;
     keeps_what_is_written_ordered_by_name(store).await?;
+    keeps_an_entry_that_no_commit_confirms(store).await?;
     rebases_edits_that_do_not_overlap(store).await?;
     keeps_both_wordings_when_edits_overlap(store).await?;
     reconciles_a_second_creation(store).await

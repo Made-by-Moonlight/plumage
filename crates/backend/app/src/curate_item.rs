@@ -1,10 +1,16 @@
 use std::collections::BTreeSet;
 
-use plumage_backend_domain::{CurateError, DeleteError, Item, ItemChanges, TakenError, deletable};
+use plumage_backend_domain::{
+    CurateError, DeleteError, Item, ItemChanges, Listing, TakenError, family_of, removal,
+};
 use plumage_kernel::ItemEdit;
-use plumage_kernel::{Fault, ItemName, PlumeName, QuestionId, Remark};
+use plumage_kernel::{Fault, ItemName, PlumeName, ProjectId, QuestionId, Remark, UnixMillis};
 
-use crate::{Change, Clock, ItemStore, ItemStoreError, MAX_ATTEMPTS, Revision, UpdateError};
+use crate::following::follow;
+use crate::{
+    Change, ChatStore, Clock, ItemStore, ItemStoreError, MAX_ATTEMPTS, Revision, Stored,
+    UpdateError, UsageStore,
+};
 
 /// An item was not withdrawn.
 #[derive(Debug, thiserror::Error)]
@@ -15,7 +21,7 @@ pub enum WithdrawItemError {
     HeldBy { by: PlumeName },
     #[error("this item waits for a person to answer {question}")]
     AwaitsAnswer { question: QuestionId },
-    #[error("this item is done")]
+    #[error("this item is done and merged")]
     AlreadyDone,
     #[error("other plumes kept changing this item; try again")]
     Contended,
@@ -40,6 +46,8 @@ pub enum EditItemError {
     NeedsItself,
     #[error("there is no item named {0} to need")]
     UnknownLinkedItem(ItemName),
+    #[error("there is no project {0}")]
+    UnknownProject(ProjectId),
     #[error("a verification is finished by its verdict and has no checks")]
     ChecksOnVerification,
     #[error("a verification is judged against the outcome of its work and has none of its own")]
@@ -66,13 +74,14 @@ pub enum DeleteItemsError {
 }
 
 /// A person takes an item that nobody holds off the board, with a reason. It stays to be read,
-/// and whatever needs it waits. Withdrawing it again changes nothing.
+/// and whatever needs it waits. Work that is done can be withdrawn while it waits to be merged,
+/// but not once it is merged. Withdrawing it again changes nothing.
 pub struct WithdrawItem<'a, S, C> {
     pub store: &'a S,
     pub clock: &'a C,
 }
 
-impl<S: ItemStore, C: Clock> WithdrawItem<'_, S, C> {
+impl<S: ItemStore + UsageStore + ChatStore, C: Clock> WithdrawItem<'_, S, C> {
     pub async fn run(
         &self,
         name: &ItemName,
@@ -89,9 +98,10 @@ impl<S: ItemStore, C: Clock> WithdrawItem<'_, S, C> {
                 .await
                 .map_err(unavailable)?
                 .ok_or(WithdrawItemError::NotFound)?;
+            let now = self.clock.now();
             let withdrawn = stored
                 .item
-                .withdraw_item(by, self.clock.now(), reason)
+                .withdraw_item(by, now, reason)
                 .map_err(|refusal| match refusal {
                     TakenError::HeldBy { by } => WithdrawItemError::HeldBy { by },
                     TakenError::AwaitsAnswer { question } => {
@@ -103,7 +113,12 @@ impl<S: ItemStore, C: Clock> WithdrawItem<'_, S, C> {
                 return Ok(withdrawn);
             }
             match self.store.update(&withdrawn, stored.revision).await {
-                Ok(()) => return Ok(withdrawn),
+                Ok(()) => {
+                    follow(self.store, now, Some(&stored.item), &withdrawn)
+                        .await
+                        .map_err(unavailable)?;
+                    return Ok(withdrawn);
+                }
                 Err(UpdateError::Stale) => {}
                 Err(UpdateError::Unavailable(fault)) => {
                     return Err(WithdrawItemError::Unavailable(fault));
@@ -118,12 +133,16 @@ impl<S: ItemStore, C: Clock> WithdrawItem<'_, S, C> {
 /// item are one write. Sending the same change again changes nothing. An edit is something new to
 /// go on, so plumes that gave the item back are offered it again, and a rework that waited for
 /// something new is offered again, its question withdrawn.
+///
+/// Changing only the project changes nothing that is asked for, so it is taken whoever holds the
+/// item and even once it is done. Whatever checks, reworks or splits it moves with it, in the same
+/// write.
 pub struct EditItem<'a, S, C> {
     pub store: &'a S,
     pub clock: &'a C,
 }
 
-impl<S: ItemStore, C: Clock> EditItem<'_, S, C> {
+impl<S: ItemStore + UsageStore + ChatStore, C: Clock> EditItem<'_, S, C> {
     pub async fn run(
         &self,
         name: &ItemName,
@@ -138,6 +157,12 @@ impl<S: ItemStore, C: Clock> EditItem<'_, S, C> {
                 return Err(EditItemError::UnknownLinkedItem(need.clone()));
             }
         }
+        if let Some(project) = &changes.project {
+            let projects = self.store.projects().await.map_err(unavailable)?;
+            if projects.iter().all(|known| &known.id != project) {
+                return Err(EditItemError::UnknownProject(project.clone()));
+            }
+        }
         for _ in 0..MAX_ATTEMPTS {
             let stored = self
                 .store
@@ -146,7 +171,11 @@ impl<S: ItemStore, C: Clock> EditItem<'_, S, C> {
                 .map_err(unavailable)?
                 .ok_or(EditItemError::NotFound)?;
             let now = self.clock.now();
-            let released = stored.item.learned(by, now, &Remark::edited_instead());
+            let released = if changes.only_moves_it() {
+                None
+            } else {
+                stored.item.learned(by, now, &Remark::edited_instead())
+            };
             let base = released.as_ref().map_or(&stored.item, |noted| &noted.item);
             let (edited, edit) = base
                 .edit(by, now, changes)
@@ -170,8 +199,17 @@ impl<S: ItemStore, C: Clock> EditItem<'_, S, C> {
                 question: released.map(|noted| noted.question),
                 ..Change::to(edited.clone(), Some(stored.revision))
             };
-            match self.store.apply(&[change]).await {
-                Ok(()) => return Ok((edited, Some(edit))),
+            let mut writes = vec![change];
+            if let Some(project) = &changes.project {
+                writes.extend(self.moved_along(name, by, now, project).await?);
+            }
+            match self.store.apply(&writes).await {
+                Ok(()) => {
+                    follow(self.store, now, Some(&stored.item), &edited)
+                        .await
+                        .map_err(unavailable)?;
+                    return Ok((edited, Some(edit)));
+                }
                 Err(UpdateError::Stale) => {}
                 Err(UpdateError::Unavailable(fault)) => {
                     return Err(EditItemError::Unavailable(fault));
@@ -180,10 +218,36 @@ impl<S: ItemStore, C: Clock> EditItem<'_, S, C> {
         }
         Err(EditItemError::Contended)
     }
+
+    async fn moved_along(
+        &self,
+        name: &ItemName,
+        by: &PlumeName,
+        now: UnixMillis,
+        project: &ProjectId,
+    ) -> Result<Vec<Change>, EditItemError> {
+        let board = self.store.list().await.map_err(|error| match error {
+            ItemStoreError::Unavailable(fault) => EditItemError::Unavailable(fault),
+        })?;
+        let family = family_of(name, board.iter().map(|stored| &stored.item));
+        let bound = board
+            .iter()
+            .filter(|stored| &stored.item.name != name && family.contains(&stored.item.name));
+        Ok(bound
+            .filter_map(|stored| {
+                let (item, edit) = stored.item.moved_to(by, now, project)?;
+                Some(Change {
+                    edit: Some(edit),
+                    ..Change::to(item, Some(stored.revision))
+                })
+            })
+            .collect())
+    }
 }
 
-/// A person deletes items that no plume ever claimed, such as ones sent by mistake. Items that
-/// others need go only with those others. All of them go, or none.
+/// A person deletes items that no plume ever claimed, such as ones sent by mistake. A withdrawn
+/// item that a plume once claimed leaves the board for good, and its history, questions and costs
+/// are kept. Items that others need go only with those others. All of them go, or none.
 pub struct DeleteItems<'a, S> {
     pub store: &'a S,
 }
@@ -197,20 +261,35 @@ impl<S: ItemStore> DeleteItems<'_, S> {
             let mut doomed = Vec::new();
             for name in names {
                 let found = board.iter().find(|stored| &stored.item.name == name);
-                doomed.push(found.ok_or_else(|| DeleteItemsError::NotFound(name.clone()))?);
+                let stored = found.ok_or_else(|| DeleteItemsError::NotFound(name.clone()))?;
+                if stored.item.listing == Listing::Listed {
+                    doomed.push(stored);
+                }
             }
             let items: Vec<&Item> = doomed.iter().map(|stored| &stored.item).collect();
-            deletable(&items, board.iter().map(|stored| &stored.item)).map_err(|refusal| {
-                match refusal {
-                    DeleteError::HasHistory { item } => DeleteItemsError::HasHistory { item },
-                    DeleteError::NeededBy { item, by } => DeleteItemsError::NeededBy { item, by },
-                }
-            })?;
-            let at: Vec<(ItemName, Revision)> = doomed
+            let going =
+                removal(&items, board.iter().map(|stored| &stored.item)).map_err(|refusal| {
+                    match refusal {
+                        DeleteError::HasHistory { item } => DeleteItemsError::HasHistory { item },
+                        DeleteError::NeededBy { item, by } => {
+                            DeleteItemsError::NeededBy { item, by }
+                        }
+                    }
+                })?;
+            let (kept, deleted): (Vec<&Stored>, Vec<&Stored>) = board
+                .iter()
+                .filter(|stored| going.contains(&stored.item.name))
+                .partition(|stored| stored.item.has_history());
+            let removals: Vec<Change> = kept
+                .iter()
+                .map(|stored| Change::to(stored.item.removed_from_board(), Some(stored.revision)))
+                .collect();
+            let at: Vec<(ItemName, Revision)> = deleted
                 .iter()
                 .map(|stored| (stored.item.name.clone(), stored.revision))
                 .collect();
-            match self.store.delete(&at).await {
+            let written = self.store.delete(&removals, &at).await;
+            match written {
                 Ok(()) => return Ok(()),
                 Err(UpdateError::Stale) => {}
                 Err(UpdateError::Unavailable(fault)) => {

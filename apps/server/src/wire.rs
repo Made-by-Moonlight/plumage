@@ -1,23 +1,25 @@
 use std::collections::BTreeSet;
 use std::fmt::Display;
+use std::time::Duration;
 
 use plumage_backend_app::{
     AskedQuestion, ItemView, LinkedIssue, NewPrice, PricedDesign, PricedSession, Questions,
     SharedDesign, TrackerError,
 };
 use plumage_backend_domain::{
-    Brief, CheckRun, CheckRuns, DesignUsage, GIVING_UP_LASTS, Item, ItemChanges, ItemState, Links,
-    ModelPrice, Opening, ProgressEntry, Question, SessionUsage, Statement, StatusReport, Step,
-    Task, Term, WorkResult,
+    Brief, CheckRun, CheckRuns, DesignUsage, GIVING_UP_LASTS, HELD_BACK_LASTS, Item, ItemChanges,
+    ItemState, Links, ModelPrice, Opening, ProgressEntry, Question, RepoGap, SessionUsage,
+    Statement, StatusReport, Step, Taking, Task, Term, WorkResult, WorkStep,
 };
 use plumage_kernel::{
-    CheckCommand, CheckOutput, Choice, Choices, CommitId, Craft, Decision, EffortLevel,
-    HarnessName, IssueRef, ItemCost, ItemLevel, ItemName, Line, Micros, ModelName, Outcome, Phase,
-    PlumeName, PlumePresence, PlumeRole, Prose, QuestionText, ReleaseReason, RepoName,
-    ReworkReason, Ruling, SessionCost, StatusSource, Tag, ThreadId, TokenUsage, UnixMillis,
-    Verdict, VerifyWhen,
+    CheckCommand, CheckOutput, Choice, Choices, CommitId, Craft, Decision, DesignWait, EffortLevel,
+    Finding, Given, Giver, HarnessName, IssueRef, ItemCost, ItemLevel, ItemName, Line, Micros,
+    ModelName, Outcome, Phase, PlumeName, PlumePresence, PlumeRole, PointResult, ProjectId, Prose,
+    QuestionText, ReleaseReason, RepoName, Results, ResultsError, ReworkReason, Ruling,
+    SessionCost, SmallDifference, StatusSource, StepKind, Suspension, Tag, TextError, TokenUsage,
+    UnixMillis, Verdict, VerifyAgainReason, VerifyWhen, WorkId,
 };
-use plumage_kernel::{ItemEdit, ItemField, Withdrawal};
+use plumage_kernel::{GateKind, ItemEdit, ItemField, MergeWait, Withdrawal};
 use plumage_protocol::board::v1 as pb;
 
 pub fn linked_issue(linked: &LinkedIssue) -> pb::LinkedIssue {
@@ -58,6 +60,7 @@ pub fn item(item: &Item) -> pb::Item {
             },
             failed_tries: claim.failed_tries,
             craft: claim.craft.as_ref().map(craft),
+            awaits_checks: !claim.keeps_from_other_work(),
         }),
         ItemState::Done(done) => pb::item::State::Done(pb::Done {
             plume: done.by.to_string(),
@@ -85,11 +88,19 @@ pub fn item(item: &Item) -> pb::Item {
         question: item.open_question().map(question),
         withdrawn: item.withdrawn.as_ref().map(withdrawal),
         waits_on_withdrawn: Vec::new(),
+        names_no_repo: false,
+        unserved_repos: Vec::new(),
+        repos_busy: false,
+        plumage_paused: false,
         needs: texts(&item.links.needs),
         reworks: text(item.links.reworks.as_ref()),
         decided_in: text(item.links.decided_in.as_ref()),
+        project: text(item.links.project.as_ref()),
+        suspended: item.suspended.as_ref().map(suspension),
+        waits_on_suspended: Vec::new(),
         decision: text(item.links.decision.as_ref()),
         claimed_before: item.claimed_before,
+        picked_up_at_ms: item.picked_up_at().map(UnixMillis::get),
         verify_after_merge: text(item.brief.verify.reason()),
         after_merge_verified: false,
         given_up: item
@@ -103,6 +114,63 @@ pub fn item(item: &Item) -> pb::Item {
             .collect(),
         level: item_level(item.level).into(),
         priority: item.priority,
+        merge_wait: item.merge_wait.as_deref().map(merge_wait),
+        waits_for_design: item
+            .links
+            .design
+            .as_ref()
+            .map(|wait| design_wait(wait, false)),
+        held_back: item
+            .held_back_by
+            .iter()
+            .map(|(plume, at)| pb::HeldBack {
+                plume: plume.to_string(),
+                at_ms: at.get(),
+                until_ms: at.plus(HELD_BACK_LASTS).get(),
+                behind: Vec::new(),
+            })
+            .collect(),
+    }
+}
+
+pub fn suspension(suspension: &Suspension) -> pb::Suspension {
+    pb::Suspension {
+        by: suspension.by.to_string(),
+        at_ms: suspension.at.get(),
+        ends_sessions: suspension.ends_sessions,
+    }
+}
+
+pub fn behind_suspended(shown: pb::Item, behind: Option<&Vec<(ItemName, ProjectId)>>) -> pb::Item {
+    let waits_on_suspended = behind
+        .into_iter()
+        .flatten()
+        .map(|(item, project)| pb::SuspendedWork {
+            item: item.to_string(),
+            project: project.to_string(),
+        })
+        .collect();
+    pb::Item {
+        waits_on_suspended,
+        ..shown
+    }
+}
+
+fn design_wait(wait: &DesignWait, signed_off: bool) -> pb::DesignWait {
+    pb::DesignWait {
+        project: wait.project.to_string(),
+        name: wait.name.to_string(),
+        signed_off,
+    }
+}
+
+fn merge_wait(wait: &MergeWait) -> pb::MergeWait {
+    pb::MergeWait {
+        why: wait.why.as_str().to_owned(),
+        pull_request: wait.pull_request.as_str().to_owned(),
+        gate: wait
+            .gate
+            .map_or_else(String::new, |gate| gate.slug().to_owned()),
     }
 }
 
@@ -114,11 +182,43 @@ fn item_level(level: ItemLevel) -> pb::ItemLevel {
     }
 }
 
-pub fn waiting(item: &Item, on: Option<&Vec<ItemName>>, verified: bool) -> pb::Item {
+pub fn waiting(
+    item: &Item,
+    on: Option<&Vec<ItemName>>,
+    verified: bool,
+    gap: Option<&RepoGap>,
+    in_progress: &[ItemName],
+    awaiting_design: bool,
+) -> pb::Item {
+    let shown = self::item(item);
+    let held_back = shown
+        .held_back
+        .iter()
+        .map(|held| pb::HeldBack {
+            behind: texts(in_progress)
+                .into_iter()
+                .filter(|work| *work != shown.name)
+                .collect(),
+            ..held.clone()
+        })
+        .collect();
     pb::Item {
         waits_on_withdrawn: on.map_or_else(Vec::new, texts),
+        names_no_repo: matches!(gap, Some(RepoGap::NamesNone)),
+        unserved_repos: match gap {
+            Some(RepoGap::Unserved(repos)) => texts(repos),
+            Some(RepoGap::NamesNone | RepoGap::Busy { .. }) | None => Vec::new(),
+        },
+        repos_busy: matches!(gap, Some(RepoGap::Busy { .. })),
+        plumage_paused: matches!(gap, Some(RepoGap::Busy { paused: true })),
         after_merge_verified: verified,
-        ..self::item(item)
+        waits_for_design: item
+            .links
+            .design
+            .as_ref()
+            .map(|wait| design_wait(wait, !awaiting_design)),
+        held_back,
+        ..shown
     }
 }
 
@@ -142,6 +242,7 @@ fn field(field: ItemField) -> pb::ItemField {
         ItemField::Repo => pb::ItemField::Repo,
         ItemField::Level => pb::ItemField::Level,
         ItemField::Priority => pb::ItemField::Priority,
+        ItemField::Project => pb::ItemField::Project,
     }
 }
 
@@ -216,7 +317,7 @@ pub fn questions(questions: &Questions) -> pb::ListQuestionsResponse {
 }
 
 pub fn text<T: Display>(value: Option<&T>) -> String {
-    value.map(ToString::to_string).unwrap_or_default()
+    value.map_or_else(Default::default, ToString::to_string)
 }
 
 pub fn texts<'a, T: Display + 'a>(values: impl IntoIterator<Item = &'a T>) -> Vec<String> {
@@ -238,14 +339,19 @@ fn brief(brief: &Brief) -> pb::Brief {
     }
 }
 
-fn links(links: &Links) -> pb::Links {
+fn links(links: &Links, awaiting_design: bool) -> pb::Links {
     pb::Links {
         parent: text(links.parent.as_ref()),
         needs: texts(&links.needs),
         reworks: text(links.reworks.as_ref()),
         decision: text(links.decision.as_ref()),
         decided_in: text(links.decided_in.as_ref()),
+        project: text(links.project.as_ref()),
         issues: texts(&links.issues),
+        design: links
+            .design
+            .as_ref()
+            .map(|wait| design_wait(wait, !awaiting_design)),
     }
 }
 
@@ -301,6 +407,20 @@ pub fn asked(asked: &AskedQuestion) -> pb::AskedQuestion {
         title: asked.title.as_str().to_owned(),
         outcome: text(asked.outcome.as_ref()),
         explainer: text(asked.explainer.as_ref()),
+        answered_by: asked.given.as_ref().map(answerer),
+    }
+}
+
+pub fn answerer(given: &Given) -> pb::Answerer {
+    let (by, by_agent, for_person) = match &given.giver {
+        Giver::Person(person) => (person.to_string(), false, String::new()),
+        Giver::Agent { plume, for_person } => (plume.to_string(), true, text(for_person.as_ref())),
+    };
+    pb::Answerer {
+        question: given.question.to_string(),
+        by,
+        by_agent,
+        for_person,
     }
 }
 
@@ -342,18 +462,25 @@ pub fn item_view(view: &ItemView) -> pb::GetItemResponse {
     let detail = &view.detail;
     pb::GetItemResponse {
         now_ms: view.now.get(),
-        item: Some(waiting(
-            &detail.item,
-            Some(&view.waits_on_withdrawn),
-            view.verified,
+        item: Some(behind_suspended(
+            waiting(
+                &detail.item,
+                Some(&view.waits_on_withdrawn),
+                view.verified,
+                view.repo_gap.as_ref(),
+                &view.in_progress,
+                view.awaiting_design,
+            ),
+            Some(&view.waits_on_suspended),
         )),
         brief: Some(brief(&detail.item.brief)),
-        links: Some(links(&detail.item.links)),
+        links: Some(links(&detail.item.links, view.awaiting_design)),
         progress: detail.progress.iter().map(progress).collect(),
         status: detail.status.as_ref().map(status),
         observed: detail.observed.as_ref().map(status),
         result: detail.result.as_ref().map(result),
         questions: detail.questions.iter().map(question).collect(),
+        answers: view.answers.iter().map(answerer).collect(),
         decision: view.decision.as_ref().map(decision),
         edits: view.detail.edits.iter().map(edit).collect(),
         repos: view
@@ -372,7 +499,53 @@ pub fn item_view(view: &ItemView) -> pb::GetItemResponse {
             .collect(),
         cost: Some(item_cost(&view.cost)),
         shared_design: view.shared_design.iter().map(shared_design).collect(),
+        taking: view.taking.as_ref().map(taking),
+        steps: view.steps.iter().map(step).collect(),
     }
+}
+
+fn step(step: &WorkStep) -> pb::WorkStep {
+    pb::WorkStep {
+        kind: step_kind(step.kind).into(),
+        started_at_ms: step.started_at.get(),
+        ended_at_ms: step.ended_at.map(UnixMillis::get),
+        plume: step.by.as_ref().map(ToString::to_string),
+        harness: step.harness.clone(),
+        model: step.model.clone(),
+        price: step.cost.map(|cost| match cost {
+            SessionCost::Priced(cost) => pb::work_step::Price::PricedMicros(cost.0),
+            SessionCost::Unpriced => pb::work_step::Price::Unpriced(pb::Unpriced {}),
+            SessionCost::NotReported => pb::work_step::Price::NotReported(pb::NotReported {}),
+        }),
+    }
+}
+
+fn step_kind(kind: StepKind) -> pb::StepKind {
+    match kind {
+        StepKind::WorkedOut => pb::StepKind::WorkedOut,
+        StepKind::Waiting => pb::StepKind::Waiting,
+        StepKind::Built => pb::StepKind::Built,
+        StepKind::Checked => pb::StepKind::Checked,
+        StepKind::Fixed => pb::StepKind::Fixed,
+        StepKind::WaitingForPerson => pb::StepKind::WaitingForPerson,
+        StepKind::Merged => pb::StepKind::Merged,
+    }
+}
+
+fn taking(taking: &Taking) -> pb::Taking {
+    pb::Taking {
+        started_at_ms: taking.started_at.get(),
+        total_ms: millis(taking.total),
+        split: taking.split.as_ref().map(|split| pb::TakingSplit {
+            building_ms: millis(split.building),
+            checking_ms: millis(split.checking),
+            waiting_ms: millis(split.waiting),
+        }),
+    }
+}
+
+fn millis(duration: Duration) -> i64 {
+    i64::try_from(duration.as_millis()).unwrap_or(i64::MAX)
 }
 
 fn tokens(usage: &TokenUsage) -> pb::TokenUsage {
@@ -402,13 +575,13 @@ fn design_cost(session: &PricedDesign) -> pb::SessionCost {
         tokens: usage.usage.as_ref().map(tokens),
         price: Some(price(session.cost)),
         item: None,
-        thread: Some(usage.thread.to_string()),
+        work: Some(usage.work.to_string()),
     }
 }
 
 fn shared_design(shared: &SharedDesign) -> pb::SharedDesign {
     pb::SharedDesign {
-        thread: shared.thread.to_string(),
+        work: shared.work.to_string(),
         items: shared.items,
         cost: Some(item_cost(&shared.cost)),
     }
@@ -424,7 +597,7 @@ fn session_cost(session: &PricedSession) -> pb::SessionCost {
         tokens: usage.usage.as_ref().map(tokens),
         price: Some(price(session.cost)),
         item: Some(usage.item.to_string()),
-        thread: None,
+        work: None,
     }
 }
 
@@ -455,6 +628,7 @@ pub fn session_usage(request: &pb::ReportUsageRequest) -> Result<SessionUsage, t
         plume,
         session: request.session.clone(),
         started_at: UnixMillis::new(request.started_at_ms),
+        ended_at: request.ended_at_ms.map(UnixMillis::new),
         harness: request.harness.clone(),
         model: request.model.clone(),
         usage: request.tokens.as_ref().map(|used| TokenUsage {
@@ -468,16 +642,17 @@ pub fn session_usage(request: &pb::ReportUsageRequest) -> Result<SessionUsage, t
 
 pub fn design_usage(request: &pb::ReportDesignUsageRequest) -> Result<DesignUsage, tonic::Status> {
     let mut reader = Reader::default();
-    let thread = reader.one("thread", ThreadId::parse(&request.thread));
+    let work = reader.one("work", WorkId::parse(&request.work));
     let plume = reader.one("plume", PlumeName::parse(&request.plume));
-    let (Some(thread), Some(plume)) = (thread, plume) else {
+    let (Some(work), Some(plume)) = (work, plume) else {
         return Err(crate::status::invalid(&reader.violations));
     };
     Ok(DesignUsage {
-        thread,
+        work,
         plume,
         session: request.session.clone(),
         started_at: UnixMillis::new(request.started_at_ms),
+        ended_at: request.ended_at_ms.map(UnixMillis::new),
         harness: request.harness.clone(),
         model: request.model.clone(),
         usage: request.tokens.as_ref().map(|used| TokenUsage {
@@ -520,6 +695,7 @@ pub fn release_reason(field: &'static str, raw: i32) -> Result<ReleaseReason, Fi
             pb::ReleaseReason::PausedTooLong => ReleaseReason::PausedTooLong,
             pb::ReleaseReason::PlumeRemoved => ReleaseReason::PlumeRemoved,
             pb::ReleaseReason::Overlapping => ReleaseReason::Overlapping,
+            pb::ReleaseReason::ProjectSuspended => ReleaseReason::ProjectSuspended,
         })
         .map_err(|error| violation(field, &error))
 }
@@ -530,6 +706,68 @@ pub fn verdict(raw: i32) -> Result<Option<Verdict>, impl Display> {
         pb::Verdict::Pass => Some(Verdict::Pass),
         pb::Verdict::Fail => Some(Verdict::Fail),
     })
+}
+
+pub fn results(given: Option<&pb::Results>) -> Result<Option<Results>, ResultsReadError> {
+    let Some(given) = given else {
+        return Ok(None);
+    };
+    let points = given
+        .points
+        .iter()
+        .map(|point| {
+            let number = usize::try_from(point.point)
+                .map_err(|_negative| ResultsReadError::Point { point: point.point })?;
+            let finding = if point.passed {
+                Finding::Passed
+            } else {
+                Finding::Failed {
+                    wrong: Prose::parse(&point.wrong).map_err(ResultsReadError::Wrong)?,
+                    to_do: Prose::parse(&point.to_do).map_err(ResultsReadError::ToDo)?,
+                }
+            };
+            Ok(PointResult {
+                point: number,
+                finding,
+            })
+        })
+        .collect::<Result<Vec<_>, ResultsReadError>>()?;
+    let other = if given.other.trim().is_empty() {
+        None
+    } else {
+        Some(Prose::parse(&given.other).map_err(ResultsReadError::Other)?)
+    };
+    let small = given
+        .small
+        .iter()
+        .map(|difference| {
+            Ok(SmallDifference {
+                screen: Line::parse(&difference.screen).map_err(ResultsReadError::Screen)?,
+                what: Prose::parse(&difference.what).map_err(ResultsReadError::Difference)?,
+            })
+        })
+        .collect::<Result<Vec<_>, ResultsReadError>>()?;
+    Results::new(points, other)
+        .map(|results| Some(results.with_small(small)))
+        .map_err(ResultsReadError::Twice)
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum ResultsReadError {
+    #[error("point {point} is not a number a point can have")]
+    Point { point: i64 },
+    #[error("what is wrong with a failed point: {0}")]
+    Wrong(TextError),
+    #[error("what to do about a failed point: {0}")]
+    ToDo(TextError),
+    #[error("the other fault: {0}")]
+    Other(TextError),
+    #[error("the screen of a small difference: {0}")]
+    Screen(TextError),
+    #[error("what a small difference is: {0}")]
+    Difference(TextError),
+    #[error(transparent)]
+    Twice(ResultsError),
 }
 
 pub fn level(raw: i32) -> Result<ItemLevel, impl Display> {
@@ -630,6 +868,23 @@ pub fn rework_reason(raw: i32) -> Result<ReworkReason, impl Display> {
     }
 }
 
+pub fn verify_again_reason(raw: i32) -> Result<VerifyAgainReason, impl Display> {
+    enum Unsaid {
+        Reason,
+    }
+    impl Display for Unsaid {
+        fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            match self {
+                Unsaid::Reason => f.write_str("say why: the diff changed"),
+            }
+        }
+    }
+    match pb::VerifyAgainReason::try_from(raw) {
+        Ok(pb::VerifyAgainReason::DiffChanged) => Ok(VerifyAgainReason::DiffChanged),
+        Ok(pb::VerifyAgainReason::Unspecified) | Err(_) => Err(Unsaid::Reason),
+    }
+}
+
 #[derive(Debug, Default)]
 pub struct Reader {
     pub violations: Vec<FieldViolation>,
@@ -644,6 +899,29 @@ impl Reader {
                 None
             }
         }
+    }
+
+    pub fn merge_wait(&mut self, wait: Option<&pb::MergeWait>) -> Option<MergeWait> {
+        let wait = wait?;
+        let why = self.one("wait.why", Line::parse(&wait.why));
+        let pull_request = self.one("wait.pull_request", Line::parse(&wait.pull_request));
+        let gate = if wait.gate.is_empty() {
+            None
+        } else {
+            Some(self.gate("wait.gate", &wait.gate)?)
+        };
+        Some(MergeWait {
+            why: why?,
+            pull_request: pull_request?,
+            gate,
+        })
+    }
+
+    pub fn gate(&mut self, field: &'static str, slug: &str) -> Option<GateKind> {
+        self.one(
+            field,
+            GateKind::from_slug(slug).ok_or("is not the name of a merge gate"),
+        )
     }
 
     pub fn optional<T, E: Display>(
@@ -750,6 +1028,10 @@ impl Reader {
                 .and_then(|raw| self.one("repo", RepoName::parse(raw))),
             level: self.one("level", edited_level(request.level)).flatten(),
             priority: request.priority,
+            project: request
+                .project
+                .as_deref()
+                .and_then(|raw| self.one("project", ProjectId::parse(raw))),
             gives_back: request.give_back,
         }
     }
@@ -810,6 +1092,16 @@ impl Reader {
         })
     }
 
+    fn design(&mut self, design: Option<&pb::DesignWait>) -> Option<DesignWait> {
+        let design = design?;
+        let project = self.one("design.project", ProjectId::parse(&design.project));
+        let name = self.one("design.name", Line::parse(&design.name));
+        Some(DesignWait {
+            project: project?,
+            name: name?,
+        })
+    }
+
     pub fn links(&mut self, links: Option<&pb::Links>) -> Links {
         let Some(links) = links else {
             return Links::default();
@@ -820,7 +1112,9 @@ impl Reader {
             reworks: self.optional("reworks", &links.reworks, ItemName::parse),
             decision: self.optional("decision", &links.decision, Line::parse),
             decided_in: None,
+            project: self.optional("project", &links.project, ProjectId::parse),
             issues: self.many("issues", &links.issues, IssueRef::parse),
+            design: self.design(links.design.as_ref()),
         }
     }
 }
@@ -870,7 +1164,7 @@ mod tests {
 
         assert!(reader.violations.is_empty());
         assert_eq!(
-            links(&read).issues,
+            links(&read, false).issues,
             [
                 "https://github.com/acme/widgets/issues/42",
                 "https://linear.app/acme/issue/ENG-123",

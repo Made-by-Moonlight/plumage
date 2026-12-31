@@ -4,14 +4,15 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use plumage_client_app::{
-    Changes, CheckoutError, CheckoutOrder, CleanError, DeleteBranchError, DiscardError,
-    GitIdentity, Leftovers, Mergeability, MergeabilityError, Opening, Place, PrepareError,
-    Prepared, PublishError, Published, Reach, ReachError, ReadOrder, ReadingOrder, RemoteAddress,
-    ReplayError, ReplayOrder, Replayed, RepoSource, ResumeError, Resumed, Review, ReviewError,
-    ReviewOrder, SaveError, Saved, SavedKind, SavedWork, SharedCopy, StartFrom, Submitted, Trimmed,
-    UnsavedWork, WorkOrder, Workspaces,
+    Changes, CheckoutError, CheckoutOrder, CleanError, DeleteBranchError, DesignOrder,
+    DiscardError, Freshness, GitIdentity, InspectError, Leftovers, Mergeability, MergeabilityError,
+    Opening, Picture, Place, PrepareError, Prepared, PublishError, Published, Reach, ReachError,
+    ReadOrder, Reading, ReadingOrder, RemoteAddress, ReplayError, ReplayOrder, Replayed,
+    RepoProblem, RepoSource, ResumeError, Resumed, Review, ReviewError, ReviewOrder, SaveError,
+    Saved, SavedKind, SavedWork, SharedCopy, StartFrom, Submitted, Toolchain, Trimmed, UnsavedWork,
+    WorkOrder, Workspaces,
 };
-use plumage_kernel::{BranchName, CommitId, Craft, Fault, ItemName, PlumeName, RepoName};
+use plumage_kernel::{BranchName, CommitId, Craft, Fault, ItemName, Line, PlumeName, RepoName};
 
 use crate::InjectedFault;
 use crate::workspace_contract::{DEFAULT_BRANCH, Hands};
@@ -29,6 +30,7 @@ struct Commit {
 struct Repo {
     remote: BTreeMap<String, CommitId>,
     fetched: HashSet<CommitId>,
+    copied_tip: Option<CommitId>,
     saved: BTreeMap<BranchName, CommitId>,
     submitted: HashSet<CommitId>,
 }
@@ -88,7 +90,9 @@ struct World {
     replay_failures: VecDeque<ReplayError>,
     review_failures: VecDeque<ReviewError>,
     checkouts: HashMap<PathBuf, Files>,
+    pictures: HashMap<PathBuf, Vec<Picture>>,
     checkout_failures: VecDeque<CheckoutError>,
+    refused_repos: BTreeSet<RepoName>,
     pack_failures: VecDeque<SaveError>,
     discard_failures: VecDeque<DiscardError>,
     copy_failures: VecDeque<DiscardError>,
@@ -98,6 +102,10 @@ struct World {
     machine: Option<GitIdentity>,
     identities: HashMap<PlumeName, GitIdentity>,
     crafts: HashMap<PlumeName, Craft>,
+    toolchain: Toolchain,
+    problems: Vec<RepoProblem>,
+    inspections: Vec<(RepoName, Option<PathBuf>)>,
+    inspect_failures: VecDeque<InspectError>,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -131,8 +139,7 @@ impl World {
 
     fn files(&self, id: &CommitId) -> Files {
         self.commit(id)
-            .map(|commit| commit.files.clone())
-            .unwrap_or_default()
+            .map_or_else(Default::default, |commit| commit.files.clone())
     }
 
     fn commit(&self, id: &CommitId) -> Option<&Commit> {
@@ -164,11 +171,16 @@ impl World {
             .flat_map(|repo| repo.remote.values().cloned())
             .collect();
         let all: Vec<CommitId> = tips.iter().flat_map(|tip| self.history(tip)).collect();
-        self.repos
-            .entry(repo.clone())
-            .or_default()
-            .fetched
-            .extend(all);
+        let copied_tip = self
+            .repos
+            .get(repo)
+            .and_then(|known| known.remote.get(DEFAULT_BRANCH))
+            .cloned();
+        let known = self.repos.entry(repo.clone()).or_default();
+        known.fetched.extend(all);
+        if copied_tip.is_some() {
+            known.copied_tip = copied_tip;
+        }
     }
 
     fn knows(&self, repo: &RepoName, commit: &CommitId) -> bool {
@@ -263,7 +275,7 @@ impl World {
         })
     }
 
-    fn submit_work(&mut self, place: &Place) -> Option<Submitted> {
+    fn submit_work(&mut self, place: &Place, subject: Option<&Line>) -> Option<Submitted> {
         let path = path_of(&place.plume, &place.repo);
         let desk = self.desks.get(&path)?;
         if !matches!(desk.used_for, Use::Work(_)) {
@@ -271,13 +283,24 @@ impl World {
         }
         if desk.merging.is_some() {
             return Some(Submitted {
-                commit: None,
                 merge_open: true,
+                ..Submitted::default()
             });
         }
         let (head, files) = (desk.head.clone(), desk.files.clone());
-        let tip = if files == self.files(&head) {
+        let committed = self.files(&head);
+        let tip = if files == committed {
             head
+        } else if subject.is_none() {
+            let names: BTreeSet<&String> = files.keys().chain(committed.keys()).collect();
+            return Some(Submitted {
+                uncommitted: names
+                    .into_iter()
+                    .filter(|name| files.get(*name) != committed.get(*name))
+                    .cloned()
+                    .collect(),
+                ..Submitted::default()
+            });
         } else {
             self.add(Commit {
                 parents: vec![head],
@@ -294,7 +317,7 @@ impl World {
         }
         Some(Submitted {
             commit: Some(tip),
-            merge_open: false,
+            ..Submitted::default()
         })
     }
 
@@ -316,8 +339,7 @@ impl World {
             .history(ours)
             .into_iter()
             .find(|commit| there.contains(commit))
-            .map(|commit| self.files(&commit))
-            .unwrap_or_default();
+            .map_or_else(Default::default, |commit| self.files(&commit));
         let (mine, others) = (self.files(ours), self.files(theirs));
         let names: BTreeSet<&String> = mine.keys().chain(others.keys()).collect();
         let mut merged = Files::new();
@@ -414,6 +436,22 @@ impl FakeWorkspaces {
         self.world().identities.get(plume).cloned()
     }
 
+    pub fn finds_in_repos(&self, problems: Vec<RepoProblem>) {
+        self.world().problems = problems;
+    }
+
+    pub fn fail_inspecting(&self, error: InspectError) {
+        self.world().inspect_failures.push_back(error);
+    }
+
+    pub fn inspections(&self) -> Vec<(RepoName, Option<PathBuf>)> {
+        self.world().inspections.clone()
+    }
+
+    pub fn toolchain(&self) -> Toolchain {
+        self.world().toolchain.clone()
+    }
+
     pub fn craft_of(&self, plume: &PlumeName) -> Option<Craft> {
         self.world().crafts.get(plume).cloned()
     }
@@ -454,6 +492,30 @@ impl FakeWorkspaces {
         Some(id)
     }
 
+    pub fn default_tip(&self, repo: &RepoName) -> Option<CommitId> {
+        self.world()
+            .repos
+            .get(repo)
+            .and_then(|repo| repo.remote.get(DEFAULT_BRANCH))
+            .cloned()
+    }
+
+    pub fn push_beside_default(
+        &self,
+        repo: &RepoName,
+        branch: &str,
+        file: &str,
+        text: &str,
+    ) -> Option<CommitId> {
+        let tip = self
+            .world()
+            .repos
+            .get(repo)
+            .and_then(|repo| repo.remote.get(DEFAULT_BRANCH))
+            .cloned();
+        self.push_onto(repo, branch, tip.as_slice(), file, text)
+    }
+
     pub fn push_onto(
         &self,
         repo: &RepoName,
@@ -465,8 +527,7 @@ impl FakeWorkspaces {
         let mut world = self.world();
         let mut files = parents
             .first()
-            .map(|parent| world.files(parent))
-            .unwrap_or_default();
+            .map_or_else(Default::default, |parent| world.files(parent));
         files.insert(file.to_owned(), text.to_owned());
         let commit = world.add(Commit {
             parents: parents.to_vec(),
@@ -526,10 +587,22 @@ impl FakeWorkspaces {
     }
 
     pub fn change_in_every_commit(&self, files: &[&str], rules: Option<&str>) {
-        self.world().changes_found = Changes {
-            files: files.iter().map(PathBuf::from).collect(),
-            rules: rules.map(str::to_owned),
-        };
+        let mut world = self.world();
+        world.changes_found.files = files.iter().map(PathBuf::from).collect();
+        world.changes_found.rules = rules.map(str::to_owned);
+    }
+
+    pub fn script_in_every_commit(&self, file: &str, text: &str) {
+        let mut world = self.world();
+        world.changes_found.files.push(PathBuf::from(file));
+        world
+            .changes_found
+            .scripts
+            .push((PathBuf::from(file), text.to_owned()));
+    }
+
+    pub fn commit_every_change_as(&self, subjects: &[&str]) {
+        self.world().changes_found.subjects = subjects.iter().map(|&s| s.to_owned()).collect();
     }
 
     pub fn fail_next_mergeability(&self, error: MergeabilityError) {
@@ -556,6 +629,18 @@ impl FakeWorkspaces {
 
     pub fn fail_next_review(&self, error: ReviewError) {
         self.world().review_failures.push_back(error);
+    }
+
+    pub fn take_copy_of(&self, repo: &RepoName) {
+        self.world().fetch(repo);
+    }
+
+    pub fn refuse_the_login_of(&self, repo: &RepoName) {
+        self.world().refused_repos.insert(repo.clone());
+    }
+
+    pub fn accept_the_login_of(&self, repo: &RepoName) {
+        self.world().refused_repos.remove(repo);
     }
 
     pub fn fail_next_checkout(&self, error: CheckoutError) {
@@ -608,14 +693,39 @@ impl FakeWorkspaces {
         self.world()
             .repos
             .get(repo)
-            .map(|known| known.saved.keys().cloned().collect())
-            .unwrap_or_default()
+            .map_or_else(Default::default, |known| {
+                known.saved.keys().cloned().collect()
+            })
     }
 
     pub fn saved_file(&self, repo: &RepoName, branch: &BranchName, file: &str) -> Option<String> {
         let world = self.world();
         let tip = world.repos.get(repo)?.saved.get(branch)?;
         world.files(tip).get(file).cloned()
+    }
+
+    pub fn published_file(
+        &self,
+        repo: &RepoName,
+        branch: &BranchName,
+        file: &str,
+    ) -> Option<String> {
+        let tip = self.remote_head(branch)?;
+        let world = self.world();
+        world.repos.get(repo)?;
+        world.files(&tip).get(file).cloned()
+    }
+
+    pub fn pictures(&self, place: &Place) -> Vec<Picture> {
+        self.world()
+            .pictures
+            .get(&checks_of(&place.plume, &place.repo))
+            .cloned()
+            .unwrap_or_default()
+    }
+
+    pub fn file_in(&self, folder: &Path, file: &str) -> Option<String> {
+        self.world().checkouts.get(folder)?.get(file).cloned()
     }
 
     pub fn checkouts(&self) -> usize {
@@ -781,12 +891,16 @@ impl FakeWorkspaces {
         }
     }
 
-    fn save_submitted_now(&self, place: &Place) -> Result<Submitted, SaveError> {
+    fn save_submitted_now(
+        &self,
+        place: &Place,
+        subject: Option<&Line>,
+    ) -> Result<Submitted, SaveError> {
         let mut world = self.world();
         world.calls.push("save_submitted");
         match world.submit_failures.pop_front() {
             Some(error) => Err(error),
-            None => Ok(world.submit_work(place).unwrap_or_default()),
+            None => Ok(world.submit_work(place, subject).unwrap_or_default()),
         }
     }
 
@@ -821,8 +935,7 @@ impl FakeWorkspaces {
                     .iter()
                     .all(|other| other == *commit || !world.history(other).contains(commit))
             })
-            .map(|commit| world.files(commit))
-            .unwrap_or_default();
+            .map_or_else(Default::default, |commit| world.files(commit));
         let differing = |now: &Files| -> Vec<String> {
             let names: BTreeSet<&String> = base.keys().chain(now.keys()).collect();
             names
@@ -917,7 +1030,15 @@ impl FakeWorkspaces {
         if !world.knows(&repo.name, commit) {
             return Err(MergeabilityError::UnknownCommit(commit.clone()));
         }
-        Ok(world.changes_found.clone())
+        let on_default = world
+            .repos
+            .get(&repo.name)
+            .and_then(|known| known.remote.get(DEFAULT_BRANCH))
+            .is_some_and(|tip| world.history(tip).contains(commit));
+        Ok(Changes {
+            on_default,
+            ..world.changes_found.clone()
+        })
     }
 
     fn only_brings_in_default_now(
@@ -946,8 +1067,7 @@ impl FakeWorkspaces {
             .repos
             .get(&repo.name)
             .and_then(|known| known.remote.get(DEFAULT_BRANCH))
-            .map(|tip| world.history(tip))
-            .unwrap_or_default();
+            .map_or_else(Default::default, |tip| world.history(tip));
         Ok(theirs
             .iter()
             .filter(|commit| !ours.contains(commit) && !default.contains(commit))
@@ -1046,8 +1166,7 @@ impl FakeWorkspaces {
             let before = commit
                 .parents
                 .first()
-                .map(|parent| world.files(parent))
-                .unwrap_or_default();
+                .map_or_else(Default::default, |parent| world.files(parent));
             let mut files = world.files(&head);
             let mut clashes = Vec::new();
             let names: BTreeSet<&String> = before.keys().chain(commit.files.keys()).collect();
@@ -1137,42 +1256,107 @@ impl FakeWorkspaces {
         Ok(path)
     }
 
-    fn open_reading_now(&self, order: &ReadingOrder) -> Result<PathBuf, CheckoutError> {
+    fn open_reading_now(&self, order: &ReadingOrder) -> Result<Reading, CheckoutError> {
         let mut world = self.world();
         world.calls.push("open_reading");
-        if let Some(error) = world.checkout_failures.pop_front() {
-            return Err(error);
-        }
         let repo = &order.repo.name;
-        world.fetch(repo);
+        let path = checks_of(&order.plume, repo);
+        let refused = world
+            .refused_repos
+            .contains(repo)
+            .then(|| CheckoutError::RemoteUnreachable("Permission denied (publickey)".to_owned()));
+        let freshness = match refused.or_else(|| world.checkout_failures.pop_front()) {
+            None => {
+                world.fetch(repo);
+                Freshness::Latest
+            }
+            Some(CheckoutError::RemoteUnreachable(why)) => {
+                let copy = world
+                    .repos
+                    .get(repo)
+                    .and_then(|known| known.copied_tip.clone());
+                let files = copy
+                    .as_ref()
+                    .map_or_else(Default::default, |tip| world.files(tip));
+                world.checkouts.insert(path.clone(), files);
+                world.pictures.insert(path.clone(), order.pictures.clone());
+                let freshness = match copy {
+                    Some(_) => Freshness::Behind { why },
+                    None => Freshness::Missing { why },
+                };
+                return Ok(Reading { path, freshness });
+            }
+            Some(error) => return Err(error),
+        };
         let tip = world
             .repos
             .get(repo)
             .and_then(|known| known.remote.get(DEFAULT_BRANCH))
             .cloned();
-        let files = tip.map(|tip| world.files(&tip)).unwrap_or_default();
-        let path = checks_of(&order.plume, repo);
+        let files = tip.map_or_else(Default::default, |tip| world.files(&tip));
         world.checkouts.insert(path.clone(), files);
-        Ok(path)
+        world.pictures.insert(path.clone(), order.pictures.clone());
+        Ok(Reading { path, freshness })
     }
 
     fn open_read_now(&self, order: &ReadOrder) -> Result<PathBuf, CheckoutError> {
+        self.read_beside_now(order, false)
+            .map(|reading| reading.path)
+    }
+
+    fn read_beside_now(
+        &self,
+        order: &ReadOrder,
+        from_copy: bool,
+    ) -> Result<Reading, CheckoutError> {
         let mut world = self.world();
         world.calls.push("open_read");
-        if let Some(error) = world.checkout_failures.pop_front() {
-            return Err(error);
-        }
         let repo = &order.repo.name;
-        world.fetch(repo);
+        let path = reads_of(&order.plume, &order.beside).join(repo.as_str());
+        let freshness = match world.checkout_failures.pop_front() {
+            None => {
+                world.fetch(repo);
+                Freshness::Latest
+            }
+            Some(CheckoutError::RemoteUnreachable(why)) if from_copy => {
+                let copy = world
+                    .repos
+                    .get(repo)
+                    .and_then(|known| known.copied_tip.clone());
+                let files = copy
+                    .as_ref()
+                    .map_or_else(Default::default, |tip| world.files(tip));
+                world.checkouts.insert(path.clone(), files);
+                let freshness = match copy {
+                    Some(_) => Freshness::Behind { why },
+                    None => Freshness::Missing { why },
+                };
+                return Ok(Reading { path, freshness });
+            }
+            Some(error) => return Err(error),
+        };
         let tip = world
             .repos
             .get(repo)
             .and_then(|known| known.remote.get(DEFAULT_BRANCH))
             .cloned();
-        let files = tip.map(|tip| world.files(&tip)).unwrap_or_default();
-        let path = reads_of(&order.plume, &order.beside).join(repo.as_str());
+        let files = tip.map_or_else(Default::default, |tip| world.files(&tip));
         world.checkouts.insert(path.clone(), files);
-        Ok(path)
+        Ok(Reading { path, freshness })
+    }
+
+    fn put_design_now(&self, order: &DesignOrder) -> Result<PathBuf, CheckoutError> {
+        let mut world = self.world();
+        world.calls.push("put_design");
+        if let Some(error) = world.checkout_failures.pop_front() {
+            return Err(error);
+        }
+        let folder = reads_of(&order.plume, &order.beside).join(".plumage-design");
+        world.checkouts.retain(|path, _| path != &folder);
+        let file = format!("{}.html", order.design.version.name);
+        let page = BTreeMap::from([(file.clone(), order.design.html.clone())]);
+        world.checkouts.insert(folder.clone(), page);
+        Ok(folder.join(file))
     }
 
     fn close_reads_now(&self, place: &Place) -> Result<(), CheckoutError> {
@@ -1272,6 +1456,23 @@ impl FakeWorkspaces {
 }
 
 impl Workspaces for FakeWorkspaces {
+    fn inspect(
+        &self,
+        repo: &RepoSource,
+        near: Option<&Path>,
+    ) -> impl Future<Output = Result<Vec<RepoProblem>, InspectError>> + Send {
+        let mut world = self.world();
+        world.calls.push("inspect");
+        world
+            .inspections
+            .push((repo.name.clone(), near.map(Path::to_path_buf)));
+        let answer = match world.inspect_failures.pop_front() {
+            Some(error) => Err(error),
+            None => Ok(world.problems.clone()),
+        };
+        ready(answer)
+    }
+
     fn clear_build_output(
         &self,
         place: &Place,
@@ -1307,6 +1508,10 @@ impl Workspaces for FakeWorkspaces {
 
     fn machine_identity(&self) -> impl Future<Output = Option<GitIdentity>> + Send {
         ready(self.world().machine.clone())
+    }
+
+    fn use_toolchain(&self, toolchain: &Toolchain) {
+        self.world().toolchain = toolchain.clone();
     }
 
     fn use_craft(&self, plume: &PlumeName, craft: &Craft) {
@@ -1348,8 +1553,9 @@ impl Workspaces for FakeWorkspaces {
     fn save_submitted(
         &self,
         place: &Place,
+        subject: Option<&Line>,
     ) -> impl Future<Output = Result<Submitted, SaveError>> + Send {
-        ready(self.save_submitted_now(place))
+        ready(self.save_submitted_now(place, subject))
     }
 
     fn reach(
@@ -1444,7 +1650,7 @@ impl Workspaces for FakeWorkspaces {
     fn open_reading(
         &self,
         order: &ReadingOrder,
-    ) -> impl Future<Output = Result<PathBuf, CheckoutError>> + Send {
+    ) -> impl Future<Output = Result<Reading, CheckoutError>> + Send {
         ready(self.open_reading_now(order))
     }
 
@@ -1453,6 +1659,20 @@ impl Workspaces for FakeWorkspaces {
         order: &ReadOrder,
     ) -> impl Future<Output = Result<PathBuf, CheckoutError>> + Send {
         ready(self.open_read_now(order))
+    }
+
+    fn open_reading_beside(
+        &self,
+        order: &ReadOrder,
+    ) -> impl Future<Output = Result<Reading, CheckoutError>> + Send {
+        ready(self.read_beside_now(order, true))
+    }
+
+    fn put_design(
+        &self,
+        order: &DesignOrder,
+    ) -> impl Future<Output = Result<PathBuf, CheckoutError>> + Send {
+        ready(self.put_design_now(order))
     }
 
     fn close_reads(&self, place: &Place) -> impl Future<Output = Result<(), CheckoutError>> + Send {
@@ -1543,7 +1763,9 @@ impl Hands for FakeWorkspaces {
             .get(repo)
             .and_then(|repo| repo.remote.get(branch))
             .cloned();
-        let mut files = tip.as_ref().map(|tip| world.files(tip)).unwrap_or_default();
+        let mut files = tip
+            .as_ref()
+            .map_or_else(Default::default, |tip| world.files(tip));
         files.insert(file.to_owned(), text.to_owned());
         let commit = world.add(Commit {
             parents: tip.into_iter().collect(),

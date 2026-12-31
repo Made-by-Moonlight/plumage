@@ -1,4 +1,5 @@
 use plumage_client_app::{Heard, RoostControlError};
+use plumage_kernel::UnixMillis;
 
 use super::*;
 
@@ -62,6 +63,72 @@ fn only_a_plume_here_can_be_watched() {
     world.while_running(async |roost| {
         assert!(matches!(
             roost.watch(&plume("nobody")),
+            Err(RoostControlError::UnknownPlume)
+        ));
+    });
+}
+
+fn thinking(text: &str) -> FakeStep {
+    FakeStep::Event(HarnessEvent::Thought(text.to_owned()))
+}
+
+#[test]
+fn thoughts_are_watched_apart_from_what_is_said_and_a_long_think_does_not_end_the_session() {
+    let world = World::with_item("a");
+    let long_think = (0..6).flat_map(|number| {
+        [
+            thinking(&format!("idea {number} ")),
+            FakeStep::Wait(MINUTE * 3),
+        ]
+    });
+    world.0.harnesses.next_agent(agent(
+        [WHOAMI, say("starting")]
+            .into_iter()
+            .chain(long_think)
+            .chain([say("done"), FakeStep::Write("feature", "done"), submit()]),
+    ));
+    world.while_running(async |roost| {
+        world.wait(MINUTE * 10).await;
+        let heard = roost.watch(&plume("tawny")).unwrap();
+        let thoughts: Vec<&Heard> = heard
+            .moments
+            .iter()
+            .map(|moment| &moment.heard)
+            .filter(|heard| matches!(heard, Heard::Thought(_)))
+            .collect();
+        assert!(matches!(thoughts.as_slice(), [Heard::Thought(all)] if all.contains("idea 0 idea 1")));
+        assert!(heard.moments.iter().any(|moment| matches!(&moment.heard, Heard::Said(said) if said.contains("starting") && !said.contains("idea"))));
+        world.wait(MINUTE * 20).await;
+    });
+    assert_eq!(world.0.board.submissions(), 1);
+}
+
+#[test]
+fn a_session_that_ended_can_still_be_read_by_when_it_began() {
+    let world = World::with_item("a");
+    world.0.harnesses.next_agent(working());
+    world.while_running(async |roost| {
+        world.wait(MINUTE * 2).await;
+        let began = world.item("a").sessions[0].started_at;
+        let read = roost.read_session(&plume("tawny"), began).unwrap();
+        assert!(
+            read.moments.iter().any(
+                |moment| matches!(&moment.heard, Heard::Said(said) if said.contains("starting"))
+            )
+        );
+        let other = roost
+            .read_session(&plume("tawny"), UnixMillis::new(began.get() + 1))
+            .unwrap();
+        assert!(other.moments.is_empty());
+    });
+}
+
+#[test]
+fn only_a_plume_here_has_sessions_to_read() {
+    let world = World::new();
+    world.while_running(async |roost| {
+        assert!(matches!(
+            roost.read_session(&plume("nobody"), UnixMillis::new(0)),
             Err(RoostControlError::UnknownPlume)
         ));
     });

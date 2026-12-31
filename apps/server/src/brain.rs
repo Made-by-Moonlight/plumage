@@ -3,25 +3,24 @@ use std::future::{Future, ready};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use plumage_backend_app::{
-    Author, Brain, BrainStore, BrainStoreError, BriefBrain, Cached, Clock, DesignerBrain, Edit,
-    Embedder, EmbedderError, Freshness, ItemStore, Kept, Overlap, Ranking, SearchBrain,
-    ThreadStore, VectorCache, VectorCacheError, WriteBrain, Written,
+    Author, Brain, BrainStore, BrainStoreError, BriefBrain, Cached, Clock, Edit, Embedder,
+    EmbedderError, Freshness, Kept, Overlap, Ranking, SearchBrain, VectorCache, VectorCacheError,
+    WriteBrain, Written,
 };
 use plumage_backend_brain_embedder::Model2VecEmbedder;
 use plumage_backend_domain::{
     BriefQuery, ENTRY_LIMIT, Entry, EntryDraft, EntryKind, Field, Match, settle,
 };
 use plumage_kernel::{
-    BrainEntry, CommitId, EntryName, Fault, FeatureItem, FeatureItemState, FeatureSummary,
-    ItemName, Line, PlumeName, Prose, RepoName, Tag, ThreadDecision, ThreadKind,
+    BrainEntry, CommitId, EntryName, Fault, FeatureItem, FeatureItemState, ItemName, Line,
+    PlumeName, Prose, RepoName, Tag,
 };
 use plumage_protocol::brain::v1 as pb;
 use plumage_protocol::brain::v1::brain_service_server::BrainService;
-use plumage_protocol::design::v1 as design_pb;
 use tonic::{Request, Response, Status};
 
 use crate::status;
-use crate::wire::{self, FieldViolation, Reader, texts};
+use crate::wire::{FieldViolation, Reader, texts};
 
 const DEFAULT_LIMIT: usize = 12;
 const MAX_LIMIT: usize = 200;
@@ -98,24 +97,16 @@ impl VectorCache for NoVectorCache {
     }
 }
 
-pub struct BrainHandler<S, C, B, E, V> {
-    store: Arc<S>,
+pub struct BrainHandler<C, B, E, V> {
     clock: Arc<C>,
     brain: Arc<B>,
     embedder: Arc<E>,
     vectors: Arc<V>,
 }
 
-impl<S, C, B, E, V> BrainHandler<S, C, B, E, V> {
-    pub fn new(
-        store: Arc<S>,
-        clock: Arc<C>,
-        brain: Arc<B>,
-        embedder: Arc<E>,
-        vectors: Arc<V>,
-    ) -> Self {
+impl<C, B, E, V> BrainHandler<C, B, E, V> {
+    pub fn new(clock: Arc<C>, brain: Arc<B>, embedder: Arc<E>, vectors: Arc<V>) -> Self {
         Self {
-            store,
             clock,
             brain,
             embedder,
@@ -168,7 +159,10 @@ fn brain_entry(entry: &BrainEntry) -> pb::BrainEntry {
         paths: texts(&entry.paths),
         tags: texts(&entry.tags),
         links: texts(&entry.links),
-        confirmed_by: entry.confirmed_by.to_string(),
+        confirmed_by: entry
+            .confirmed_by
+            .as_ref()
+            .map_or_else(Default::default, ToString::to_string),
         stale: entry.stale,
         over_limit: entry.over_limit,
         retired: entry.retired,
@@ -210,20 +204,7 @@ fn overlap(overlap: &Overlap) -> pb::BrainOverlap {
     }
 }
 
-fn thread_decision(decision: &ThreadDecision) -> pb::ThreadDecision {
-    pb::ThreadDecision {
-        thread: decision.thread.to_string(),
-        thread_title: decision.thread_title.as_str().to_owned(),
-        thread_kind: match decision.thread_kind {
-            ThreadKind::Feature => design_pb::ThreadKind::Unspecified,
-            ThreadKind::BigPicture => design_pb::ThreadKind::BigPicture,
-        }
-        .into(),
-        decision: Some(wire::decision(&decision.decision)),
-    }
-}
-
-fn feature_item(item: &FeatureItem) -> pb::FeatureItem {
+pub fn feature_item(item: &FeatureItem) -> pb::FeatureItem {
     pb::FeatureItem {
         name: item.name.to_string(),
         title: item.title.as_str().to_owned(),
@@ -235,17 +216,6 @@ fn feature_item(item: &FeatureItem) -> pb::FeatureItem {
             FeatureItemState::Withdrawn => pb::FeatureItemState::Withdrawn,
         }
         .into(),
-    }
-}
-
-fn feature_summary(summary: &FeatureSummary) -> pb::FeatureSummary {
-    pb::FeatureSummary {
-        thread: summary.thread.to_string(),
-        title: summary.title.as_str().to_owned(),
-        tags: texts(&summary.tags),
-        closed: summary.closed,
-        decisions: summary.decisions.iter().map(wire::decision).collect(),
-        items: summary.items.iter().map(feature_item).collect(),
     }
 }
 
@@ -286,7 +256,7 @@ fn parse_draft(draft: Option<&pb::EntryDraft>, reader: &mut Reader) -> Option<En
     let paths = reader.many("draft.paths", &raw.paths, Line::parse);
     let tags = reader.many("draft.tags", &raw.tags, Tag::parse);
     let links = reader.many("draft.links", &raw.links, Line::parse);
-    let confirmed_by = reader.one("draft.confirmed_by", CommitId::parse(&raw.confirmed_by));
+    let confirmed_by = reader.optional("draft.confirmed_by", &raw.confirmed_by, CommitId::parse);
     Some(EntryDraft {
         kind: kind?,
         text: text?,
@@ -294,7 +264,7 @@ fn parse_draft(draft: Option<&pb::EntryDraft>, reader: &mut Reader) -> Option<En
         paths,
         tags,
         links,
-        confirmed_by: confirmed_by?,
+        confirmed_by,
     })
 }
 
@@ -306,7 +276,7 @@ fn parse_base(base: Option<&pb::BrainEntry>, reader: &mut Reader) -> Option<Entr
     let paths = reader.many("base.paths", &raw.paths, Line::parse);
     let tags = reader.many("base.tags", &raw.tags, Tag::parse);
     let links = reader.many("base.links", &raw.links, Line::parse);
-    let confirmed_by = reader.one("base.confirmed_by", CommitId::parse(&raw.confirmed_by));
+    let confirmed_by = reader.optional("base.confirmed_by", &raw.confirmed_by, CommitId::parse);
     Some(Entry {
         kind: kind?,
         text: text?,
@@ -314,7 +284,7 @@ fn parse_base(base: Option<&pb::BrainEntry>, reader: &mut Reader) -> Option<Entr
         paths,
         tags,
         links,
-        confirmed_by: confirmed_by?,
+        confirmed_by,
         stale: raw.stale,
         over_limit: raw.over_limit,
         retired: raw.retired,
@@ -344,9 +314,8 @@ fn listing(brain: Brain, now_ms: i64) -> pb::ListBrainResponse {
 }
 
 #[tonic::async_trait]
-impl<S, C, B, E, V> BrainService for BrainHandler<S, C, B, E, V>
+impl<C, B, E, V> BrainService for BrainHandler<C, B, E, V>
 where
-    S: ItemStore + ThreadStore + 'static,
     C: Clock + 'static,
     B: BrainStore + 'static,
     E: Embedder + 'static,
@@ -430,33 +399,6 @@ where
         }))
     }
 
-    async fn designer_context(
-        &self,
-        request: Request<pb::DesignerContextRequest>,
-    ) -> Result<Response<pb::DesignerContextResponse>, Status> {
-        let raw = request.into_inner();
-        let mut reader = Reader::default();
-        let query = parse_brief_query(&raw.repos, &raw.paths, &raw.tags, raw.text, &mut reader);
-        if !reader.violations.is_empty() {
-            return Err(status::invalid(&reader.violations));
-        }
-        let context = DesignerBrain {
-            store: &*self.store,
-            brain: &*self.brain,
-            embedder: &*self.embedder,
-            vectors: &*self.vectors,
-        }
-        .run(&query, clamp_limit(raw.lesson_limit))
-        .await
-        .map_err(|error| status::designer_brain(&error))?;
-        Ok(Response::new(pb::DesignerContextResponse {
-            decisions: context.decisions.iter().map(thread_decision).collect(),
-            features: context.features.iter().map(feature_summary).collect(),
-            entries: context.entries.iter().map(brain_entry).collect(),
-            freshness: Some(freshness(context.freshness)),
-        }))
-    }
-
     async fn write_entry(
         &self,
         request: Request<pb::WriteEntryRequest>,
@@ -475,8 +417,6 @@ where
         };
         let outcome = WriteBrain {
             brain: &*self.brain,
-            threads: &*self.store,
-            clock: &*self.clock,
         }
         .write(&name, draft, base, author)
         .await
@@ -484,7 +424,6 @@ where
         Ok(Response::new(pb::WriteEntryResponse {
             entry: Some(brain_entry(&outcome.entry)),
             overlap: outcome.overlap.as_ref().map(overlap),
-            conflict_noted: outcome.conflict_noted,
         }))
     }
 
@@ -505,8 +444,6 @@ where
         };
         let outcome = WriteBrain {
             brain: &*self.brain,
-            threads: &*self.store,
-            clock: &*self.clock,
         }
         .confirm(&name, commit, author)
         .await
@@ -514,7 +451,6 @@ where
         Ok(Response::new(pb::ConfirmEntryResponse {
             entry: Some(brain_entry(&outcome.entry)),
             overlap: outcome.overlap.as_ref().map(overlap),
-            conflict_noted: outcome.conflict_noted,
         }))
     }
 
@@ -535,8 +471,6 @@ where
         };
         let outcome = WriteBrain {
             brain: &*self.brain,
-            threads: &*self.store,
-            clock: &*self.clock,
         }
         .retire(&name, commit, author)
         .await
@@ -544,7 +478,6 @@ where
         Ok(Response::new(pb::RetireEntryResponse {
             entry: Some(brain_entry(&outcome.entry)),
             overlap: outcome.overlap.as_ref().map(overlap),
-            conflict_noted: outcome.conflict_noted,
         }))
     }
 }

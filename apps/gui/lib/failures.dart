@@ -112,3 +112,11 @@ class FailureBanner extends StatelessWidget {
     );
   }
 }
+
+BoardFailure boardFailureOfUnderWay(UnderWayProblem problem) =>
+    switch (problem) {
+      UnderWayProblem.runtimeUnavailable => BoardFailure.runtimeUnavailable,
+      UnderWayProblem.serverUnreachable => BoardFailure.serverUnreachable,
+      UnderWayProblem.boardUnavailable => BoardFailure.boardUnavailable,
+      UnderWayProblem.serverMisbehaved => BoardFailure.serverMisbehaved,
+    };

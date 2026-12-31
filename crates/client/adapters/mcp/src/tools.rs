@@ -1,14 +1,14 @@
 use std::sync::Arc;
 
 use plumage_client_app::{
-    AgentCall, BrainLearn, Division, Draft, Handoff, Inquiry, Reply, StatusSaid,
+    AgentCall, BrainLearn, Division, Draft, Handoff, Inquiry, PointAnswer, Reply, StatusSaid,
 };
 use plumage_client_domain::{Brief, Links};
 use plumage_kernel::{
-    AnswerText, CheckCommand, Choice, Choices, ChoicesError, CommitId, CommitIdError, DecisionId,
-    DraftItem, EntryKind, EntryName, ItemName, Line, NameError, Outcome, Phase, ProposedRepo,
-    ProposedThread, Prose, QuestionId, QuestionText, Remark, RepoName, Ruling, Statement,
-    StatusSource, Tag, TextError, ThreadFiling, ThreadId, Title, TitleError, Verdict,
+    ChatFiling, CheckCommand, Choice, Choices, ChoicesError, CommitId, CommitIdError, DecisionId,
+    DraftItem, EntryKind, EntryName, Finding, ItemName, Line, NameError, Outcome, Phase,
+    PointResult, Prose, QuestionText, Remark, RepoName, Results, ResultsError, Ruling,
+    SmallDifference, Statement, StatusSource, Tag, TextError, Title, TitleError, Verdict, WorkId,
 };
 use rmcp::model::Tool;
 use serde::Deserialize;
@@ -31,21 +31,22 @@ const PATHS: &str = "paths";
 const OUT_OF_SCOPE: &str = "out_of_scope";
 const NEEDS: &str = "needs";
 const REPLY: &str = "reply";
-const FILE_THREAD: &str = "file_thread";
-const ANSWER_QUESTION: &str = "answer_question";
 const READ_REPO: &str = "read_repo";
 const RECALL: &str = "recall";
 const LEARN: &str = "learn";
 const CONFIRM_ENTRY: &str = "confirm_entry";
 const RETIRE_ENTRY: &str = "retire_entry";
-const REPOS: &str = "repos";
 const TAGS: &str = "tags";
 const READS: &str = "reads";
 const DECISION: &str = "decision";
 const DRAFTS: &str = "drafts";
-const THREADS: &str = "threads";
+const FILE_UNDER: &str = "file_under";
 const VERDICT: &str = "verdict";
 const CHOICES: &str = "choices";
+const POINTS: &str = "points";
+const RESULTS: &str = "results";
+const OTHER_FAULT: &str = "other_fault";
+const SMALL_DIFFERENCES: &str = "small_differences";
 
 const DEFAULT_RECALL_LIMIT: usize = 10;
 const MAX_RECALL_LIMIT: usize = 50;
@@ -54,8 +55,8 @@ const MAX_RECALL_LIMIT: usize = 50;
 pub(crate) enum CallProblem {
     #[error(
         "there is no tool called `{0}`. The tools are `whoami`, `save_handoff`, `status`, `submit`, \
-         `ask`, `withdraw_question`, `release`, `split`, `suggest`, `read_repo`, `file_thread`, \
-         `answer_question`, `reply`, `recall`, `learn`, `confirm_entry` and `retire_entry`"
+         `ask`, `withdraw_question`, `release`, `split`, `suggest`, `read_repo`, `reply`, \
+         `recall`, `learn`, `confirm_entry` and `retire_entry`"
     )]
     UnknownTool(String),
     #[error("the arguments are wrong: {0}")]
@@ -82,10 +83,18 @@ pub(crate) enum CallProblem {
     #[error("`title` is wrong: {0}")]
     Title(#[source] TitleError),
     #[error(
-        "draft `{0}` carries out no decision: propose a `decision`, or name one the thread has in \
+        "draft `{0}` carries out no decision: propose a `decision`, or name one the work has in \
          `carries_out`"
     )]
     NoDecision(String),
+    #[error("`file_under` needs the `title` of the thread")]
+    FileUnder,
+    #[error("`results` is wrong: {0}")]
+    Results(#[source] ResultsError),
+    #[error("`small_differences` is wrong: {0}")]
+    SmallDifference(#[source] TextError),
+    #[error("`results` is wrong: point {0} failed, so it needs `wrong` and `to_do`")]
+    FailedWithoutWords(usize),
 }
 
 #[derive(Deserialize)]
@@ -109,6 +118,36 @@ struct StatusArguments {
 struct SubmitArguments {
     summary: String,
     verdict: Option<VerdictArgument>,
+    commit: Option<String>,
+    evidence: Option<String>,
+    points: Option<Vec<PointArgument>>,
+    results: Option<Vec<ResultArgument>>,
+    other_fault: Option<String>,
+    small_differences: Option<Vec<SmallDifferenceArgument>>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SmallDifferenceArgument {
+    screen: String,
+    what: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ResultArgument {
+    point: usize,
+    passed: bool,
+    wrong: Option<String>,
+    to_do: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PointArgument {
+    point: usize,
+    met: String,
+    test: String,
 }
 
 #[derive(Deserialize)]
@@ -174,26 +213,17 @@ struct ItemArgument {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct AnswerArguments {
-    question: String,
-    answer: String,
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
 struct ReplyArguments {
     text: String,
     decision: Option<DecisionArgument>,
     drafts: Option<Vec<DraftArgument>>,
-    threads: Option<Vec<ThreadArgument>>,
-    repos: Option<Vec<RepoArgument>>,
+    file_under: Option<FileUnderArgument>,
 }
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct RepoArgument {
-    name: String,
-    remote: String,
+struct FileUnderArgument {
+    title: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -240,21 +270,6 @@ struct EntryRefArguments {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct ThreadArgument {
-    title: String,
-    about: String,
-    follows: Option<Vec<String>>,
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct FilingArguments {
-    title: Option<String>,
-    tags: Option<Vec<String>>,
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
 struct DecisionArgument {
     decided: String,
     why: String,
@@ -274,6 +289,7 @@ struct DraftArgument {
     checks: Option<Vec<String>>,
     paths: Option<Vec<String>>,
     out_of_scope: Option<Vec<String>>,
+    judge: Option<Vec<String>>,
     reads: Option<Vec<String>>,
     needs: Option<Vec<String>>,
     priority: Option<bool>,
@@ -308,7 +324,7 @@ fn names<T: Ord>(
 fn proposed_draft(draft: DraftArgument, proposes: bool) -> Result<DraftItem, CallProblem> {
     let decision = match (draft.carries_out, proposes) {
         (_, true) => {
-            let placeholder = name("carries_out", ThreadId::parse("proposed"))?;
+            let placeholder = name("carries_out", WorkId::parse("proposed"))?;
             DecisionId::of(&placeholder, 0)
         }
         (Some(named), false) => name("carries_out", DecisionId::parse(&named))?,
@@ -329,6 +345,7 @@ fn proposed_draft(draft: DraftArgument, proposes: bool) -> Result<DraftItem, Cal
         checks: lines("checks", draft.checks, CheckCommand::parse)?,
         paths: lines("paths", draft.paths, Line::parse)?,
         out_of_scope: lines("out_of_scope", draft.out_of_scope, Line::parse)?,
+        judge: lines("judge", draft.judge, Line::parse)?,
         reads: lines("reads", draft.reads, RepoName::parse)?
             .into_iter()
             .collect(),
@@ -385,23 +402,6 @@ fn division(arguments: SplitArguments) -> Result<Division, CallProblem> {
     })
 }
 
-fn filing(arguments: FilingArguments) -> Result<ThreadFiling, CallProblem> {
-    Ok(ThreadFiling {
-        title: arguments
-            .title
-            .filter(|title| !title.trim().is_empty())
-            .map(|title| Title::parse(&title).map_err(CallProblem::Title))
-            .transpose()?,
-        tags: arguments
-            .tags
-            .map(|tags| names("tags", Some(tags), Tag::parse))
-            .transpose()?,
-        repo: None,
-        reads: None,
-        issues: None,
-    })
-}
-
 fn reply(arguments: ReplyArguments) -> Result<Reply, CallProblem> {
     let ruling = arguments
         .decision
@@ -423,41 +423,17 @@ fn reply(arguments: ReplyArguments) -> Result<Reply, CallProblem> {
             .into_iter()
             .map(|draft| proposed_draft(draft, proposes))
             .collect::<Result<_, _>>()?,
-        threads: arguments
-            .threads
-            .unwrap_or_default()
-            .into_iter()
-            .map(|split| {
-                Ok(ProposedThread {
-                    title: Title::parse(&split.title).map_err(CallProblem::Title)?,
-                    about: prose("about", &split.about)?,
-                    follows: names("follows", split.follows, DecisionId::parse)?,
-                })
-            })
-            .collect::<Result<_, CallProblem>>()?,
-        repos: arguments
-            .repos
-            .unwrap_or_default()
-            .iter()
-            .map(|repo| {
-                Ok(ProposedRepo {
-                    name: text("repos", RepoName::parse(repo.name.trim()))?,
-                    remote: text("repos", Line::parse(&repo.remote))?,
-                })
-            })
-            .collect::<Result<_, CallProblem>>()?,
+        filing: arguments.file_under.map(chat_filing).transpose()?,
     })
 }
 
-fn answered(arguments: AnswerArguments) -> Result<AgentCall, CallProblem> {
-    let AnswerArguments { question, answer } = arguments;
-    Ok(AgentCall::AnswerQuestion {
-        question: QuestionId::parse(question.trim()).map_err(|problem| CallProblem::Name {
-            field: "question",
-            problem,
-        })?,
-        answer: text("answer", AnswerText::parse(&answer))?,
-    })
+fn chat_filing(file_under: FileUnderArgument) -> Result<ChatFiling, CallProblem> {
+    match file_under.title {
+        Some(title) => Ok(ChatFiling::New(
+            Title::parse(&title).map_err(CallProblem::Title)?,
+        )),
+        None => Err(CallProblem::FileUnder),
+    }
 }
 
 fn reported(arguments: StatusArguments) -> Result<StatusSaid, CallProblem> {
@@ -489,16 +465,7 @@ pub(crate) fn parse(tool: &str, arguments: Map<String, Value>) -> Result<AgentCa
             }))
         }
         STATUS => Ok(AgentCall::Status(reported(read(arguments)?)?)),
-        SUBMIT => {
-            let SubmitArguments { summary, verdict } = read(arguments)?;
-            Ok(AgentCall::Submit {
-                summary: prose("summary", &summary)?,
-                verdict: verdict.map(|verdict| match verdict {
-                    VerdictArgument::Pass => Verdict::Pass,
-                    VerdictArgument::Fail => Verdict::Fail,
-                }),
-            })
-        }
+        SUBMIT => submit_call(arguments),
         ASK => {
             let AskArguments {
                 question,
@@ -542,7 +509,6 @@ pub(crate) fn parse(tool: &str, arguments: Map<String, Value>) -> Result<AgentCa
         SPLIT => Ok(AgentCall::Split(division(read(arguments)?)?)),
         SUGGEST => Ok(AgentCall::Suggest(Box::new(new_work(read(arguments)?)?))),
         REPLY => Ok(AgentCall::Reply(reply(read(arguments)?)?)),
-        FILE_THREAD => Ok(AgentCall::FileThread(filing(read(arguments)?)?)),
         READ_REPO => {
             let ReadRepoArguments { repo } = read(arguments)?;
             Ok(AgentCall::ReadRepo(text(
@@ -550,7 +516,6 @@ pub(crate) fn parse(tool: &str, arguments: Map<String, Value>) -> Result<AgentCa
                 RepoName::parse(repo.trim()),
             )?))
         }
-        ANSWER_QUESTION => answered(read(arguments)?),
         RECALL => parse_recall(arguments),
         LEARN => parse_learn(arguments),
         CONFIRM_ENTRY => {
@@ -660,6 +625,152 @@ fn status_tool() -> Tool {
     )
 }
 
+fn found(
+    results: Option<Vec<ResultArgument>>,
+    other_fault: Option<String>,
+    small_differences: Option<Vec<SmallDifferenceArgument>>,
+) -> Result<Option<Results>, CallProblem> {
+    let other = optional("other_fault", other_fault)?;
+    let small = small_differences
+        .unwrap_or_default()
+        .into_iter()
+        .map(|given| {
+            Ok(SmallDifference {
+                screen: Line::parse(&given.screen).map_err(CallProblem::SmallDifference)?,
+                what: Prose::parse(&given.what).map_err(CallProblem::SmallDifference)?,
+            })
+        })
+        .collect::<Result<Vec<_>, CallProblem>>()?;
+    let Some(given) = results else {
+        return if other.is_none() && small.is_empty() {
+            Ok(None)
+        } else {
+            Results::new(Vec::new(), other)
+                .map(|results| Some(results.with_small(small)))
+                .map_err(CallProblem::Results)
+        };
+    };
+    let points = given
+        .into_iter()
+        .map(|result| {
+            let finding = if result.passed {
+                Finding::Passed
+            } else {
+                let said = |field, raw: Option<String>| {
+                    optional(field, raw)?.ok_or(CallProblem::FailedWithoutWords(result.point))
+                };
+                Finding::Failed {
+                    wrong: said("wrong", result.wrong)?,
+                    to_do: said("to_do", result.to_do)?,
+                }
+            };
+            Ok(PointResult {
+                point: result.point,
+                finding,
+            })
+        })
+        .collect::<Result<Vec<_>, CallProblem>>()?;
+    Results::new(points, other)
+        .map(|results| Some(results.with_small(small)))
+        .map_err(CallProblem::Results)
+}
+
+fn submit_call(arguments: Map<String, Value>) -> Result<AgentCall, CallProblem> {
+    let SubmitArguments {
+        summary,
+        verdict,
+        commit,
+        evidence,
+        points,
+        results,
+        other_fault,
+        small_differences,
+    } = read(arguments)?;
+    let results = found(results, other_fault, small_differences)?;
+    let points = points
+        .unwrap_or_default()
+        .iter()
+        .map(|given| {
+            Ok(PointAnswer {
+                point: given.point,
+                met: prose("met", &given.met)?,
+                test: prose("test", &given.test)?,
+            })
+        })
+        .collect::<Result<_, _>>()?;
+    Ok(AgentCall::Submit {
+        results,
+        points,
+        evidence: optional("evidence", evidence)?,
+        summary: prose("summary", &summary)?,
+        verdict: verdict.map(|verdict| match verdict {
+            VerdictArgument::Pass => Verdict::Pass,
+            VerdictArgument::Fail => Verdict::Fail,
+        }),
+        commit: commit
+            .filter(|commit| !commit.trim().is_empty())
+            .map(|commit| text("commit", Line::parse(&commit)))
+            .transpose()?,
+    })
+}
+
+fn submit_tool() -> Tool {
+    tool(
+        SUBMIT,
+        "Hand in the item when its outcome is true, or your verdict when you are the verifier. \
+             If the answer does not say otherwise, this ends your work: end your turn afterwards.",
+        &[(
+            "summary",
+            "Builder: what is now true, and how you know. Verifier: the reason for each point.",
+        )],
+        &[
+            (
+                VERDICT,
+                "Verifier only, and then it must be given: whether the outcome is true. It \
+                     must be `pass` only if every point passed and no other fault is given. A \
+                     builder leaves it out.",
+            ),
+            (
+                "commit",
+                "Builder only, for files you could not commit yourself: the subject line of \
+                     the commit Plumage makes of every file that is changed or new and not \
+                     ignored, worded as this repo words its commits. Without it, a submit with \
+                     such files is refused.",
+            ),
+            (
+                "evidence",
+                "Builder only, when the default branch already makes the outcome true and you \
+                     changed nothing: how you know, point by point. Without it, work that \
+                     changes nothing is refused.",
+            ),
+            (
+                RESULTS,
+                "Verifier only: a result for each point under `Done when` or `The verifier will \
+                     judge`, by its number: `passed`, and for one that failed `wrong` (what is \
+                     wrong) and `to_do` (what the next builder is to do). A submit that leaves a \
+                     point out is refused.",
+            ),
+            (
+                OTHER_FAULT,
+                "Verifier only: a fault that belongs to no point. Any makes the verdict `fail`.",
+            ),
+            (
+                SMALL_DIFFERENCES,
+                "Verifier only: what differs from the design on a screen, and is small: nothing \
+                     is missing, unreadable, misleading, out of reach by keyboard or cut off, such \
+                     as a shade or a gap. Give the `screen` and `what` for each. They are not \
+                     faults: work with only these passes, and they are gathered in one follow-up \
+                     item for the screen. Anything bigger is a fault.",
+            ),
+            (
+                POINTS,
+                "Builder only, when the item lists points the verifier will judge: an answer for \
+                     each, by its number. A submit that leaves one out is refused.",
+            ),
+        ],
+    )
+}
+
 pub(crate) fn definitions() -> Vec<Tool> {
     vec![
         tool(
@@ -683,20 +794,7 @@ pub(crate) fn definitions() -> Vec<Tool> {
             ],
         ),
         status_tool(),
-        tool(
-            SUBMIT,
-            "Hand in the item when its outcome is true, or your verdict when you are the verifier. \
-             If the answer does not say otherwise, this ends your work: end your turn afterwards.",
-            &[(
-                "summary",
-                "Builder: what is now true, and how you know. Verifier: the reason for each point.",
-            )],
-            &[(
-                VERDICT,
-                "Verifier only, and then it must be given: whether the outcome is true. A builder \
-                 leaves it out.",
-            )],
-        ),
+        submit_tool(),
         tool(
             ASK,
             "Put one question to a person when you cannot go on without a decision: the answer \
@@ -753,8 +851,6 @@ pub(crate) fn definitions() -> Vec<Tool> {
         split_tool(),
         suggest_tool(),
         read_repo_tool(),
-        file_thread_tool(),
-        answer_question_tool(),
         reply_tool(),
         recall_tool(),
         learn_tool(),
@@ -778,7 +874,7 @@ fn split_tool() -> Tool {
                 PARTS,
                 "The work items to split into, in the order to do them. Each has a `name`, a \
                  `title`, an `outcome`, and may have `why`, `checks`, `paths`, `out_of_scope`, \
-                 `needs`, `repo`, `reads` and `tags`.",
+                 `needs`, `repo`, `reads` and `tags`. Without a `repo` it is about yours.",
             ),
             ("done", "What is finished so far."),
         ],
@@ -851,8 +947,9 @@ fn recall_tool() -> Tool {
     Tool::new(
         RECALL,
         "Search the project brain for lasting knowledge: decisions, features, lessons and repos. \
-         Exact repo, tag and path matches rank first, then keywords and meaning. Does not end \
-         your work.",
+         Use it before exploring code or a repo you do not know, even if your brief listed no \
+         entries. Exact repo, tag and path matches rank first, then keywords and meaning. Does \
+         not end your work.",
         Arc::new(schema),
     )
 }
@@ -924,9 +1021,11 @@ fn learn_tool() -> Tool {
     ]);
     Tool::new(
         LEARN,
-        "Add a new entry to the brain or update/fix an existing one (such as a stale entry your \
-         work touches). Keep each entry to one topic of at most 600 characters. Does not end your \
-         work.",
+        "Write one small fact to the brain, in a sentence or two, linked to related entries; \
+         several facts are several entries, never a summary. Update the entry that holds a fact \
+         instead of adding another. Use it for what the next session would otherwise find out \
+         again, not for progress or what the code already says. 600 characters is a ceiling. Does \
+         not end your work.",
         Arc::new(schema),
     )
 }
@@ -964,26 +1063,6 @@ fn retire_entry_tool() -> Tool {
     )
 }
 
-fn answer_question_tool() -> Tool {
-    tool(
-        ANSWER_QUESTION,
-        "Designer only: record the answer to one of the open questions `whoami` lists for your \
-         thread, so the plume that asked carries on with it. Call it only once the answer is \
-         settled: the person gave it in the thread, or the thread's decisions, the design \
-         documents or the repo already settle it. Then say so in your `reply`. It does not end \
-         your work.",
-        &[
-            ("question", "The question's id, such as `fix-login-q1`."),
-            (
-                "answer",
-                "The answer, worded so the plume can act on it without reading the thread. When \
-                 it is the person's, keep their meaning.",
-            ),
-        ],
-        &[],
-    )
-}
-
 fn read_repo_tool() -> Tool {
     tool(
         READ_REPO,
@@ -995,40 +1074,18 @@ fn read_repo_tool() -> Tool {
     )
 }
 
-fn file_thread_tool() -> Tool {
-    tool(
-        FILE_THREAD,
-        "Designer only: name and file your design thread from what the conversation is about, as \
-         a person would. Give only what you set or change; the rest stays. A person sees it and \
-         can change it. Call it before `reply`; it does not end your work.",
-        &[],
-        &[
-            (
-                "title",
-                "A short title saying what is being worked out, in one line.",
-            ),
-            (
-                TAGS,
-                "Lowercase words joined by hyphens that say what it touches. Replaces them all; \
-                 an empty list leaves none.",
-            ),
-        ],
-    )
-}
-
 fn reply_tool() -> Tool {
     tool(
         REPLY,
-        "Designer only: answer in your design thread, once. Lay out the options in `text`. You \
-         may propose one decision and the work items that carry it out, or feature threads to \
-         split the conversation into; a person accepts, edits or discards them. This ends your \
-         work: end your turn afterwards.",
+        "Designer only: answer in your work's chat, once, in `text`, as a colleague would. You \
+         may propose one decision and the work items that carry it out; a person accepts or \
+         discards them. This ends your work: end your turn afterwards.",
         &[(
             "text",
-            "Your answer in Markdown, read at a glance: one or two plain sentences on what you \
-             propose or what needs deciding, the options as a short list or a table, then your \
-             pick and why in a sentence. No file paths or function names unless asked. At most \
-             1,200 characters, or 4,000 when the person asked for more detail.",
+            "Your answer as a colleague would say it: a few plain sentences, answer first, at \
+             most one question, no headings, lists, tables, file names or ids unless asked, and \
+             never a placeholder. At most 1,200 characters, or 4,000 when the person asked for \
+             more detail.",
         )],
         &[
             (
@@ -1039,25 +1096,20 @@ fn reply_tool() -> Tool {
             (
                 DRAFTS,
                 "Work items to propose. Each has a `name` (lowercase-with-dashes), a `title`, \
-                 an `outcome` that can be checked, and may have `why`, `checks` (commands), \
+                 an `outcome` that can be checked, and may have `why`, `checks` (commands only: \
+                 the repo's own checks always run too), `judge` (what the verifier must judge \
+                 by reading, which no command can check; a sentence in `checks` is refused), \
                  `paths`, `out_of_scope`, `needs` (names of other items) and `tags`. Each names \
                  in `repo` the one repo it changes, and in `reads` other repos to read beside \
                  it. Set `priority` to true only when the person asked for the work to be \
                  expedited: priority work is taken, verified and merged before the rest. Work that crosses repos is one item per repo, linked \
                  with `needs`. Without a `decision`, each names the decision it carries out in \
-                 `carries_out`. The big-picture thread takes no drafts.",
+                 `carries_out`.",
             ),
             (
-                THREADS,
-                "Feature threads to split the conversation into, each with a `title`, `about` \
-                 (what it works out, said as its first message) and `follows`, ids of this \
-                 thread's decisions it starts from. Accepted, each is started following them \
-                 and the proposed `decision`.",
-            ),
-            (
-                REPOS,
-                "Repos the work lives in that your roost does not hold, each with its `name` and \
-                 the `remote` it is cloned from. Accepted, they are added to the roost.",
+                FILE_UNDER,
+                "Only when your brief says the message starts a thread: \
+                 its `title`, a short label, and your answer with it.",
             ),
         ],
     )
@@ -1086,6 +1138,80 @@ fn parts_schema(meaning: &str) -> Value {
     json!({"type": "array", "items": items, "description": meaning})
 }
 
+fn answers_schema(properties: &[(&str, Value)], required: &[&str], meaning: &str) -> Value {
+    let properties: Map<String, Value> = properties
+        .iter()
+        .map(|(name, schema)| ((*name).to_owned(), schema.clone()))
+        .collect();
+    let items = json!({
+        "type": "object",
+        "properties": properties,
+        "required": required,
+        "additionalProperties": false,
+    });
+    json!({"type": "array", "items": items, "description": meaning})
+}
+
+fn results_schema(meaning: &str) -> Value {
+    answers_schema(
+        &[
+            (
+                "point",
+                json!({"type": "integer", "description": "The point's number."}),
+            ),
+            ("passed", json!({"type": "boolean"})),
+            (
+                "wrong",
+                json!({"type": "string", "description": "What is wrong, when it failed."}),
+            ),
+            (
+                "to_do",
+                json!({"type": "string", "description": "What to do, when it failed."}),
+            ),
+        ],
+        &["point", "passed"],
+        meaning,
+    )
+}
+
+fn small_differences_schema(meaning: &str) -> Value {
+    answers_schema(
+        &[
+            (
+                "screen",
+                json!({"type": "string", "description": "The screen it is on."}),
+            ),
+            (
+                "what",
+                json!({"type": "string", "description": "What differs, and what it should be."}),
+            ),
+        ],
+        &["screen", "what"],
+        meaning,
+    )
+}
+
+fn points_schema(meaning: &str) -> Value {
+    answers_schema(
+        &[
+            (
+                "point",
+                json!({"type": "integer", "description": "The point's number."}),
+            ),
+            (
+                "met",
+                json!({"type": "string", "description": "How the work meets it."}),
+            ),
+            (
+                "test",
+                json!({"type": "string", "description": "The test that shows it, or why there is none."}),
+            ),
+        ],
+        &["point", "met", "test"],
+        meaning,
+    )
+}
+
 fn field_schema(field: &str, meaning: &str) -> Value {
     match field {
         TAGS | READS | CHECKS | PATHS | OUT_OF_SCOPE | NEEDS => {
@@ -1110,6 +1236,9 @@ fn field_schema(field: &str, meaning: &str) -> Value {
             });
             json!({"type": "array", "items": items, "description": meaning})
         }
+        RESULTS => results_schema(meaning),
+        SMALL_DIFFERENCES => small_differences_schema(meaning),
+        POINTS => points_schema(meaning),
         PARTS => parts_schema(meaning),
         DECISION => {
             let lines = json!({"type": "array", "items": {"type": "string"}});
@@ -1140,6 +1269,7 @@ fn field_schema(field: &str, meaning: &str) -> Value {
                     "checks": lines,
                     "paths": lines,
                     "out_of_scope": lines,
+                    "judge": lines,
                     "reads": lines,
                     "needs": lines,
                     "priority": {"type": "boolean"},
@@ -1149,32 +1279,14 @@ fn field_schema(field: &str, meaning: &str) -> Value {
             });
             json!({"type": "array", "items": items, "description": meaning})
         }
-        REPOS => {
-            let items = json!({
-                "type": "object",
-                "properties": {
-                    "name": {"type": "string"},
-                    "remote": {"type": "string"},
-                },
-                "required": ["name", "remote"],
-                "additionalProperties": false,
-            });
-            json!({"type": "array", "items": items, "description": meaning})
-        }
-        THREADS => {
-            let lines = json!({"type": "array", "items": {"type": "string"}});
-            let items = json!({
-                "type": "object",
-                "properties": {
-                    "title": {"type": "string"},
-                    "about": {"type": "string"},
-                    "follows": lines,
-                },
-                "required": ["title", "about"],
-                "additionalProperties": false,
-            });
-            json!({"type": "array", "items": items, "description": meaning})
-        }
+        FILE_UNDER => json!({
+            "type": "object",
+            "properties": {
+                "title": {"type": "string"},
+            },
+            "additionalProperties": false,
+            "description": meaning,
+        }),
         _ => json!({"type": "string", "description": meaning}),
     }
 }
@@ -1207,7 +1319,7 @@ fn tool(
 mod tests {
     use super::{CallProblem, definitions, parse};
     use plumage_client_app::AgentCall;
-    use plumage_kernel::{Phase, Verdict};
+    use plumage_kernel::{ChatFiling, Phase, Title, Verdict};
     use serde_json::{Map, Value, json};
 
     fn object(value: Value) -> Map<String, Value> {
@@ -1239,6 +1351,33 @@ mod tests {
                     Err(CallProblem::Arguments(_))
                 ));
             }
+        }
+    }
+
+    #[test]
+    fn recall_and_learn_say_when_to_use_them_and_ask_for_one_small_fact() {
+        let described = |name: &str| {
+            definitions()
+                .into_iter()
+                .find(|tool| tool.name == name)
+                .unwrap()
+                .description
+                .unwrap()
+                .to_string()
+        };
+        let recall = described("recall");
+        assert!(
+            recall.contains("before exploring code or a repo you do not know"),
+            "{recall}"
+        );
+        let learn = described("learn");
+        for told in [
+            "one small fact",
+            "never a summary",
+            "Update the entry that holds a fact",
+            "600 characters is a ceiling",
+        ] {
+            assert!(learn.contains(told), "{told:?} missing from {learn}");
         }
     }
 
@@ -1313,37 +1452,7 @@ mod tests {
     }
 
     #[test]
-    fn a_designer_records_an_answer_to_a_question() {
-        let arguments = json!({"question": "fix-login-q1", "answer": "Keep the old login."});
-        let AgentCall::AnswerQuestion { question, answer } =
-            parse("answer_question", object(arguments)).unwrap()
-        else {
-            panic!("not an answer");
-        };
-        assert_eq!(question.as_str(), "fix-login-q1");
-        assert_eq!(answer.as_str(), "Keep the old login.");
-        let blank = json!({"question": "fix-login-q1", "answer": " "});
-        assert!(parse("answer_question", object(blank)).is_err());
-        let bad = json!({"question": "Not An Id", "answer": "Yes."});
-        assert!(parse("answer_question", object(bad)).is_err());
-    }
-
-    #[test]
-    fn a_designer_files_only_what_it_names() {
-        let arguments = json!({"title": "Token lives", "tags": []});
-        let AgentCall::FileThread(filing) = parse("file_thread", object(arguments)).unwrap() else {
-            panic!("not a filing");
-        };
-        assert_eq!(filing.title.unwrap().as_str(), "Token lives");
-        assert_eq!(filing.tags, Some(std::collections::BTreeSet::new()));
-        assert_eq!(filing.repo, None);
-        assert_eq!(filing.reads, None);
-        let threaded = json!({"repo": "plumage"});
-        assert!(parse("file_thread", object(threaded)).is_err());
-    }
-
-    #[test]
-    fn a_designer_reads_a_roost_repo_and_proposes_one_it_lacks() {
+    fn a_designer_reads_a_roost_repo_and_cannot_propose_one() {
         let AgentCall::ReadRepo(repo) =
             parse("read_repo", object(json!({"repo": "notes"}))).unwrap()
         else {
@@ -1355,16 +1464,7 @@ mod tests {
             "text": "The billing repo holds this; add it?",
             "repos": [{"name": "billing", "remote": "git@example.com:acme/billing.git"}],
         });
-        let AgentCall::Reply(reply) = parse("reply", object(arguments)).unwrap() else {
-            panic!("not a reply");
-        };
-        assert_eq!(reply.repos[0].name.as_str(), "billing");
-        assert_eq!(
-            reply.repos[0].remote.as_str(),
-            "git@example.com:acme/billing.git"
-        );
-        let nameless = json!({"text": "x", "repos": [{"remote": "git@example.com:a/b.git"}]});
-        assert!(parse("reply", object(nameless)).is_err());
+        assert!(parse("reply", object(arguments)).is_err());
     }
 
     #[test]
@@ -1373,13 +1473,16 @@ mod tests {
             "text": "Two ways; I would take the first.",
             "decision": {"decided": "Tokens live a day.", "why": "Leaks.", "considered": ["A week"]},
             "drafts": [{"name": "rotate", "title": "Rotate daily", "outcome": "No token lives longer.",
-                        "checks": ["just test"], "needs": ["clock"]}],
+                        "checks": ["mise exec -- just test"], "judge": ["Reads well."],
+                        "needs": ["clock"]}],
         });
         let AgentCall::Reply(reply) = parse("reply", object(arguments)).unwrap() else {
             panic!("not a reply");
         };
         assert_eq!(reply.ruling.unwrap().considered.len(), 1);
         assert_eq!(reply.drafts[0].needs.len(), 1);
+        assert_eq!(reply.drafts[0].judge[0].as_str(), "Reads well.");
+        assert_eq!(reply.drafts[0].checks.len(), 1);
         let without = json!({
             "text": "Here.",
             "drafts": [{"name": "rotate", "title": "Rotate daily", "outcome": "Done."}],
@@ -1397,15 +1500,25 @@ mod tests {
             panic!("not a reply");
         };
         assert_eq!(reply.drafts[0].decision.to_string(), "tokens-d2");
-        let split = json!({
-            "text": "This is two features.",
-            "threads": [{"title": "Token rotation", "about": "How tokens rotate.",
-                         "follows": ["big-picture-d1"]}],
-        });
-        let AgentCall::Reply(reply) = parse("reply", object(split)).unwrap() else {
+        let named = json!({"text": "New.", "file_under": {"title": "Dark mode"}});
+        let AgentCall::Reply(reply) = parse("reply", object(named)).unwrap() else {
             panic!("not a reply");
         };
-        assert_eq!(reply.threads[0].follows.len(), 1);
+        assert_eq!(
+            reply.filing,
+            Some(ChatFiling::New(Title::parse("Dark mode").unwrap()))
+        );
+        assert!(matches!(
+            parse("reply", object(json!({"text": "x", "file_under": {}}))),
+            Err(CallProblem::FileUnder)
+        ));
+        assert!(matches!(
+            parse(
+                "reply",
+                object(json!({"text": "x", "file_under": {"work": "store"}}))
+            ),
+            Err(CallProblem::Arguments(_))
+        ));
         for (bad, problem) in [
             (
                 json!({"text": "x", "drafts": [{"name": "Bad Name", "title": "t", "outcome": "o", "carries_out": "a-d1"}]}),
@@ -1426,7 +1539,11 @@ mod tests {
                 | CallProblem::Choices(_)
                 | CallProblem::Phase(_)
                 | CallProblem::Commit { .. }
-                | CallProblem::NoDecision(_) => "other",
+                | CallProblem::NoDecision(_)
+                | CallProblem::Results(_)
+                | CallProblem::SmallDifference(_)
+                | CallProblem::FailedWithoutWords(_)
+                | CallProblem::FileUnder => "other",
             };
             assert_eq!(named, problem);
         }
@@ -1504,6 +1621,180 @@ mod tests {
         ] {
             let call = parse("submit", object(arguments)).unwrap();
             assert!(matches!(call, AgentCall::Submit { verdict, .. } if verdict == expected));
+        }
+    }
+
+    #[test]
+    fn evidence_is_read_from_its_own_field_and_blank_evidence_is_none() {
+        for (arguments, expected) in [
+            (json!({"summary": "x"}), None),
+            (json!({"summary": "x", "evidence": "  "}), None),
+            (
+                json!({"summary": "x", "evidence": "Merged."}),
+                Some("Merged."),
+            ),
+        ] {
+            let call = parse("submit", object(arguments)).unwrap();
+            assert!(matches!(
+                call,
+                AgentCall::Submit { evidence, .. }
+                    if evidence.as_ref().map(plumage_kernel::Prose::as_str) == expected
+            ));
+        }
+    }
+
+    #[test]
+    fn a_submit_carries_an_answer_for_each_point() {
+        let arguments = json!({
+            "summary": "x",
+            "points": [
+                {"point": 2, "met": "It lasts.", "test": "token_lasts"},
+                {"point": 1, "met": "Revoked.", "test": "none: nothing to run"},
+            ],
+        });
+        let AgentCall::Submit { points, .. } = parse("submit", object(arguments)).unwrap() else {
+            panic!("expected a submit");
+        };
+        let points: Vec<_> = points
+            .iter()
+            .map(|answer| (answer.point, answer.met.as_str(), answer.test.as_str()))
+            .collect();
+        assert_eq!(
+            points,
+            [
+                (2, "It lasts.", "token_lasts"),
+                (1, "Revoked.", "none: nothing to run")
+            ]
+        );
+        let AgentCall::Submit { points, .. } =
+            parse("submit", object(json!({"summary": "x"}))).unwrap()
+        else {
+            panic!("expected a submit");
+        };
+        assert_eq!(points.len(), 0);
+    }
+
+    #[test]
+    fn a_submit_carries_a_result_for_each_point_and_a_fault_beside_them() {
+        let arguments = json!({
+            "summary": "x",
+            "verdict": "fail",
+            "results": [
+                {"point": 2, "passed": false, "wrong": "No clock.", "to_do": "Read it."},
+                {"point": 1, "passed": true},
+            ],
+            "other_fault": "The docs are stale.",
+        });
+        let AgentCall::Submit { results, .. } = parse("submit", object(arguments)).unwrap() else {
+            panic!("expected a submit");
+        };
+        let results = results.unwrap();
+        assert_eq!(results.failed(), [2]);
+        assert_eq!(results.points().len(), 2);
+        assert_eq!(
+            results.other().map(plumage_kernel::Prose::as_str),
+            Some("The docs are stale.")
+        );
+        let AgentCall::Submit { results, .. } =
+            parse("submit", object(json!({"summary": "x"}))).unwrap()
+        else {
+            panic!("expected a submit");
+        };
+        assert_eq!(results, None);
+        let AgentCall::Submit { results, .. } = parse(
+            "submit",
+            object(json!({"summary": "x", "other_fault": "Broken."})),
+        )
+        .unwrap() else {
+            panic!("expected a submit");
+        };
+        assert_eq!(results.unwrap().verdict(), Verdict::Fail);
+    }
+
+    #[test]
+    fn a_submit_carries_small_differences_that_do_not_change_the_verdict() {
+        let arguments = json!({
+            "summary": "x",
+            "verdict": "pass",
+            "results": [{"point": 1, "passed": true}],
+            "small_differences": [
+                {"screen": "Under way", "what": "The gap is 8, not 12."},
+            ],
+        });
+        let AgentCall::Submit { results, .. } = parse("submit", object(arguments)).unwrap() else {
+            panic!("expected a submit");
+        };
+        let results = results.unwrap();
+        assert_eq!(results.verdict(), Verdict::Pass);
+        assert_eq!(results.small().len(), 1);
+        let alone = json!({
+            "summary": "x",
+            "small_differences": [{"screen": "Planned", "what": "Grey, not black."}],
+        });
+        let AgentCall::Submit { results, .. } = parse("submit", object(alone)).unwrap() else {
+            panic!("expected a submit");
+        };
+        assert_eq!(results.unwrap().small().len(), 1);
+        let blank = json!({"summary": "x", "small_differences": [{"screen": " ", "what": "x"}]});
+        let problem = parse("submit", object(blank)).unwrap_err().to_string();
+        assert!(
+            problem.contains("`small_differences` is wrong"),
+            "{problem}"
+        );
+    }
+
+    #[test]
+    fn a_wrong_result_for_a_point_says_what_is_wrong() {
+        for (result, part) in [
+            (
+                json!({"point": 1, "passed": false}),
+                "point 1 failed, so it needs `wrong` and `to_do`",
+            ),
+            (
+                json!({"point": 1, "passed": false, "wrong": "x"}),
+                "point 1 failed, so it needs `wrong` and `to_do`",
+            ),
+            (
+                json!({"point": 1, "passed": false, "wrong": " ", "to_do": "y"}),
+                "point 1 failed",
+            ),
+            (json!({"point": 1}), "missing field `passed`"),
+        ] {
+            let arguments = json!({"summary": "x", "results": [result]});
+            let problem = parse("submit", object(arguments)).unwrap_err().to_string();
+            assert!(problem.contains(part), "{problem}");
+        }
+        let twice = json!({"summary": "x", "results": [
+            {"point": 1, "passed": true},
+            {"point": 1, "passed": true},
+        ]});
+        let problem = parse("submit", object(twice)).unwrap_err().to_string();
+        assert!(
+            problem.contains("point 1 has more than one result"),
+            "{problem}"
+        );
+    }
+
+    #[test]
+    fn a_wrong_answer_for_a_point_says_what_is_wrong() {
+        for (point, part) in [
+            (json!({"point": 1, "met": "x"}), "missing field `test`"),
+            (
+                json!({"point": 1, "met": " ", "test": "x"}),
+                "`met` is wrong",
+            ),
+            (
+                json!({"point": 1, "met": "x", "test": ""}),
+                "`test` is wrong",
+            ),
+            (
+                json!({"point": "one", "met": "x", "test": "y"}),
+                "invalid type",
+            ),
+        ] {
+            let arguments = json!({"summary": "x", "points": [point]});
+            let problem = parse("submit", object(arguments)).unwrap_err().to_string();
+            assert!(problem.contains(part), "{problem}");
         }
     }
 

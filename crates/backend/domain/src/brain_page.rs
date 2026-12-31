@@ -1,6 +1,6 @@
 use plumage_kernel::{CommitId, Line, Prose, RepoName, Tag};
 
-use crate::brain::{Entry, EntryDraft, EntryError, EntryKind};
+use crate::brain::{Entry, EntryDraft, EntryKind};
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum PageError {
@@ -14,8 +14,6 @@ pub enum PageError {
     MissingField(&'static str),
     #[error("`{field}` is not usable: {reason}")]
     BadField { field: &'static str, reason: String },
-    #[error(transparent)]
-    Entry(EntryError),
 }
 
 const FENCE: &str = "---";
@@ -108,7 +106,9 @@ pub fn render_page(entry: &Entry) -> String {
     lines.extend(list("repos", entry.repos.iter().map(RepoName::as_str)));
     lines.extend(list("paths", entry.paths.iter().map(Line::as_str)));
     lines.extend(list("tags", entry.tags.iter().map(Tag::as_str)));
-    lines.push(format!("confirmed-at: {}", entry.confirmed_by.as_str()));
+    if let Some(commit) = &entry.confirmed_by {
+        lines.push(format!("confirmed-at: {}", commit.as_str()));
+    }
     lines.push(format!("stale: {}", entry.stale));
     if entry.retired {
         lines.push("retired: true".to_owned());
@@ -258,11 +258,12 @@ pub fn parse_page(source: &str) -> Result<Entry, PageError> {
             format!("{kind_word:?} is not decision, feature, lesson or repo"),
         )
     })?;
-    let confirmed = fields
+    let confirmed_by = fields
         .one("confirmed-at")?
-        .ok_or(PageError::MissingField("confirmed-at"))?;
-    let confirmed_by =
-        CommitId::parse(confirmed).map_err(|why| bad("confirmed-at", why.to_string()))?;
+        .map(|confirmed| {
+            CommitId::parse(confirmed).map_err(|why| bad("confirmed-at", why.to_string()))
+        })
+        .transpose()?;
     let stale = match fields.one("stale")? {
         None | Some("false") => false,
         Some("true") => true,
@@ -286,8 +287,7 @@ pub fn parse_page(source: &str) -> Result<Entry, PageError> {
         tags: fields.many("tags", Tag::parse)?,
         links: linked,
         confirmed_by,
-    })
-    .map_err(PageError::Entry)?;
+    });
     entry.stale = stale;
     entry.retired = retired;
     Ok(entry)
@@ -318,7 +318,7 @@ mod tests {
             ],
             tags: vec![Tag::parse("auth").unwrap()],
             links: links.iter().map(|l| Line::parse(l).unwrap()).collect(),
-            confirmed_by: CommitId::parse(&"a".repeat(40)).unwrap(),
+            confirmed_by: Some(CommitId::parse(&"a".repeat(40)).unwrap()),
         })
         .unwrap();
         entry.stale = true;
@@ -349,6 +349,15 @@ mod tests {
         ] {
             assert_eq!(parse_page(&render_page(&original)), Ok(original));
         }
+    }
+
+    #[test]
+    fn a_page_without_a_commit_reads_back_unconfirmed() {
+        let mut original = entry("Nothing confirms this yet.", &[]);
+        original.confirmed_by = None;
+        let page = render_page(&original);
+        assert!(!page.contains("confirmed-at"));
+        assert_eq!(parse_page(&page), Ok(original));
     }
 
     #[test]
@@ -420,9 +429,8 @@ mod tests {
         let no_repo = "---\nkind: lesson\nrepos: []\nconfirmed-at: ".to_owned()
             + &"a".repeat(40)
             + "\n---\nbody";
-        assert_eq!(
-            parse_page(&no_repo),
-            Err(PageError::Entry(EntryError::NoRepo))
-        );
+        let parsed = parse_page(&no_repo).unwrap();
+        assert_eq!(parsed.repos, Vec::new());
+        assert_eq!(parse_page(&render_page(&parsed)), Ok(parsed));
     }
 }

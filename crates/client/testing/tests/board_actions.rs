@@ -9,17 +9,18 @@ mod board_actions {
         Asking, AssignItemError, Assignee, BoardActions, BoardApiError, ClaimAction,
         ClaimItemError, DeleteItemsError, Draft, EditItemError, ItemChanges, JudgeItemError,
         Judgement, ListPlumesError, ListPricesError, ListQuestionsError, LoadBoardError,
-        OfferAgainError, PriceChange, PriceTextError, ProgressNote, Replies, ReportChecksError,
-        ReportStatusError, RequestContextError, SaveProgressError, SetPriceError, ShowItemError,
-        SplitItemError, Splitting, StatusSaid, Submission, SubmitItemError, WithdrawItemError,
-        WithdrawQuestionError,
+        OfferAgainError, OpenReworkError, PriceChange, PriceTextError, ProgressNote,
+        ReportChecksError, ReportMergeError, ReportStatusError, RequestContextError,
+        SaveProgressError, SetPriceError, ShowItemError, SplitItemError, Splitting, StatusSaid,
+        Submission, SubmitItemError, VerifyAgainError, WithdrawItemError, WithdrawQuestionError,
     };
     use plumage_client_domain::{Brief, CardState, ColumnKind, Links};
     use plumage_client_testing::{FakeBoardApi, FakeClock, InjectedFault};
     use plumage_kernel::{
         CheckCommand, CheckOutput, Choices, CommitId, Fault, ItemName, Line, Micros, Outcome,
         Phase, PlumeName, PlumePresence, PlumeRole, Prose, QuestionId, ReleaseReason, Remark,
-        RepoName, Statement, StatusSource, Tag, Title, UnixMillis, Verdict,
+        RepoName, ReworkReason, Statement, StatusSource, Tag, Title, UnixMillis, Verdict,
+        VerifyAgainReason,
     };
 
     fn name(raw: &str) -> ItemName {
@@ -114,7 +115,13 @@ mod board_actions {
     fn curation_api_errors() -> Vec<BoardApiError> {
         vec![
             BoardApiError::Withdrawn { by: tawny() },
+            BoardApiError::Suspended { by: tawny() },
             BoardApiError::NeedsItself,
+            BoardApiError::UnknownProject,
+            BoardApiError::BoundElsewhere {
+                item: name("x"),
+                project: "finch".parse().unwrap(),
+            },
             BoardApiError::OutcomeOnVerification,
             BoardApiError::HasHistory { item: name("x") },
             BoardApiError::NeededBy {
@@ -192,6 +199,119 @@ mod board_actions {
     }
 
     #[test]
+    fn verifying_again_maps_every_api_error() {
+        let api = FakeBoardApi::new(UnixMillis::new(0));
+        let actions = BoardActions { api: &api };
+        let at = CommitId::parse(&"c".repeat(40)).unwrap();
+        let mut placed = Vec::new();
+        let verifying = [BoardApiError::NotVerified, BoardApiError::VerifiedTooOften];
+        for error in verifying.into_iter().chain(all_api_errors()) {
+            api.fail_next(error);
+            let reason = VerifyAgainReason::DiffChanged;
+            match block_on(actions.verify_again(&name("x"), &at, reason, &kit())) {
+                Err(VerifyAgainError::NotFound) => placed.push("not found"),
+                Err(VerifyAgainError::NotVerified) => placed.push("not verified"),
+                Err(VerifyAgainError::TooOften) => placed.push("too often"),
+                Err(VerifyAgainError::Contended) => placed.push("contended"),
+                Err(VerifyAgainError::InvalidFields(_)) => placed.push("invalid"),
+                Err(VerifyAgainError::BoardUnavailable) => placed.push("unavailable"),
+                Err(VerifyAgainError::ServerUnreachable(_)) => placed.push("unreachable"),
+                Err(VerifyAgainError::ServerMisbehaved(Some(_))) => placed.push("bad response"),
+                Err(VerifyAgainError::ServerMisbehaved(None)) => {}
+                Ok(_) => placed.push("ok"),
+            }
+        }
+        assert_eq!(
+            placed,
+            [
+                "not verified",
+                "too often",
+                "not found",
+                "contended",
+                "invalid",
+                "unavailable",
+                "unreachable",
+                "bad response"
+            ]
+        );
+    }
+
+    #[test]
+    fn opening_a_rework_maps_every_api_error() {
+        let api = FakeBoardApi::new(UnixMillis::new(0));
+        let actions = BoardActions { api: &api };
+        let at = CommitId::parse(&"c".repeat(40)).unwrap();
+        let why = Prose::parse("The checks failed.").unwrap();
+        let mut placed = Vec::new();
+        let reworking = [BoardApiError::NotVerified, BoardApiError::VerifiedTooOften];
+        for error in reworking.into_iter().chain(all_api_errors()) {
+            api.fail_next(error);
+            let reason = ReworkReason::CiFailed;
+            match block_on(actions.open_rework(&name("x"), &at, reason, &why, &kit())) {
+                Err(OpenReworkError::NotFound) => placed.push("not found"),
+                Err(OpenReworkError::NotVerified) => placed.push("not verified"),
+                Err(OpenReworkError::TooOften) => placed.push("too often"),
+                Err(OpenReworkError::Contended) => placed.push("contended"),
+                Err(OpenReworkError::InvalidFields(_)) => placed.push("invalid"),
+                Err(OpenReworkError::BoardUnavailable) => placed.push("unavailable"),
+                Err(OpenReworkError::ServerUnreachable(_)) => placed.push("unreachable"),
+                Err(OpenReworkError::ServerMisbehaved(Some(_))) => placed.push("bad response"),
+                Err(OpenReworkError::ServerMisbehaved(None)) => {}
+                Ok(_) => placed.push("ok"),
+            }
+        }
+        assert_eq!(
+            placed,
+            [
+                "not verified",
+                "too often",
+                "not found",
+                "contended",
+                "invalid",
+                "unavailable",
+                "unreachable",
+                "bad response"
+            ]
+        );
+    }
+
+    #[test]
+    fn reporting_a_merge_wait_maps_every_api_error() {
+        let api = FakeBoardApi::new(UnixMillis::new(0));
+        let actions = BoardActions { api: &api };
+        let mut placed = Vec::new();
+        for error in [BoardApiError::NotVerified]
+            .into_iter()
+            .chain(all_api_errors())
+        {
+            api.fail_next(error);
+            match block_on(actions.report_merge(&name("x"), None)) {
+                Err(ReportMergeError::NotFound) => placed.push("not found"),
+                Err(ReportMergeError::NotDoneWork) => placed.push("not done"),
+                Err(ReportMergeError::Contended) => placed.push("contended"),
+                Err(ReportMergeError::InvalidFields(_)) => placed.push("invalid"),
+                Err(ReportMergeError::BoardUnavailable) => placed.push("unavailable"),
+                Err(ReportMergeError::ServerUnreachable(_)) => placed.push("unreachable"),
+                Err(ReportMergeError::ServerMisbehaved(Some(_))) => placed.push("bad response"),
+                Err(ReportMergeError::ServerMisbehaved(None)) => {}
+                Ok(()) => placed.push("ok"),
+            }
+        }
+        assert_eq!(
+            placed,
+            [
+                "not done",
+                "not found",
+                "contended",
+                "invalid",
+                "unavailable",
+                "unreachable",
+                "bad response"
+            ]
+        );
+    }
+
+    #[test]
     fn withdrawing_an_item_maps_every_api_error() {
         let api = FakeBoardApi::new(UnixMillis::new(0));
         let actions = BoardActions { api: &api };
@@ -243,6 +363,7 @@ mod board_actions {
                 Err(EditItemError::Withdrawn { .. }) => placed.push("withdrawn"),
                 Err(EditItemError::NeedsItself) => placed.push("needs itself"),
                 Err(EditItemError::UnknownNeed(_)) => placed.push("unknown need"),
+                Err(EditItemError::UnknownProject) => placed.push("unknown project"),
                 Err(EditItemError::ChecksOnVerification) => placed.push("checks"),
                 Err(EditItemError::OutcomeOnVerification) => placed.push("outcome"),
                 Err(EditItemError::Contended) => placed.push("contended"),
@@ -270,6 +391,7 @@ mod board_actions {
                 "awaits an answer",
                 "withdrawn",
                 "needs itself",
+                "unknown project",
                 "outcome"
             ]
         );
@@ -389,8 +511,8 @@ mod board_actions {
         block_on(actions.add(&here)).unwrap();
         let card = block_on(actions.assign_item(&assignee())).unwrap().unwrap();
 
-        assert_eq!(card.name, here.name);
-        assert_eq!(card.holder(), Some(&tawny()));
+        assert_eq!(card.card.name, here.name);
+        assert_eq!(card.card.holder(), Some(&tawny()));
         assert_eq!(
             block_on(actions.assign_item(&assignee())).unwrap(),
             Some(card)
@@ -512,7 +634,13 @@ mod board_actions {
         let api = FakeBoardApi::new(UnixMillis::new(0));
         let actions = BoardActions { api: &api };
         let mut seen = Vec::new();
-        for error in every_api_error() {
+        for error in every_api_error().into_iter().chain([
+            BoardApiError::UnknownProject,
+            BoardApiError::BoundElsewhere {
+                item: name("x"),
+                project: "finch".parse().unwrap(),
+            },
+        ]) {
             api.fail_next(error);
             seen.push(match block_on(actions.add(&draft("x"))) {
                 Err(AddItemError::AlreadyExists) => "exists",
@@ -520,6 +648,8 @@ mod board_actions {
                 Err(AddItemError::VerifiesAVerification) => "verifies verification",
                 Err(AddItemError::MissingOutcome) => "no outcome",
                 Err(AddItemError::UnknownLinkedItem(_)) => "unknown link",
+                Err(AddItemError::UnknownProject) => "unknown project",
+                Err(AddItemError::BoundElsewhere { .. }) => "bound elsewhere",
                 Err(AddItemError::InvalidFields(_)) => "invalid",
                 Err(AddItemError::ServerUnreachable(_)) => "unreachable",
                 Err(AddItemError::BoardUnavailable) => "unavailable",
@@ -560,9 +690,22 @@ mod board_actions {
                 "misplaced",
                 "misplaced",
                 "misplaced",
-                "misplaced"
+                "misplaced",
+                "unknown project",
+                "bound elsewhere"
             ]
         );
+    }
+
+    #[test]
+    fn a_claim_refused_for_a_suspended_project_names_who_suspended_it() {
+        let api = FakeBoardApi::new(UnixMillis::new(0));
+        let actions = BoardActions { api: &api };
+        api.fail_next(BoardApiError::Suspended { by: kit() });
+        assert!(matches!(
+            block_on(actions.claim(&name("x"), &tawny())),
+            Err(ClaimItemError::Suspended { by }) if by == kit()
+        ));
     }
 
     #[test]
@@ -579,6 +722,7 @@ mod board_actions {
                 Err(ClaimItemError::NeedsPerson) => "needs a person",
                 Err(ClaimItemError::AwaitsAnswer { .. }) => "awaits an answer",
                 Err(ClaimItemError::Withdrawn { .. }) => "withdrawn",
+                Err(ClaimItemError::Suspended { .. }) => "suspended",
                 Err(ClaimItemError::Contended) => "contended",
                 Err(ClaimItemError::InvalidFields(_)) => "invalid",
                 Err(ClaimItemError::ServerUnreachable(_)) => "unreachable",
@@ -944,6 +1088,7 @@ mod board_actions {
             verdict,
             reasons: Prose::parse("Old tokens still work.").unwrap(),
             commit: Some(commit()),
+            results: None,
         }
     }
 
@@ -952,7 +1097,8 @@ mod board_actions {
         let api = FakeBoardApi::new(UnixMillis::new(0));
         let actions = BoardActions { api: &api };
         let mut placed = Vec::new();
-        for error in every_api_error() {
+        let refused = BoardApiError::ResultsRefused("no result for point 1".to_owned());
+        for error in every_api_error().into_iter().chain([refused]) {
             api.fail_next(error);
             match block_on(actions.judge(&name("x"), &tawny(), &judgement(Verdict::Pass))) {
                 Err(JudgeItemError::NotFound) => placed.push("not found"),
@@ -961,6 +1107,7 @@ mod board_actions {
                 Err(JudgeItemError::VerdictOnWork) => placed.push("work"),
                 Err(JudgeItemError::WorkNotBuilt) => placed.push("not built"),
                 Err(JudgeItemError::OtherCommit) => placed.push("other commit"),
+                Err(JudgeItemError::ResultsRefused(_)) => placed.push("results refused"),
                 Err(JudgeItemError::NotClaimed) => placed.push("not claimed"),
                 Err(JudgeItemError::LeaseExpired) => placed.push("expired"),
                 Err(JudgeItemError::QuestionOpen { .. }) => placed.push("question open"),
@@ -989,7 +1136,8 @@ mod board_actions {
                 "unavailable",
                 "unreachable",
                 "bad response",
-                "question open"
+                "question open",
+                "results refused"
             ]
         );
     }
@@ -1456,13 +1604,14 @@ mod board_actions {
 
         clock.set(UnixMillis::new(2000));
         let codex = plumage_kernel::Craft::parse("codex", None, None).unwrap();
-        block_on(api.take_reply(&Assignee {
+        api.note_plume(PlumePresence {
             craft: Some(codex.clone()),
             plume: PlumeName::parse("kite").unwrap(),
-            repos: vec![repo.clone()],
-            tags: Vec::new(),
-        }))
-        .unwrap();
+            role: PlumeRole::Designer,
+            repos: BTreeSet::from([repo.clone()]),
+            tags: BTreeSet::new(),
+            asked_at: UnixMillis::new(2000),
+        });
 
         assert_eq!(
             block_on(actions.plumes()).unwrap(),

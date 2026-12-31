@@ -1,6 +1,7 @@
 use plumage_kernel::{
-    AnswerText, Choice, Choices, CommitId, ItemName, Opening, PlumeName, Prose, Question,
-    QuestionId, QuestionText, Remark, Statement, Step, UnixMillis,
+    AnswerText, Choice, Choices, CommitId, Finding, ItemName, Line, Opening, PlumeName, Prose,
+    Question, QuestionId, QuestionText, Remark, Results, Said, Statement, Step, StillFailing,
+    UnixMillis,
 };
 
 use crate::{
@@ -11,6 +12,56 @@ use crate::{
 pub struct FailedVerdict<'a> {
     pub verification: &'a ItemName,
     pub reasons: &'a Prose,
+    pub results: Option<&'a Results>,
+}
+
+pub fn still_failing<'a>(
+    judged: &'a [Line],
+    earlier: &[FailedVerdict<'a>],
+    now: (&'a ItemName, &'a Results),
+) -> Vec<StillFailing<'a>> {
+    let (verification, results) = now;
+    results
+        .points()
+        .iter()
+        .filter_map(|result| {
+            let Finding::Failed { wrong, to_do } = &result.finding else {
+                return None;
+            };
+            let mut said: Vec<Said<'a>> = earlier
+                .iter()
+                .filter_map(|verdict| {
+                    let before = verdict.results?;
+                    before
+                        .points()
+                        .iter()
+                        .find_map(|found| match &found.finding {
+                            Finding::Failed { wrong, to_do } if found.point == result.point => {
+                                Some(Said {
+                                    by: verdict.verification,
+                                    wrong,
+                                    to_do,
+                                })
+                            }
+                            Finding::Failed { .. } | Finding::Passed => None,
+                        })
+                })
+                .collect();
+            said.push(Said {
+                by: verification,
+                wrong,
+                to_do,
+            });
+            Some(StillFailing {
+                point: result.point,
+                named: result
+                    .point
+                    .checked_sub(1)
+                    .and_then(|index| judged.get(index)),
+                said,
+            })
+        })
+        .collect()
 }
 
 impl Item {
@@ -19,7 +70,13 @@ impl Item {
     }
 
     #[must_use]
-    pub(crate) fn waiting_for_news(self, by: &PlumeName, at: UnixMillis, verdicts: Prose) -> Item {
+    pub(crate) fn waiting_for_news(
+        self,
+        by: &PlumeName,
+        at: UnixMillis,
+        failing: &[StillFailing<'_>],
+        verdicts: Prose,
+    ) -> Item {
         let question = Question {
             id: QuestionId::of(&self.name, 1),
             item: self.name.clone(),
@@ -28,7 +85,7 @@ impl Item {
                 at,
                 statement: Statement {
                     question: QuestionText::failed_again(),
-                    why_it_matters: Prose::rework_waits(),
+                    why_it_matters: Prose::rework_stuck(failing),
                     facts: verdicts,
                     choices: Choices::default(),
                 },
@@ -82,6 +139,7 @@ impl Item {
             summary: statement.facts.clone(),
             final_commit: Some(commit.clone()),
             checked: None,
+            results: None,
         };
         Some((result, Prose::accepted_unchanged(&question.id, commit)))
     }

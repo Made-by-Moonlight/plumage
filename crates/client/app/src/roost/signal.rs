@@ -44,11 +44,18 @@ enum Running {
     Stuck(String),
 }
 
+#[derive(Debug, Default, Clone, Copy)]
+struct Closed {
+    intake: bool,
+    design: bool,
+}
+
 #[derive(Debug, Default)]
 struct State {
     order: Order,
     running: Running,
     again: bool,
+    closed: Closed,
     ended: bool,
     farewell: Farewell,
     waiting: Vec<Waker>,
@@ -138,6 +145,34 @@ impl Asks {
             }
             state.again = true;
         });
+    }
+
+    /// Closing it lets what the plume holds finish, and keeps it from taking anything new.
+    pub fn set_intake_closed(&self, closed: bool) {
+        self.change(|state| {
+            if state.closed.intake != closed {
+                state.closed.intake = closed;
+                state.again = true;
+            }
+        });
+    }
+
+    pub fn intake_closed(&self) -> bool {
+        self.state().closed.intake
+    }
+
+    /// Closing it lets the designer finish the answer it writes, and keeps it from starting one.
+    pub fn set_design_closed(&self, closed: bool) {
+        self.change(|state| {
+            if state.closed.design != closed {
+                state.closed.design = closed;
+                state.again = true;
+            }
+        });
+    }
+
+    pub fn design_closed(&self) -> bool {
+        self.state().closed.design
     }
 
     pub fn paused(&self) -> bool {

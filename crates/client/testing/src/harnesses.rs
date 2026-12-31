@@ -76,8 +76,10 @@ struct World {
     only_in: Option<PathBuf>,
     stop_failures: VecDeque<StopSessionError>,
     start_takes: Duration,
+    stop_takes: Duration,
     launches: Vec<SessionLaunch>,
     prompts: Vec<String>,
+    answers: Vec<String>,
     known: HashSet<SessionId>,
     usage: Option<TokenUsage>,
     sandbox: Option<FakeSandbox>,
@@ -140,6 +142,10 @@ impl FakeHarnesses {
         lock(&self.0).start_takes = delay;
     }
 
+    pub fn stop_after(&self, delay: Duration) {
+        lock(&self.0).stop_takes = delay;
+    }
+
     pub fn set_missing(&self, missing: bool) {
         lock(&self.0).missing = missing;
     }
@@ -194,6 +200,10 @@ impl FakeHarnesses {
 
     pub fn prompts(&self) -> Vec<String> {
         lock(&self.0).prompts.clone()
+    }
+
+    pub fn answers(&self) -> Vec<String> {
+        lock(&self.0).answers.clone()
     }
 
     pub fn running(&self) -> usize {
@@ -336,11 +346,13 @@ impl Harnesses for FakeHarnesses {
         started
     }
 
-    fn end_traced(
-        &self,
-        trace: &SessionTrace,
-    ) -> impl Future<Output = Result<(), StopSessionError>> {
-        ready(self.end_traced_now(trace))
+    async fn end_traced(&self, trace: &SessionTrace) -> Result<(), StopSessionError> {
+        let (clock, delay) = {
+            let world = lock(&self.0);
+            (world.clock.clone(), world.stop_takes)
+        };
+        clock.sleep(delay).await;
+        self.end_traced_now(trace)
     }
 }
 
@@ -400,8 +412,10 @@ impl FakeSession {
         for step in agent.steps {
             match step {
                 FakeStep::Call(call) => {
-                    if let Some(server) = self.launch.mcp_servers.first() {
-                        tools.door.call(server, call).await;
+                    if let Some(server) = self.launch.mcp_servers.first()
+                        && let Some(answer) = tools.door.call(server, call).await
+                    {
+                        lock(&self.world).answers.push(answer.text);
                     }
                 }
                 FakeStep::Event(event) => {

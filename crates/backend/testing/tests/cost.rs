@@ -4,17 +4,17 @@ mod cost {
 
     use futures_executor::block_on;
     use plumage_backend_app::{
-        AddItem, GetItem, GetItemError, ItemStore, ListPlumeCosts, ListPlumeCostsError, ListPrices,
+        AddItem, ChatStore, GetItem, GetItemError, ListPlumeCosts, ListPlumeCostsError, ListPrices,
         ListPricesError, NewItem, NewPrice, ReportDesignUsage, ReportDesignUsageError, ReportUsage,
-        ReportUsageError, SetPrice, SetPriceError, ThreadChange, ThreadStore, UsageStore,
+        ReportUsageError, SetPrice, SetPriceError, UsageStore,
     };
     use plumage_backend_domain::{
-        Brief, DefaultChecks, DesignUsage, Links, ModelPrice, SessionUsage, Task, thread,
+        Brief, DefaultChecks, DesignUsage, Links, ModelPrice, SessionUsage, Task,
     };
     use plumage_backend_testing::{FixedClock, InMemoryItemStore, usage_store_contract};
     use plumage_kernel::{
-        DecisionId, ItemName, Micros, Outcome, PlumeName, SessionCost, Thread, ThreadId, Title,
-        TokenUsage, UnixMillis,
+        DecisionId, ItemName, Micros, Outcome, PlumeName, Project, ProjectId, SessionCost,
+        StepKind, Title, TokenUsage, UnixMillis, Work, WorkId, WorkState,
     };
 
     fn name(raw: &str) -> ItemName {
@@ -63,6 +63,7 @@ mod cost {
             plume: PlumeName::parse("wren").unwrap(),
             session: session.to_owned(),
             started_at: UnixMillis::new(started),
+            ended_at: None,
             harness: "claude".to_owned(),
             model: Some("m".to_owned()),
             usage: tokens.map(|input| TokenUsage {
@@ -94,6 +95,42 @@ mod cost {
         assert_eq!(shown.cost.priced, Micros(3_000_000));
         assert_eq!((shown.cost.not_reported, shown.cost.unpriced), (0, 0));
         assert_eq!(shown.sessions.len(), 2);
+    }
+
+    #[test]
+    fn an_item_shows_each_step_with_its_kind_ends_who_did_it_and_what_it_cost() {
+        let (store, clock) = world();
+        store.set_price(price(2_000_000));
+        let report = ReportUsage { store: &store };
+        let mut built = run("s1", 10, Some(1_000_000));
+        built.ended_at = Some(UnixMillis::new(20));
+        block_on(report.run(&built)).unwrap();
+        block_on(report.run(&run("s2", 30, None))).unwrap();
+
+        let steps = view(&store, &clock).steps;
+        let shown: Vec<_> = steps
+            .iter()
+            .map(|step| {
+                (
+                    step.kind,
+                    step.started_at.get(),
+                    step.ended_at.map(UnixMillis::get),
+                )
+            })
+            .collect();
+        assert_eq!(
+            shown,
+            [
+                (StepKind::Waiting, 0, None),
+                (StepKind::Built, 10, Some(20)),
+                (StepKind::Built, 30, None),
+            ]
+        );
+        assert_eq!(steps[1].by, Some(PlumeName::parse("wren").unwrap()));
+        assert_eq!(steps[1].harness.as_deref(), Some("claude"));
+        assert_eq!(steps[1].model.as_deref(), Some("m"));
+        assert_eq!(steps[1].cost, Some(SessionCost::Priced(Micros(2_000_000))));
+        assert_eq!(steps[2].cost, Some(SessionCost::NotReported));
     }
 
     #[test]
@@ -203,12 +240,13 @@ mod cost {
         }
     }
 
-    fn design_run(thread: &str, session: &str, tokens: Option<u64>) -> DesignUsage {
+    fn design_run(work: &str, session: &str, tokens: Option<u64>) -> DesignUsage {
         DesignUsage {
-            thread: ThreadId::parse(thread).unwrap(),
+            work: WorkId::parse(work).unwrap(),
             plume: PlumeName::parse("finch").unwrap(),
             session: session.to_owned(),
             started_at: UnixMillis::new(5),
+            ended_at: None,
             harness: "claude".to_owned(),
             model: Some("m".to_owned()),
             usage: tokens.map(|input| TokenUsage {
@@ -218,20 +256,27 @@ mod cost {
         }
     }
 
-    fn open_thread(store: &InMemoryItemStore, id: &str, asked_by: Option<&str>) {
-        let id = ThreadId::parse(id).unwrap();
-        let barn = PlumeName::parse("finch").unwrap();
-        let stored = block_on(store.get(&name("an-item"))).unwrap().unwrap();
-        let base = thread::opened_for(id, &stored.item, &barn, UnixMillis::new(1));
-        let thread = Thread {
-            opened_for: asked_by.map(name),
-            ..base
-        };
-        let change = ThreadChange {
-            thread,
-            expected: None,
-        };
-        block_on(store.write_thread(&change, &[])).unwrap();
+    fn open_works(store: &InMemoryItemStore, ids: &[&str]) {
+        let project = ProjectId::parse("plumage").unwrap();
+        block_on(store.add_project(&Project {
+            id: project.clone(),
+            title: Title::parse("Plumage").unwrap(),
+            created_at: UnixMillis::new(1),
+            suspended: None,
+        }))
+        .unwrap();
+        for id in ids {
+            block_on(store.add_work(&Work {
+                id: WorkId::parse(id).unwrap(),
+                project: project.clone(),
+                label: Title::parse("Some work").unwrap(),
+                state: WorkState::Open,
+                waiting: None,
+                archived: false,
+                awaited: None,
+            }))
+            .unwrap();
+        }
     }
 
     #[test]
@@ -285,34 +330,17 @@ mod cost {
     }
 
     #[test]
-    fn a_thread_opened_to_answer_an_item_is_part_of_that_items_cost() {
+    fn work_that_sent_one_item_rolls_fully_into_it_and_work_that_sent_several_stays_apart() {
         let (store, clock) = world();
         store.set_price(price(1_000_000));
-        open_thread(&store, "about-an-item", Some("an-item"));
-        let report = ReportDesignUsage { store: &store };
-        block_on(report.run(&design_run("about-an-item", "d1", Some(3_000_000)))).unwrap();
-        block_on(report.run(&design_run("about-an-item", "d2", None))).unwrap();
-
-        let shown = view(&store, &clock);
-        assert_eq!(shown.cost.priced, Micros(3_000_000));
-        assert_eq!(shown.cost.not_reported, 1);
-        assert_eq!(shown.design.len(), 2);
-        assert_eq!(shown.shared_design.len(), 0);
-    }
-
-    #[test]
-    fn a_thread_that_sent_one_item_rolls_fully_into_it_and_one_that_sent_several_stays_apart() {
-        let (store, clock) = world();
-        store.set_price(price(1_000_000));
-        let from = |thread: &str| Links {
-            decided_in: Some(DecisionId::of(&ThreadId::parse(thread).unwrap(), 1)),
+        let from = |work: &str| Links {
+            decided_in: Some(DecisionId::of(&WorkId::parse(work).unwrap(), 1)),
             ..Links::default()
         };
         add(&store, &clock, "alone", Task::Work, from("one-item"));
         add(&store, &clock, "first", Task::Work, from("many-items"));
         add(&store, &clock, "second", Task::Work, from("many-items"));
-        open_thread(&store, "one-item", None);
-        open_thread(&store, "many-items", None);
+        open_works(&store, &["one-item", "many-items"]);
         let report = ReportDesignUsage { store: &store };
         block_on(report.run(&design_run("one-item", "d1", Some(2_000_000)))).unwrap();
         block_on(report.run(&design_run("many-items", "d1", Some(5_000_000)))).unwrap();
@@ -337,7 +365,7 @@ mod cost {
             assert_eq!(shown.cost.not_reported, 0);
             assert_eq!(shown.shared_design.len(), 1);
             let shared = &shown.shared_design[0];
-            assert_eq!(shared.thread.as_str(), "many-items");
+            assert_eq!(shared.work.as_str(), "many-items");
             assert_eq!(shared.items, 2);
             assert_eq!(shared.cost.priced, Micros(5_000_000));
             assert_eq!(shared.cost.not_reported, 1);
@@ -345,7 +373,7 @@ mod cost {
     }
 
     #[test]
-    fn design_usage_of_a_thread_that_does_not_exist_is_refused() {
+    fn design_usage_of_work_that_does_not_exist_is_refused() {
         let store = InMemoryItemStore::new();
         let report = ReportDesignUsage { store: &store };
         assert!(matches!(
@@ -475,19 +503,17 @@ mod cost {
     }
 
     #[test]
-    fn design_replies_count_toward_the_plume_that_gave_them() {
+    fn design_replies_are_not_a_plumes_cost() {
         let (store, _clock) = world();
         store.set_price(price(2_000_000));
         let design = DesignUsage {
             started_at: UnixMillis::new(DAY * 3),
+            ended_at: None,
             ..design_run("frame-it", "d1", Some(1_000_000))
         };
         block_on(store.record_design_usage(&design)).unwrap();
 
-        assert_eq!(
-            costs_today(&store),
-            [(design.plume.to_string(), Micros(2_000_000), 0, 0)]
-        );
+        assert_eq!(costs_today(&store), Vec::new());
     }
 
     #[test]

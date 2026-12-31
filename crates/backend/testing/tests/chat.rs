@@ -23,6 +23,7 @@ mod chat {
             id: ProjectId::parse("plumage").unwrap(),
             title: Title::parse("Plumage").unwrap(),
             created_at: UnixMillis::new(1),
+            suspended: None,
         };
 
         assert!(matches!(
@@ -43,6 +44,7 @@ mod chat {
             id: id.clone(),
             title: Title::parse("Plumage").unwrap(),
             created_at: UnixMillis::new(1),
+            suspended: None,
         };
         let work = Work {
             id: WorkId::parse("chat").unwrap(),
@@ -50,12 +52,15 @@ mod chat {
             label: Title::parse("Chat").unwrap(),
             state: WorkState::Open,
             waiting: None,
+            archived: false,
+            awaited: None,
         };
         let message = ChatMessage {
             work: work.id.clone(),
             by: PlumeName::parse("heron").unwrap(),
             at: UnixMillis::new(2),
             text: Prose::parse("hello").unwrap(),
+            images: Vec::new(),
         };
 
         assert!(matches!(
@@ -79,6 +84,14 @@ mod chat {
         assert!(matches!(
             block_on(store.add_work(&work)),
             Err(ChatWriteError::AlreadyExists)
+        ));
+        let waiting = plumage_kernel::Awaited {
+            asked_at: UnixMillis::new(3),
+            hold: None,
+        };
+        assert!(matches!(
+            block_on(store.swap_awaited(&id, &work.id, Some(&waiting), None)),
+            Err(ChatWriteError::Changed)
         ));
     }
 }

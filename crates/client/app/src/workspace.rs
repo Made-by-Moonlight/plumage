@@ -1,12 +1,13 @@
 use std::fmt;
 use std::future::Future;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use plumage_kernel::{
-    BranchName, CheckCommand, CommitId, Craft, Fault, ItemName, PlumeName, RepoName,
+    BranchName, ChatImage, ChatMessage, CheckCommand, CommitId, Craft, Fault, ItemName, KeptDesign,
+    Line, PlumeName, RepoName,
 };
 
-use crate::GitIdentity;
+use crate::{GitIdentity, InspectError, RepoProblem, Toolchain};
 
 /// Where a repo really lives. Left out of debug output because it may hold a password.
 #[derive(Clone, PartialEq, Eq)]
@@ -36,6 +37,51 @@ impl RemoteAddress {
         let path = &rest[authority.len()..];
         format!("{scheme}://{name}:***@{host}{path}")
     }
+
+    /// The host the repo lives on, in lower case and without a port, and its path there without
+    /// `.git`. None for a folder on this machine or an address that names no host.
+    pub fn host_and_path(&self) -> Option<(String, &str)> {
+        let raw = self.0.trim();
+        let (authority, path) = match raw.split_once("://") {
+            Some((scheme, rest)) => {
+                let known = ["https", "http", "ssh", "git"]
+                    .iter()
+                    .any(|known| scheme.eq_ignore_ascii_case(known));
+                known.then(|| rest.split_once('/')).flatten()?
+            }
+            None if raw.starts_with(['/', '.']) => return None,
+            None => raw
+                .split_once(':')
+                .filter(|(authority, _)| !authority.contains('/'))?,
+        };
+        let host = authority
+            .rsplit_once('@')
+            .map_or(authority, |(_user, host)| host);
+        let host = match host.split_once(':') {
+            Some((host, port)) if !port.is_empty() && port.chars().all(|c| c.is_ascii_digit()) => {
+                host
+            }
+            Some(_) => return None,
+            None => host,
+        };
+        if host.is_empty() || !host.chars().all(is_plain) {
+            return None;
+        }
+        let path = path.strip_prefix('/').unwrap_or(path);
+        let path = path.strip_suffix('/').unwrap_or(path);
+        let path = path.strip_suffix(".git").unwrap_or(path);
+        let whole = path.split('/').all(|segment| {
+            !segment.is_empty()
+                && segment != "."
+                && segment != ".."
+                && segment.chars().all(is_plain)
+        });
+        whole.then(|| (host.to_ascii_lowercase(), path))
+    }
+}
+
+fn is_plain(c: char) -> bool {
+    !c.is_whitespace() && !matches!(c, '/' | '\\' | '?' | '#' | '@' | ':')
 }
 
 impl fmt::Debug for RemoteAddress {
@@ -198,8 +244,11 @@ pub struct Saved {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Submitted {
     /// Everything that was checked out, uncommitted files included, as one commit. `None` if the
-    /// workspace holds no item, holds a review, or has an open merge.
+    /// workspace holds no item, holds a review, has an open merge, or has `uncommitted` files.
     pub commit: Option<CommitId>,
+    /// The files that differ from the last commit, new ones included and ignored ones not, sorted,
+    /// if no subject was given to commit them under. Then nothing was captured.
+    pub uncommitted: Vec<String>,
     /// A merge, rebase, cherry-pick or revert is not finished, so the files may hold conflicts.
     pub merge_open: bool,
 }
@@ -291,6 +340,10 @@ pub enum PrepareError {
     NotSaved(#[source] SaveError),
     #[error("the remote could not be reached: {0}")]
     RemoteUnreachable(String),
+    /// Files the repo keeps with Git LFS are not all here, or git-lfs is not. Nobody gets to work
+    /// with pointers in their place.
+    #[error("large files are missing: {0}")]
+    LargeFiles(String),
     #[error("the remote has no default branch")]
     NoDefaultBranch,
     #[error("the repo has no commit {0}")]
@@ -332,8 +385,15 @@ pub enum Mergeability {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Changes {
     pub files: Vec<PathBuf>,
-    /// The text of `tools/rules.toml` at that commit. `None` for a repo without one.
+    /// The text of `tools/rules.toml` on the latest default branch, never the commit's own. `None` for a repo without one.
     pub rules: Option<String>,
+    /// The first line of each commit it adds, newest first, without merge commits.
+    pub subjects: Vec<String>,
+    /// Whether the commit is already part of the default branch, so there is nothing to merge.
+    pub on_default: bool,
+    /// Each changed `.sql` file with its text at the commit, so that work that deletes or
+    /// converts stored data can be found.
+    pub scripts: Vec<(PathBuf, String)>,
 }
 
 /// Whether a commit merges, or what it changes, could not be found out.
@@ -419,6 +479,10 @@ pub enum ReviewError {
     UnknownCommit(CommitId),
     #[error("the remote could not be reached: {0}")]
     RemoteUnreachable(String),
+    /// Files the repo keeps with Git LFS are not all here, or git-lfs is not. Nobody gets to work
+    /// with pointers in their place.
+    #[error("large files are missing: {0}")]
+    LargeFiles(String),
     #[error("another operation is still using the workspace or repo")]
     Busy,
     #[error("the checkout could not be opened")]
@@ -498,6 +562,74 @@ pub struct CheckoutOrder {
 pub struct ReadingOrder {
     pub plume: PlumeName,
     pub repo: RepoSource,
+    /// Put in [`PICTURES_FOLDER`] of the checkout, for the session to look at.
+    pub pictures: Vec<Picture>,
+}
+
+/// The folder of a reading checkout that holds the pictures people attached to the chat. Nothing
+/// there is kept.
+pub const PICTURES_FOLDER: &str = ".plumage-pictures";
+
+/// The pictures the messages of a brief carry, as the files the designer's agent opens. The same
+/// file name is found again by [`picture_file`].
+pub(crate) fn pictures_of(messages: &[ChatMessage]) -> Vec<Picture> {
+    messages
+        .iter()
+        .enumerate()
+        .flat_map(|(message, said)| {
+            said.images
+                .iter()
+                .enumerate()
+                .map(move |(position, image)| Picture {
+                    file: picture_file(message, position, image),
+                    bytes: image.bytes.clone(),
+                })
+        })
+        .collect()
+}
+
+/// The name of the file that holds the `position`th picture of the `message`th message.
+pub(crate) fn picture_file(message: usize, position: usize, image: &ChatImage) -> String {
+    let stem: String = image
+        .name
+        .as_str()
+        .chars()
+        .take_while(|c| *c != '.')
+        .map(|c| if c.is_ascii_alphanumeric() { c } else { '-' })
+        .collect();
+    format!(
+        "{}-{}-{}.{}",
+        message + 1,
+        position + 1,
+        stem,
+        image.kind.extension()
+    )
+}
+
+/// A picture of the chat, as a file the designer's agent can open.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Picture {
+    /// The file's name in [`PICTURES_FOLDER`]; one that holds no folder separator.
+    pub file: String,
+    pub bytes: Vec<u8>,
+}
+
+/// How current what a designer reads is.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Freshness {
+    /// The latest default branch, fetched just now.
+    Latest,
+    /// The last copy this machine has of it, because the remote could not be reached.
+    Behind { why: String },
+    /// An empty folder, because the remote could not be reached and no copy was ever made.
+    Missing { why: String },
+}
+
+/// The folder a designer reads, and how current it is.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Reading {
+    pub path: PathBuf,
+    pub freshness: Freshness,
 }
 
 /// Another repo for a session to read beside its workspace.
@@ -509,6 +641,15 @@ pub struct ReadOrder {
     pub repo: RepoSource,
 }
 
+/// A signed-off design for a session to read beside its workspace.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DesignOrder {
+    pub plume: PlumeName,
+    /// The repo of the workspace it goes beside.
+    pub beside: RepoName,
+    pub design: KeptDesign,
+}
+
 /// A checkout to run checks in could not be made or removed.
 #[derive(Debug, thiserror::Error)]
 pub enum CheckoutError {
@@ -516,6 +657,10 @@ pub enum CheckoutError {
     UnknownCommit(CommitId),
     #[error("the remote could not be reached: {0}")]
     RemoteUnreachable(String),
+    /// Files the repo keeps with Git LFS are not all here, or git-lfs is not. Nobody gets to work
+    /// with pointers in their place.
+    #[error("large files are missing: {0}")]
+    LargeFiles(String),
     #[error("another operation is still using the workspace or repo")]
     Busy,
     #[error("the checkout could not be made or removed")]
@@ -564,11 +709,13 @@ pub trait Workspaces: Send + Sync {
     fn save(&self, place: &Place) -> impl Future<Output = Result<Saved, SaveError>> + Send;
 
     /// Captures the work in the workspace as a commit to submit and leaves the workspace as it is.
-    /// Uncommitted files are committed as submitted work and kept for the item's result rather
-    /// than on a `plumage-saved` branch. Works without the remote.
+    /// Uncommitted files are committed under `subject` as submitted work and kept for the item's
+    /// result rather than on a `plumage-saved` branch. Without a `subject` they are named instead,
+    /// and nothing is captured. Works without the remote.
     fn save_submitted(
         &self,
         place: &Place,
+        subject: Option<&Line>,
     ) -> impl Future<Output = Result<Submitted, SaveError>> + Send;
 
     /// Reads which files the plume's work changes, as [`save`](Self::save) would take it but
@@ -580,6 +727,16 @@ pub trait Workspaces: Send + Sync {
         place: &Place,
         fresh: Option<&RemoteAddress>,
     ) -> impl Future<Output = Result<Reach, ReachError>> + Send;
+
+    /// What stands in the way of work in the repo, found out against the remote: whether it can be
+    /// read and written, whether its large files can be fetched, and, when `near` is inside a
+    /// checkout of the same remote, how far that checkout is ahead of the remote's default branch.
+    /// Nothing is pushed. An empty list means nothing is missing.
+    fn inspect(
+        &self,
+        repo: &RepoSource,
+        near: Option<&Path>,
+    ) -> impl Future<Output = Result<Vec<RepoProblem>, InspectError>> + Send;
 
     /// Puts the commits on the item's branch on the remote. Uncommitted changes are not included.
     fn publish(
@@ -609,7 +766,8 @@ pub trait Workspaces: Send + Sync {
     ) -> impl Future<Output = Result<Changes, MergeabilityError>> + Send;
 
     /// Whether `head` is `verified` with nothing added but the default branch merged in, once or
-    /// several times, found out like [`mergeability`](Self::mergeability). A commit that is not in
+    /// several times, or the same work rebased onto the default branch with its own changes
+    /// unchanged line for line, found out like [`mergeability`](Self::mergeability). A commit that is not in
     /// this machine's copy of the repo yet is fetched first.
     fn only_brings_in_default(
         &self,
@@ -672,10 +830,12 @@ pub trait Workspaces: Send + Sync {
     /// Makes the same folder as [`open_checkout`](Self::open_checkout) hold the latest default
     /// branch, fresh, for a designer's agent to read. Nothing written there is kept: the next
     /// checkout or [`close_checkout`](Self::close_checkout) throws it away, commits included.
+    /// When the remote cannot be reached it holds the last copy of the default branch, or is empty
+    /// if there never was one, and says so in [`Reading::freshness`].
     fn open_reading(
         &self,
         order: &ReadingOrder,
-    ) -> impl Future<Output = Result<PathBuf, CheckoutError>> + Send;
+    ) -> impl Future<Output = Result<Reading, CheckoutError>> + Send;
 
     /// Makes a folder beside the workspace of `beside` hold the latest default branch of another
     /// repo, fresh, for the agent to read, and returns its path, which is the same every time.
@@ -685,6 +845,22 @@ pub trait Workspaces: Send + Sync {
     fn open_read(
         &self,
         order: &ReadOrder,
+    ) -> impl Future<Output = Result<PathBuf, CheckoutError>> + Send;
+
+    /// Makes the same folder as [`open_read`](Self::open_read) for a designer's agent. When the
+    /// remote cannot be reached it holds the last copy of the default branch, or is empty if
+    /// there never was one, and says so in [`Reading::freshness`].
+    fn open_reading_beside(
+        &self,
+        order: &ReadOrder,
+    ) -> impl Future<Output = Result<Reading, CheckoutError>> + Send;
+
+    /// Writes the page of a signed-off design, byte for byte, in a file beside the workspace of
+    /// `beside`, and returns its path, which is the same for the same design. A design put there
+    /// before is replaced. [`close_reads`](Self::close_reads) deletes it with the other folders.
+    fn put_design(
+        &self,
+        order: &DesignOrder,
     ) -> impl Future<Output = Result<PathBuf, CheckoutError>> + Send;
 
     /// Deletes every folder [`open_read`](Self::open_read) made beside this workspace, with what
@@ -730,6 +906,10 @@ pub trait Workspaces: Send + Sync {
     /// The identity this machine's own git settings give, if they give one.
     fn machine_identity(&self) -> impl Future<Output = Option<GitIdentity>> + Send;
 
+    /// Looks for the programs it runs itself, such as the ones that keep a person's logins, in this
+    /// toolchain's folders before the roost's own `PATH`.
+    fn use_toolchain(&self, toolchain: &Toolchain);
+
     /// Has everything the plume commits from now on carry this identity, in its workspaces.
     fn use_identity(&self, plume: &PlumeName, identity: &GitIdentity);
 
@@ -764,6 +944,35 @@ mod tests {
         let remote = RemoteAddress::new("https://me:s3cret@example.com/repo");
         assert!(!format!("{remote:?}").contains("s3cret"));
         assert!(remote.as_str().contains("s3cret"));
+    }
+
+    #[test]
+    fn an_address_names_its_host_and_its_path_there() {
+        for (raw, expected) in [
+            (
+                "https://Git.Example.com/a/b/c.git",
+                Some(("git.example.com", "a/b/c")),
+            ),
+            (
+                "https://me:s3cret@example.com:8443/a/b/",
+                Some(("example.com", "a/b")),
+            ),
+            ("git@example.com:a/b.git", Some(("example.com", "a/b"))),
+            ("ssh://git@example.com:22/a/b", Some(("example.com", "a/b"))),
+            ("/srv/git/repo.git", None),
+            ("file:///srv/git/repo.git", None),
+            ("fake", None),
+            ("", None),
+            ("https://example.com", None),
+            ("https://example.com:port/a/b", None),
+            ("https://example.com/a/../b", None),
+            ("https://example.com/a//b", None),
+        ] {
+            let remote = RemoteAddress::new(raw);
+            let found = remote.host_and_path();
+            let found = found.as_ref().map(|(host, path)| (host.as_str(), *path));
+            assert_eq!(found, expected, "{raw}");
+        }
     }
 
     #[test]

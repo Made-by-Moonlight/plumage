@@ -47,25 +47,7 @@ final class SelectedVerification extends LineageSelection {
   int get hashCode => Object.hash(SelectedVerification, name);
 }
 
-typedef ResolvedDecision = ({ThreadDto? thread, DecisionDto? detail});
-
-ResolvedDecision resolveDecision(String decisionId, DesignDto? design) {
-  final threads = design?.threads ?? const <ThreadDto>[];
-  for (final thread in threads) {
-    for (final item in thread.decisions) {
-      if (item.id == decisionId) {
-        return (thread: thread, detail: item);
-      }
-    }
-  }
-  return (thread: null, detail: null);
-}
-
-String? threadIdOfDecision(String decisionId, DesignDto? design) {
-  final resolved = resolveDecision(decisionId, design);
-  if (resolved.thread != null) {
-    return resolved.thread!.id;
-  }
+String? workOfDecision(String decisionId) {
   final split = decisionId.lastIndexOf('-d');
   if (split <= 0) {
     return null;
@@ -107,12 +89,27 @@ LineageSelection? normalizeLineageSelection(
   return exists ? current : defaultLineageSelection(lineage);
 }
 
-String lineageStatusLabel(CardStatus status) => switch (status) {
-  CardStatus.done => 'done',
-  CardStatus.inProgress => 'in progress',
-  CardStatus.open => 'open',
-  CardStatus.waiting => 'waiting',
-};
+class PausedRoost extends InheritedWidget {
+  const PausedRoost({super.key, required this.isPaused, required super.child});
+
+  final bool isPaused;
+
+  static bool of(BuildContext context) =>
+      context.dependOnInheritedWidgetOfExactType<PausedRoost>()?.isPaused ??
+      false;
+
+  @override
+  bool updateShouldNotify(PausedRoost oldWidget) =>
+      isPaused != oldWidget.isPaused;
+}
+
+String lineageStatusLabel(CardStatus status, {bool isPaused = false}) =>
+    switch (status) {
+      CardStatus.done => 'done',
+      CardStatus.inProgress => isPaused ? 'paused' : 'in progress',
+      CardStatus.open => 'open',
+      CardStatus.waiting => 'waiting',
+    };
 
 enum LineageEdgeKind {
   decisionToWork,
@@ -692,7 +689,7 @@ class _LineageGraphCanvasState extends State<LineageGraphCanvas> {
           ),
         ),
         const SizedBox(height: 12),
-        const _LineageLegend(),
+        _LineageLegend(isPaused: PausedRoost.of(context)),
       ],
     );
   }
@@ -1017,7 +1014,10 @@ class _ItemNodeWidget extends StatelessWidget {
     final textColor = isWaiting
         ? colors.attention
         : (isSelected ? colors.text : colors.text2);
-    final statusText = lineageStatusLabel(item.status);
+    final statusText = lineageStatusLabel(
+      item.status,
+      isPaused: PausedRoost.of(context),
+    );
 
     return Positioned(
       left: center.dx - labelWidth / 2,
@@ -1086,7 +1086,9 @@ class _ItemNodeWidget extends StatelessWidget {
 }
 
 class _LineageLegend extends StatelessWidget {
-  const _LineageLegend();
+  const _LineageLegend({required this.isPaused});
+
+  final bool isPaused;
 
   @override
   Widget build(BuildContext context) {
@@ -1098,7 +1100,7 @@ class _LineageLegend extends StatelessWidget {
       children: [
         _LegendSwatch(label: 'done', fill: colors.work, stroke: colors.work),
         _LegendSwatch(
-          label: 'in progress',
+          label: isPaused ? 'paused' : 'in progress',
           fill: Color.lerp(colors.canvas, colors.work, 0.45)!,
           stroke: colors.work,
         ),
@@ -1197,7 +1199,6 @@ class LineageInspectorPanel extends StatelessWidget {
   const LineageInspectorPanel({
     super.key,
     required this.lineage,
-    required this.design,
     required this.selection,
     required this.onSelect,
     required this.onOpenDesign,
@@ -1205,7 +1206,6 @@ class LineageInspectorPanel extends StatelessWidget {
   });
 
   final LineageDto lineage;
-  final DesignDto? design;
   final LineageSelection? selection;
   final ValueChanged<LineageSelection> onSelect;
   final ValueChanged<String>? onOpenDesign;
@@ -1220,7 +1220,6 @@ class LineageInspectorPanel extends StatelessWidget {
     return switch (active) {
       SelectedDecision(:final id) => _DecisionInspector(
         lineage: lineage,
-        design: design,
         decision: lineage.decisions.firstWhere((one) => one.id == id),
         onSelect: onSelect,
         onOpenDesign: onOpenDesign,
@@ -1228,7 +1227,6 @@ class LineageInspectorPanel extends StatelessWidget {
       ),
       SelectedWork(:final name) => _ItemInspector(
         lineage: lineage,
-        design: design,
         item: lineage.work.firstWhere((one) => one.name == name),
         isVerification: false,
         onSelect: onSelect,
@@ -1237,7 +1235,6 @@ class LineageInspectorPanel extends StatelessWidget {
       ),
       SelectedVerification(:final name) => _ItemInspector(
         lineage: lineage,
-        design: design,
         item: lineage.verifications.firstWhere((one) => one.name == name),
         isVerification: true,
         onSelect: onSelect,
@@ -1251,7 +1248,6 @@ class LineageInspectorPanel extends StatelessWidget {
 class _DecisionInspector extends StatelessWidget {
   const _DecisionInspector({
     required this.lineage,
-    required this.design,
     required this.decision,
     required this.onSelect,
     required this.onOpenDesign,
@@ -1259,7 +1255,6 @@ class _DecisionInspector extends StatelessWidget {
   });
 
   final LineageDto lineage;
-  final DesignDto? design;
   final LineageDecisionDto decision;
   final ValueChanged<LineageSelection> onSelect;
   final ValueChanged<String>? onOpenDesign;
@@ -1268,16 +1263,10 @@ class _DecisionInspector extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final colors = PlumageTheme.of(context);
-    final resolved = resolveDecision(decision.id, design);
-    final detail = resolved.detail;
-    final threadId = threadIdOfDecision(decision.id, design);
-    final heading = detail?.now.decided ?? decision.decided ?? decision.id;
-    final authorLine = detail != null
-        ? detail.earlier.isEmpty
-              ? 'Decided by ${detail.now.by}, ${detail.now.age}'
-              : 'Worded by ${detail.now.by}, ${detail.now.age} '
-                    '(first by ${detail.firstBy}, ${detail.firstAge})'
-        : 'Wording author unavailable';
+    final ruling = decision.ruling;
+    final workId = workOfDecision(decision.id);
+    final heading = decision.decided ?? decision.id;
+    final authorLine = ruling?.author ?? 'Wording author unavailable';
 
     final workByName = {for (final item in lineage.work) item.name: item};
     final verificationByName = {
@@ -1344,16 +1333,16 @@ class _DecisionInspector extends StatelessWidget {
           authorLine,
           style: TextStyle(color: colors.textMuted, fontSize: 13),
         ),
-        if (detail != null) ...[
+        if (ruling != null) ...[
           const SizedBox(height: 18),
           Text(
-            detail.now.why,
+            ruling.why,
             style: TextStyle(color: colors.text2, fontSize: 15, height: 1.55),
           ),
-          if (detail.now.considered.isNotEmpty) ...[
+          if (ruling.considered.isNotEmpty) ...[
             const SizedBox(height: 12),
             Text(
-              'Considered: ${detail.now.considered.join('; ')}',
+              'Considered: ${ruling.considered.join('; ')}',
               style: TextStyle(
                 color: colors.textMuted,
                 fontSize: 13,
@@ -1366,24 +1355,6 @@ class _DecisionInspector extends StatelessWidget {
           Text(
             'Decision ruling details are not available yet.',
             style: TextStyle(color: colors.textMuted, fontSize: 14),
-          ),
-        ],
-        if (decision.follows.isNotEmpty) ...[
-          const SizedBox(height: AtlasSpacing.inspectorGap),
-          _InspectorSection(
-            heading: 'Follows',
-            children: [
-              for (final followed in decision.follows)
-                Text(
-                  [
-                    followed,
-                    if (resolveDecision(followed, design).detail
-                        case final detail?)
-                      detail.now.decided,
-                  ].join(': '),
-                  style: TextStyle(color: colors.text2, fontSize: 14),
-                ),
-            ],
           ),
         ],
         if (answeredQuestions.isNotEmpty) ...[
@@ -1442,14 +1413,14 @@ class _DecisionInspector extends StatelessWidget {
           ],
         ),
         const Spacer(),
-        if (threadId != null && onOpenDesign != null) ...[
+        if (workId != null && onOpenDesign != null) ...[
           const SizedBox(height: AtlasSpacing.inspectorGap),
           Wrap(
             spacing: 10,
             runSpacing: 10,
             children: [
-              _OpenInDesignButton(onPressed: () => onOpenDesign!(threadId)),
-              _RevisitButton(onPressed: () => onOpenDesign!(threadId)),
+              _OpenInDesignButton(onPressed: () => onOpenDesign!(workId)),
+              _RevisitButton(onPressed: () => onOpenDesign!(workId)),
             ],
           ),
         ],
@@ -1461,7 +1432,6 @@ class _DecisionInspector extends StatelessWidget {
 class _ItemInspector extends StatelessWidget {
   const _ItemInspector({
     required this.lineage,
-    required this.design,
     required this.item,
     required this.isVerification,
     required this.onSelect,
@@ -1470,7 +1440,6 @@ class _ItemInspector extends StatelessWidget {
   });
 
   final LineageDto lineage;
-  final DesignDto? design;
   final LineageItemDto item;
   final bool isVerification;
   final ValueChanged<LineageSelection> onSelect;
@@ -1498,12 +1467,7 @@ class _ItemInspector extends StatelessWidget {
     final decisionNode = decisionId == null
         ? null
         : lineage.decisions.where((one) => one.id == decisionId).firstOrNull;
-    final resolved = decisionId == null
-        ? (thread: null, detail: null)
-        : resolveDecision(decisionId, design);
-    final threadId = decisionId == null
-        ? null
-        : threadIdOfDecision(decisionId, design);
+    final workId = decisionId == null ? null : workOfDecision(decisionId);
 
     final reworkedBy = [
       for (final link in lineage.reworks)
@@ -1527,7 +1491,7 @@ class _ItemInspector extends StatelessWidget {
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         Text(
-          '$kindLabel · ${lineageStatusLabel(item.status)}',
+          '$kindLabel · ${lineageStatusLabel(item.status, isPaused: PausedRoost.of(context))}',
           style: TextStyle(
             color: statusColor,
             fontSize: 12,
@@ -1565,20 +1529,17 @@ class _ItemInspector extends StatelessWidget {
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Text(
-                        resolved.detail?.now.decided ??
-                            decisionNode?.decided ??
-                            decisionId,
+                        decisionNode?.decided ?? decisionId,
                         style: TextStyle(
                           color: colors.decision,
                           fontSize: 14,
                           fontWeight: FontWeight.w500,
                         ),
                       ),
-                      if (resolved.detail != null) ...[
+                      if (decisionNode?.ruling case final ruling?) ...[
                         const SizedBox(height: 2),
                         Text(
-                          'Worded by ${resolved.detail!.now.by}, '
-                          '${resolved.detail!.now.age}',
+                          ruling.author,
                           style: TextStyle(
                             color: colors.textMuted,
                             fontSize: 12,
@@ -1654,9 +1615,9 @@ class _ItemInspector extends StatelessWidget {
           ],
         ),
         const Spacer(),
-        if (threadId != null && onOpenDesign != null) ...[
+        if (workId != null && onOpenDesign != null) ...[
           const SizedBox(height: AtlasSpacing.inspectorGap),
-          _OpenInDesignButton(onPressed: () => onOpenDesign!(threadId)),
+          _OpenInDesignButton(onPressed: () => onOpenDesign!(workId)),
         ],
       ],
     );
@@ -1744,7 +1705,7 @@ class _LinkedItemRow extends StatelessWidget {
             if (status != null) ...[
               const SizedBox(width: 12),
               Text(
-                lineageStatusLabel(status!),
+                lineageStatusLabel(status!, isPaused: PausedRoost.of(context)),
                 style: TextStyle(color: statusColor, fontSize: 12),
               ),
             ],

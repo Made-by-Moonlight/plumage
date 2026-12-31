@@ -1,11 +1,11 @@
 use std::ffi::OsStr;
 use std::fs::{self, DirEntry, File, OpenOptions, Permissions, TryLockError};
-use std::io::{ErrorKind, Write};
+use std::io::{ErrorKind, Read, Write};
 use std::os::unix::fs::{MetadataExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
 use plumage_kernel::Craft;
 use sha2::{Digest, Sha256};
@@ -14,6 +14,7 @@ use tokio::task::spawn_blocking;
 use tokio::time::sleep;
 
 use crate::Identity;
+use crate::large::STORE;
 use crate::trouble::{Broken, Trouble, at};
 
 const LOCK_POLL: Duration = Duration::from_millis(20);
@@ -21,6 +22,8 @@ const GIT_POLL: Duration = Duration::from_millis(100);
 const LAST_WRITES: Duration = Duration::from_secs(5);
 const READABLE_LENGTH: usize = 40;
 const HASH_BYTES: usize = 10;
+const OLD_ENOUGH_FOR_GIT_TO_TRUST: Duration = Duration::from_secs(2);
+const READ_AT_ONCE: usize = 1 << 20;
 
 #[derive(Debug, Clone)]
 pub struct Lock {
@@ -228,6 +231,124 @@ pub fn write_safely(path: &Path, content: &[u8]) -> Result<(), Trouble> {
     move_to(&draft, path)
 }
 
+pub fn append(path: &Path, content: &[u8]) -> Result<(), Trouble> {
+    at(
+        path,
+        OpenOptions::new()
+            .append(true)
+            .open(path)
+            .and_then(|mut file| file.write_all(content)),
+    )
+}
+
+pub fn index_beside(tree: &Path) -> PathBuf {
+    tree.with_extension("index")
+}
+
+pub fn copy_with_its_time(from: &Path, to: &Path) -> Result<bool, Trouble> {
+    let Some(content) = read_plain(from)? else {
+        return Ok(false);
+    };
+    let written = at(from, fs::metadata(from).and_then(|about| about.modified()))?;
+    let copied = File::create(to).and_then(|mut file| {
+        file.write_all(&content)?;
+        file.set_modified(written)
+    });
+    at(to, copied)?;
+    Ok(true)
+}
+
+pub fn is_file_of(path: &Path, size: u64) -> Result<bool, Trouble> {
+    match fs::symlink_metadata(path) {
+        Ok(about) => Ok(about.is_file() && about.len() == size),
+        Err(error) if matches!(error.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory) => {
+            Ok(false)
+        }
+        Err(error) => at(path, Err(error)),
+    }
+}
+
+pub fn read_if_short(path: &Path, longest: usize) -> Result<Option<Vec<u8>>, Trouble> {
+    let about = at(path, fs::symlink_metadata(path))?;
+    let is_short = usize::try_from(about.len()).is_ok_and(|size| size <= longest);
+    if about.is_file() && is_short {
+        at(path, fs::read(path)).map(Some)
+    } else {
+        Ok(None)
+    }
+}
+
+pub fn share(from: &Path, to: &Path) -> Result<(), Trouble> {
+    let about = at(from, fs::metadata(from))?;
+    if about.nlink() == 1 && about.permissions().mode() & 0o222 != 0 {
+        at(
+            from,
+            fs::set_permissions(from, Permissions::from_mode(0o444)),
+        )?;
+    }
+    if let Some(folder) = to.parent() {
+        ensure_folder(folder)?;
+    }
+    match fs::hard_link(from, to) {
+        Ok(()) => Ok(()),
+        Err(error) if error.kind() == ErrorKind::AlreadyExists => Ok(()),
+        Err(_cannot_link) => at(to, fs::copy(from, to)).map(|_size| ()),
+    }
+}
+
+pub fn copy_large(from: &Path, to: &Path, executable: bool) -> Result<(), Trouble> {
+    at(to, fs::copy(from, to))?;
+    let mode = if executable { 0o755 } else { 0o644 };
+    at(to, fs::set_permissions(to, Permissions::from_mode(mode)))?;
+    let settled = SystemTime::now()
+        .checked_sub(OLD_ENOUGH_FOR_GIT_TO_TRUST)
+        .unwrap_or(SystemTime::UNIX_EPOCH);
+    at(
+        to,
+        OpenOptions::new()
+            .write(true)
+            .open(to)
+            .and_then(|file| file.set_modified(settled)),
+    )
+}
+
+pub fn copy_checked(from: &Path, draft: &Path, hash: &str, to: &Path) -> Result<(), Trouble> {
+    for folder in [draft, to].into_iter().filter_map(Path::parent) {
+        ensure_folder(folder)?;
+    }
+    remove(draft)?;
+    at(from, fs::copy(from, draft))?;
+    if !holds(draft, hash)? {
+        return remove(draft);
+    }
+    at(
+        draft,
+        fs::set_permissions(draft, Permissions::from_mode(0o444)),
+    )?;
+    at(to, fs::rename(draft, to))
+}
+
+pub fn holds(path: &Path, hash: &str) -> Result<bool, Trouble> {
+    Ok(hash_of(path)? == hash)
+}
+
+fn hash_of(path: &Path) -> Result<String, Trouble> {
+    let mut file = at(path, File::open(path))?;
+    let mut hasher = Sha256::new();
+    let mut piece = vec![0; READ_AT_ONCE];
+    loop {
+        let count = at(path, file.read(&mut piece))?;
+        if count == 0 {
+            break;
+        }
+        hasher.update(piece.get(..count).unwrap_or_default());
+    }
+    Ok(hasher
+        .finalize()
+        .iter()
+        .fold(String::new(), |text, byte| format!("{text}{byte:02x}")))
+}
+
 pub fn move_to(from: &Path, to: &Path) -> Result<(), Trouble> {
     at(from, fs::rename(from, to))?;
     for folder in [from.parent(), to.parent()].into_iter().flatten() {
@@ -303,7 +424,7 @@ pub fn remove_locks(git_dir: &Path) -> Result<Vec<PathBuf>, Trouble> {
             let path = entry.path();
             let kind = at(&path, entry.file_type())?;
             if kind.is_dir() {
-                if entry.file_name() != "hooks" {
+                if entry.file_name() != "hooks" && entry.file_name() != STORE {
                     folders.push(path);
                 }
             } else if path.extension() == Some(OsStr::new("lock")) {

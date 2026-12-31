@@ -1,25 +1,20 @@
 #[cfg(test)]
 mod brain {
-    use std::collections::BTreeSet;
+
     use std::future::{Future, ready};
 
     use futures_executor::block_on;
     use plumage_backend_app::{
-        Author, Brain, BrainStore, BrainStoreError, BriefBrain, BriefBrainError, DesignerBrain,
-        DesignerBrainError, DraftWork, Edit, Freshness, NewThread, OpenBigPicture, RecordDecision,
-        SendDrafts, StartThread, ThreadStore, WriteBrain, WriteBrainError, Written,
+        Author, Brain, BrainStore, BrainStoreError, BriefBrain, BriefBrainError, Edit, Freshness,
+        WriteBrain, WriteBrainError, Written,
     };
-    use plumage_backend_domain::{
-        BriefQuery, DefaultChecks, Entry, EntryDraft, EntryKind, Merge, PageError,
-    };
+    use plumage_backend_domain::{BriefQuery, Entry, EntryDraft, EntryKind, Merge, PageError};
     use plumage_backend_testing::brain_store_contract::{self, edit, entry, name};
     use plumage_backend_testing::{
-        ConceptEmbedder, FixedClock, InMemoryBrainStore, InMemoryItemStore, InMemoryVectorCache,
-        InjectedFault,
+        ConceptEmbedder, FixedClock, InMemoryBrainStore, InMemoryVectorCache, InjectedFault,
     };
     use plumage_kernel::{
-        CommitId, DecisionId, DraftItem, EntryName, Fault, FeatureItemState, ItemName, Line,
-        Outcome, PlumeName, Prose, RepoName, Ruling, Tag, ThreadKind, Title, UnixMillis,
+        CommitId, EntryName, Fault, ItemName, Line, PlumeName, Prose, RepoName, Tag, UnixMillis,
     };
 
     fn store() -> InMemoryBrainStore<FixedClock> {
@@ -54,7 +49,7 @@ mod brain {
                 vec![Tag::parse(tag).unwrap()]
             },
             links: Vec::new(),
-            confirmed_by: commit("a"),
+            confirmed_by: Some(commit("a")),
         }
     }
 
@@ -153,160 +148,10 @@ mod brain {
         assert!(found.entries[0].touches_paths);
     }
 
-    fn seed_threads(items: &InMemoryItemStore, clock: &FixedClock) {
-        let ana = PlumeName::parse("ana").unwrap();
-        let big = block_on(
-            OpenBigPicture {
-                store: items,
-                clock,
-            }
-            .run(&ana),
-        )
-        .unwrap();
-        block_on(
-            RecordDecision {
-                store: items,
-                clock,
-            }
-            .run(
-                &big.id,
-                &ana,
-                &Ruling {
-                    decided: Line::parse("Use hexagonal boundaries.").unwrap(),
-                    why: Prose::parse("Keeps domain pure.").unwrap(),
-                    considered: vec![Line::parse("Layered").unwrap()],
-                },
-            ),
-        )
-        .unwrap();
-        let feature = block_on(
-            StartThread {
-                store: items,
-                clock,
-            }
-            .run(NewThread {
-                title: Some(Title::parse("Token rotation").unwrap()),
-                tags: BTreeSet::from([Tag::parse("auth").unwrap()]),
-                repo: None,
-                reads: BTreeSet::new(),
-                by: ana.clone(),
-                first: Some(Prose::parse("Rotate tokens.").unwrap()),
-                follows: BTreeSet::new(),
-            }),
-        )
-        .unwrap();
-        let decision = block_on(
-            RecordDecision {
-                store: items,
-                clock,
-            }
-            .run(
-                &feature.id,
-                &ana,
-                &Ruling {
-                    decided: Line::parse("Tokens live a day.").unwrap(),
-                    why: Prose::parse("Limits leaks.").unwrap(),
-                    considered: Vec::new(),
-                },
-            ),
-        )
-        .unwrap();
-        let mut checks = DefaultChecks::default();
-        checks.add(
-            RepoName::parse("plumage").unwrap(),
-            "just test".parse().unwrap(),
-        );
-        block_on(DraftWork { store: items }.run(
-            &feature.id,
-            &DraftItem {
-                name: ItemName::parse("rotate").unwrap(),
-                title: Title::parse("Rotate daily").unwrap(),
-                decision: DecisionId::of(&feature.id, decision.id.number()),
-                tags: BTreeSet::new(),
-                outcome: Outcome::parse("Tokens expire.").unwrap(),
-                why: None,
-                repo: Some(RepoName::parse("plumage").unwrap()),
-                checks: Vec::new(),
-                paths: Vec::new(),
-                out_of_scope: Vec::new(),
-                reads: BTreeSet::new(),
-                needs: BTreeSet::new(),
-                issues: BTreeSet::new(),
-                priority: false,
-            },
-        ))
-        .unwrap();
-        block_on(
-            SendDrafts {
-                store: items,
-                clock,
-                default_checks: &checks,
-            }
-            .run(&feature.id, &ana),
-        )
-        .unwrap();
-    }
-
-    #[test]
-    fn designer_brain_returns_big_picture_decisions_first_features_and_brain_entries() {
-        let brain = store();
-        let items = InMemoryItemStore::new();
-        let clock = FixedClock::at(UnixMillis::new(10_000));
-        seed_threads(&items, &clock);
-
-        for (raw, kind, text) in [
-            ("arch-rule", EntryKind::Decision, "Pure domain."),
-            ("tokens-feat", EntryKind::Feature, "Rotates daily."),
-            ("plumage-repo", EntryKind::Repo, "Main repo."),
-        ] {
-            brain.put_raw(
-                name(raw).unwrap(),
-                Entry::write(draft(kind, text, "plumage", "", "")).unwrap(),
-            );
-        }
-
-        let embedder = ConceptEmbedder::new(&[]);
-        let vectors = InMemoryVectorCache::default();
-        let query = BriefQuery {
-            repos: Vec::new(),
-            paths: Vec::new(),
-            tags: Vec::new(),
-            text: String::new(),
-        };
-        let context = block_on(
-            DesignerBrain {
-                store: &items,
-                brain: &brain,
-                embedder: &embedder,
-                vectors: &vectors,
-            }
-            .run(&query, 10),
-        )
-        .unwrap();
-
-        assert_eq!(context.decisions.len(), 2);
-        assert_eq!(context.decisions[0].thread_kind, ThreadKind::BigPicture);
-        assert_eq!(context.decisions[1].thread_kind, ThreadKind::Feature);
-        assert_eq!(context.features.len(), 1);
-        assert_eq!(context.features[0].items.len(), 1);
-        assert_eq!(context.features[0].items[0].state, FeatureItemState::Open);
-        let kinds: Vec<EntryKind> = context.entries.iter().map(|e| e.kind).collect();
-        assert_eq!(
-            kinds,
-            [EntryKind::Decision, EntryKind::Feature, EntryKind::Repo]
-        );
-    }
-
     #[test]
     fn write_confirm_retire_and_overlap_errors_work_end_to_end() {
         let brain = store();
-        let items = InMemoryItemStore::new();
-        let clock = FixedClock::at(UnixMillis::new(10_000));
-        let writer = WriteBrain {
-            brain: &brain,
-            threads: &items,
-            clock: &clock,
-        };
+        let writer = WriteBrain { brain: &brain };
 
         let mut bare = draft(EntryKind::Lesson, "x", "plumage", "", "");
         bare.repos.clear();
@@ -337,7 +182,7 @@ mod brain {
             author(),
         ))
         .unwrap();
-        assert!(first.overlap.is_none() && !first.conflict_noted);
+        assert!(first.overlap.is_none());
 
         let overlapping = block_on(writer.write(
             &page,
@@ -352,18 +197,10 @@ mod brain {
             author(),
         ))
         .unwrap();
-        assert!(overlapping.overlap.is_some() && overlapping.conflict_noted);
-        let threads = block_on(items.threads()).unwrap();
-        assert!(threads.iter().any(|t| {
-            t.thread.kind == ThreadKind::BigPicture
-                && t.thread
-                    .messages
-                    .iter()
-                    .any(|m| m.text.as_str().contains("tokens"))
-        }));
+        assert!(overlapping.overlap.is_some());
 
         let confirmed = block_on(writer.confirm(&page, commit("b"), author())).unwrap();
-        assert!(!confirmed.entry.stale && confirmed.entry.confirmed_by == commit("b"));
+        assert!(!confirmed.entry.stale && confirmed.entry.confirmed_by == Some(commit("b")));
 
         let retired = block_on(writer.retire(&page, commit("c"), author())).unwrap();
         assert!(retired.entry.retired && !retired.entry.stale);
@@ -386,7 +223,7 @@ mod brain {
     }
 
     #[test]
-    fn unavailable_stores_surface_typed_brain_and_board_errors() {
+    fn an_unavailable_brain_surfaces_typed_errors() {
         struct BrokenBrain;
         impl BrainStore for BrokenBrain {
             fn brain(&self) -> impl Future<Output = Result<Brain, BrainStoreError>> + Send {
@@ -402,8 +239,6 @@ mod brain {
                 ready(Err(BrainStoreError::Unavailable(Fault::new(InjectedFault))))
             }
         }
-        let items = InMemoryItemStore::new();
-        let clock = FixedClock::at(UnixMillis::new(1));
         let embedder = ConceptEmbedder::new(&[]);
         let vectors = InMemoryVectorCache::default();
         let query = BriefQuery {
@@ -425,22 +260,8 @@ mod brain {
         ));
         assert!(matches!(
             block_on(
-                DesignerBrain {
-                    store: &items,
-                    brain: &BrokenBrain,
-                    embedder: &embedder,
-                    vectors: &vectors,
-                }
-                .run(&query, 5)
-            ),
-            Err(DesignerBrainError::BrainUnavailable(_))
-        ));
-        assert!(matches!(
-            block_on(
                 WriteBrain {
                     brain: &BrokenBrain,
-                    threads: &items,
-                    clock: &clock,
                 }
                 .write(
                     &EntryName::parse("a").unwrap(),
@@ -450,21 +271,6 @@ mod brain {
                 )
             ),
             Err(WriteBrainError::Unavailable(_))
-        ));
-
-        let brain = store();
-        items.set_unavailable(true);
-        assert!(matches!(
-            block_on(
-                DesignerBrain {
-                    store: &items,
-                    brain: &brain,
-                    embedder: &embedder,
-                    vectors: &vectors,
-                }
-                .run(&query, 5)
-            ),
-            Err(DesignerBrainError::BoardUnavailable(_))
         ));
     }
 }

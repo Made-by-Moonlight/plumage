@@ -6,6 +6,7 @@ import 'package:material_ui/material_ui.dart';
 
 import 'theme_card.dart';
 import 'theme_choice.dart';
+import 'updates.dart';
 
 typedef PriceTable = ({List<PriceDto>? prices, PriceFailure? failure});
 typedef PriceSet = ({PriceDto? price, PriceFailure? failure});
@@ -38,16 +39,18 @@ class SettingsScreen extends StatefulWidget {
     super.key,
     required this.desk,
     required this.onOpenPlumes,
+    this.updatesDesk,
   });
 
   final PricesDesk desk;
   final VoidCallback onOpenPlumes;
+  final UpdatesDesk? updatesDesk;
 
   @override
   State<SettingsScreen> createState() => _SettingsScreenState();
 }
 
-enum SettingsPart { theme, prices }
+enum SettingsPart { theme, prices, updates }
 
 class _SettingsScreenState extends State<SettingsScreen> {
   SettingsPart part = SettingsPart.theme;
@@ -125,6 +128,12 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 isSelected: part == SettingsPart.prices,
                 onTap: () => setState(() => part = SettingsPart.prices),
               ),
+              if (widget.updatesDesk != null)
+                _PartLink(
+                  label: 'Updates',
+                  isSelected: part == SettingsPart.updates,
+                  onTap: () => setState(() => part = SettingsPart.updates),
+                ),
             ],
           ),
         ),
@@ -132,6 +141,10 @@ class _SettingsScreenState extends State<SettingsScreen> {
           child: switch (part) {
             SettingsPart.theme => const _ThemePart(),
             SettingsPart.prices => _pricesPart(context),
+            SettingsPart.updates => switch (widget.updatesDesk) {
+              final UpdatesDesk desk => UpdatesPart(desk: desk),
+              null => const _ThemePart(),
+            },
           },
         ),
       ],

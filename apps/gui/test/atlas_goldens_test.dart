@@ -1,32 +1,26 @@
-import 'dart:io';
-import 'dart:ui' as ui;
-
-import 'package:flutter/rendering.dart';
-import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:design_system/design_system.dart';
 import 'package:plumage_gui/clusters_view.dart';
 import 'package:plumage_gui/rail.dart';
 
+import 'pictures.dart';
 import 'samples.dart';
 
-Future<void> _show(WidgetTester tester, String view) async {
-  tester.view.physicalSize = const Size(1440, 900);
-  tester.view.devicePixelRatio = 1;
-  addTearDown(tester.view.reset);
+Future<void> _show(
+  WidgetTester tester,
+  PlumageColors colors,
+  String view,
+) async {
   await tester.pumpWidget(
-    RepaintBoundary(
-      child: app(
-        clusters: showcaseClusters,
-        board: showcaseBoard,
-        design: designWith([rotateThread()]),
-        colors: PlumageColors.night,
-        atlasDesk: FakeAtlasDesk(
-          clustersData: showcaseClusters,
-          focusData: showcaseFocus,
-          lineageData: showcaseLineage,
-        ),
+    app(
+      clusters: showcaseClusters,
+      board: showcaseBoard,
+      colors: colors,
+      atlasDesk: FakeAtlasDesk(
+        clustersData: showcaseClusters,
+        focusData: showcaseFocus,
+        lineageData: showcaseLineage,
       ),
     ),
   );
@@ -61,33 +55,17 @@ Future<void> _show(WidgetTester tester, String view) async {
   }
 }
 
-Future<void> _loadGeologica() async {
-  final font = FontLoader('Roboto')
-    ..addFont(
-      File('test/fonts/Geologica.ttf').readAsBytes().then(ByteData.sublistView),
-    );
-  await font.load();
-}
-
 void main() {
-  setUpAll(_loadGeologica);
-  for (final view in ['Clusters', 'Focus', 'Lineage']) {
-    testWidgets('renders the Atlas $view view on Nightjar at 1440x900', (
-      tester,
-    ) async {
-      await _show(tester, view);
-      final boundary = tester.renderObject<RenderRepaintBoundary>(
-        find.byType(RepaintBoundary).first,
-      );
-      final bytes = await tester.runAsync(() async {
-        final image = await boundary.toImage();
-        final data = await image.toByteData(format: ui.ImageByteFormat.png);
-        return data!.buffer.asUint8List();
-      });
-      File('test/goldens/atlas_${view.toLowerCase()}.png')
-        ..createSync(recursive: true)
-        ..writeAsBytesSync(bytes!);
-      expect(bytes.length, greaterThan(1000));
-    });
-  }
+  const size = Size(1440, 900);
+  screen('Atlas', size, (tester, colors) => _show(tester, colors, 'Clusters'));
+  screen(
+    'AtlasFocus',
+    size,
+    (tester, colors) => _show(tester, colors, 'Focus'),
+  );
+  screen(
+    'AtlasLineage',
+    size,
+    (tester, colors) => _show(tester, colors, 'Lineage'),
+  );
 }

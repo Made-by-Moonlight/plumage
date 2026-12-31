@@ -2,8 +2,6 @@ syntax = "proto3";
 
 package plumage.brain.v1;
 
-import "plumage/board/v1/board.proto";
-import "plumage/design/v1/design.proto";
 
 // Lasting project knowledge shared across plumes and designers.
 service BrainService {
@@ -16,11 +14,8 @@ service BrainService {
   // Returns the brain entries matching a work item's paths, repos and tags, stale ones flagged.
   // Syncs cheaply first without failing if the remote is unreachable.
   rpc BriefBrain(BriefBrainRequest) returns (BriefBrainResponse);
-  // Returns every recorded decision across threads (big picture first), every feature thread with
-  // its board items' states, and every decision, feature, repo and relevant lesson in the brain.
-  rpc DesignerContext(DesignerContextRequest) returns (DesignerContextResponse);
-  // Adds a new brain entry or updates an existing one, reconciling concurrent edits and raising
-  // overlapping wordings in the big-picture thread.
+  // Adds a new brain entry or updates an existing one, reconciling concurrent edits and saying
+  // which entries its wording overlaps.
   rpc WriteEntry(WriteEntryRequest) returns (WriteEntryResponse);
   // Confirms an existing brain entry at a commit, clearing its stale flag.
   rpc ConfirmEntry(ConfirmEntryRequest) returns (ConfirmEntryResponse);
@@ -109,26 +104,10 @@ message SearchHit {
   bool exact = 2;
 }
 
-message ThreadDecision {
-  string thread = 1;
-  string thread_title = 2;
-  plumage.design.v1.ThreadKind thread_kind = 3;
-  plumage.board.v1.Decision decision = 4;
-}
-
 message FeatureItem {
   string name = 1;
   string title = 2;
   FeatureItemState state = 3;
-}
-
-message FeatureSummary {
-  string thread = 1;
-  string title = 2;
-  repeated string tags = 3;
-  bool closed = 4;
-  repeated plumage.board.v1.Decision decisions = 5;
-  repeated FeatureItem items = 6;
 }
 
 message SearchBrainRequest {
@@ -174,21 +153,6 @@ message BriefBrainResponse {
   BrainFreshness freshness = 2;
 }
 
-message DesignerContextRequest {
-  repeated string repos = 1;
-  repeated string paths = 2;
-  repeated string tags = 3;
-  string text = 4;
-  uint32 lesson_limit = 5;
-}
-
-message DesignerContextResponse {
-  repeated ThreadDecision decisions = 1;
-  repeated FeatureSummary features = 2;
-  repeated BrainEntry entries = 3;
-  BrainFreshness freshness = 4;
-}
-
 message WriteEntryRequest {
   string name = 1;
   EntryDraft draft = 2;
@@ -200,7 +164,8 @@ message WriteEntryRequest {
 message WriteEntryResponse {
   BrainEntry entry = 1;
   BrainOverlap overlap = 2;
-  bool conflict_noted = 3;
+  reserved 3;
+  reserved "conflict_noted";
 }
 
 message ConfirmEntryRequest {
@@ -212,7 +177,8 @@ message ConfirmEntryRequest {
 message ConfirmEntryResponse {
   BrainEntry entry = 1;
   BrainOverlap overlap = 2;
-  bool conflict_noted = 3;
+  reserved 3;
+  reserved "conflict_noted";
 }
 
 message RetireEntryRequest {
@@ -224,5 +190,6 @@ message RetireEntryRequest {
 message RetireEntryResponse {
   BrainEntry entry = 1;
   BrainOverlap overlap = 2;
-  bool conflict_noted = 3;
+  reserved 3;
+  reserved "conflict_noted";
 }

@@ -3,28 +3,138 @@
 
 // ignore_for_file: invalid_use_of_internal_member, unused_import, unnecessary_import
 
+import '../api.dart';
 import '../frb_generated.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-// These functions are ignored because they are not marked as `pub`: `api_failure`, `failed`, `message_dto`, `project_dto`, `project_id`, `summaries`, `summary_dto`, `work_dto`, `work_id`
+// These functions are ignored because they are not marked as `pub`: `api_failure`, `chat_designs`, `chat_images`, `design_picture_dto`, `draft_dto`, `failed`, `gate_change`, `image_failure`, `message_dto`, `project_dto`, `project_id`, `proposal_dto`, `proposal_id`, `sent_dto`, `summaries`, `summary_dto`, `work_dto`, `work_id`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`
 
-class ChatMessageDto {
-  final String work;
+class AwaitingDesignDto {
+  final String name;
+  final int version;
   final String by;
-  final String ago;
-  final String text;
+  final String clock;
+  final PlatformInt64 atMillis;
 
-  const ChatMessageDto({
-    required this.work,
+  const AwaitingDesignDto({
+    required this.name,
+    required this.version,
     required this.by,
-    required this.ago,
-    required this.text,
+    required this.clock,
+    required this.atMillis,
   });
 
   @override
   int get hashCode =>
-      work.hashCode ^ by.hashCode ^ ago.hashCode ^ text.hashCode;
+      name.hashCode ^
+      version.hashCode ^
+      by.hashCode ^
+      clock.hashCode ^
+      atMillis.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is AwaitingDesignDto &&
+          runtimeType == other.runtimeType &&
+          name == other.name &&
+          version == other.version &&
+          by == other.by &&
+          clock == other.clock &&
+          atMillis == other.atMillis;
+}
+
+class ChatDesignDto {
+  final DesignPictureDto shown;
+  final List<DesignPictureDto> earlier;
+
+  const ChatDesignDto({required this.shown, required this.earlier});
+
+  @override
+  int get hashCode => shown.hashCode ^ earlier.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is ChatDesignDto &&
+          runtimeType == other.runtimeType &&
+          shown == other.shown &&
+          earlier == other.earlier;
+}
+
+class ChatDraftDto {
+  final String name;
+  final String title;
+  final String outcome;
+  final List<String> judge;
+
+  const ChatDraftDto({
+    required this.name,
+    required this.title,
+    required this.outcome,
+    required this.judge,
+  });
+
+  @override
+  int get hashCode =>
+      name.hashCode ^ title.hashCode ^ outcome.hashCode ^ judge.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is ChatDraftDto &&
+          runtimeType == other.runtimeType &&
+          name == other.name &&
+          title == other.title &&
+          outcome == other.outcome &&
+          judge == other.judge;
+}
+
+class ChatMessageDto {
+  final String work;
+  final String by;
+  final bool isMe;
+  final String ago;
+  final String clock;
+  final PlatformInt64 atMillis;
+  final String day;
+  final String text;
+  final List<ImageDto> images;
+  final List<ChatDesignDto> designs;
+  final List<ChatProposalDto> proposals;
+  final List<ChatSentDto> sent;
+
+  const ChatMessageDto({
+    required this.work,
+    required this.by,
+    required this.isMe,
+    required this.ago,
+    required this.clock,
+    required this.atMillis,
+    required this.day,
+    required this.text,
+    required this.images,
+    required this.designs,
+    required this.proposals,
+    required this.sent,
+  });
+
+  @override
+  int get hashCode =>
+      work.hashCode ^
+      by.hashCode ^
+      isMe.hashCode ^
+      ago.hashCode ^
+      clock.hashCode ^
+      atMillis.hashCode ^
+      day.hashCode ^
+      text.hashCode ^
+      images.hashCode ^
+      designs.hashCode ^
+      proposals.hashCode ^
+      sent.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -33,7 +143,165 @@ class ChatMessageDto {
           runtimeType == other.runtimeType &&
           work == other.work &&
           by == other.by &&
+          isMe == other.isMe &&
           ago == other.ago &&
+          clock == other.clock &&
+          atMillis == other.atMillis &&
+          day == other.day &&
+          text == other.text &&
+          images == other.images &&
+          designs == other.designs &&
+          proposals == other.proposals &&
+          sent == other.sent;
+}
+
+class ChatProposalDto {
+  final String id;
+  final String? decided;
+  final String? why;
+  final List<String> considered;
+  final List<ChatDraftDto> drafts;
+
+  const ChatProposalDto({
+    required this.id,
+    this.decided,
+    this.why,
+    required this.considered,
+    required this.drafts,
+  });
+
+  @override
+  int get hashCode =>
+      id.hashCode ^
+      decided.hashCode ^
+      why.hashCode ^
+      considered.hashCode ^
+      drafts.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is ChatProposalDto &&
+          runtimeType == other.runtimeType &&
+          id == other.id &&
+          decided == other.decided &&
+          why == other.why &&
+          considered == other.considered &&
+          drafts == other.drafts;
+}
+
+class ChatSentDto {
+  final String name;
+  final String title;
+  final String work;
+
+  const ChatSentDto({
+    required this.name,
+    required this.title,
+    required this.work,
+  });
+
+  @override
+  int get hashCode => name.hashCode ^ title.hashCode ^ work.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is ChatSentDto &&
+          runtimeType == other.runtimeType &&
+          name == other.name &&
+          title == other.title &&
+          work == other.work;
+}
+
+class DesignPictureDto {
+  final String name;
+  final int version;
+  final ImageDto? picture;
+  final String? missingReason;
+  final String link;
+  final String? signedOffBy;
+  final String? signedOffClock;
+
+  const DesignPictureDto({
+    required this.name,
+    required this.version,
+    this.picture,
+    this.missingReason,
+    required this.link,
+    this.signedOffBy,
+    this.signedOffClock,
+  });
+
+  @override
+  int get hashCode =>
+      name.hashCode ^
+      version.hashCode ^
+      picture.hashCode ^
+      missingReason.hashCode ^
+      link.hashCode ^
+      signedOffBy.hashCode ^
+      signedOffClock.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is DesignPictureDto &&
+          runtimeType == other.runtimeType &&
+          name == other.name &&
+          version == other.version &&
+          picture == other.picture &&
+          missingReason == other.missingReason &&
+          link == other.link &&
+          signedOffBy == other.signedOffBy &&
+          signedOffClock == other.signedOffClock;
+}
+
+enum GateOperation { add, remove, move }
+
+class ImageDto {
+  final String name;
+  final Uint8List bytes;
+
+  const ImageDto({required this.name, required this.bytes});
+
+  @override
+  int get hashCode => name.hashCode ^ bytes.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is ImageDto &&
+          runtimeType == other.runtimeType &&
+          name == other.name &&
+          bytes == other.bytes;
+}
+
+class LatestReplyDto {
+  final String by;
+  final bool isMe;
+  final String clock;
+  final String text;
+
+  const LatestReplyDto({
+    required this.by,
+    required this.isMe,
+    required this.clock,
+    required this.text,
+  });
+
+  @override
+  int get hashCode =>
+      by.hashCode ^ isMe.hashCode ^ clock.hashCode ^ text.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is LatestReplyDto &&
+          runtimeType == other.runtimeType &&
+          by == other.by &&
+          isMe == other.isMe &&
+          clock == other.clock &&
           text == other.text;
 }
 
@@ -42,17 +310,23 @@ class ProjectDto {
   final String title;
   final List<WorkDto> open;
   final List<ChatMessageDto> messages;
+  final String? notice;
 
   const ProjectDto({
     required this.id,
     required this.title,
     required this.open,
     required this.messages,
+    this.notice,
   });
 
   @override
   int get hashCode =>
-      id.hashCode ^ title.hashCode ^ open.hashCode ^ messages.hashCode;
+      id.hashCode ^
+      title.hashCode ^
+      open.hashCode ^
+      messages.hashCode ^
+      notice.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -62,7 +336,8 @@ class ProjectDto {
           id == other.id &&
           title == other.title &&
           open == other.open &&
-          messages == other.messages;
+          messages == other.messages &&
+          notice == other.notice;
 }
 
 class ProjectFailure implements FrbException {
@@ -84,12 +359,20 @@ class ProjectFailure implements FrbException {
 enum ProjectProblem {
   runtimeUnavailable,
   badInput,
+  notAnImage,
+  emptyImage,
+  imageTooLarge,
+  tooManyImages,
   unknownProject,
   unknownWork,
   brainRefused,
   serverUnreachable,
   boardUnavailable,
   serverMisbehaved,
+  proposalGone,
+  proposalHandled,
+  proposalRefused,
+  notAPerson,
 }
 
 class ProjectSummaryDto {
@@ -116,25 +399,76 @@ class ProjectSummaryDto {
           open == other.open;
 }
 
+class WaitingDto {
+  final String questionId;
+  final String itemTitle;
+  final String by;
+  final String clock;
+  final PlatformInt64 atMillis;
+  final StatementDto statement;
+
+  const WaitingDto({
+    required this.questionId,
+    required this.itemTitle,
+    required this.by,
+    required this.clock,
+    required this.atMillis,
+    required this.statement,
+  });
+
+  @override
+  int get hashCode =>
+      questionId.hashCode ^
+      itemTitle.hashCode ^
+      by.hashCode ^
+      clock.hashCode ^
+      atMillis.hashCode ^
+      statement.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is WaitingDto &&
+          runtimeType == other.runtimeType &&
+          questionId == other.questionId &&
+          itemTitle == other.itemTitle &&
+          by == other.by &&
+          clock == other.clock &&
+          atMillis == other.atMillis &&
+          statement == other.statement;
+}
+
 class WorkDto {
   final String id;
   final String label;
-  final String? waitingQuestion;
-  final String? waitingAbout;
+  final bool archived;
+  final List<WaitingDto> waiting;
+  final int replies;
+  final LatestReplyDto? latestReply;
+  final String? designer;
+  final List<AwaitingDesignDto> awaitingSignOff;
 
   const WorkDto({
     required this.id,
     required this.label,
-    this.waitingQuestion,
-    this.waitingAbout,
+    required this.archived,
+    required this.waiting,
+    required this.replies,
+    this.latestReply,
+    this.designer,
+    required this.awaitingSignOff,
   });
 
   @override
   int get hashCode =>
       id.hashCode ^
       label.hashCode ^
-      waitingQuestion.hashCode ^
-      waitingAbout.hashCode;
+      archived.hashCode ^
+      waiting.hashCode ^
+      replies.hashCode ^
+      latestReply.hashCode ^
+      designer.hashCode ^
+      awaitingSignOff.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -143,6 +477,10 @@ class WorkDto {
           runtimeType == other.runtimeType &&
           id == other.id &&
           label == other.label &&
-          waitingQuestion == other.waitingQuestion &&
-          waitingAbout == other.waitingAbout;
+          archived == other.archived &&
+          waiting == other.waiting &&
+          replies == other.replies &&
+          latestReply == other.latestReply &&
+          designer == other.designer &&
+          awaitingSignOff == other.awaitingSignOff;
 }

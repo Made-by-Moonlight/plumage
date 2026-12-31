@@ -63,6 +63,10 @@ pub trait ServiceManager: Send + Sync {
     /// Returns once none of the service's processes is left. The service manager may not start it
     /// again by itself.
     fn stop(&self, program: Program) -> impl Future<Output = Result<(), ServiceError>> + Send;
+
+    /// Stops a service that runs and starts it again. The service manager does it, so it also
+    /// works for the program that asks.
+    fn restart(&self, program: Program) -> impl Future<Output = Result<(), ServiceError>> + Send;
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -181,7 +185,7 @@ impl<R: RoostControl, B: BoardApi, S: ServiceManager> Machine<'_, R, B, S> {
 
     /// Whether the program can be spoken to, whoever started it. A second one would only get in its
     /// way and be started over and over.
-    async fn answers(&self, program: Program) -> bool {
+    pub(crate) async fn answers(&self, program: Program) -> bool {
         match program {
             Program::Roost => !matches!(
                 self.roost.status().await,

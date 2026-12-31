@@ -3,7 +3,9 @@ use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use plumage_client_app::{McpServer, Sandbox, SandboxError, SandboxPolicy, Toolchain};
+use plumage_client_app::{
+    CommandAccess, McpServer, Sandbox, SandboxError, SandboxPolicy, Toolchain,
+};
 use tokio::process::Command;
 
 const COMPILER_CACHE: &str = "SCCACHE_DIR";
@@ -21,6 +23,7 @@ pub struct Launch<'a> {
     pub toolchain: &'a Toolchain,
     pub login_files: &'a [String],
     pub mcp_servers: &'a [McpServer],
+    pub command: Option<&'a CommandAccess>,
     pub program: &'a Path,
     pub arguments: &'a [OsString],
 }
@@ -73,6 +76,7 @@ impl Confinement {
             .chain(on_path)
             .chain(own_folder)
             .chain(self.tools.iter().cloned())
+            .chain(launch.command.map(|access| access.command.folder.clone()))
             .chain(servers.iter().filter_map(|server| {
                 let command = PathBuf::from(&server.command);
                 command.parent().map(Path::to_path_buf)
@@ -94,6 +98,7 @@ impl Confinement {
                     .iter()
                     .map(|variable| PathBuf::from(&variable.value))
             }))
+            .chain(launch.command.map(|access| access.command.home.clone()))
             .chain([scratch.to_path_buf()]);
         SandboxPolicy {
             workspace: launch.workspace.to_path_buf(),
@@ -124,6 +129,7 @@ impl Confinement {
             toolchain: &toolchain,
             login_files: &[],
             mcp_servers: &[],
+            command: None,
             program: Path::new("/usr/bin/env"),
             arguments: &[],
         };

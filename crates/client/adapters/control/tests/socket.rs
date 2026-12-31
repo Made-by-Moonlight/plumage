@@ -1,13 +1,15 @@
 #[cfg(test)]
 mod socket {
     use std::future::{Future, ready};
+    use std::num::{NonZeroU32, NonZeroU64};
+    use std::path::Path;
     use std::sync::{Arc, Mutex};
 
     use plumage_client_app::{
-        ChosenIdentity, Doing, GitIdentity, HarnessMissing, IdentitySource, PlumeSetup,
-        PlumeStatus, RemoteAddress, Removed, RepoSource, Role, RoostControl, RoostControlError,
-        RoostStatus, ToolCall, ToolKind, ToolStatus, Toolchain, Transcript, UnsavedWork,
-        full_reason,
+        ChosenIdentity, Doing, Enforcement, GitIdentity, HarnessMissing, IdentitySource,
+        PlumeSetup, PlumeStatus, RemoteAddress, Removed, RepoSource, ResourceLimit, Role,
+        RoostControl, RoostControlError, RoostStatus, ToolCall, ToolKind, ToolStatus, Toolchain,
+        Transcript, UnsavedWork, WaitingWork, full_reason,
     };
     use plumage_client_control::{RoostSocket, SOCKET, run_folder, serve};
     use plumage_client_testing::InjectedFault;
@@ -32,6 +34,13 @@ mod socket {
         }
     }
 
+    fn resources(cores: u32, memory_mib: u64) -> ResourceLimit {
+        ResourceLimit {
+            cores: NonZeroU32::new(cores).unwrap(),
+            memory_mib: NonZeroU64::new(memory_mib).unwrap(),
+        }
+    }
+
     fn status() -> RoostStatus {
         let item = || ItemName::parse("a").unwrap();
         let plumes = [
@@ -48,16 +57,18 @@ mod socket {
             Doing::Idle,
             Doing::Starting { item: item() },
             Doing::Working { item: item() },
-            Doing::Replying {
-                thread: "tokens".parse().unwrap(),
+            Doing::Answering {
+                work: "tokens".parse().unwrap(),
             },
             Doing::AwaitingCheck { item: item() },
+            Doing::Merging { work: item() },
             Doing::Checking {
                 item: item(),
                 check: "just test".parse().unwrap(),
                 number: 1,
                 of: 2,
             },
+            Doing::WaitingForUpdate,
             Doing::Held {
                 why: "two\nlines".to_owned(),
                 until: UnixMillis::new(7),
@@ -74,6 +85,10 @@ mod socket {
         .into_iter()
         .enumerate()
         .map(|(number, doing)| PlumeStatus {
+            waiting: vec![WaitingWork {
+                work: item(),
+                words: "merging a: waiting for its checks".to_owned(),
+            }],
             plume: "tawny".parse().unwrap(),
             harness: "claude".to_owned(),
             repo: (number % 2 == 0).then(|| "plumage".parse().unwrap()),
@@ -88,12 +103,16 @@ mod socket {
             }),
             notices: vec!["look".to_owned()],
         })
-        .collect();
+        .collect::<Vec<PlumeStatus>>();
         RoostStatus {
+            designer: plumes.last().cloned(),
             paused: Some(UnixMillis::new(5)),
             plumes,
             advice: vec!["install one".to_owned()],
             toolchain: toolchain(),
+            work_limit: NonZeroU32::new(2),
+            resource_limit: Some(resources(4, 8192)),
+            enforcement: Some(Enforcement::NotEnforced("no cgroups".to_owned())),
             identity: Some(GitIdentity::parse("Roost", "roost@example.com").unwrap()),
             repos: vec![
                 RepoSource {
@@ -143,6 +162,15 @@ mod socket {
             ready(self.answer(said, ()))
         }
 
+        fn check_repo(
+            &self,
+            repo: &RepoSource,
+            near: Option<&Path>,
+        ) -> impl Future<Output = Result<Vec<String>, RoostControlError>> {
+            let said = format!("check {} {near:?}", repo.name);
+            ready(self.answer(said, vec!["the remote cannot be read".to_owned()]))
+        }
+
         fn remove_repo(
             &self,
             name: &RepoName,
@@ -167,12 +195,22 @@ mod socket {
             ready(self.answer("pause".to_owned(), ()))
         }
 
-        fn pause_design(&self) -> impl Future<Output = Result<(), RoostControlError>> {
-            ready(self.answer("pause_design".to_owned(), ()))
-        }
-
         fn resume(&self) -> impl Future<Output = Result<(), RoostControlError>> {
             ready(self.answer("resume".to_owned(), ()))
+        }
+
+        fn set_intake_closed(
+            &self,
+            closed: bool,
+        ) -> impl Future<Output = Result<(), RoostControlError>> {
+            ready(self.answer(format!("intake closed {closed}"), ()))
+        }
+
+        fn set_design_closed(
+            &self,
+            closed: bool,
+        ) -> impl Future<Output = Result<(), RoostControlError>> {
+            ready(self.answer(format!("design closed {closed}"), ()))
         }
 
         fn watch(
@@ -180,6 +218,28 @@ mod socket {
             plume: &PlumeName,
         ) -> impl Future<Output = Result<Transcript, RoostControlError>> {
             ready(self.answer(format!("watch {plume}"), heard()))
+        }
+
+        fn read_session(
+            &self,
+            plume: &PlumeName,
+            began: UnixMillis,
+        ) -> impl Future<Output = Result<Transcript, RoostControlError>> {
+            ready(self.answer(format!("read session {plume} {}", began.get()), heard()))
+        }
+
+        fn pause_plume(
+            &self,
+            plume: &PlumeName,
+        ) -> impl Future<Output = Result<(), RoostControlError>> {
+            ready(self.answer(format!("pause plume {plume}"), ()))
+        }
+
+        fn resume_plume(
+            &self,
+            plume: &PlumeName,
+        ) -> impl Future<Output = Result<(), RoostControlError>> {
+            ready(self.answer(format!("resume plume {plume}"), ()))
         }
 
         fn retry(&self, plume: &PlumeName) -> impl Future<Output = Result<(), RoostControlError>> {
@@ -193,6 +253,25 @@ mod socket {
         ) -> impl Future<Output = Result<(), RoostControlError>> {
             let said = format!("identity {plume:?} {identity:?}");
             ready(self.answer(said, ()))
+        }
+
+        fn set_work_limit(
+            &self,
+            limit: Option<NonZeroU32>,
+        ) -> impl Future<Output = Result<(), RoostControlError>> {
+            ready(self.answer(format!("work_limit {limit:?}"), ()))
+        }
+
+        fn set_resource_limit(
+            &self,
+            limit: Option<ResourceLimit>,
+        ) -> impl Future<Output = Result<Enforcement, RoostControlError>> {
+            let held = match limit {
+                Some(_) => Enforcement::Soft("not under systemd".to_owned()),
+                None => Enforcement::Unlimited,
+            };
+            let said = limit.map_or_else(|| "none".to_owned(), |limit| limit.to_string());
+            ready(self.answer(format!("resource_limit {said}"), held))
         }
 
         fn set_toolchain(
@@ -213,7 +292,14 @@ mod socket {
 
     fn heard() -> Transcript {
         let mut transcript = Transcript::default();
-        transcript.hear(&plumage_client_app::HarnessEvent::Text("on it".to_owned()));
+        transcript.hear(
+            &plumage_client_app::HarnessEvent::Text("on it".to_owned()),
+            UnixMillis::new(1_000),
+        );
+        transcript.hear(
+            &plumage_client_app::HarnessEvent::Thought("hm".to_owned()),
+            UnixMillis::new(2_000),
+        );
         for (number, kind) in [ToolKind::Read, ToolKind::Execute, ToolKind::Other]
             .into_iter()
             .enumerate()
@@ -225,7 +311,10 @@ mod socket {
                 status: [ToolStatus::Pending, ToolStatus::Running, ToolStatus::Failed][number],
                 output: "ok\nnot ok".to_owned(),
             };
-            transcript.hear(&plumage_client_app::HarnessEvent::ToolStarted(call));
+            transcript.hear(
+                &plumage_client_app::HarnessEvent::ToolStarted(call),
+                UnixMillis::new(3_000),
+            );
         }
         transcript
     }
@@ -252,6 +341,23 @@ mod socket {
     }
 
     #[tokio::test]
+    async fn what_is_missing_in_a_repo_comes_back_a_line_each() {
+        let (_home, roost, socket) = start();
+        let lines = socket
+            .check_repo(
+                &repo("design", "/srv/design.git"),
+                Some(Path::new("/work/design")),
+            )
+            .await
+            .unwrap();
+        assert_eq!(lines, ["the remote cannot be read"]);
+        assert_eq!(
+            *roost.asked.lock().unwrap(),
+            ["check design Some(\"/work/design\")"]
+        );
+    }
+
+    #[tokio::test]
     async fn every_question_and_answer_survives_the_trip() {
         let (_home, roost, socket) = start();
         let tawny: PlumeName = "tawny".parse().unwrap();
@@ -264,11 +370,7 @@ mod socket {
             role: Role::Builder,
         };
         socket.spawn(&setup, Some(&plumage())).await.unwrap();
-        let designer = PlumeSetup {
-            role: Role::Designer,
-            ..setup.clone()
-        };
-        socket.spawn(&designer, None).await.unwrap();
+        socket.spawn(&setup, None).await.unwrap();
         socket
             .add_repo(&repo("design", "/srv/design.git"))
             .await
@@ -287,8 +389,26 @@ mod socket {
         assert_eq!(socket.status().await.unwrap(), status());
         socket.pause().await.unwrap();
         socket.resume().await.unwrap();
+        socket.pause_plume(&"tawny".parse().unwrap()).await.unwrap();
+        socket
+            .resume_plume(&"tawny".parse().unwrap())
+            .await
+            .unwrap();
+        socket.set_intake_closed(true).await.unwrap();
+        socket.set_intake_closed(false).await.unwrap();
+        socket.set_design_closed(true).await.unwrap();
+        socket.set_design_closed(false).await.unwrap();
         socket.retry(&tawny).await.unwrap();
         assert_eq!(socket.watch(&tawny).await.unwrap(), heard());
+        socket.set_work_limit(NonZeroU32::new(3)).await.unwrap();
+        socket.set_work_limit(None).await.unwrap();
+        let held = socket
+            .set_resource_limit(Some(resources(2, 4096)))
+            .await
+            .unwrap();
+        assert_eq!(held, Enforcement::Soft("not under systemd".to_owned()));
+        let held = socket.set_resource_limit(None).await.unwrap();
+        assert_eq!(held, Enforcement::Unlimited);
         socket.set_toolchain(&toolchain()).await.unwrap();
         socket.set_toolchain(&Toolchain::default()).await.unwrap();
         let kit = GitIdentity::parse("Kit", "kit@example.com").unwrap();
@@ -306,7 +426,7 @@ mod socket {
                     "{setup:?} {:?} Some(\"git@example.com:a/b\")",
                     Some(plumage())
                 ),
-                format!("{designer:?} None None"),
+                format!("{setup:?} None None"),
                 "add design /srv/design.git".to_owned(),
                 "remove repo design".to_owned(),
                 "checks plumage [\"just check\", \"just test\"]".to_owned(),
@@ -314,8 +434,18 @@ mod socket {
                 "plumes".to_owned(),
                 "pause".to_owned(),
                 "resume".to_owned(),
+                "pause plume tawny".to_owned(),
+                "resume plume tawny".to_owned(),
+                "intake closed true".to_owned(),
+                "intake closed false".to_owned(),
+                "design closed true".to_owned(),
+                "design closed false".to_owned(),
                 "retry tawny".to_owned(),
                 "watch tawny".to_owned(),
+                "work_limit Some(3)".to_owned(),
+                "work_limit None".to_owned(),
+                "resource_limit 2 cores and 4 GiB of memory".to_owned(),
+                "resource_limit none".to_owned(),
                 format!("toolchain {:?}", toolchain().folders()),
                 "toolchain []".to_owned(),
                 format!("identity None Some({kit:?})"),
@@ -324,6 +454,23 @@ mod socket {
                 "remove tawny Keep".to_owned(),
                 "remove tawny Delete".to_owned()
             ]
+        );
+    }
+
+    #[tokio::test]
+    async fn a_session_that_ended_is_read_by_when_it_began() {
+        let (_home, roost, socket) = start();
+        let tawny: PlumeName = "tawny".parse().unwrap();
+
+        let read = socket
+            .read_session(&tawny, UnixMillis::new(7))
+            .await
+            .unwrap();
+
+        assert_eq!(read, heard());
+        assert_eq!(
+            *roost.asked.lock().unwrap(),
+            vec!["read session tawny 7".to_owned()]
         );
     }
 
@@ -352,9 +499,10 @@ mod socket {
             || RoostControlError::NotEnded("[7]".to_owned()),
             || RoostControlError::NotSaved("no space".to_owned()),
             || RoostControlError::StillRunning("tawny: [7]".to_owned()),
+            || RoostControlError::RoostPaused,
             || RoostControlError::ResumedMeanwhile,
             || RoostControlError::Stopping,
-        ] as [fn() -> RoostControlError; 14]
+        ] as [fn() -> RoostControlError; 15]
         {
             *roost.refusal.lock().unwrap() = Some(refusal());
             let error = socket.retry(&"tawny".parse().unwrap()).await.unwrap_err();
@@ -453,6 +601,6 @@ mod socket {
             assert!(answer.contains("makes no sense"), "{answer}");
         }
         drop(UnixStream::connect(&path).await.unwrap());
-        assert_eq!(socket.status().await.unwrap().plumes.len(), 15);
+        assert_eq!(socket.status().await.unwrap().plumes.len(), 17);
     }
 }

@@ -2,18 +2,35 @@ use std::future::Future;
 
 use plumage_kernel::{BranchName, CommitId, Fault};
 
-use crate::RepoSource;
+use crate::{HostUnfit, RepoSource, Toolchain};
 
 /// A pull request on the forge, as it is right now.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PullRequest {
     pub number: u64,
+    /// What its forge calls it, such as `pull request #7` or `merge request !7`.
+    pub name: String,
     pub branch: BranchName,
     /// The commit the branch is at.
     pub head: CommitId,
     pub merged: bool,
+    /// Somebody closed it without a merge.
+    pub closed: bool,
     /// The commit the merge put on the default branch, once the pull request is merged.
     pub merge_commit: Option<CommitId>,
+    /// Where a person sees the pull request, such as its page on the forge.
+    pub url: String,
+}
+
+/// Where the pull request of a branch stands.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PullState {
+    Open,
+    Merged,
+    /// It was closed and not merged.
+    Closed,
+    /// The branch never had a pull request.
+    Missing,
 }
 
 /// What the forge's checks say about one exact commit.
@@ -30,6 +47,16 @@ pub enum CiState {
     Failed,
 }
 
+/// One failed check of a commit, as the forge reported it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FailedCheck {
+    pub job: String,
+    /// The step that failed, where the forge says which.
+    pub step: Option<String>,
+    /// The last lines of the log, as the forge printed them. Empty where it keeps no log.
+    pub log_tail: Vec<String>,
+}
+
 /// A pull request could not be found or opened.
 #[derive(Debug, thiserror::Error)]
 pub enum OpenPullRequestError {
@@ -41,7 +68,8 @@ pub enum OpenPullRequestError {
     Unavailable(#[source] Fault),
 }
 
-/// How a pull request is merged. Never with a merge commit, so the default branch stays linear.
+/// How a pull request is merged. Without a merge commit, so the default branch stays linear, unless
+/// the repo's own rules put one on every merge.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MergeMethod {
     /// Puts the verified commits on the default branch as they are.
@@ -90,11 +118,34 @@ pub enum MergeError {
     Unavailable(#[source] Fault),
 }
 
-/// The forge a repo's pull requests live on. Implemented in `client/adapters/github`. Every call
-/// asks the forge what is true now, so a roost that restarts mid-way can go on.
+/// What a forge's own program says about its login to a host.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum HostLogin {
+    LoggedIn,
+    NotLoggedIn,
+    /// The program is in none of the folders that are looked in.
+    NoProgram,
+    /// The host did not answer the program, so ask again later.
+    Unreachable(String),
+    /// The program failed in another way, in its own words.
+    Failed(String),
+}
+
+/// The forge a repo's pull requests live on. Implemented in `client/adapters/github` and
+/// `client/adapters/gitlab`, where a pull request is a merge request. Every call asks the forge
+/// what is true now, so a roost that restarts mid-way can go on.
 pub trait Forge: Send + Sync {
+    /// Looks for the forge's program in this toolchain's folders before the roost's own `PATH`,
+    /// from the next call on.
+    fn use_toolchain(&self, toolchain: &Toolchain);
+
+    /// Whether work in the repo can be finished on its host: this machine's login to it is one
+    /// this forge can open and merge with.
+    fn finishes_on(&self, repo: &RepoSource) -> impl Future<Output = Result<(), HostUnfit>> + Send;
+
     /// The pull request for a pushed branch, which is opened if there is none. Calling it again
-    /// returns the same pull request.
+    /// returns the same pull request. An open one gets this title if the title is a semantic commit
+    /// subject and its own is not.
     fn find_or_open(
         &self,
         repo: &RepoSource,
@@ -102,12 +153,45 @@ pub trait Forge: Send + Sync {
         title: &str,
     ) -> impl Future<Output = Result<PullRequest, OpenPullRequestError>> + Send;
 
-    /// What the checks say about exactly this commit, whatever else the branch holds.
+    /// The pull request for a branch if there is one, without opening any: the open one before a
+    /// merged one, and a merged one before one that was closed.
+    fn find(
+        &self,
+        repo: &RepoSource,
+        branch: &BranchName,
+    ) -> impl Future<Output = Result<Option<PullRequest>, OpenPullRequestError>> + Send;
+
+    /// Where the branch's pull request stands now: open, merged, closed without a merge, or none.
+    fn pull_state(
+        &self,
+        repo: &RepoSource,
+        branch: &BranchName,
+    ) -> impl Future<Output = Result<PullState, OpenPullRequestError>> + Send;
+
+    /// Closes the open pull request of the branch with `comment` on it, and leaves the branch.
+    /// Nothing happens where the branch has no open pull request.
+    fn close(
+        &self,
+        repo: &RepoSource,
+        branch: &BranchName,
+        comment: &str,
+    ) -> impl Future<Output = Result<(), OpenPullRequestError>> + Send;
+
+    /// What the checks say about exactly this commit, whatever else the branch holds. Checks that
+    /// go on only once a person starts them are [`ReadCiError::Unavailable`], which says so.
     fn ci_at(
         &self,
         repo: &RepoSource,
         commit: &CommitId,
     ) -> impl Future<Output = Result<CiState, ReadCiError>> + Send;
+
+    /// The failed checks of exactly this commit, each with its failed step and the end of its log.
+    /// The log is whatever the forge printed, with the secrets it masked still masked.
+    fn failures_at(
+        &self,
+        repo: &RepoSource,
+        commit: &CommitId,
+    ) -> impl Future<Output = Result<Vec<FailedCheck>, ReadCiError>> + Send;
 
     /// Runs the failed checks of exactly this commit again, for a failure that may be a flake.
     fn rerun_failed(
@@ -116,8 +200,8 @@ pub trait Forge: Send + Sync {
         commit: &CommitId,
     ) -> impl Future<Output = Result<(), ReadCiError>> + Send;
 
-    /// Merges the pull request by `method`, never with a merge commit. Only if the branch is
-    /// still at `head`. Returns the commit the default branch is now at.
+    /// Merges the pull request by `method`, with a merge commit only where the repo makes one of
+    /// every merge. Only if the branch is still at `head`. Returns the commit the default branch is now at.
     fn merge(
         &self,
         repo: &RepoSource,

@@ -54,6 +54,7 @@ async fn main() -> ExitCode {
             name: "Test".to_owned(),
             email: "test@localhost".to_owned(),
         },
+        command: None,
     };
     let session = match AcpHarnesses::new(
         SessionLimits::default(),

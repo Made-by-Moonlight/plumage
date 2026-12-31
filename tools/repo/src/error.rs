@@ -47,6 +47,8 @@ pub enum RepoError {
         #[source]
         source: io::Error,
     },
+    #[error("the last tag, {0}, is not a version such as v1.2.3")]
+    NotAVersion(String),
     #[error("{path} already exists")]
     AlreadyExists { path: String },
     #[error("`{name}` is not a name; use lowercase words joined by `-`, like `redis-queue`")]

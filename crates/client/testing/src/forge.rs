@@ -3,12 +3,12 @@ use std::future::{Future, ready};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use plumage_client_app::{
-    CiState, Forge, MergeError, MergeMethod, OpenPullRequestError, PullRequest, ReadCiError,
-    RepoSource,
+    CiState, FailedCheck, Forge, HostUnfit, MergeError, MergeMethod, OpenPullRequestError,
+    PullRequest, PullState, ReadCiError, RepoSource, Toolchain,
 };
 use plumage_kernel::{BranchName, CommitId, Fault};
 
-use crate::FakeWorkspaces;
+use crate::{FakeWorkspaces, InjectedFault};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FakeMerge {
@@ -20,9 +20,13 @@ pub struct FakeMerge {
 
 #[derive(Debug, Default)]
 struct World {
+    toolchain: Toolchain,
     pulls: Vec<PullRequest>,
+    titles: Vec<String>,
     branches: HashMap<BranchName, CommitId>,
     ci: HashMap<CommitId, CiState>,
+    failures: Vec<FailedCheck>,
+    failures_unreadable: bool,
     conflicting: HashSet<BranchName>,
     forbidden: HashSet<BranchName>,
     rebase_forbidden: HashSet<BranchName>,
@@ -32,11 +36,16 @@ struct World {
     rerun_failures: VecDeque<ReadCiError>,
     merge_failures: VecDeque<MergeError>,
     behind_until: VecDeque<CommitId>,
+    moved_until: VecDeque<CommitId>,
     follows: Option<FakeWorkspaces>,
     new_commits_are: Option<CiState>,
     reruns: Vec<CommitId>,
     rerun_ends_as: Option<CiState>,
     opens_anything: bool,
+    closed: HashSet<BranchName>,
+    comments: Vec<(BranchName, String)>,
+    unfit: Option<String>,
+    asked: Vec<(&'static str, String)>,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -45,6 +54,18 @@ pub struct FakeForge(Arc<Mutex<World>>);
 impl FakeForge {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    pub fn cannot_finish_work(&self, why: &str) {
+        self.world().unfit = Some(why.to_owned());
+    }
+
+    pub fn toolchain(&self) -> Toolchain {
+        self.world().toolchain.clone()
+    }
+
+    pub fn titles(&self) -> Vec<String> {
+        self.world().titles.clone()
     }
 
     pub fn following(workspaces: &FakeWorkspaces) -> Self {
@@ -94,8 +115,68 @@ impl FakeForge {
         world.ci.entry(head.clone()).or_insert(CiState::Pending);
     }
 
+    pub fn open_pull(&self, branch: &BranchName) {
+        let opened = self.opened(branch, "");
+        debug_assert!(opened.is_ok(), "{opened:?}");
+    }
+
+    pub fn merge_pull(&self, branch: &BranchName, landed: &CommitId) {
+        for pull in &mut self.world().pulls {
+            if pull.branch == *branch {
+                pull.merged = true;
+                pull.merge_commit = Some(landed.clone());
+            }
+        }
+    }
+
+    pub fn asked(&self) -> Vec<(&'static str, String)> {
+        self.world().asked.clone()
+    }
+
+    fn note_asked(&self, what: &'static str, about: &str) {
+        self.world().asked.push((what, about.to_owned()));
+    }
+
+    pub fn closed_with_comment(&self) -> Vec<(BranchName, String)> {
+        self.world().comments.clone()
+    }
+
+    pub fn is_open(&self, branch: &BranchName) -> bool {
+        let world = self.world();
+        world
+            .pulls
+            .iter()
+            .any(|pull| pull.branch == *branch && !pull.merged)
+            && !world.closed.contains(branch)
+    }
+
+    pub fn close_pull(&self, branch: &BranchName) {
+        self.world().closed.insert(branch.clone());
+    }
+
+    pub fn merge_by_hand(&self, branch: &BranchName, at: &CommitId) {
+        for pull in &mut self.world().pulls {
+            if pull.branch == *branch {
+                pull.merged = true;
+                pull.merge_commit = Some(at.clone());
+            }
+        }
+    }
+
+    pub fn reopen_pull(&self, branch: &BranchName) {
+        self.world().closed.remove(branch);
+    }
+
     pub fn report_ci(&self, commit: &CommitId, state: CiState) {
         self.world().ci.insert(commit.clone(), state);
+    }
+
+    pub fn report_failures(&self, failures: Vec<FailedCheck>) {
+        self.world().failures = failures;
+    }
+
+    pub fn cannot_read_failures(&self) {
+        self.world().failures_unreadable = true;
     }
 
     pub fn conflict(&self, branch: &BranchName) {
@@ -130,6 +211,10 @@ impl FakeForge {
         self.world().behind_until.push_back(updated_head.clone());
     }
 
+    pub fn move_branch_before_next_merge(&self, updated_head: &CommitId) {
+        self.world().moved_until.push_back(updated_head.clone());
+    }
+
     pub fn pulls(&self) -> Vec<PullRequest> {
         self.world().pulls.clone()
     }
@@ -140,7 +225,11 @@ impl FakeForge {
 }
 
 impl FakeForge {
-    fn opened(&self, branch: &BranchName) -> Result<PullRequest, OpenPullRequestError> {
+    fn opened(
+        &self,
+        branch: &BranchName,
+        title: &str,
+    ) -> Result<PullRequest, OpenPullRequestError> {
         let mut world = self.world();
         if let Some(error) = world.open_failures.pop_front() {
             return Err(error);
@@ -167,12 +256,16 @@ impl FakeForge {
             .ok_or_else(|| OpenPullRequestError::BranchNotPushed(branch.clone()))?;
         let pull = PullRequest {
             number: world.pulls.len() as u64 + 1,
+            name: format!("pull request #{}", world.pulls.len() + 1),
             branch: branch.clone(),
             head,
             merged: false,
+            closed: false,
             merge_commit: None,
+            url: format!("https://forge.test/pull/{}", world.pulls.len() + 1),
         };
         world.pulls.push(pull.clone());
+        world.titles.push(title.to_owned());
         Ok(pull)
     }
 
@@ -215,6 +308,13 @@ impl FakeForge {
         let mut world = self.world();
         if let Some(error) = world.merge_failures.pop_front() {
             return Err(error);
+        }
+        if let Some(updated) = world.moved_until.pop_front() {
+            for pull in &mut world.pulls {
+                if pull.number == number && !pull.merged {
+                    pull.head = updated.clone();
+                }
+            }
         }
         if let Some(updated) = world.behind_until.pop_front() {
             for pull in &mut world.pulls {
@@ -274,13 +374,89 @@ impl FakeForge {
 }
 
 impl Forge for FakeForge {
+    fn use_toolchain(&self, toolchain: &Toolchain) {
+        self.world().toolchain = toolchain.clone();
+    }
+
+    fn finishes_on(
+        &self,
+        _repo: &RepoSource,
+    ) -> impl Future<Output = Result<(), HostUnfit>> + Send {
+        ready(
+            self.world()
+                .unfit
+                .clone()
+                .map_or(Ok(()), |why| Err(HostUnfit::Cannot(why))),
+        )
+    }
+
     fn find_or_open(
         &self,
         _repo: &RepoSource,
         branch: &BranchName,
-        _title: &str,
+        title: &str,
     ) -> impl Future<Output = Result<PullRequest, OpenPullRequestError>> + Send {
-        ready(self.opened(branch))
+        self.note_asked("open", branch.as_str());
+        ready(self.opened(branch, title))
+    }
+
+    fn find(
+        &self,
+        _repo: &RepoSource,
+        branch: &BranchName,
+    ) -> impl Future<Output = Result<Option<PullRequest>, OpenPullRequestError>> + Send {
+        self.note_asked("find", branch.as_str());
+        let known = {
+            let world = self.world();
+            world.opens_anything || world.pulls.iter().any(|pull| pull.branch == *branch)
+        };
+        let is_closed = self.world().closed.contains(branch);
+        ready(if known {
+            self.opened(branch, "").map(|pull| {
+                Some(PullRequest {
+                    closed: is_closed && !pull.merged,
+                    ..pull
+                })
+            })
+        } else {
+            self.world().open_failures.pop_front().map_or(Ok(None), Err)
+        })
+    }
+
+    fn pull_state(
+        &self,
+        _repo: &RepoSource,
+        branch: &BranchName,
+    ) -> impl Future<Output = Result<PullState, OpenPullRequestError>> + Send {
+        self.note_asked("state", branch.as_str());
+        let world = self.world();
+        let mut own = world.pulls.iter().filter(|pull| pull.branch == *branch);
+        let state = match own.next() {
+            None => PullState::Missing,
+            Some(pull) if pull.merged => PullState::Merged,
+            Some(_) if world.closed.contains(branch) => PullState::Closed,
+            Some(_) => PullState::Open,
+        };
+        ready(Ok(state))
+    }
+
+    fn close(
+        &self,
+        _repo: &RepoSource,
+        branch: &BranchName,
+        comment: &str,
+    ) -> impl Future<Output = Result<(), OpenPullRequestError>> + Send {
+        let mut world = self.world();
+        let open = world
+            .pulls
+            .iter()
+            .any(|pull| pull.branch == *branch && !pull.merged)
+            && !world.closed.contains(branch);
+        if open {
+            world.closed.insert(branch.clone());
+            world.comments.push((branch.clone(), comment.to_owned()));
+        }
+        ready(Ok(()))
     }
 
     fn ci_at(
@@ -288,7 +464,21 @@ impl Forge for FakeForge {
         _repo: &RepoSource,
         commit: &CommitId,
     ) -> impl Future<Output = Result<CiState, ReadCiError>> + Send {
+        self.note_asked("ci", commit.as_str());
         ready(self.read_ci(commit))
+    }
+
+    fn failures_at(
+        &self,
+        _repo: &RepoSource,
+        _commit: &CommitId,
+    ) -> impl Future<Output = Result<Vec<FailedCheck>, ReadCiError>> + Send {
+        let world = self.world();
+        ready(if world.failures_unreadable {
+            Err(ReadCiError::Unavailable(Fault::new(InjectedFault)))
+        } else {
+            Ok(world.failures.clone())
+        })
     }
 
     fn rerun_failed(
@@ -306,6 +496,7 @@ impl Forge for FakeForge {
         head: &CommitId,
         method: MergeMethod,
     ) -> impl Future<Output = Result<CommitId, MergeError>> + Send {
+        self.note_asked("merge", head.as_str());
         ready(self.merged(repo, number, head, method))
     }
 }

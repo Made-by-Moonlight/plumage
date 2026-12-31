@@ -86,6 +86,8 @@ together=("$tap/plumage" "$tap/plumage-server")
 [[ $(uname) == Darwin ]] || together+=("$tap/plumage-tray")
 brew install --include-test "${together[@]}"
 brew test "${together[@]}"
+brew deps --formula "$tap/plumage" | grep -qx git-lfs || { echo "plumage does not name git-lfs as a dependency" >&2; exit 1; }
+git lfs version
 started=$(brew services list --json | jq -r '.[] | select((.name | startswith("plumage")) and .status != "none") | .name')
 [[ -z $started ]] || { echo "Installing started a service: $started" >&2; exit 1; }
 

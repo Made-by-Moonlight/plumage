@@ -21,11 +21,11 @@ pub struct StatusNotifierItem {
 }
 
 pub fn status(face: Face) -> &'static str {
-    if face.is_asking {
+    if face.waiting > 0 {
         return "NeedsAttention";
     }
     match face.look {
-        Look::Fine | Look::Paused | Look::NoRoost => "Active",
+        Look::Fine | Look::Paused | Look::NoRoost | Look::Unreachable => "Active",
         Look::Problem => "NeedsAttention",
     }
 }

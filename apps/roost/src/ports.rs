@@ -2,7 +2,10 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use plumage_client_acp::{AcpHarnesses, ShellChecks};
 use plumage_client_api::GrpcBoardApi;
-use plumage_client_app::{Clock, Forge, HarnessDefinition, Pace, RoostPorts};
+use plumage_client_app::{
+    Clock, Forge, HarnessDefinition, Pace, PlumageCommand, ResourceGovernor, RoostPorts,
+};
+use plumage_client_browser::Browsers;
 use plumage_client_git::GitWorkspaces;
 use plumage_client_mcp::Door;
 use plumage_client_records::RecordFiles;
@@ -24,30 +27,40 @@ impl Clock for SystemClock {
     }
 }
 
-pub struct Outside<F> {
+pub struct Outside<F, G> {
     pub board: GrpcBoardApi,
     pub workspaces: GitWorkspaces,
     pub harnesses: AcpHarnesses,
     pub checks: ShellChecks,
     pub forge: F,
+    pub pictures: Browsers,
     pub records: RecordFiles,
     pub door: Door,
+    pub governor: G,
     pub clock: SystemClock,
     pub definitions: Vec<HarnessDefinition>,
     pub pace: Pace,
+    pub command: Option<PlumageCommand>,
 }
 
-impl<F: Forge + 'static> RoostPorts for Outside<F> {
+impl<F: Forge + 'static, G: ResourceGovernor + 'static> RoostPorts for Outside<F, G> {
     type Board = GrpcBoardApi;
+    type Projects = GrpcBoardApi;
     type Workspaces = GitWorkspaces;
     type Harnesses = AcpHarnesses;
     type Checks = ShellChecks;
     type Records = RecordFiles;
     type Forge = F;
+    type Pictures = Browsers;
     type Door = Door;
+    type Governor = G;
     type Clock = SystemClock;
 
     fn board(&self) -> &GrpcBoardApi {
+        &self.board
+    }
+
+    fn projects(&self) -> &GrpcBoardApi {
         &self.board
     }
 
@@ -67,8 +80,16 @@ impl<F: Forge + 'static> RoostPorts for Outside<F> {
         &self.forge
     }
 
+    fn pictures(&self) -> &Browsers {
+        &self.pictures
+    }
+
     fn records(&self) -> &RecordFiles {
         &self.records
+    }
+
+    fn governor(&self) -> &G {
+        &self.governor
     }
 
     fn door(&self) -> &Door {
@@ -85,5 +106,9 @@ impl<F: Forge + 'static> RoostPorts for Outside<F> {
 
     fn pace(&self) -> &Pace {
         &self.pace
+    }
+
+    fn command(&self) -> Option<&PlumageCommand> {
+        self.command.as_ref()
     }
 }

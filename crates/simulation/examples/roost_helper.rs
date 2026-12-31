@@ -8,7 +8,7 @@ use std::time::Duration;
 
 use plumage_client_app::{HarnessDefinition, InstructionChannel, Pace};
 use plumage_client_mcp::Relay;
-use plumage_client_testing::FakeForge;
+use plumage_client_testing::{FakeForge, FakeGovernor};
 use plumage_kernel::Fault;
 use plumage_roost::{Options, run};
 use serde_json::{Value, json};
@@ -63,6 +63,7 @@ fn chosen(pids: &str, behaviour: &str) -> Result<(), Fault> {
     match wanted.trim() {
         "careful" => harness(pids, be_careful).map_err(fault),
         "uncommitted" => harness(pids, submit_uncommitted).map_err(fault),
+        "designer" => harness(pids, design).map_err(fault),
         _ => harness(pids, draft).map_err(fault),
     }
 }
@@ -73,6 +74,10 @@ fn roost(server: &str, home: &str, pids: &str) -> Result<(), Fault> {
         server: server.to_owned(),
         home: PathBuf::from(home),
         relay: program.clone(),
+        plumage: program
+            .ancestors()
+            .map(|built| built.join("plumage"))
+            .find(|plumage| plumage.is_file()),
         packages: None,
         definitions: [
             ("scripted", "chosen"),
@@ -113,9 +118,14 @@ fn roost(server: &str, home: &str, pids: &str) -> Result<(), Fault> {
         let stop = async {
             asked.recv().await;
         };
-        run(options, FakeForge::agreeing(), stop)
-            .await
-            .map_err(fault)
+        run(
+            options,
+            FakeForge::agreeing(),
+            FakeGovernor::default(),
+            stop,
+        )
+        .await
+        .map_err(fault)
     })
 }
 
@@ -286,10 +296,53 @@ fn submit_uncommitted(tools: &Value, _pids: &Path, _prompt: &str) -> io::Result<
         fs::write("cache.ignored", "ignored\n")?;
         plumage.call(
             "submit",
-            &json!({ "summary": "Finished without git commit." }),
+            &json!({ "summary": "Finished without git commit.", "commit": "feat: write the draft" }),
         )?;
     }
     plumage.process.kill()
+}
+
+fn plumage(pids: &Path, file: &str, args: &[&str]) -> io::Result<()> {
+    let ran = Command::new("plumage").args(args).output()?;
+    let said = format!(
+        "{}\n{}{}",
+        ran.status.success(),
+        String::from_utf8_lossy(&ran.stdout),
+        String::from_utf8_lossy(&ran.stderr)
+    );
+    fs::write(pids.join(file), said)
+}
+
+fn design(tools: &Value, pids: &Path, _prompt: &str) -> io::Result<()> {
+    let mut plumage_tools = Tools::start(tools)?;
+    if let Ok(told) = plumage_tools.call("whoami", &json!({})) {
+        note(pids, "designer-told", &told)?;
+    }
+    plumage(pids, "designer-board", &["board"])?;
+    plumage(
+        pids,
+        "designer-edit",
+        &[
+            "edit",
+            "draft",
+            "--outcome",
+            "The draft is finished and read aloud.",
+        ],
+    )?;
+    plumage(
+        pids,
+        "designer-claim",
+        &["claim", "draft", "--as", "designer"],
+    )?;
+    plumage(pids, "designer-repos", &["repo", "list"])?;
+    plumage_tools.call(
+        "reply",
+        &json!({
+            "text": "I changed the draft so that it is read aloud too.",
+            "file_under": { "title": "Reading aloud" }
+        }),
+    )?;
+    plumage_tools.process.kill()
 }
 
 fn git(args: &[&str]) -> io::Result<()> {

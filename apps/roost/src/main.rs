@@ -5,8 +5,8 @@ use clap::Parser;
 use plumage_client_acp::{BadDefinitions, shipped_definitions};
 use plumage_client_app::{Pace, full_reason};
 use plumage_client_control::default_home;
-use plumage_client_github::GithubForge;
-use plumage_roost::{Options, RunError, run};
+use plumage_client_systemd::SystemdGovernor;
+use plumage_roost::{Forges, Options, RunError, run};
 use tokio::signal::unix::{Signal, SignalKind, signal};
 
 #[derive(Debug, Parser)]
@@ -29,6 +29,11 @@ struct Args {
         help = "The plumage-relay program; the one beside this if left out"
     )]
     relay: Option<PathBuf>,
+    #[arg(
+        long,
+        help = "The plumage program that designers run; the one beside this if left out"
+    )]
+    plumage: Option<PathBuf>,
     #[arg(
         long,
         help = "The folder with Homebrew's packages; a harness that Plumage packages is taken \
@@ -74,10 +79,17 @@ fn start(args: Args) -> Result<(), StartError> {
             .map_err(StartError::Path)?
             .with_file_name("plumage-relay"),
     };
+    let plumage = match args.plumage {
+        Some(plumage) => plumage,
+        None => std::env::current_exe()
+            .map_err(StartError::Path)?
+            .with_file_name("plumage"),
+    };
     let options = Options {
         server: args.server,
         home: std::path::absolute(home).map_err(StartError::Path)?,
         relay: std::path::absolute(relay).map_err(StartError::Path)?,
+        plumage: Some(std::path::absolute(plumage).map_err(StartError::Path)?),
         packages: args
             .packages
             .map(std::path::absolute)
@@ -94,9 +106,14 @@ fn start(args: Args) -> Result<(), StartError> {
             interrupt: listen(SignalKind::interrupt())?,
             hang_up: listen(SignalKind::hangup())?,
         };
-        run(options, GithubForge::new(), asked.any())
-            .await
-            .map_err(StartError::Run)
+        run(
+            options,
+            Forges::default(),
+            SystemdGovernor::default(),
+            asked.any(),
+        )
+        .await
+        .map_err(StartError::Run)
     })
 }
 

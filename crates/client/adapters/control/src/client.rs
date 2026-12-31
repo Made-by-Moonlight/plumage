@@ -1,10 +1,11 @@
 use std::io::ErrorKind;
+use std::num::NonZeroU32;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use plumage_client_app::{
-    GitIdentity, PlumeSetup, Removed, RepoSource, RoostControl, RoostControlError, RoostStatus,
-    Toolchain, Transcript, UnsavedWork,
+    Enforcement, GitIdentity, PlumeSetup, Removed, RepoSource, ResourceLimit, RoostControl,
+    RoostControlError, RoostStatus, Toolchain, Transcript, UnsavedWork,
 };
 use plumage_kernel::{CheckCommand, Fault, PlumeName, RepoName, UnixMillis};
 use tokio::io::BufReader;
@@ -15,6 +16,7 @@ use crate::wire::{self, Reply, Request, WireError};
 use crate::{SOCKET, run_folder};
 
 const TO_ANSWER: Duration = Duration::from_mins(1);
+const TO_LOOK_AT_A_REPO: Duration = Duration::from_mins(10);
 
 #[derive(Debug, Clone)]
 pub struct RoostSocket {
@@ -37,6 +39,14 @@ impl RoostSocket {
     }
 
     async fn ask(&self, request: &Request) -> Result<Reply, RoostControlError> {
+        self.ask_within(request, TO_ANSWER).await
+    }
+
+    async fn ask_within(
+        &self,
+        request: &Request,
+        limit: Duration,
+    ) -> Result<Reply, RoostControlError> {
         let stream = UnixStream::connect(&self.path).await.map_err(|error| {
             if matches!(
                 error.kind(),
@@ -48,7 +58,7 @@ impl RoostSocket {
             }
         })?;
         let (from, mut to) = stream.into_split();
-        let answered = timeout(TO_ANSWER, async {
+        let answered = timeout(limit, async {
             wire::send(&mut to, request).await?;
             wire::receive::<Reply>(&mut BufReader::new(from)).await
         });
@@ -58,8 +68,10 @@ impl RoostSocket {
             reply @ (Reply::Done
             | Reply::Plumes { .. }
             | Reply::Watching { .. }
+            | Reply::Findings { .. }
             | Reply::Removed { .. }
-            | Reply::StillRemoving { .. }) => Ok(reply),
+            | Reply::StillRemoving { .. }
+            | Reply::Enforcement(_)) => Ok(reply),
         }
     }
 
@@ -68,6 +80,8 @@ impl RoostSocket {
             Reply::Done => Ok(()),
             Reply::Plumes { .. }
             | Reply::Watching { .. }
+            | Reply::Enforcement(_)
+            | Reply::Findings { .. }
             | Reply::Removed { .. }
             | Reply::StillRemoving { .. }
             | Reply::Refused { .. } => Err(failed(WrongAnswer)),
@@ -87,6 +101,27 @@ impl RoostControl for RoostSocket {
     async fn add_repo(&self, repo: &RepoSource) -> Result<(), RoostControlError> {
         self.order(&Request::RepoAdd(wire::WireRepo::of(repo)))
             .await
+    }
+
+    async fn check_repo(
+        &self,
+        repo: &RepoSource,
+        near: Option<&Path>,
+    ) -> Result<Vec<String>, RoostControlError> {
+        let request = Request::RepoCheck {
+            repo: wire::WireRepo::of(repo),
+            near: near.map(|folder| folder.to_string_lossy().into_owned()),
+        };
+        match self.ask_within(&request, TO_LOOK_AT_A_REPO).await? {
+            Reply::Findings { lines } => Ok(lines),
+            Reply::Done
+            | Reply::Plumes { .. }
+            | Reply::Watching { .. }
+            | Reply::Enforcement(_)
+            | Reply::Removed { .. }
+            | Reply::StillRemoving { .. }
+            | Reply::Refused { .. } => Err(failed(WrongAnswer)),
+        }
     }
 
     async fn remove_repo(&self, name: &RepoName) -> Result<(), RoostControlError> {
@@ -111,16 +146,23 @@ impl RoostControl for RoostSocket {
             Reply::Plumes {
                 paused,
                 plumes,
+                designer,
                 advice,
                 toolchain,
                 identity,
                 repos,
+                work_limit,
+                resource_limit,
+                enforcement,
             } => Ok(RoostStatus {
                 paused: paused.map(UnixMillis::new),
                 plumes: plumes
                     .into_iter()
                     .map(|plume| plume.parse().map_err(failed))
                     .collect::<Result<_, _>>()?,
+                designer: designer
+                    .map(|plume| plume.parse().map_err(failed))
+                    .transpose()?,
                 advice,
                 toolchain: toolchain.parse().map_err(failed)?,
                 identity: identity
@@ -131,9 +173,17 @@ impl RoostControl for RoostSocket {
                     .into_iter()
                     .map(|repo| repo.parse().map_err(failed))
                     .collect::<Result<_, _>>()?,
+                work_limit: wire::work_limit(work_limit).map_err(failed)?,
+                resource_limit: resource_limit
+                    .map(wire::WireResources::parse)
+                    .transpose()
+                    .map_err(failed)?,
+                enforcement: enforcement.map(wire::WireEnforcement::parse),
             }),
             Reply::Done
             | Reply::Watching { .. }
+            | Reply::Enforcement(_)
+            | Reply::Findings { .. }
             | Reply::Removed { .. }
             | Reply::StillRemoving { .. }
             | Reply::Refused { .. } => Err(failed(WrongAnswer)),
@@ -144,17 +194,55 @@ impl RoostControl for RoostSocket {
         self.order(&Request::Pause).await
     }
 
-    async fn pause_design(&self) -> Result<(), RoostControlError> {
-        self.order(&Request::PauseDesign).await
-    }
-
     async fn resume(&self) -> Result<(), RoostControlError> {
         self.order(&Request::Resume).await
+    }
+
+    async fn set_intake_closed(&self, closed: bool) -> Result<(), RoostControlError> {
+        let request = if closed {
+            Request::CloseIntake
+        } else {
+            Request::OpenIntake
+        };
+        self.order(&request).await
+    }
+
+    async fn set_design_closed(&self, closed: bool) -> Result<(), RoostControlError> {
+        let request = if closed {
+            Request::CloseDesign
+        } else {
+            Request::OpenDesign
+        };
+        self.order(&request).await
     }
 
     async fn set_toolchain(&self, toolchain: &Toolchain) -> Result<(), RoostControlError> {
         let stored = wire::StoredToolchain::of(toolchain);
         self.order(&Request::Toolchain(stored)).await
+    }
+
+    async fn set_work_limit(&self, limit: Option<NonZeroU32>) -> Result<(), RoostControlError> {
+        let limit = limit.map(NonZeroU32::get);
+        self.order(&Request::WorkLimit { limit }).await
+    }
+
+    async fn set_resource_limit(
+        &self,
+        limit: Option<ResourceLimit>,
+    ) -> Result<Enforcement, RoostControlError> {
+        let request = Request::ResourceLimit {
+            limit: limit.map(wire::WireResources::of),
+        };
+        match self.ask(&request).await? {
+            Reply::Enforcement(held) => Ok(held.parse()),
+            Reply::Done
+            | Reply::Plumes { .. }
+            | Reply::Watching { .. }
+            | Reply::Findings { .. }
+            | Reply::Removed { .. }
+            | Reply::StillRemoving { .. }
+            | Reply::Refused { .. } => Err(failed(WrongAnswer)),
+        }
     }
 
     async fn set_identity(
@@ -165,16 +253,47 @@ impl RoostControl for RoostSocket {
         self.order(&Request::identity(plume, identity)).await
     }
 
+    async fn read_session(
+        &self,
+        plume: &PlumeName,
+        began: UnixMillis,
+    ) -> Result<Transcript, RoostControlError> {
+        let plume = plume.to_string();
+        let began = began.get();
+        match self.ask(&Request::ReadSession { plume, began }).await? {
+            Reply::Watching { moments } => Ok(Reply::transcript(moments)),
+            Reply::Done
+            | Reply::Plumes { .. }
+            | Reply::Enforcement(_)
+            | Reply::Findings { .. }
+            | Reply::Removed { .. }
+            | Reply::StillRemoving { .. }
+            | Reply::Refused { .. } => Err(failed(WrongAnswer)),
+        }
+    }
+
     async fn watch(&self, plume: &PlumeName) -> Result<Transcript, RoostControlError> {
         let plume = plume.to_string();
         match self.ask(&Request::Watch { plume }).await? {
             Reply::Watching { moments } => Ok(Reply::transcript(moments)),
             Reply::Done
             | Reply::Plumes { .. }
+            | Reply::Enforcement(_)
+            | Reply::Findings { .. }
             | Reply::Removed { .. }
             | Reply::StillRemoving { .. }
             | Reply::Refused { .. } => Err(failed(WrongAnswer)),
         }
+    }
+
+    async fn pause_plume(&self, plume: &PlumeName) -> Result<(), RoostControlError> {
+        let plume = plume.to_string();
+        self.order(&Request::PausePlume { plume }).await
+    }
+
+    async fn resume_plume(&self, plume: &PlumeName) -> Result<(), RoostControlError> {
+        let plume = plume.to_string();
+        self.order(&Request::ResumePlume { plume }).await
     }
 
     async fn retry(&self, plume: &PlumeName) -> Result<(), RoostControlError> {
@@ -190,9 +309,12 @@ impl RoostControl for RoostSocket {
         match self.ask(&Request::remove(plume, unsaved)).await? {
             Reply::Removed { notes } => Ok(Removed::Gone { notes }),
             Reply::StillRemoving { waiting, notes } => Ok(Removed::GoesOn { waiting, notes }),
-            Reply::Done | Reply::Plumes { .. } | Reply::Watching { .. } | Reply::Refused { .. } => {
-                Err(failed(WrongAnswer))
-            }
+            Reply::Done
+            | Reply::Plumes { .. }
+            | Reply::Watching { .. }
+            | Reply::Enforcement(_)
+            | Reply::Findings { .. }
+            | Reply::Refused { .. } => Err(failed(WrongAnswer)),
         }
     }
 }

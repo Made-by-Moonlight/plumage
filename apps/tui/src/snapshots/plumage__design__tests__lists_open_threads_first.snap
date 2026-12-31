@@ -1,9 +1,0 @@
----
-source: apps/tui/src/design.rs
-expression: threads_text(&view)
----
-1 design thread is open. Print one with `plumage thread ID`.
-  token-lives                      Token lives
-      active 30 s ago, 1 decision, 1 draft, 1 on the board
-  old-idea                         Token lives
-      closed by ana, 1 decision, 1 draft, 1 on the board
