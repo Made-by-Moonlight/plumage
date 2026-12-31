@@ -358,6 +358,8 @@ impl<P: RoostPorts> Desk<P> {
 pub(super) struct Signs {
     /// The commits whose failed pull request checks were run again, which is done once.
     pub rerun: HashSet<CommitId>,
+    /// The commits of work held for a person whose checks were seen passing, which are not read again.
+    pub held_green: HashSet<CommitId>,
     /// The commits and the commands of a project's gate that passed on them.
     pub ran: HashSet<(CommitId, CheckCommand)>,
     /// The commits without any reported check, and since when each was seen so.
