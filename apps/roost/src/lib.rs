@@ -7,17 +7,21 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use plumage_client_acp::{AcpHarnesses, Programs, ShellChecks};
+use plumage_client_acp::{
+    AcpHarnesses, CheckLimits, Confinement, Limits as SessionLimits, Programs, ShellChecks,
+};
 use plumage_client_api::{BadServerUrl, GrpcBoardApi};
 use plumage_client_app::{
     Forge, HarnessDefinition, LoadRecordError, Pace, PlumageCommand, ResourceGovernor, Roost,
-    full_reason,
+    Sandbox, SandboxError, full_reason,
 };
 use plumage_client_browser::Browsers;
+use plumage_client_bubblewrap::Bubblewrap;
 use plumage_client_control::{SOCKET, run_folder, serve};
 use plumage_client_git::{GitWorkspaces, Identity, Limits};
 use plumage_client_mcp::{Door, OpenDoorError, PrivateFolder};
 use plumage_client_records::RecordFiles;
+use plumage_client_seatbelt::Seatbelt;
 
 pub use forges::Forges;
 use ports::{Outside, SystemClock};
@@ -55,8 +59,39 @@ pub enum RunError {
     },
     #[error("could not use the workspaces folder")]
     Workspaces(#[source] io::Error),
+    #[error(
+        "agents and checks cannot be confined on this machine, and they do not run without it; on Linux install bubblewrap and allow user namespaces"
+    )]
+    Unconfined(#[source] SandboxError),
     #[error("did not start, so that nothing is lost")]
     Records(#[source] LoadRecordError),
+}
+
+const TOOL_FOLDERS: [&str; 7] = [
+    ".rustup",
+    ".local/share/mise",
+    ".nvm",
+    ".volta",
+    ".pyenv",
+    ".bun",
+    ".local/share/pnpm",
+];
+
+fn confinement(home: &Path, user_home: &Path) -> Result<Confinement, RunError> {
+    let sandbox: Arc<dyn Sandbox> = if cfg!(target_os = "macos") {
+        Arc::new(Seatbelt::found().map_err(RunError::Unconfined)?)
+    } else {
+        Arc::new(Bubblewrap::found().map_err(RunError::Unconfined)?)
+    };
+    let confinement = Confinement::new(sandbox, user_home)
+        .with_build_output([home.join("cache")])
+        .with_tools(TOOL_FOLDERS.map(|folder| user_home.join(folder)));
+    confinement.check(home).map_err(RunError::Unconfined)?;
+    Ok(confinement)
+}
+
+fn account_home(from_environment: Option<PathBuf>, roost_home: &Path) -> PathBuf {
+    from_environment.unwrap_or_else(|| roost_home.to_path_buf())
 }
 
 fn shared_cache(mut pace: Pace, home: &Path) -> Pace {
@@ -115,6 +150,8 @@ pub async fn run<F: Forge + 'static, G: ResourceGovernor + 'static>(
         Limits::default(),
     )
     .map_err(RunError::Workspaces)?;
+    let user_home = account_home(variable("HOME"), &home);
+    let confinement = confinement(&home, &user_home)?;
     let programs = Programs::new(packages);
     let surroundings = Surroundings {
         programs: programs.clone(),
@@ -129,8 +166,9 @@ pub async fn run<F: Forge + 'static, G: ResourceGovernor + 'static>(
     let outside = Outside {
         board,
         workspaces,
-        harnesses: AcpHarnesses::default().with_programs(programs),
-        checks: ShellChecks::default(),
+        harnesses: AcpHarnesses::new(SessionLimits::default(), confinement.clone())
+            .with_programs(programs),
+        checks: ShellChecks::new(CheckLimits::default(), confinement),
         forge,
         pictures: Browsers::new(
             home.join("browser"),
@@ -167,4 +205,21 @@ pub async fn run<F: Forge + 'static, G: ResourceGovernor + 'static>(
     eprintln!("plumage-roost: stopping; claims and workspaces stay as they are");
     running.stop().await;
     Ok(())
+}
+
+#[cfg(test)]
+mod account_home_tests {
+    use std::path::{Path, PathBuf};
+
+    use super::account_home;
+
+    #[test]
+    fn a_roost_without_a_home_variable_still_starts_and_uses_its_own_folder() {
+        let own = Path::new("/roost/home");
+        assert_eq!(account_home(None, own), own);
+        assert_eq!(
+            account_home(Some(PathBuf::from("/home/me")), own),
+            Path::new("/home/me")
+        );
+    }
 }

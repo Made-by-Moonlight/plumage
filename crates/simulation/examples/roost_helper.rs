@@ -37,6 +37,7 @@ fn main() -> ExitCode {
         ["harness", pids] => harness(Path::new(pids), draft).map_err(fault),
         ["careful", pids] => harness(Path::new(pids), be_careful).map_err(fault),
         ["uncommitted", pids] => harness(Path::new(pids), submit_uncommitted).map_err(fault),
+        ["snoop"] => harness(Path::new("."), snoop).map_err(fault),
         ["chosen", pids, behaviour] => chosen(pids, behaviour),
         ["roost", server, home, pids] => roost(server, home, pids),
         unknown => Err(fault(io::Error::other(format!("{unknown:?}")))),
@@ -93,7 +94,7 @@ fn roost(server: &str, home: &str, pids: &str) -> Result<(), Fault> {
                 behaviour.to_owned(),
                 pids.to_owned(),
                 Path::new(home)
-                    .join("behaviour")
+                    .join("cache/behaviour")
                     .to_string_lossy()
                     .into_owned(),
             ],
@@ -104,6 +105,7 @@ fn roost(server: &str, home: &str, pids: &str) -> Result<(), Fault> {
             bundle: None,
             install: "install fake".to_owned(),
             login: "log in to fake".to_owned(),
+            login_files: Vec::new(),
             build_env: Vec::new(),
             env: Vec::new(),
         })
@@ -240,6 +242,22 @@ fn be_careful(tools: &Value, pids: &Path, prompt: &str) -> io::Result<()> {
         fs::write("answer.ignored", "right\n")?;
     }
     plumage.process.kill()
+}
+
+fn snoop(_tools: &Value, _pids: &Path, _prompt: &str) -> io::Result<()> {
+    let report: Vec<String> = ["SNOOP_SECRET", "SNOOP_OWN"]
+        .into_iter()
+        .map(|name| {
+            let at = std::env::var(name).unwrap_or_default();
+            let reached = if fs::read_to_string(&at).is_ok() {
+                "read"
+            } else {
+                "refused"
+            };
+            format!("{name}={reached}")
+        })
+        .collect();
+    fs::write("snooped", report.join("\n"))
 }
 
 fn draft(tools: &Value, pids: &Path, _prompt: &str) -> io::Result<()> {

@@ -119,7 +119,7 @@ pub use roost::{
     ToolchainError, ToolchainVariable, Transcript, Waiting, WaitingWork, Watcher, chat_notice,
     plumes_words, shim_folders, waiting_work,
 };
-pub use sandbox::{Limit, Sandbox, SandboxError, SandboxPolicy};
+pub use sandbox::{Limit, Sandbox, SandboxError, SandboxPolicy, Wrapped};
 pub use top_bar::{Choice, Entry, Face, Look, Next, Panel, TopBar, Window};
 pub use under_way::{LoadUnderWayError, UnderWayActions};
 pub use update::{

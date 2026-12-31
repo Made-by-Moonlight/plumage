@@ -1,4 +1,5 @@
 use std::env;
+use std::ffi::OsString;
 use std::io;
 use std::os::fd::OwnedFd;
 use std::os::unix::process::ExitStatusExt;
@@ -17,6 +18,7 @@ use tokio::process::Command;
 use tokio::task::JoinSet;
 use tokio::time::sleep;
 
+use crate::confinement::{Confinement, Launch};
 use crate::leash::{LaunchError, Leash, Tail, with_toolchain};
 use crate::lookup::ProgramsOnPath;
 
@@ -39,9 +41,10 @@ impl Default for CheckLimits {
     }
 }
 
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone)]
 pub struct ShellChecks {
     limits: CheckLimits,
+    confinement: Confinement,
 }
 
 enum Happened {
@@ -71,8 +74,11 @@ fn end_of(status: ExitStatus) -> CheckEnd {
 }
 
 impl ShellChecks {
-    pub fn new(limits: CheckLimits) -> Self {
-        Self { limits }
+    pub fn new(limits: CheckLimits, confinement: Confinement) -> Self {
+        Self {
+            limits,
+            confinement,
+        }
     }
 
     fn space_left(folder: &Path) -> Result<u64, RunCheckError> {
@@ -89,24 +95,19 @@ impl ShellChecks {
     }
 }
 
-fn command_for(order: &CheckOrder) -> io::Result<(Command, Receiver)> {
-    let (output, input) = io::pipe()?;
-    let output = Receiver::from_owned_fd(OwnedFd::from(output))?;
-    let mut command = Command::new("sh");
-    command
-        .arg("-c")
-        .arg(order.command.as_str())
-        .current_dir(&order.folder)
-        .stdin(Stdio::null())
-        .stdout(input.try_clone()?)
-        .stderr(input);
-    with_toolchain(&mut command, &order.toolchain);
+fn configure(
+    command: &mut Command,
+    order: &CheckOrder,
+    printed: io::PipeWriter,
+    errors: io::PipeWriter,
+) {
+    command.stdin(Stdio::null()).stdout(printed).stderr(errors);
+    with_toolchain(command, &order.toolchain);
     for (name, _) in env::vars_os() {
         if name.to_string_lossy().starts_with(OWN_VARIABLES) {
             command.env_remove(name);
         }
     }
-    Ok((command, output))
 }
 
 impl CheckRunner for ShellChecks {
@@ -123,13 +124,30 @@ impl CheckRunner for ShellChecks {
             return Err(RunCheckError::BadFolder(order.folder.clone()));
         }
         self.look_for_space(&order.folder)?;
-        let (mut command, output) = command_for(order).map_err(cannot)?;
-        let (leash, mut child, lookout) =
-            Leash::launch(&mut command, witness).map_err(|error| match error {
-                LaunchError::Cannot(why) => RunCheckError::CannotLaunch(why),
-                LaunchError::NotRecorded(why) => RunCheckError::NotRecorded(why),
-            })?;
-        drop(command);
+        let (output, input) = io::pipe().map_err(cannot)?;
+        let output = Receiver::from_owned_fd(OwnedFd::from(output)).map_err(cannot)?;
+        let arguments: [OsString; 2] = ["-c".into(), order.command.as_str().into()];
+        let to_run = Launch {
+            workspace: &order.folder,
+            toolchain: &order.toolchain,
+            login_files: &[],
+            mcp_servers: &[],
+            command: None,
+            program: Path::new("sh"),
+            arguments: &arguments,
+        };
+        let errors = input.try_clone().map_err(cannot)?;
+        let (leash, mut child, lookout) = Leash::launch(
+            &self.confinement,
+            &to_run,
+            |command| configure(command, order, input, errors),
+            witness,
+        )
+        .map_err(|error| match error {
+            LaunchError::Cannot(why) => RunCheckError::CannotLaunch(why),
+            LaunchError::Confined(why) => RunCheckError::LimitNotApplied(why),
+            LaunchError::NotRecorded(why) => RunCheckError::NotRecorded(why),
+        })?;
         let printed = Arc::new(Tail::of(KEPT_BYTES));
         let mut reading = JoinSet::new();
         reading.spawn({

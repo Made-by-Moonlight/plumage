@@ -7,8 +7,8 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use plumage_client_app::{
-    ASKED_BY_VARIABLE, CommandAccess, GitIdentity, KnownProcess, SaveRecordError, SessionMarker,
-    SessionWitness, StopSessionError, Toolchain,
+    ASKED_BY_VARIABLE, CommandAccess, GitIdentity, KnownProcess, SandboxError, SaveRecordError,
+    SessionMarker, SessionWitness, StopSessionError, Toolchain,
 };
 use plumage_kernel::Fault;
 use tokio::io::{AsyncRead, AsyncReadExt};
@@ -16,6 +16,7 @@ use tokio::process::{Child, Command};
 use tokio::sync::Notify;
 use tokio::time::{interval, timeout};
 
+use crate::confinement::{Confinement, Launch};
 use crate::process::{Marker, ProcessTree, Survivors};
 
 const PATH: &str = "PATH";
@@ -152,6 +153,7 @@ impl Drop for Leash {
 
 pub enum LaunchError {
     Cannot(Fault),
+    Confined(SandboxError),
     NotRecorded(SaveRecordError),
 }
 
@@ -167,12 +169,18 @@ pub struct Lookout {
 
 impl Leash {
     pub fn launch(
-        command: &mut Command,
+        confinement: &Confinement,
+        launch: &Launch<'_>,
+        configure: impl FnOnce(&mut Command),
         witness: Arc<dyn SessionWitness>,
     ) -> Result<(Self, Child, Lookout), LaunchError> {
         let marker = Marker::unique();
         let scratch = Scratch::create(marker.recorded())
             .map_err(|error| LaunchError::Cannot(Fault::new(error)))?;
+        let mut command = confinement
+            .command(launch, &scratch.0)
+            .map_err(LaunchError::Confined)?;
+        configure(&mut command);
         command.env(TEMP, &scratch.0);
         witness
             .starting(marker.recorded())

@@ -118,6 +118,21 @@ mod confinement {
     }
 
     #[test]
+    fn system_folders_named_as_tools_are_already_there_even_when_they_are_links() {
+        let Some(bubblewrap) = available() else {
+            return;
+        };
+        let workspace = tempfile::tempdir().expect("workspace");
+        let mut policy = policy(workspace.path());
+        policy.tools = ["/bin", "/usr/bin", "/sbin", "/usr/sbin", "/lib"]
+            .into_iter()
+            .map(Into::into)
+            .collect();
+
+        assert!(shell(&bubblewrap, &policy, "ls /bin > /dev/null"));
+    }
+
+    #[test]
     fn relative_paths_are_a_limit_not_applied() {
         let Ok(bubblewrap) = Bubblewrap::found() else {
             return;
@@ -134,5 +149,31 @@ mod confinement {
                 ..
             })
         ));
+    }
+
+    #[test]
+    fn a_path_without_bubblewrap_still_finds_the_one_the_system_has() {
+        let system = ["/usr/bin", "/bin", "/usr/local/bin"]
+            .iter()
+            .map(|folder| Path::new(folder).join("bwrap"))
+            .find(|candidate| candidate.is_file());
+        let Some(system) = system else {
+            let nothing = Bubblewrap::found_in(Some(OsString::new().as_os_str()));
+            assert!(matches!(nothing, Err(SandboxError::Unsupported)));
+            return;
+        };
+        let empty = tempfile::tempdir().expect("folder");
+        let found = Bubblewrap::found_in(Some(empty.path().as_os_str())).expect("found");
+        assert_eq!(found, Bubblewrap::at(system));
+        assert_eq!(Bubblewrap::found_in(None).expect("found"), found);
+    }
+
+    #[test]
+    fn a_bubblewrap_on_the_path_is_taken_before_the_system_one() {
+        let folder = tempfile::tempdir().expect("folder");
+        let own = folder.path().join("bwrap");
+        fs::write(&own, "").expect("write");
+        let found = Bubblewrap::found_in(Some(folder.path().as_os_str())).expect("found");
+        assert_eq!(found, Bubblewrap::at(own));
     }
 }

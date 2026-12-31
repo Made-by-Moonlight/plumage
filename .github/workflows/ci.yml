@@ -20,5 +20,13 @@ jobs:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
+      - name: Let bubblewrap make user namespaces
+        run: |
+          sudo apt-get install -y bubblewrap
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          if [[ -e /proc/sys/kernel/apparmor_restrict_unprivileged_unconfined ]]; then
+            sudo sysctl -w kernel.apparmor_restrict_unprivileged_unconfined=0
+          fi
+          bwrap --ro-bind / / --unshare-pid --die-with-parent -- /usr/bin/env true
       - uses: jdx/mise-action@v2
       - run: just ci
