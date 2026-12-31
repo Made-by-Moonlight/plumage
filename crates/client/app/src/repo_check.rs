@@ -8,6 +8,9 @@ use crate::{Forge as _, RepoSource, RoostPorts, Workspaces as _};
 /// what is missing and what to do about it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum RepoProblem {
+    /// The remote could not be reached from this machine, for lack of a network or a host that
+    /// answers. It is tried again soon.
+    NoConnection(String),
     /// The remote did not let this machine read it.
     CannotRead(String),
     /// The remote lets this machine read but not write.
@@ -24,9 +27,18 @@ pub enum RepoProblem {
 }
 
 impl RepoProblem {
+    /// Whether the problem is only that the remote could not be reached yet.
+    pub fn is_no_connection(&self) -> bool {
+        matches!(self, Self::NoConnection(_))
+    }
+
     /// One line for a person, ending in what to do.
     pub fn line(&self) -> String {
         match self {
+            Self::NoConnection(why) => format!(
+                "there is no connection to the remote's host: {}; it is tried again soon",
+                one_line(why)
+            ),
             Self::CannotRead(why) => format!(
                 "the remote cannot be read: {}; log in to its host, or fix the address",
                 one_line(why)
@@ -102,6 +114,7 @@ mod tests {
     #[test]
     fn every_problem_is_one_line_with_what_to_do() {
         let problems = [
+            RepoProblem::NoConnection("fatal:\nCould not resolve host".to_owned()),
             RepoProblem::CannotRead("fatal:\nno login".to_owned()),
             RepoProblem::CannotWrite("denied".to_owned()),
             RepoProblem::HostCannotFinish("nothing logged in".to_owned()),

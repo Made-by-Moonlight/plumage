@@ -26,6 +26,41 @@ async fn a_remote_that_cannot_be_reached_is_said_not_accepted() {
 }
 
 #[tokio::test]
+async fn a_remote_that_nothing_answers_is_said_to_have_no_connection() {
+    let bench = Bench::new();
+    let port = std::net::TcpListener::bind("127.0.0.1:0")
+        .unwrap()
+        .local_addr()
+        .unwrap()
+        .port();
+    let address = format!("http://127.0.0.1:{port}/x.git");
+    let found = Workspaces::inspect(&bench.workspaces, &super::bench::repo_at(&address), None)
+        .await
+        .unwrap();
+    assert!(
+        matches!(found.as_slice(), [RepoProblem::NoConnection(_)]),
+        "{found:?}"
+    );
+    assert!(found[0].line().starts_with("there is no connection"));
+    assert!(!found[0].line().contains("log in"));
+}
+
+#[tokio::test]
+async fn a_remote_whose_name_cannot_be_resolved_is_said_to_have_no_connection() {
+    let bench = Bench::new();
+    let address = "http://plumage-no-such-host.invalid/x.git";
+    let found = Workspaces::inspect(&bench.workspaces, &super::bench::repo_at(address), None)
+        .await
+        .unwrap();
+    assert!(
+        matches!(found.as_slice(), [RepoProblem::NoConnection(_)]),
+        "{found:?}"
+    );
+    assert!(found[0].line().starts_with("there is no connection"));
+    assert!(!found[0].line().contains("log in"));
+}
+
+#[tokio::test]
 async fn a_checkout_of_the_same_remote_that_is_ahead_says_by_how_many_commits() {
     let bench = Bench::new();
     let remote = bench.remote();
