@@ -394,6 +394,8 @@ void main() {
     );
 
     expect(find.text('3 working now'), findsOneWidget);
+    final link = tester.widget<Text>(find.text('3 working now'));
+    expect(link.style?.decoration, TextDecoration.underline);
     await tester.tap(find.text('3 working now'));
     await tester.pump();
     expect(find.text('Plumes'), findsWidgets);
@@ -505,6 +507,26 @@ void main() {
       },
     );
   }
+
+  testWidgets('the header is as tall as the design draws it', (tester) async {
+    await shown(
+      tester,
+      underWayOf([
+        project('Plumage', [moving]),
+      ], working: 3),
+    );
+
+    final bar = tester.getRect(
+      find
+          .ancestor(
+            of: find.text('Find a plume, item or decision'),
+            matching: find.byType(Container),
+          )
+          .last,
+    );
+    expect(bar.top, 0);
+    expect(bar.height, 60);
+  });
 
   testWidgets('sixty features in five projects stay readable', (tester) async {
     final projects = [

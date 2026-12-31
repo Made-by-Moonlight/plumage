@@ -14,27 +14,46 @@ const CACHE_WRAPPER: &str = "RUSTC_WRAPPER";
 const CACHE_PROGRAM: &str = "sccache";
 
 const BUILD_JOBS: &str = "CARGO_BUILD_JOBS";
+const DEBUG_INFO: [&str; 2] = ["CARGO_PROFILE_DEV_DEBUG", "CARGO_PROFILE_TEST_DEBUG"];
+/// Leaves out the debug information. Symbols stay, so a panic still names where it was raised, but
+/// a backtrace loses file and line. Line tables alone still took most of the saving's space.
+const NO_DEBUG_INFO: &str = "0";
 
 /// How many times longer than usual work is given while the machine is held to a limit, which is
 /// by default half of it.
 pub(super) const HELD_BACK_SLOWDOWN: u32 = 2;
+
+/// Sets the variables a person has not set in the toolchain, which wins where both name one.
+fn unless_set(
+    toolchain: Toolchain,
+    defaults: impl IntoIterator<Item = (&'static str, String)>,
+) -> Toolchain {
+    let missing: Vec<ToolchainVariable> = defaults
+        .into_iter()
+        .filter(|(name, _)| !toolchain.variables().iter().any(|set| set.name == *name))
+        .map(|(name, value)| ToolchainVariable {
+            name: name.to_owned(),
+            value,
+        })
+        .collect();
+    toolchain.with_variables(missing)
+}
+
+/// Keeps builds from writing debug information that only a debugger reads, unless a person set how
+/// much to keep. Plumes and checks read panics and backtraces; they do not step through programs.
+pub(super) fn with_debug_info(toolchain: Toolchain) -> Toolchain {
+    unless_set(
+        toolchain,
+        DEBUG_INFO.map(|name| (name, NO_DEBUG_INFO.to_owned())),
+    )
+}
 
 /// Tells builds how many cores they have, unless a person set that already.
 pub(super) fn with_build_jobs(toolchain: Toolchain, limit: Option<ResourceLimit>) -> Toolchain {
     let Some(limit) = limit else {
         return toolchain;
     };
-    if toolchain
-        .variables()
-        .iter()
-        .any(|set| set.name == BUILD_JOBS)
-    {
-        return toolchain;
-    }
-    toolchain.with_variables([ToolchainVariable {
-        name: BUILD_JOBS.to_owned(),
-        value: limit.cores.to_string(),
-    }])
+    unless_set(toolchain, [(BUILD_JOBS, limit.cores.to_string())])
 }
 
 impl<P: RoostPorts> Desk<P> {
@@ -43,19 +62,13 @@ impl<P: RoostPorts> Desk<P> {
         let Some(folder) = self.ports.pace().disk.compiler_cache.as_ref() else {
             return toolchain;
         };
-        let shared = [
-            (CACHE_FOLDER, folder.display().to_string()),
-            (CACHE_WRAPPER, CACHE_PROGRAM.to_owned()),
-        ];
-        let missing: Vec<ToolchainVariable> = shared
-            .into_iter()
-            .filter(|(name, _)| !toolchain.variables().iter().any(|set| set.name == *name))
-            .map(|(name, value)| ToolchainVariable {
-                name: name.to_owned(),
-                value,
-            })
-            .collect();
-        toolchain.with_variables(missing)
+        unless_set(
+            toolchain,
+            [
+                (CACHE_FOLDER, folder.display().to_string()),
+                (CACHE_WRAPPER, CACHE_PROGRAM.to_owned()),
+            ],
+        )
     }
 }
 
@@ -179,7 +192,7 @@ pub(super) async fn tidy<P: RoostPorts>(
 mod tests {
     use std::num::{NonZeroU32, NonZeroU64};
 
-    use super::with_build_jobs;
+    use super::{with_build_jobs, with_debug_info};
     use crate::{ResourceLimit, Toolchain, ToolchainVariable};
 
     fn limit(cores: u32) -> ResourceLimit {
@@ -190,12 +203,33 @@ mod tests {
     }
 
     fn jobs(toolchain: &Toolchain) -> Vec<&str> {
+        values_of(toolchain, "CARGO_BUILD_JOBS")
+    }
+
+    fn values_of<'a>(toolchain: &'a Toolchain, name: &str) -> Vec<&'a str> {
         toolchain
             .variables()
             .iter()
-            .filter(|set| set.name == "CARGO_BUILD_JOBS")
+            .filter(|set| set.name == name)
             .map(|set| set.value.as_str())
             .collect()
+    }
+
+    fn said(name: &str, value: &str) -> Toolchain {
+        Toolchain::default().with_variables([ToolchainVariable {
+            name: name.to_owned(),
+            value: value.to_owned(),
+        }])
+    }
+
+    #[test]
+    fn builds_leave_out_debug_info_unless_a_person_said_how_much_to_keep() {
+        let told = with_debug_info(Toolchain::default());
+        assert_eq!(values_of(&told, "CARGO_PROFILE_DEV_DEBUG"), ["0"]);
+        assert_eq!(values_of(&told, "CARGO_PROFILE_TEST_DEBUG"), ["0"]);
+        let kept = with_debug_info(said("CARGO_PROFILE_TEST_DEBUG", "2"));
+        assert_eq!(values_of(&kept, "CARGO_PROFILE_TEST_DEBUG"), ["2"]);
+        assert_eq!(values_of(&kept, "CARGO_PROFILE_DEV_DEBUG"), ["0"]);
     }
 
     #[test]
