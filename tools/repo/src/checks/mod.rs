@@ -6,4 +6,5 @@ pub mod errors;
 pub mod harnesses;
 pub mod manifests;
 pub mod markdown;
+pub mod migrations;
 pub mod rules;
