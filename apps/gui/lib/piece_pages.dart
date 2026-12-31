@@ -758,7 +758,7 @@ class PieceBody extends StatelessWidget {
                 ),
               ),
               Container(
-                width: 420,
+                width: 400,
                 decoration: BoxDecoration(
                   color: colors.panel,
                   border: Border(left: BorderSide(color: colors.line)),
@@ -820,7 +820,7 @@ class StepRow extends StatelessWidget {
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
                 SizedBox(
-                  width: 124,
+                  width: 92,
                   child: Padding(
                     padding: const EdgeInsets.only(top: 12),
                     child: Text(

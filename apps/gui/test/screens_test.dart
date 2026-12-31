@@ -84,6 +84,7 @@ void main() {
         underWay: underWayDesign,
         workView: WorkView.underWay,
         boardDesk: designPiecesDesk(),
+        designSignOffs: 1,
         colors: colors,
       ),
     );
