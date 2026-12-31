@@ -506,6 +506,26 @@ void main() {
     );
   }
 
+  testWidgets('the header is as tall as the design draws it', (tester) async {
+    await shown(
+      tester,
+      underWayOf([
+        project('Plumage', [moving]),
+      ], working: 3),
+    );
+
+    final bar = tester.getRect(
+      find
+          .ancestor(
+            of: find.text('Find a plume, item or decision'),
+            matching: find.byType(Container),
+          )
+          .last,
+    );
+    expect(bar.top, 0);
+    expect(bar.height, 60);
+  });
+
   testWidgets('sixty features in five projects stay readable', (tester) async {
     final projects = [
       for (final name in ['Plumage', 'Ninox', 'Murmur', 'Website', 'Tap'])
