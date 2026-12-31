@@ -429,6 +429,7 @@ void main() {
     addTearDown(tester.view.reset);
     await tester.pumpWidget(app(designSignOffs: 1));
     expect(mark, findsOneWidget);
+    expect(tester.getSize(mark), const Size(8, 8));
 
     await tester.pumpWidget(app(designSignOffs: 0));
     expect(mark, findsNothing);
