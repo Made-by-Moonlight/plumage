@@ -9,8 +9,8 @@ mod confinement {
 
     use plumage_client_acp::{Confinement, Launch};
     use plumage_client_app::{
-        CommandAccess, EnvVar, McpServer, PlumageCommand, RELAY_SOCKET_VARIABLE, SandboxPolicy,
-        Toolchain,
+        CommandAccess, EnvVar, McpServer, OwnCopy, PlumageCommand, RELAY_SOCKET_VARIABLE,
+        SandboxPolicy, Toolchain,
     };
     use plumage_client_testing::FakeSandbox;
     use tempfile::TempDir;
@@ -107,6 +107,7 @@ mod confinement {
         let launch = Launch {
             workspace: &room.folder("workspace"),
             toolchain: &toolchain,
+            own_files: &[],
             login_files: &[],
             login_env: asked.login_env,
             mcp_servers: asked.servers,
@@ -219,7 +220,7 @@ mod confinement {
             .build_output
             .iter()
             .chain(&policy.tools)
-            .chain(&policy.harness_login)
+            .chain(policy.harness_login.iter().map(|own| &own.person))
             .filter(|path| roost.starts_with(path) || path.starts_with(&roost))
             .collect();
         assert_eq!(reached, [&room.at("roost/run/ask.sock")]);
@@ -260,7 +261,7 @@ mod confinement {
     }
 
     #[test]
-    fn a_harness_reaches_the_login_its_variables_name_and_gets_those_variables() {
+    fn a_harness_gets_its_own_copy_of_the_login_folder_its_variable_names_and_that_variable() {
         let room = Room::new();
         let login = room.folder("logins/claude");
         let elsewhere = room.folder("elsewhere");
@@ -277,7 +278,11 @@ mod confinement {
             ..Asked::program(Path::new("/usr/bin/env"))
         };
         let policy = policy(&room, &confinement, &asked);
-        assert_eq!(policy.harness_login, std::slice::from_ref(&login));
+        let own = OwnCopy {
+            person: login.clone(),
+            copy: room.at("scratch/own/0"),
+        };
+        assert_eq!(policy.harness_login, [own]);
         let set = launched(&room, &confinement, &login_env);
         assert_eq!(set("CLAUDE_CONFIG_DIR"), Some(login.into_os_string()));
         assert_eq!(set("UNRELATED_FOLDER"), None);
@@ -292,6 +297,7 @@ mod confinement {
         let launch = Launch {
             workspace: &room.folder("workspace"),
             toolchain: &toolchain,
+            own_files: &[],
             login_files: &[],
             login_env,
             mcp_servers: &[],
@@ -303,6 +309,7 @@ mod confinement {
             .command(&launch, &room.folder("scratch"))
             .unwrap();
         let set: Vec<(OsString, Option<OsString>)> = command
+            .command
             .as_std()
             .get_envs()
             .map(|(name, value)| (name.to_owned(), value.map(OsStr::to_owned)))
@@ -354,7 +361,78 @@ mod confinement {
         assert!(policy.build_output.contains(&caches.join("cargo")));
         assert!(policy.build_output.contains(&caches.join("pub")));
         assert!(policy.tools.contains(&installed));
-        let writable = policy.build_output.iter().chain(&policy.harness_login);
+        let copies = policy.harness_login.iter().map(|own| &own.person);
+        let writable = policy.build_output.iter().chain(copies);
         assert!(!writable.into_iter().any(|path| installed.starts_with(path)));
+    }
+
+    #[test]
+    fn a_login_in_a_folder_its_variable_names_is_copied_in_and_a_renewal_is_written_back() {
+        let room = Room::new();
+        let login = room.folder("logins/claude");
+        std::fs::write(login.join(".credentials.json"), "first").unwrap();
+        std::fs::write(login.join("settings.json"), "persons").unwrap();
+        let confinement = confinement(&room, &[("CLAUDE_CONFIG_DIR", login.as_os_str())]);
+        let toolchain = Toolchain::default();
+        let own_files = [".claude".to_owned()];
+        let login_files = [".claude/.credentials.json".to_owned()];
+        let login_env = ["CLAUDE_CONFIG_DIR".to_owned()];
+        let launch = Launch {
+            workspace: &room.folder("workspace"),
+            toolchain: &toolchain,
+            own_files: &own_files,
+            login_files: &login_files,
+            login_env: &login_env,
+            mcp_servers: &[],
+            command: None,
+            program: Path::new("/usr/bin/env"),
+            arguments: &[],
+        };
+        let mut prepared = confinement
+            .command(&launch, &room.folder("scratch"))
+            .unwrap();
+        let copy = room.at("scratch/own/0");
+        let copied = std::fs::read_to_string(copy.join(".credentials.json")).unwrap();
+        assert_eq!(copied, "first");
+        assert!(!copy.join("settings.json").exists());
+        write(copy.join(".credentials.json"), "renewed").unwrap();
+        write(copy.join("settings.json"), "planted").unwrap();
+        prepared.logins.keep();
+        let kept = std::fs::read_to_string(login.join(".credentials.json")).unwrap();
+        assert_eq!(kept, "renewed");
+        let settings = std::fs::read_to_string(login.join("settings.json")).unwrap();
+        assert_eq!(settings, "persons");
+        write(login.join(".credentials.json"), "renewed by the person").unwrap();
+        prepared.logins.keep();
+        let seen = std::fs::read_to_string(copy.join(".credentials.json")).unwrap();
+        assert_eq!(seen, "renewed by the person");
+    }
+
+    #[test]
+    fn mise_uses_the_cache_as_cargo_home_and_finds_rust_through_the_persons_programs_alone() {
+        let room = Room::new();
+        let caches = room.at("roost/cache");
+        let default = confinement(&room, &[]).with_caches(&caches);
+        let set = launched(&room, &default, &[]);
+        assert_eq!(set("MISE_CARGO_HOME"), Some(caches.join("cargo").into()));
+        assert_eq!(set("CARGO_HOME"), Some(caches.join("cargo").into()));
+        let programs = caches.join("cargo/bin");
+        let persons = room.at("home/.cargo/bin");
+        assert_eq!(std::fs::read_link(&programs).unwrap(), persons);
+        let moved = room.folder("elsewhere/cargo");
+        room.folder("elsewhere/cargo/bin");
+        let named = confinement(&room, &[("CARGO_HOME", moved.as_os_str())]).with_caches(&caches);
+        drop(launched(&room, &named, &[]));
+        assert_eq!(std::fs::read_link(&programs).unwrap(), moved.join("bin"));
+        let policy = policy(&room, &named, &Asked::program(Path::new("/usr/bin/env")));
+        assert!(
+            policy.tools.contains(&moved.join("bin")),
+            "{:?}",
+            policy.tools
+        );
+        assert!(!policy.tools.contains(&moved));
+        let plain = confinement(&room, &[]);
+        let without_caches = launched(&room, &plain, &[]);
+        assert_eq!(without_caches("MISE_CARGO_HOME"), None);
     }
 }

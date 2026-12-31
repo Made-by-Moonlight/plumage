@@ -71,6 +71,7 @@ fn harness_named(name: &str) -> HarnessDefinition {
         bundle: None,
         install: format!("install {name}"),
         login: format!("log in to {name}"),
+        own_files: Vec::new(),
         login_files: Vec::new(),
         login_env: Vec::new(),
         build_env: Vec::new(),

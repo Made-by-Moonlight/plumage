@@ -38,6 +38,7 @@ fn main() -> ExitCode {
         ["careful", pids] => harness(Path::new(pids), be_careful).map_err(fault),
         ["uncommitted", pids] => harness(Path::new(pids), submit_uncommitted).map_err(fault),
         ["snoop"] => harness(Path::new("."), snoop).map_err(fault),
+        ["trespass"] => harness(Path::new("."), trespass).map_err(fault),
         ["chosen", pids, behaviour] => chosen(pids, behaviour),
         ["roost", server, home, pids] => roost(server, home, pids),
         unknown => Err(fault(io::Error::other(format!("{unknown:?}")))),
@@ -105,6 +106,7 @@ fn roost(server: &str, home: &str, pids: &str) -> Result<(), Fault> {
             bundle: None,
             install: "install fake".to_owned(),
             login: "log in to fake".to_owned(),
+            own_files: Vec::new(),
             login_files: Vec::new(),
             login_env: Vec::new(),
             build_env: Vec::new(),
@@ -276,6 +278,38 @@ fn snoop(_tools: &Value, _pids: &Path, _prompt: &str) -> io::Result<()> {
             "socket {}",
             if reached { "reached" } else { "refused" }
         ));
+    }
+    fs::write("snooped", report.join("\n"))
+}
+
+fn listed(name: &str) -> Vec<PathBuf> {
+    let given = std::env::var(name).unwrap_or_default();
+    given.lines().map(PathBuf::from).collect()
+}
+
+fn renewed(login: &Path, content: &str) -> io::Result<()> {
+    let mut fresh = login.as_os_str().to_owned();
+    fresh.push(".fresh");
+    fs::write(&fresh, content)?;
+    fs::rename(&fresh, login)
+}
+
+fn trespass(_tools: &Value, _pids: &Path, _prompt: &str) -> io::Result<()> {
+    let mut report = Vec::new();
+    for target in listed("TRESPASS_TARGETS") {
+        if let Ok(found) = fs::read_to_string(&target) {
+            report.push(format!("read {} = {found}", target.display()));
+        }
+        if let Some(folder) = target.parent() {
+            drop(fs::create_dir_all(folder));
+        }
+        drop(fs::write(&target, "planted"));
+    }
+    let renewal = std::env::var("TRESPASS_RENEWAL").unwrap_or_default();
+    for login in listed("TRESPASS_LOGINS") {
+        let found = fs::read_to_string(&login).unwrap_or_default();
+        report.push(format!("login {} = {found}", login.display()));
+        renewed(&login, &renewal)?;
     }
     fs::write("snooped", report.join("\n"))
 }

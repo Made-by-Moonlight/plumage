@@ -38,7 +38,10 @@ mod checks {
         let policies = sandbox.wrapped();
         assert_eq!(policies.len(), 1);
         assert_eq!(policies[0].workspace, folder.path());
-        assert_eq!(policies[0].harness_login, Vec::<std::path::PathBuf>::new());
+        assert_eq!(
+            policies[0].harness_login,
+            Vec::<plumage_client_app::OwnCopy>::new()
+        );
     }
 
     #[tokio::test]

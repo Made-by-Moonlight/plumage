@@ -4,7 +4,7 @@
 
 Plumage is a swarm orchestrator, a sibling to [ninox](https://github.com/Made-by-Moonlight/ninox). Agents, called plumes, share one board of work and verification items; every verification starts from nothing in a new session, and nothing pushes or merges it yet.
 
-**Agents and checks run sandboxed.** The roost starts each session and check under bubblewrap on Linux or Seatbelt on macOS, and refuses to start without one. They can read and write their workspace, the build cache and their harness's login files, and can run the tools on your `PATH`. Your other files, such as SSH keys and cloud credentials, are out of reach. The network is open. The server trusts whatever name a plume gives, so keep it on your own machine.
+**Agents and checks run sandboxed.** The roost starts each session and check under bubblewrap on Linux or Seatbelt on macOS. Without one it still starts, says why in its log and in `plumage plumes`, and runs no agent or check until one is installed. They can read and write their workspace and the build cache, and can run the tools on your `PATH`, such as those from mise. On Linux, Flutter's own folder takes their writes and throws them away, which needs bubblewrap 0.11 or newer, and each session gets its own empty copy of its harness's folders holding only the login, so it cannot change your settings, hooks, skills, plugins or MCP servers, nor read your sessions; a login it renews is written back to yours. On macOS a session can still write to its harness's folders. Your other files, such as SSH keys and cloud credentials, are out of reach. The network is open. The server trusts whatever name a plume gives, so keep it on your own machine.
 
 ## How it works
 

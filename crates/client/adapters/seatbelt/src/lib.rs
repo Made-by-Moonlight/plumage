@@ -116,11 +116,11 @@ fn subpaths(paths: impl IntoIterator<Item = String>) -> String {
 fn profile(policy: &SandboxPolicy) -> Result<String, SandboxError> {
     let mut readable: Vec<String> = SYSTEM_READABLE.map(String::from).to_vec();
     let mut writable = vec![resolved(Limit::Workspace, &policy.workspace)?];
-    for path in &policy.tools {
+    for path in policy.tools.iter().chain(&policy.changing_tools) {
         readable.push(resolved(Limit::Tools, path)?);
     }
-    for path in &policy.harness_login {
-        writable.push(resolved(Limit::HarnessLogin, path)?);
+    for own in &policy.harness_login {
+        writable.push(resolved(Limit::HarnessLogin, &own.person)?);
     }
     for path in &policy.build_output {
         writable.push(resolved(Limit::BuildOutput, path)?);

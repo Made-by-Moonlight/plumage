@@ -18,10 +18,22 @@ pub struct SandboxPolicy {
     pub workspace: PathBuf,
     /// Where builds may write, outside the workspace.
     pub build_output: Vec<PathBuf>,
-    /// What the harness reads to stay logged in.
-    pub harness_login: Vec<PathBuf>,
+    /// Where the harness keeps its settings, records and login. The program finds its own copy in
+    /// their place, so that nothing it writes there reaches the person's own sessions.
+    pub harness_login: Vec<OwnCopy>,
     /// The folders its tools are installed in, which it may read and run from.
     pub tools: Vec<PathBuf>,
+    /// Tool folders that their tools write to as they start, as Flutter does. The program may
+    /// write there, and the folders on disk do not change.
+    pub changing_tools: Vec<PathBuf>,
+}
+
+/// A file or folder of the person's that the program finds `copy` in place of. When `copy` does
+/// not exist, the program finds nothing there.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OwnCopy {
+    pub person: PathBuf,
+    pub copy: PathBuf,
 }
 
 /// A sandbox could not be set up.

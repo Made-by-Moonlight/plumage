@@ -91,6 +91,7 @@ impl Harness {
         let to_run = Launch {
             workspace: &launch.workspace,
             toolchain: &launch.toolchain,
+            own_files: &launch.harness.own_files,
             login_files: &launch.harness.login_files,
             login_env: &launch.harness.login_env,
             mcp_servers: &launch.mcp_servers,

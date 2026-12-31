@@ -8,7 +8,8 @@ tested = true
 bundle = "plumage-claude"
 install = "brew install made-by-moonlight/tap/plumage-claude"
 login = "claude auth login"
-login_files = [".claude", ".claude.json"]
+own_files = [".claude", ".claude.json"]
+login_files = [".claude/.credentials.json"]
 login_env = ["CLAUDE_CONFIG_DIR", "ANTHROPIC_API_KEY"]
 env = { CLAUDE_CODE_DISABLE_AUTO_MEMORY = "1" }
 
@@ -22,7 +23,8 @@ tested = true
 bundle = "plumage-codex"
 install = "brew install made-by-moonlight/tap/plumage-codex"
 login = "codex login"
-login_files = [".codex"]
+own_files = [".codex"]
+login_files = [".codex/auth.json"]
 login_env = ["CODEX_HOME", "OPENAI_API_KEY"]
 build_env = { CODEX_CONFIG = '{"sandbox_workspace_write":{"writable_roots":[".git"]}}' }
 
@@ -36,7 +38,13 @@ mcp_tools = [{ at = "/name", is = "{server}_{tool}" }]
 tested = false
 install = "brew install opencode"
 login = "opencode auth login"
-login_files = [".config/opencode", ".local/share/opencode", ".local/state/opencode", ".cache/opencode"]
+own_files = [
+  ".config/opencode",
+  ".local/share/opencode",
+  ".local/state/opencode",
+  ".cache/opencode",
+]
+login_files = [".local/share/opencode/auth.json"]
 
 [[harness]]
 name = "antigravity"
@@ -48,4 +56,4 @@ mcp_tools = [{ at = "/name", is = "mcp_{server}_{tool}" }]
 tested = true
 install = "brew install --cask antigravity-cli"
 login = "agy login"
-login_files = [".gemini", ".config/Antigravity", ".antigravity"]
+own_files = [".gemini", ".config/Antigravity", ".antigravity"]

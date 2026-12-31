@@ -123,6 +123,7 @@ impl CheckRunner for ShellChecks {
         let to_run = Launch {
             workspace: &order.folder,
             toolchain: &order.toolchain,
+            own_files: &[],
             login_files: &[],
             login_env: &[],
             mcp_servers: &[],

@@ -37,7 +37,7 @@ mod sessions {
         let (workspace, home) = (TempDir::new().unwrap(), TempDir::new().unwrap());
         std::fs::write(home.path().join(".fake-login"), "x").unwrap();
         let mut launch = launch(&workspace, &[]);
-        launch.harness.login_files = vec![".fake-login".to_owned(), ".missing".to_owned()];
+        launch.harness.own_files = vec![".fake-login".to_owned(), ".missing".to_owned()];
         let sandbox = FakeSandbox::new();
         let confinement = Confinement::new(Arc::new(sandbox.clone()), home.path());
         let session = AcpHarnesses::new(LIMITS, confinement)
@@ -48,7 +48,12 @@ mod sessions {
         let policies = sandbox.wrapped();
         assert_eq!(policies.len(), 1);
         assert_eq!(policies[0].workspace, workspace.path());
-        assert_eq!(policies[0].harness_login, [home.path().join(".fake-login")]);
+        let persons: Vec<&Path> = policies[0]
+            .harness_login
+            .iter()
+            .map(|own| own.person.as_path())
+            .collect();
+        assert_eq!(persons, [home.path().join(".fake-login")]);
         let program = Path::new(env!("CARGO_BIN_EXE_fake-harness"));
         assert!(
             policies[0]
@@ -91,6 +96,7 @@ mod sessions {
                 bundle: None,
                 install: "install fake".to_owned(),
                 login: "log in to fake".to_owned(),
+                own_files: Vec::new(),
                 login_files: Vec::new(),
                 login_env: Vec::new(),
                 build_env: Vec::new(),

@@ -30,6 +30,8 @@ struct Definition {
     install: String,
     login: String,
     #[serde(default)]
+    own_files: Vec<String>,
+    #[serde(default)]
     login_files: Vec<String>,
     #[serde(default)]
     login_env: Vec<String>,
@@ -78,6 +80,7 @@ impl From<Definition> for HarnessDefinition {
             bundle: definition.bundle,
             install: definition.install,
             login: definition.login,
+            own_files: definition.own_files,
             login_files: definition.login_files,
             login_env: definition.login_env,
             build_env: variables(definition.build_env),

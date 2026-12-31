@@ -28,12 +28,19 @@ pub struct HarnessDefinition {
     pub install: String,
     /// The shell command that logs in to a harness that is not from [`bundle`](Self::bundle).
     pub login: String,
-    /// Files and folders under the home folder that the harness reads and writes to stay logged
-    /// in. A sandboxed session can reach these and nothing else of the home folder.
+    /// Files and folders under the home folder that the harness keeps its settings, records and
+    /// login in. A sandboxed session gets an empty copy of its own in their place, holding only
+    /// the [login files](Self::login_files), so it cannot change what the person's own sessions
+    /// run or read their records.
+    pub own_files: Vec<String>,
+    /// Files under the home folder, inside the [own files](Self::own_files), that hold the login.
+    /// A session gets them in its copy, and a login it renews there is written back, so that the
+    /// next session and the person find it.
     pub login_files: Vec<String>,
     /// Variables of the roost's environment that tell the harness where its login is, or hold it.
     /// A sandboxed session gets these and no other of the roost's variables besides the ones every
-    /// program needs; a value that is a folder or file is reachable like a login file.
+    /// program needs; a value that is a folder or file is copied like an own file, with the login
+    /// files of the same names inside it.
     pub login_env: Vec<String>,
     /// Environment variables for a session that builds, so that it can commit and merge in its
     /// workspace. Sessions that judge or design do not get them.

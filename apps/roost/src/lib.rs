@@ -65,9 +65,10 @@ pub enum RunError {
     Records(#[source] LoadRecordError),
 }
 
-const TOOL_FOLDERS: [&str; 7] = [
+const TOOL_FOLDERS: [&str; 8] = [
     ".rustup",
     ".local/share/mise",
+    ".config/mise",
     ".nvm",
     ".volta",
     ".pyenv",
@@ -75,12 +76,30 @@ const TOOL_FOLDERS: [&str; 7] = [
     ".local/share/pnpm",
 ];
 
+const CHANGING_TOOL_FOLDERS: [&str; 5] = [
+    ".local/share/mise/installs/flutter",
+    ".asdf/installs/flutter",
+    ".fvm",
+    "flutter",
+    "development/flutter",
+];
+
 fn sandbox(packages: Option<&Path>) -> Result<Arc<dyn Sandbox>, SandboxError> {
     if cfg!(target_os = "macos") {
         return Ok(Arc::new(Seatbelt::found()?));
     }
     let path = std::env::var_os("PATH");
-    Ok(Arc::new(Bubblewrap::found_in(path.as_deref(), packages)?))
+    let bubblewrap = Bubblewrap::found_in(path.as_deref(), packages)?;
+    if let Some(shortfall) = bubblewrap.shortfall() {
+        eprintln!("plumage-roost: {shortfall}");
+    }
+    Ok(Arc::new(bubblewrap))
+}
+
+pub fn with_persons_tools(confinement: Confinement, user_home: &Path) -> Confinement {
+    confinement
+        .with_tools(TOOL_FOLDERS.map(|folder| user_home.join(folder)))
+        .with_changing_tools(CHANGING_TOOL_FOLDERS.map(|folder| user_home.join(folder)))
 }
 
 fn confinement(
@@ -90,10 +109,10 @@ fn confinement(
 ) -> (Confinement, Option<String>) {
     let cache = home.join("cache");
     let shape = |sandbox| {
-        Confinement::new(sandbox, user_home)
+        let confinement = Confinement::new(sandbox, user_home)
             .with_build_output([cache.clone()])
-            .with_caches(&cache)
-            .with_tools(TOOL_FOLDERS.map(|folder| user_home.join(folder)))
+            .with_caches(&cache);
+        with_persons_tools(confinement, user_home)
     };
     let (confinement, unconfined) = confined_or_refusing(sandbox(packages), home, shape);
     if let Some(why) = &unconfined {

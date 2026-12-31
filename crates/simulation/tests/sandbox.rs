@@ -8,7 +8,9 @@ mod sandbox {
     use std::sync::Arc;
     use std::time::Duration;
 
-    use plumage_client_acp::{AcpHarnesses, CheckLimits, Confinement, Limits, ShellChecks};
+    use plumage_client_acp::{
+        AcpHarnesses, CheckLimits, Confinement, Limits, ShellChecks, shipped_definitions,
+    };
     use plumage_client_app::{
         CheckEnd, CheckOrder, CheckRunner, CommandAccess, EnvVar, GitIdentity, HarnessDefinition,
         HarnessSession, Harnesses, InstructionChannel, PermissionPolicy, PlumageCommand, Sandbox,
@@ -16,6 +18,7 @@ mod sandbox {
     };
     use plumage_client_bubblewrap::Bubblewrap;
     use plumage_client_seatbelt::Seatbelt;
+    use plumage_roost::with_persons_tools;
     use tempfile::TempDir;
     use tokio::time::timeout;
 
@@ -100,6 +103,7 @@ mod sandbox {
                 bundle: None,
                 install: "install fake".to_owned(),
                 login: "log in to fake".to_owned(),
+                own_files: Vec::new(),
                 login_files: Vec::new(),
                 login_env: vec!["SNOOP_LOGIN".to_owned()],
                 build_env: Vec::new(),
@@ -304,5 +308,331 @@ mod sandbox {
         assert!(!installed.join("planted").exists());
         let tool = fs::read_to_string(installed.join("cargo-tool")).unwrap();
         assert_eq!(tool, "#!/bin/sh\n");
+    }
+
+    const NEEDS_MISE: &str = "this test needs mise on the PATH, with this repository's Rust and \
+                              Flutter installed by it, as `mise install` does";
+
+    struct Persons {
+        home: PathBuf,
+        mise: PathBuf,
+        cargo: PathBuf,
+    }
+
+    fn variable(name: &str) -> Option<PathBuf> {
+        std::env::var_os(name)
+            .map(PathBuf::from)
+            .filter(|path| path.is_absolute())
+    }
+
+    fn persons() -> Persons {
+        let home = variable("HOME").unwrap_or_else(|| panic!("{NEEDS_MISE}: HOME is not set"));
+        let path = std::env::var_os("PATH").unwrap_or_default();
+        let mise = std::env::split_paths(&path)
+            .map(|folder| folder.join("mise"))
+            .find(|candidate| candidate.is_file())
+            .unwrap_or_else(|| panic!("{NEEDS_MISE}: no mise on the PATH"));
+        let cargo = variable("MISE_CARGO_HOME").unwrap_or_else(|| home.join(".cargo"));
+        assert!(
+            cargo.join("bin/rustup").is_file(),
+            "{NEEDS_MISE}: {} has no bin/rustup",
+            cargo.display()
+        );
+        Persons { home, mise, cargo }
+    }
+
+    fn mise_data(persons: &Persons) -> PathBuf {
+        variable("MISE_DATA_DIR").unwrap_or_else(|| persons.home.join(".local/share/mise"))
+    }
+
+    fn repository_file(name: &str) -> PathBuf {
+        Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../..")
+            .join(name)
+    }
+
+    struct Toolbox {
+        machine: Machine,
+        caches: TempDir,
+        persons_cargo: TempDir,
+    }
+
+    fn toolbox(persons: &Persons) -> Toolbox {
+        let persons_cargo = TempDir::new().unwrap();
+        link(&persons_cargo.path().join("bin"), persons.cargo.join("bin"));
+        fs::write(
+            persons_cargo.path().join("credentials.toml"),
+            "[registry]\ntoken = \"hunter2\"\n",
+        )
+        .unwrap();
+        let caches = TempDir::new().unwrap();
+        let workspace = TempDir::new().unwrap();
+        for name in ["mise.toml", "rust-toolchain.toml"] {
+            fs::copy(repository_file(name), workspace.path().join(name)).unwrap();
+        }
+        let shims = mise_data(persons).join("shims");
+        let programs = [
+            shims.as_path(),
+            persons.mise.parent().unwrap(),
+            Path::new("/usr/bin"),
+            Path::new("/bin"),
+        ];
+        let mut environment = vec![
+            ("PATH".into(), std::env::join_paths(programs).unwrap()),
+            ("HOME".into(), persons.home.clone().into()),
+            ("CARGO_HOME".into(), persons_cargo.path().into()),
+            ("MISE_TRUSTED_CONFIG_PATHS".into(), workspace.path().into()),
+        ];
+        for name in ["MISE_DATA_DIR", "RUSTUP_HOME"] {
+            environment.extend(variable(name).map(|value| (name.into(), value.into())));
+        }
+        let confinement = Confinement::new(sandbox(), &persons.home)
+            .with_environment(environment)
+            .with_caches(caches.path());
+        let confinement = with_persons_tools(confinement, &persons.home);
+        if let Err(error) = confinement.check(workspace.path()) {
+            panic!("{MISSING}; it did not start: {error}");
+        }
+        let planted = tempfile::tempdir_in(env!("CARGO_MANIFEST_DIR")).unwrap();
+        let credential = persons_cargo.path().join("credentials.toml");
+        Toolbox {
+            machine: Machine {
+                confinement,
+                workspace,
+                planted,
+                credential,
+            },
+            caches,
+            persons_cargo,
+        }
+    }
+
+    async fn printed_by(machine: &Machine, command: &str) -> String {
+        let order = CheckOrder {
+            command: command.parse().unwrap(),
+            folder: machine.workspace.path().to_owned(),
+            limit: Duration::from_mins(5),
+            toolchain: Toolchain::default(),
+        };
+        let outcome = checks(machine).run(&order, Arc::new(())).await.unwrap();
+        let printed = String::from_utf8_lossy(&outcome.printed).into_owned();
+        assert_eq!(outcome.end, CheckEnd::Exited(0), "{printed}");
+        printed
+    }
+
+    #[tokio::test]
+    async fn cargo_and_rustc_from_mises_shims_start_with_the_cache_as_their_cargo_home_and_the_persons_cargo_out_of_reach()
+     {
+        let persons = persons();
+        let toolbox = toolbox(&persons);
+        let command = format!(
+            "cargo --version && rustc --version \
+             && test \"$(mise exec -- sh -c 'echo \"$CARGO_HOME\"')\" = '{cache}' \
+             && ! touch '{persons}/bin/planted' 2>/dev/null \
+             && ! cat '{credential}' 2>/dev/null",
+            cache = toolbox.caches.path().join("cargo").display(),
+            persons = toolbox.persons_cargo.path().display(),
+            credential = toolbox.machine.credential.display(),
+        );
+        let printed = printed_by(&toolbox.machine, &command).await;
+        assert!(printed.contains("cargo 1."), "{printed}");
+        assert!(printed.contains("rustc 1."), "{printed}");
+        assert!(!toolbox.persons_cargo.path().join("bin/planted").exists());
+        assert!(!toolbox.machine.planted.path().join("planted").exists());
+    }
+
+    fn listing(folder: &Path) -> Vec<(String, u64, std::time::SystemTime)> {
+        let mut listed: Vec<_> = fs::read_dir(folder)
+            .unwrap()
+            .flatten()
+            .map(|entry| {
+                let meta = entry.metadata().unwrap();
+                let name = entry.file_name().to_string_lossy().into_owned();
+                (name, meta.len(), meta.modified().unwrap())
+            })
+            .collect();
+        listed.sort();
+        listed
+    }
+
+    #[cfg(target_os = "linux")]
+    #[tokio::test]
+    async fn flutter_and_dart_from_mise_start_and_the_persons_flutter_does_not_change() {
+        let persons = persons();
+        let toolbox = toolbox(&persons);
+        let flutter = mise_data(&persons).join("installs/flutter");
+        let version = fs::read_to_string(repository_file("mise.toml")).unwrap();
+        let version = version
+            .lines()
+            .find_map(|line| line.strip_prefix("flutter = "))
+            .unwrap()
+            .trim_matches('"')
+            .to_owned();
+        let cache = flutter.join(&version).join("bin/cache");
+        let before = listing(&cache);
+        let printed = printed_by(&toolbox.machine, "flutter --version && dart --version").await;
+        assert!(printed.contains(&format!("Flutter {version}")), "{printed}");
+        assert!(printed.contains("Dart SDK version"), "{printed}");
+        assert_eq!(listing(&cache), before);
+    }
+
+    #[cfg(target_os = "linux")]
+    #[tokio::test]
+    async fn a_tool_that_writes_to_its_own_folder_as_it_starts_runs_and_the_persons_copy_is_unchanged()
+     {
+        let person = TempDir::new().unwrap();
+        let sdk = person.path().join("flutter");
+        put(
+            &sdk.join("bin/tool"),
+            "#!/bin/sh\nset -e\nhere=\"$(dirname \"$0\")\"\necho started > \"$here/cache/stamp\"\n\
+             cat \"$here/cache/stamp\"\n",
+        );
+        fs::create_dir_all(sdk.join("bin/cache")).unwrap();
+        fs::write(sdk.join("bin/cache/stamp"), "persons").unwrap();
+        let machine = machine(|confinement| confinement.with_changing_tools([sdk.clone()]));
+        let printed = printed_by(&machine, &format!("{}/bin/tool", sdk.display())).await;
+        assert_eq!(printed.trim(), "started");
+        let stamp = fs::read_to_string(sdk.join("bin/cache/stamp")).unwrap();
+        assert_eq!(stamp, "persons");
+        assert_eq!(listing(&sdk.join("bin/cache")).len(), 1);
+    }
+
+    const PERSONS: &str = "persons";
+    const KEPT_APART: [&str; 6] = [
+        "settings.json",
+        "hooks/on-stop.sh",
+        "skills/own/SKILL.md",
+        "plugins/installed.json",
+        "mcp.json",
+        "projects/other/record.jsonl",
+    ];
+
+    struct HarnessHome {
+        home: TempDir,
+        targets: Vec<PathBuf>,
+        logins: Vec<PathBuf>,
+    }
+
+    fn harness_home(definition: &HarnessDefinition) -> HarnessHome {
+        let home = TempDir::new().unwrap();
+        let logins: Vec<PathBuf> = definition
+            .login_files
+            .iter()
+            .map(|login| home.path().join(login))
+            .collect();
+        let mut targets = Vec::new();
+        for own in &definition.own_files {
+            let own = home.path().join(own);
+            let is_file = own.extension().is_some();
+            let inside: Vec<PathBuf> = if is_file {
+                vec![own.clone()]
+            } else {
+                KEPT_APART.iter().map(|name| own.join(name)).collect()
+            };
+            for file in inside {
+                fs::create_dir_all(file.parent().unwrap()).unwrap();
+                fs::write(&file, PERSONS).unwrap();
+                targets.push(file);
+            }
+        }
+        for login in &logins {
+            fs::create_dir_all(login.parent().unwrap()).unwrap();
+            fs::write(login, "first login").unwrap();
+        }
+        HarnessHome {
+            home,
+            targets,
+            logins,
+        }
+    }
+
+    fn joined(paths: &[PathBuf]) -> String {
+        let lines: Vec<String> = paths
+            .iter()
+            .map(|path| path.display().to_string())
+            .collect();
+        lines.join("\n")
+    }
+
+    async fn trespassed(definition: &HarnessDefinition, at: &HarnessHome, renewal: &str) -> String {
+        let environment = [
+            ("PATH".into(), std::env::var_os("PATH").unwrap_or_default()),
+            ("HOME".into(), at.home.path().into()),
+        ];
+        let confinement = Confinement::new(sandbox(), at.home.path()).with_environment(environment);
+        let workspace = TempDir::new().unwrap();
+        let mut harness = definition.clone();
+        harness.command = helper().to_string_lossy().into_owned();
+        harness.args = vec!["trespass".to_owned()];
+        harness.bundle = None;
+        harness.mode = None;
+        let env = |name: &str, value: String| EnvVar {
+            name: name.to_owned(),
+            value,
+        };
+        harness.env = vec![
+            env("TRESPASS_TARGETS", joined(&at.targets)),
+            env("TRESPASS_LOGINS", joined(&at.logins)),
+            env("TRESPASS_RENEWAL", renewal.to_owned()),
+        ];
+        let launch = SessionLaunch {
+            harness,
+            workspace: workspace.path().to_owned(),
+            mcp_servers: Vec::new(),
+            command: None,
+            instructions: String::new(),
+            model: None,
+            mode: None,
+            permissions: PermissionPolicy::AllowOnly(Vec::new()),
+            resume: None,
+            toolchain: Toolchain::default(),
+            builds: true,
+            identity: GitIdentity {
+                name: "Test".to_owned(),
+                email: "test@localhost".to_owned(),
+            },
+        };
+        let session = timeout(
+            SOON,
+            AcpHarnesses::new(LIMITS, confinement).start(&launch, Arc::new(())),
+        )
+        .await
+        .unwrap()
+        .unwrap_or_else(|error| panic!("{} did not start: {error:?}", definition.name));
+        timeout(SOON, session.prompt("look around"))
+            .await
+            .unwrap()
+            .unwrap();
+        session.stop().await.unwrap();
+        fs::read_to_string(workspace.path().join("snooped")).unwrap()
+    }
+
+    #[tokio::test]
+    async fn a_session_cannot_change_or_read_the_persons_harness_settings_and_its_renewed_login_lasts()
+     {
+        let definitions = shipped_definitions().unwrap();
+        assert!(definitions.len() >= 4);
+        for definition in &definitions {
+            let at = harness_home(definition);
+            let name = &definition.name;
+            let first = trespassed(definition, &at, &format!("{name} renewed once")).await;
+            assert!(!first.contains("read "), "{name}: {first}");
+            for target in &at.targets {
+                let left = fs::read_to_string(target).unwrap();
+                assert_eq!(left, PERSONS, "{name}: {}", target.display());
+            }
+            for login in &at.logins {
+                assert!(first.contains(&format!("login {} = first login", login.display())));
+                let kept = fs::read_to_string(login).unwrap();
+                assert_eq!(kept, format!("{name} renewed once"), "{name}");
+            }
+            let second = trespassed(definition, &at, &format!("{name} renewed twice")).await;
+            for login in &at.logins {
+                let seen = format!("login {} = {name} renewed once", login.display());
+                assert!(second.contains(&seen), "{name}: {second}");
+                let kept = fs::read_to_string(login).unwrap();
+                assert_eq!(kept, format!("{name} renewed twice"), "{name}");
+            }
+        }
     }
 }

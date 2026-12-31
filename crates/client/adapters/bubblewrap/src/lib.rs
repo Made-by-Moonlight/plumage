@@ -15,16 +15,56 @@ const SYSTEM_FILES: [&str; 5] = [
     "/etc/ca-certificates",
 ];
 
+const NEEDED_FOR_CHANGING_TOOLS: &str = "0.11.0";
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Bubblewrap {
     program: PathBuf,
+    shortfall: Option<String>,
+}
+
+fn overlays_refused(program: &Path) -> Option<String> {
+    let probe = std::env::temp_dir();
+    let output = Command::new(program)
+        .args(["--ro-bind", "/", "/", "--overlay-src"])
+        .arg(&probe)
+        .arg("--tmp-overlay")
+        .arg(&probe)
+        .args(["--", "/bin/sh", "-c", ":"])
+        .output();
+    let said = match output {
+        Ok(output) if output.status.success() => return None,
+        Ok(output) => String::from_utf8_lossy(&output.stderr).trim().to_owned(),
+        Err(error) => error.to_string(),
+    };
+    Some(format!(
+        "tools that write to their own folder as they start, such as Flutter, cannot run in the \
+         sandbox: {} could not give them a folder of their own ({said}); bubblewrap \
+         {NEEDED_FOR_CHANGING_TOOLS} or newer can",
+        program.display()
+    ))
 }
 
 impl Bubblewrap {
     pub fn at(program: impl Into<PathBuf>) -> Self {
         Self {
             program: program.into(),
+            shortfall: None,
         }
+    }
+
+    pub fn probed(program: impl Into<PathBuf>) -> Self {
+        let program = program.into();
+        let shortfall = overlays_refused(&program);
+        Self { program, shortfall }
+    }
+
+    pub fn program(&self) -> &Path {
+        &self.program
+    }
+
+    pub fn shortfall(&self) -> Option<&str> {
+        self.shortfall.as_deref()
     }
 
     pub fn found() -> Result<Self, SandboxError> {
@@ -43,7 +83,7 @@ impl Bubblewrap {
             .chain(system)
             .map(|folder| folder.join("bwrap"))
             .find(|candidate| candidate.is_file())
-            .map(Self::at)
+            .map(Self::probed)
             .ok_or(SandboxError::Unsupported)
     }
 
@@ -67,7 +107,7 @@ impl Sandbox for Bubblewrap {
         program: &Path,
         arguments: &[OsString],
     ) -> Result<Wrapped, SandboxError> {
-        let mut line = flags(policy)?;
+        let mut line = flags(policy, self.shortfall.is_none())?;
         line.push("--".into());
         line.push(program.into());
         line.extend(arguments.iter().cloned());
@@ -123,7 +163,7 @@ fn bind(flags: &mut Vec<OsString>, how: &str, path: &Path) {
     flags.push(path.into());
 }
 
-fn flags(policy: &SandboxPolicy) -> Result<Vec<OsString>, SandboxError> {
+fn flags(policy: &SandboxPolicy, overlays: bool) -> Result<Vec<OsString>, SandboxError> {
     let mut flags: Vec<OsString> = ["--die-with-parent", "--unshare-pid", "--unshare-ipc"]
         .into_iter()
         .map(OsString::from)
@@ -145,17 +185,50 @@ fn flags(policy: &SandboxPolicy) -> Result<Vec<OsString>, SandboxError> {
     for argument in ["--proc", "/proc", "--dev", "/dev", "--tmpfs", "/tmp"] {
         flags.push(argument.into());
     }
-    let groups = [
-        (Limit::Tools, "--ro-bind", &policy.tools),
-        (Limit::HarnessLogin, "--bind", &policy.harness_login),
-        (Limit::BuildOutput, "--bind", &policy.build_output),
-    ];
-    for (limit, how, paths) in groups {
-        for path in paths {
-            require_absolute(limit, path)?;
-            if !in_system_folder(path) {
-                bind(&mut flags, how, path);
-            }
+    for path in &policy.tools {
+        require_absolute(Limit::Tools, path)?;
+        if !in_system_folder(path) {
+            bind(&mut flags, "--ro-bind", path);
+        }
+    }
+    for path in &policy.changing_tools {
+        require_absolute(Limit::Tools, path)?;
+        if in_system_folder(path) {
+            continue;
+        }
+        if overlays {
+            flags.push("--overlay-src".into());
+            flags.push(path.into());
+            flags.push("--tmp-overlay".into());
+            flags.push(path.into());
+        } else {
+            bind(&mut flags, "--ro-bind", path);
+        }
+    }
+    for own in &policy.harness_login {
+        require_absolute(Limit::HarnessLogin, &own.person)?;
+        require_absolute(Limit::HarnessLogin, &own.copy)?;
+        if own.copy.exists() {
+            flags.push("--bind".into());
+            flags.push(own.copy.clone().into());
+            flags.push(own.person.clone().into());
+        }
+    }
+    let inside_a_copy = |path: &PathBuf| {
+        policy
+            .harness_login
+            .iter()
+            .any(|own| path.starts_with(&own.person) && own.copy.exists())
+    };
+    for path in policy.tools.iter().filter(|path| inside_a_copy(path)) {
+        if !in_system_folder(path) {
+            bind(&mut flags, "--ro-bind", path);
+        }
+    }
+    for path in &policy.build_output {
+        require_absolute(Limit::BuildOutput, path)?;
+        if !in_system_folder(path) {
+            bind(&mut flags, "--bind", path);
         }
     }
     require_absolute(Limit::Workspace, &policy.workspace)?;

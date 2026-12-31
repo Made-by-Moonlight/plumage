@@ -5,7 +5,7 @@ mod confinement {
     use std::fs;
     use std::path::Path;
 
-    use plumage_client_app::{Limit, Sandbox, SandboxError, SandboxPolicy};
+    use plumage_client_app::{Limit, OwnCopy, Sandbox, SandboxError, SandboxPolicy};
     use plumage_client_seatbelt::Seatbelt;
 
     const MISSING: &str = "these tests need macOS's /usr/bin/sandbox-exec";
@@ -25,6 +25,7 @@ mod confinement {
             build_output: Vec::new(),
             harness_login: Vec::new(),
             tools: Vec::new(),
+            changing_tools: Vec::new(),
         }
     }
 
@@ -93,7 +94,10 @@ mod confinement {
         fs::write(tools.path().join("tool"), "x").expect("tool");
         let mut policy = policy(workspace.path());
         policy.build_output.push(output.path().to_path_buf());
-        policy.harness_login.push(login.path().to_path_buf());
+        policy.harness_login.push(OwnCopy {
+            person: login.path().to_path_buf(),
+            copy: login.path().join("copy"),
+        });
         policy.tools.push(tools.path().to_path_buf());
 
         let script = format!(

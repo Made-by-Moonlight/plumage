@@ -23,6 +23,11 @@ jobs:
       - name: Let bubblewrap make user namespaces
         run: |
           sudo apt-get install -y bubblewrap
+          eval "$(/home/linuxbrew/.linuxbrew/bin/brew shellenv)"
+          brew install bubblewrap
+          bubblewrap="$(brew --prefix bubblewrap)/bin"
+          echo "$bubblewrap" >> "$GITHUB_PATH"
+          export PATH="$bubblewrap:$PATH"
           sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
           if [[ -e /proc/sys/kernel/apparmor_restrict_unprivileged_unconfined ]]; then
             sudo sysctl -w kernel.apparmor_restrict_unprivileged_unconfined=0

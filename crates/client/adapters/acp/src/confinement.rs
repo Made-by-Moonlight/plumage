@@ -6,16 +6,17 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use plumage_client_app::{
-    CommandAccess, McpServer, RELAY_SOCKET_VARIABLE, Sandbox, SandboxError, SandboxPolicy,
-    Toolchain,
+    CommandAccess, Limit, McpServer, OwnCopy, RELAY_SOCKET_VARIABLE, Sandbox, SandboxError,
+    SandboxPolicy, Toolchain,
 };
 use tokio::process::Command;
 
+use crate::logins::Logins;
 use crate::lookup::is_program;
 
 const COMPILER_CACHE: &str = "SCCACHE_DIR";
 const PATH: &str = "PATH";
-const EVERY_PROGRAM_NEEDS: [&str; 27] = [
+const EVERY_PROGRAM_NEEDS: [&str; 34] = [
     PATH,
     "HOME",
     "USER",
@@ -35,6 +36,13 @@ const EVERY_PROGRAM_NEEDS: [&str; 27] = [
     "NODE_EXTRA_CA_CERTS",
     "RUSTUP_HOME",
     "RUSTUP_TOOLCHAIN",
+    "MISE_DATA_DIR",
+    "MISE_CONFIG_DIR",
+    "MISE_CACHE_DIR",
+    "MISE_STATE_DIR",
+    "MISE_TRUSTED_CONFIG_PATHS",
+    "MISE_ENV",
+    "MISE_RUSTUP_HOME",
     "http_proxy",
     "https_proxy",
     "no_proxy",
@@ -45,7 +53,12 @@ const EVERY_PROGRAM_NEEDS: [&str; 27] = [
     "ALL_PROXY",
 ];
 const LOCALE: &str = "LC_";
-const CACHES: [(&str, &str); 2] = [("CARGO_HOME", "cargo"), ("PUB_CACHE", "pub")];
+const CARGO_HOME: &str = "CARGO_HOME";
+const CACHES: [(&str, &str); 2] = [(CARGO_HOME, "cargo"), ("PUB_CACHE", "pub")];
+const MISE_CARGO_HOME: &str = "MISE_CARGO_HOME";
+const PERSONS_CARGO: &str = ".cargo";
+const CARGO_PROGRAMS: &str = "bin";
+const OWN_COPIES: &str = "own";
 const HOMEBREW_MARKS: [&str; 2] = ["Cellar", "opt"];
 const HOMEBREW_PROGRAMS: [&str; 10] = [
     "bin",
@@ -102,13 +115,25 @@ pub struct Confinement {
     home: PathBuf,
     build_output: Vec<PathBuf>,
     tools: Vec<PathBuf>,
+    changing_tools: Vec<PathBuf>,
     caches: Option<PathBuf>,
     environment: Environment,
+}
+
+struct Owned {
+    person: PathBuf,
+    login: Vec<PathBuf>,
+}
+
+pub struct Prepared {
+    pub command: Command,
+    pub logins: Logins,
 }
 
 pub struct Launch<'a> {
     pub workspace: &'a Path,
     pub toolchain: &'a Toolchain,
+    pub own_files: &'a [String],
     pub login_files: &'a [String],
     pub login_env: &'a [String],
     pub mcp_servers: &'a [McpServer],
@@ -208,6 +233,7 @@ impl Confinement {
             home: home.into(),
             build_output: Vec::new(),
             tools: Vec::new(),
+            changing_tools: Vec::new(),
             caches: None,
             environment: Environment(vars_os().collect()),
         }
@@ -222,6 +248,12 @@ impl Confinement {
     #[must_use]
     pub fn with_tools(mut self, folders: impl IntoIterator<Item = PathBuf>) -> Self {
         self.tools.extend(folders);
+        self
+    }
+
+    #[must_use]
+    pub fn with_changing_tools(mut self, folders: impl IntoIterator<Item = PathBuf>) -> Self {
+        self.changing_tools.extend(folders);
         self
     }
 
@@ -250,6 +282,76 @@ impl Confinement {
             .collect()
     }
 
+    fn absolute_variable(&self, name: &str) -> Option<PathBuf> {
+        self.environment
+            .value(name)
+            .map(PathBuf::from)
+            .filter(|path| path.is_absolute())
+    }
+
+    fn persons_cargo(&self) -> Option<PathBuf> {
+        self.caches.as_ref()?;
+        let named = self
+            .absolute_variable(MISE_CARGO_HOME)
+            .or_else(|| self.absolute_variable(CARGO_HOME));
+        Some(named.unwrap_or_else(|| self.home.join(PERSONS_CARGO)))
+    }
+
+    fn owned(&self, launch: &Launch<'_>) -> Vec<Owned> {
+        let login_files: Vec<&Path> = launch.login_files.iter().map(Path::new).collect();
+        let mut names_inside: Vec<PathBuf> = Vec::new();
+        let mut owned: Vec<Owned> = launch
+            .own_files
+            .iter()
+            .map(|own| {
+                let login: Vec<PathBuf> = login_files
+                    .iter()
+                    .flat_map(|file| file.strip_prefix(own))
+                    .map(Path::to_path_buf)
+                    .collect();
+                names_inside.extend(
+                    login
+                        .iter()
+                        .filter(|name| !name.as_os_str().is_empty())
+                        .cloned(),
+                );
+                Owned {
+                    person: self.home.join(own),
+                    login,
+                }
+            })
+            .collect();
+        for person in launch
+            .login_env
+            .iter()
+            .filter_map(|name| self.absolute_variable(name))
+        {
+            if !owned.iter().any(|own| own.person == person) {
+                owned.push(Owned {
+                    person,
+                    login: names_inside.clone(),
+                });
+            }
+        }
+        owned.retain(|own| own.person.exists());
+        owned
+    }
+
+    fn own_copies(&self, launch: &Launch<'_>, scratch: &Path) -> Vec<(OwnCopy, Vec<PathBuf>)> {
+        let copies = scratch.join(OWN_COPIES);
+        self.owned(launch)
+            .into_iter()
+            .enumerate()
+            .map(|(index, own)| {
+                let copy = OwnCopy {
+                    person: own.person,
+                    copy: copies.join(index.to_string()),
+                };
+                (copy, own.login)
+            })
+            .collect()
+    }
+
     pub fn policy(&self, launch: &Launch<'_>, scratch: &Path) -> SandboxPolicy {
         let servers = launch.mcp_servers;
         let inherited = self.environment.value(PATH).unwrap_or_default();
@@ -265,6 +367,7 @@ impl Confinement {
             .chain(split_paths(inherited))
             .chain(own_folders)
             .chain(self.tools.iter().cloned())
+            .chain(self.persons_cargo().map(|cargo| cargo.join(CARGO_PROGRAMS)))
             .chain(launch.command.map(|access| access.command.folder.clone()))
             .chain(
                 servers
@@ -292,30 +395,74 @@ impl Confinement {
             .chain(relay_sockets)
             .chain(launch.command.map(|access| access.command.socket.clone()))
             .chain([scratch.to_path_buf()]);
-        let login_values = launch
-            .login_env
-            .iter()
-            .filter_map(|name| self.environment.value(name))
-            .map(PathBuf::from);
-        let harness_login = launch
-            .login_files
-            .iter()
-            .map(|file| self.home.join(file))
-            .chain(login_values);
         SandboxPolicy {
             workspace: launch.workspace.to_path_buf(),
             build_output: existing_and_absolute(build_output),
-            harness_login: existing_and_absolute(harness_login),
+            harness_login: self
+                .own_copies(launch, scratch)
+                .into_iter()
+                .map(|(copy, _)| copy)
+                .collect(),
             tools: existing_and_absolute(tools),
+            changing_tools: existing_and_absolute(self.changing_tools.iter().cloned()),
         }
     }
 
-    pub fn command(&self, launch: &Launch<'_>, scratch: &Path) -> Result<Command, SandboxError> {
+    fn kept_logins(&self, launch: &Launch<'_>, scratch: &Path) -> Vec<(PathBuf, PathBuf)> {
+        let inside = |folder: &Path, name: &Path| {
+            if name.as_os_str().is_empty() {
+                return folder.to_path_buf();
+            }
+            folder.join(name)
+        };
+        self.own_copies(launch, scratch)
+            .into_iter()
+            .flat_map(|(copy, login)| {
+                login
+                    .into_iter()
+                    .map(|name| (inside(&copy.person, &name), inside(&copy.copy, &name)))
+                    .collect::<Vec<_>>()
+            })
+            .collect()
+    }
+
+    fn cargo_cache(&self) -> Option<(PathBuf, PathBuf)> {
+        let persons = self.persons_cargo()?.join(CARGO_PROGRAMS);
+        let cache = self
+            .cache_variables()
+            .into_iter()
+            .find(|(name, _)| *name == CARGO_HOME)?
+            .1;
+        Some((cache, persons))
+    }
+
+    fn link_persons_cargo_programs(&self) {
+        let Some((cache, persons)) = self.cargo_cache() else {
+            return;
+        };
+        let programs = cache.join(CARGO_PROGRAMS);
+        let linked = fs::read_link(&programs);
+        if linked.as_ref().is_ok_and(|target| *target == persons) {
+            return;
+        }
+        if linked.is_ok() {
+            drop(fs::remove_file(&programs));
+        }
+        drop(std::os::unix::fs::symlink(&persons, &programs));
+    }
+
+    pub fn command(&self, launch: &Launch<'_>, scratch: &Path) -> Result<Prepared, SandboxError> {
         let caches = self.cache_variables();
         for (_, folder) in &caches {
             drop(fs::create_dir_all(folder));
         }
+        self.link_persons_cargo_programs();
         let policy = self.policy(launch, scratch);
+        let logins = Logins::prepare(&policy.harness_login, &self.kept_logins(launch, scratch))
+            .map_err(|error| SandboxError::LimitNotApplied {
+                limit: Limit::HarnessLogin,
+                reason: format!("the session's own copy of its login could not be made: {error}"),
+            })?;
         let wrapped = self
             .sandbox
             .wrap(&policy, launch.program, launch.arguments)?;
@@ -325,8 +472,12 @@ impl Confinement {
             .current_dir(launch.workspace)
             .env_clear()
             .envs(self.environment.passed(launch.login_env))
-            .envs(caches);
-        Ok(command)
+            .envs(caches)
+            .envs(
+                self.cargo_cache()
+                    .map(|(cache, _)| (MISE_CARGO_HOME, cache)),
+            );
+        Ok(Prepared { command, logins })
     }
 
     pub fn check(&self, workspace: &Path) -> Result<(), SandboxError> {
@@ -334,6 +485,7 @@ impl Confinement {
         let launch = Launch {
             workspace,
             toolchain: &toolchain,
+            own_files: &[],
             login_files: &[],
             login_env: &[],
             mcp_servers: &[],
