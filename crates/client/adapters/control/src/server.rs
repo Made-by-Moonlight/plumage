@@ -97,7 +97,7 @@ async fn act(request: Request, roost: &impl RoostControl) -> Result<Reply, Roost
                 work_limit: status.work_limit.map(NonZeroU32::get),
                 resource_limit: status.resource_limit.map(wire::WireResources::of),
                 enforcement: status.enforcement.as_ref().map(wire::WireEnforcement::of),
-                disk: status.disk.as_ref().map(wire::WireDisk::of),
+                disk: status.disk.as_ref().map(wire::WireDisk::of).map(Box::new),
             });
         }
         Request::Watch { plume } => {

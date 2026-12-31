@@ -1,6 +1,6 @@
 use plumage_client_app::{
     CheckEnd, CheckoutError, Conversation, Inquiry, PromptError, RoostControlError, RunCheckError,
-    Tally, Toolchain, Workspaces,
+    Tally, Toolchain, ToolchainVariable, Workspaces,
 };
 use plumage_client_testing::{FakeChecks, check_contract};
 use plumage_kernel::{CheckOutput, Choices, CommitId, Statement};
@@ -849,6 +849,56 @@ fn explaining_counts_for_nothing_either_and_the_item_is_finished_after_it() {
     assert_eq!(world.count("release"), 0);
 }
 
+fn no_debug_info(toolchain: &Toolchain) -> bool {
+    ["CARGO_PROFILE_DEV_DEBUG", "CARGO_PROFILE_TEST_DEBUG"]
+        .iter()
+        .all(|name| {
+            toolchain
+                .variables()
+                .iter()
+                .any(|set| set.name == *name && set.value == "0")
+        })
+}
+
+#[test]
+fn sessions_and_checks_leave_out_debug_info_unless_the_toolchain_says_otherwise() {
+    let world = World::with_check();
+    world.0.harnesses.every_agent(writes("done"));
+    let said = Toolchain::default().with_variables([ToolchainVariable {
+        name: "CARGO_PROFILE_TEST_DEBUG".to_owned(),
+        value: "2".to_owned(),
+    }]);
+    {
+        let (roost, _) = block_on(Roost::open(world.0.clone())).unwrap();
+        roost.set_toolchain(&said).unwrap();
+    }
+    let status = world.doing_after(HOUR);
+    world.has_finished("a", &status.doing);
+    let launches = world.0.harnesses.launches();
+    assert_ne!(launches, []);
+    for toolchain in launches
+        .iter()
+        .map(|launch| &launch.toolchain)
+        .chain(world.0.checks.ran().iter().map(|run| &run.toolchain))
+    {
+        let test = toolchain
+            .variables()
+            .iter()
+            .filter(|set| set.name == "CARGO_PROFILE_TEST_DEBUG");
+        assert_eq!(
+            test.map(|set| set.value.as_str()).collect::<Vec<_>>(),
+            ["2"]
+        );
+        assert!(
+            toolchain
+                .variables()
+                .iter()
+                .any(|set| set.name == "CARGO_PROFILE_DEV_DEBUG" && set.value == "0")
+        );
+    }
+    assert_eq!(world.0.checks.ran().len(), 1);
+}
+
 #[test]
 fn the_roosts_toolchain_reaches_every_session_and_check_and_outlives_a_restart() {
     let world = World::with_check();
@@ -871,10 +921,16 @@ fn the_roosts_toolchain_reaches_every_session_and_check_and_outlives_a_restart()
     world.has_finished("a", &status.doing);
     let launches = world.0.harnesses.launches();
     assert_ne!(launches, []);
-    assert!(launches.iter().all(|launch| launch.toolchain == shims));
+    assert!(
+        launches
+            .iter()
+            .all(|launch| launch.toolchain.folders() == shims.folders()
+                && no_debug_info(&launch.toolchain))
+    );
     let ran = world.0.checks.ran();
     assert_eq!(ran.len(), 1);
-    assert_eq!(ran[0].toolchain, shims);
+    assert_eq!(ran[0].toolchain.folders(), shims.folders());
+    assert!(no_debug_info(&ran[0].toolchain));
     assert_eq!(world.0.workspaces.toolchain(), shims);
     assert_eq!(world.0.forge.toolchain(), shims);
 
