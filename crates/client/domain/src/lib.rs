@@ -14,6 +14,7 @@ mod found;
 mod guarded;
 mod issue;
 mod lineage;
+mod log_excerpt;
 mod overlap;
 mod piece;
 mod planned;
@@ -45,7 +46,7 @@ pub use detail::{
     RunCost, SharedDesign, ShownStatus, Split, StatusRow, Taking, WorkResult,
 };
 pub use feature_page::{
-    EventAnswer, EventChoice, EventKind, FeatureEvent, FeatureLine, FeaturePage,
+    EventAnswer, EventChoice, EventKind, FeatureEvent, FeatureLine, FeaturePage, LeftOut,
 };
 pub use found::{MOST_FOUND_LINES, Said, Searchable, find_lines, read_in_full_hint};
 pub use guarded::Guarded;
@@ -53,6 +54,7 @@ pub use issue::{IssueReading, IssueText, LinkedIssue, UnreadIssue};
 pub use lineage::{
     DecisionNode, LineageGraph, QuestionNode, ReworkLink, VerificationNode, WorkNode,
 };
+pub use log_excerpt::{LogExcerpt, excerpt_of};
 pub use overlap::{Footprint, Overlap, Weight, overlap};
 pub use piece::{
     FeaturePieces, Piece, PieceLog, PieceRow, PieceSaid, PieceSpan, PieceStep, PieceTick,

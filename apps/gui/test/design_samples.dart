@@ -1246,9 +1246,16 @@ FeaturePageDto designFeaturePage() => FeaturePageDto(
     ),
   ],
   leftOut: const [
-    'Showing withdrawn work in the live terminal',
-    'Checks that were added before their work was finished',
+    LeftOutDto(
+      text: 'Showing withdrawn work in the live terminal',
+      decidedIn: 3,
+    ),
+    LeftOutDto(
+      text: 'Checks that were added before their work was finished',
+      decidedIn: 4,
+    ),
   ],
+  days: const [PieceTickDto(label: 'Sat', place: 4195)],
   hasSpec: true,
 );
 

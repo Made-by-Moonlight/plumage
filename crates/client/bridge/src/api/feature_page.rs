@@ -1,8 +1,10 @@
 use plumage_client_app::{
-    EventKind, FeatureEvent, FeatureLine, FeaturePage, FeaturePageActions, LoadFeatureError,
+    EventKind, FeatureEvent, FeatureLine, FeaturePage, FeaturePageActions, LeftOut,
+    LoadFeatureError,
 };
 use plumage_kernel::ItemName;
 
+use super::pieces::{PieceTickDto, tick_dto};
 use super::under_way::{StretchDto, kind_dto};
 use super::{BoardClient, runtime};
 
@@ -60,6 +62,11 @@ pub struct FeatureLineDto {
     pub caused_by: Vec<u32>,
 }
 
+pub struct LeftOutDto {
+    pub text: String,
+    pub decided_in: Option<u32>,
+}
+
 pub struct FeaturePageDto {
     pub name: String,
     pub title: String,
@@ -72,7 +79,8 @@ pub struct FeaturePageDto {
     pub ended: Option<String>,
     pub events: Vec<FeatureEventDto>,
     pub lines: Vec<FeatureLineDto>,
-    pub left_out: Vec<String>,
+    pub left_out: Vec<LeftOutDto>,
+    pub days: Vec<PieceTickDto>,
     pub has_spec: bool,
 }
 
@@ -114,6 +122,13 @@ fn event_dto(event: &FeatureEvent) -> FeatureEventDto {
     }
 }
 
+fn left_out_dto(left_out: &LeftOut) -> LeftOutDto {
+    LeftOutDto {
+        text: left_out.text.clone(),
+        decided_in: left_out.decided_in,
+    }
+}
+
 fn line_dto(line: &FeatureLine) -> FeatureLineDto {
     FeatureLineDto {
         first: line.first.clone(),
@@ -148,7 +163,8 @@ pub(crate) fn feature_page_dto(page: &FeaturePage) -> FeaturePageDto {
         ended: page.ended.clone(),
         events: page.events.iter().map(event_dto).collect(),
         lines: page.lines.iter().map(line_dto).collect(),
-        left_out: page.left_out.clone(),
+        left_out: page.left_out.iter().map(left_out_dto).collect(),
+        days: page.days.iter().map(tick_dto).collect(),
         has_spec: page.has_spec,
     }
 }
