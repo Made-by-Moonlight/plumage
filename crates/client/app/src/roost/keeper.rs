@@ -13,6 +13,7 @@ use plumage_kernel::{
 use super::ledger::{Ledger, Scribe};
 use super::merging::Merge;
 use super::pace::{Backoff, Pace};
+use super::releasing::Landed;
 use super::roster::{Known, SetAside, Slot};
 use super::session::{Ending, PROMPT, PROMPT_AGAIN, permissions};
 use super::signal::{First, Order, race};
@@ -370,6 +371,9 @@ pub(super) struct Signs {
     /// The items whose pull requests were seen to need nothing more from the sweep that closes
     /// pull requests of withdrawn and replaced work.
     pub pulls_swept: BTreeSet<ItemName>,
+    /// The merges whose release runs are looked at, as long as one may still fail or be put right.
+    pub landed: Vec<Landed>,
+    pub releases_looked_at: Option<UnixMillis>,
 }
 
 impl<P: RoostPorts> Keeper<P> {
@@ -591,6 +595,7 @@ impl<P: RoostPorts> Keeper<P> {
         if let Some(wait) = self.sweep().await? {
             return Ok(Rest::For(wait));
         }
+        self.look_at_releases().await;
         if let Some((verification, repo)) = self.settle_merge_waits().await? {
             self.take_up_merging(verification, repo)?;
             if matches!(ledger.record().duty, Duty::Merging { .. }) {

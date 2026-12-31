@@ -1,4 +1,4 @@
-use plumage_client_app::{CiState, PullRequest};
+use plumage_client_app::{CiState, PullRequest, ReleaseRun, ReleaseState};
 use plumage_kernel::{BranchName, CommitId};
 use serde::Deserialize;
 
@@ -344,6 +344,53 @@ pub struct Count {
     pub total_count: u64,
 }
 
+#[derive(Debug, Deserialize)]
+pub struct WorkflowRunsResponse {
+    #[serde(default)]
+    pub workflow_runs: Vec<WorkflowRun>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct WorkflowRun {
+    #[serde(default)]
+    pub name: String,
+    #[serde(default)]
+    pub status: String,
+    #[serde(default)]
+    pub conclusion: Option<String>,
+    #[serde(default)]
+    pub html_url: String,
+    #[serde(default)]
+    pub created_at: String,
+}
+
+pub const RELEASE_WORKFLOW: &str = "release";
+
+impl WorkflowRunsResponse {
+    pub fn release(self) -> Option<ReleaseRun> {
+        self.workflow_runs
+            .into_iter()
+            .filter(|run| run.name == RELEASE_WORKFLOW)
+            .max_by(|a, b| a.created_at.cmp(&b.created_at))
+            .map(|run| ReleaseRun {
+                state: run.state(),
+                url: run.html_url,
+            })
+    }
+}
+
+impl WorkflowRun {
+    fn state(&self) -> ReleaseState {
+        if self.status != "completed" {
+            return ReleaseState::Running;
+        }
+        match self.conclusion.as_deref() {
+            Some("success" | "skipped" | "neutral") => ReleaseState::Passed,
+            Some(_) | None => ReleaseState::Failed,
+        }
+    }
+}
+
 pub fn aggregate_ci(check_runs: &[CheckRun], status: &CombinedStatus) -> CiState {
     let mut signals: usize = 0;
     let mut any_pending = false;
@@ -394,4 +441,80 @@ pub fn decode_json<T: for<'de> Deserialize<'de>>(
         endpoint: endpoint.to_owned(),
         source,
     })
+}
+
+#[cfg(test)]
+mod release_tests {
+    use plumage_client_app::{ReleaseRun, ReleaseState};
+
+    use super::WorkflowRunsResponse;
+
+    fn read(body: &str) -> Option<ReleaseRun> {
+        serde_json::from_str::<WorkflowRunsResponse>(body)
+            .unwrap()
+            .release()
+    }
+
+    fn run(name: &str, status: &str, conclusion: &str, at: &str) -> String {
+        format!(
+            r#"{{"name":"{name}","status":"{status}","conclusion":{conclusion},"html_url":"https://github.com/o/r/actions/runs/{at}","created_at":"{at}"}}"#
+        )
+    }
+
+    fn runs(each: &[String]) -> String {
+        format!(
+            r#"{{"total_count":{},"workflow_runs":[{}]}}"#,
+            each.len(),
+            each.join(",")
+        )
+    }
+
+    #[test]
+    fn a_repo_with_no_release_run_has_none() {
+        assert_eq!(read(&runs(&[])), None);
+        let others = [run("ci", "completed", r#""failure""#, "1")];
+        assert_eq!(read(&runs(&others)), None);
+    }
+
+    #[test]
+    fn only_the_release_workflow_counts_and_its_state_comes_from_its_conclusion() {
+        let cases = [
+            ("completed", r#""success""#, ReleaseState::Passed),
+            ("completed", r#""skipped""#, ReleaseState::Passed),
+            ("completed", r#""failure""#, ReleaseState::Failed),
+            ("completed", r#""timed_out""#, ReleaseState::Failed),
+            ("completed", r#""cancelled""#, ReleaseState::Failed),
+            ("completed", "null", ReleaseState::Failed),
+            ("in_progress", "null", ReleaseState::Running),
+            ("queued", "null", ReleaseState::Running),
+        ];
+        for (status, conclusion, state) in cases {
+            let each = [
+                run("ci", "completed", r#""failure""#, "9"),
+                run("release", status, conclusion, "2"),
+            ];
+            let found = read(&runs(&each)).unwrap();
+            assert_eq!(found.state, state, "{status} {conclusion}");
+            assert_eq!(found.url, "https://github.com/o/r/actions/runs/2");
+        }
+    }
+
+    #[test]
+    fn the_latest_release_run_of_a_commit_is_the_one_read() {
+        let each = [
+            run(
+                "release",
+                "completed",
+                r#""failure""#,
+                "2026-12-30T10:00:00Z",
+            ),
+            run(
+                "release",
+                "completed",
+                r#""success""#,
+                "2026-12-30T11:00:00Z",
+            ),
+        ];
+        assert_eq!(read(&runs(&each)).unwrap().state, ReleaseState::Passed);
+    }
 }

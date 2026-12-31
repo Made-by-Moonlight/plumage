@@ -10,6 +10,7 @@ mod roost {
     mod overlap;
     mod pause;
     mod pull_request;
+    mod releasing;
     mod removal;
     mod repos;
     mod suspended;

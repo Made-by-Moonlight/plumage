@@ -5,12 +5,13 @@ mod standing;
 mod trace;
 mod wire;
 
+use std::future::Future;
 use std::path::PathBuf;
 use std::time::Duration;
 
 use plumage_client_app::{
     CiState, FailedCheck, Forge, HostLogin, HostUnfit, MergeError, MergeMethod,
-    OpenPullRequestError, PullRequest, PullState, ReadCiError, RepoSource, Toolchain,
+    OpenPullRequestError, PullRequest, PullState, ReadCiError, ReleaseRun, RepoSource, Toolchain,
 };
 use plumage_client_domain::{LogExcerpt, is_semantic};
 use plumage_kernel::{BranchName, CommitId, Fault};
@@ -725,6 +726,14 @@ impl Forge for GitlabForge {
             );
         }
         Ok(failures)
+    }
+
+    fn release_at(
+        &self,
+        _repo: &RepoSource,
+        _commit: &CommitId,
+    ) -> impl Future<Output = Result<Option<ReleaseRun>, ReadCiError>> + Send {
+        std::future::ready(Ok(None))
     }
 
     async fn rerun_failed(&self, repo: &RepoSource, commit: &CommitId) -> Result<(), ReadCiError> {

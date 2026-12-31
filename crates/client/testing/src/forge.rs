@@ -4,7 +4,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use plumage_client_app::{
     CiState, FailedCheck, Forge, HostUnfit, MergeError, MergeMethod, OpenPullRequestError,
-    PullRequest, PullState, ReadCiError, RepoSource, Toolchain,
+    PullRequest, PullState, ReadCiError, ReleaseRun, ReleaseState, RepoSource, Toolchain,
 };
 use plumage_kernel::{BranchName, CommitId, Fault};
 
@@ -46,6 +46,7 @@ struct World {
     comments: Vec<(BranchName, String)>,
     unfit: Option<String>,
     asked: Vec<(&'static str, String)>,
+    release_as: Option<ReleaseState>,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -94,6 +95,10 @@ impl FakeForge {
 
     pub fn rerun_ends_as(&self, state: CiState) {
         self.world().rerun_ends_as = Some(state);
+    }
+
+    pub fn release_runs_as(&self, state: ReleaseState) {
+        self.world().release_as = Some(state);
     }
 
     pub fn reruns(&self) -> Vec<CommitId> {
@@ -479,6 +484,19 @@ impl Forge for FakeForge {
         } else {
             Ok(world.failures.clone())
         })
+    }
+
+    fn release_at(
+        &self,
+        _repo: &RepoSource,
+        commit: &CommitId,
+    ) -> impl Future<Output = Result<Option<ReleaseRun>, ReadCiError>> + Send {
+        self.note_asked("release", commit.as_str());
+        let url = format!("https://forge.test/runs/{commit}");
+        ready(Ok(self
+            .world()
+            .release_as
+            .map(|state| ReleaseRun { state, url })))
     }
 
     fn rerun_failed(
