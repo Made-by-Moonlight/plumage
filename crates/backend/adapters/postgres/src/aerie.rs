@@ -1,5 +1,7 @@
 use plumage_backend_app::{AerieStore, ItemStoreError};
-use plumage_kernel::{AerieAct, AerieKind, AerieSwitches, Line, ProjectId, UnixMillis};
+use plumage_kernel::{
+    AerieAct, AerieKind, AerieSwitches, AerieWake, DEFAULT_WAKES_A_DAY, Line, ProjectId, UnixMillis,
+};
 
 use crate::row::{CorruptRow, bad_text};
 use crate::{PgItemStore, corrupt, unreadable};
@@ -84,6 +86,72 @@ impl AerieStore for PgItemStore {
         .bind(act.woken_by.as_str())
         .bind(act.did.as_str())
         .bind(act.why.as_str())
+        .execute(&self.pool)
+        .await
+        .map_err(unreadable)?;
+        Ok(done.rows_affected() == 1)
+    }
+
+    async fn aerie_limit(&self, project: &ProjectId) -> Result<u32, ItemStoreError> {
+        let kept: Option<i64> =
+            sqlx::query_scalar("SELECT wakes_a_day FROM aerie_limits WHERE project = $1")
+                .bind(project.as_str())
+                .fetch_optional(&self.pool)
+                .await
+                .map_err(unreadable)?;
+        Ok(kept.map_or(DEFAULT_WAKES_A_DAY, |limit| {
+            u32::try_from(limit).unwrap_or(u32::MAX)
+        }))
+    }
+
+    async fn set_aerie_limit(
+        &self,
+        project: &ProjectId,
+        wakes_a_day: u32,
+    ) -> Result<(), ItemStoreError> {
+        sqlx::query(
+            "INSERT INTO aerie_limits (project, wakes_a_day) VALUES ($1, $2) \
+             ON CONFLICT (project) DO UPDATE SET wakes_a_day = excluded.wakes_a_day",
+        )
+        .bind(project.as_str())
+        .bind(i64::from(wakes_a_day))
+        .execute(&self.pool)
+        .await
+        .map(|_done| ())
+        .map_err(unreadable)
+    }
+
+    async fn aerie_wakes(&self, project: &ProjectId) -> Result<Vec<AerieWake>, ItemStoreError> {
+        let rows: Vec<(String, i64, bool)> = sqlx::query_as(
+            "SELECT key, at, session FROM aerie_wakes WHERE project = $1 ORDER BY at, key",
+        )
+        .bind(project.as_str())
+        .fetch_all(&self.pool)
+        .await
+        .map_err(unreadable)?;
+        Ok(rows
+            .into_iter()
+            .map(|(key, at, session)| AerieWake {
+                key,
+                at: UnixMillis::new(at),
+                session,
+            })
+            .collect())
+    }
+
+    async fn keep_aerie_wake(
+        &self,
+        project: &ProjectId,
+        wake: &AerieWake,
+    ) -> Result<bool, ItemStoreError> {
+        let done = sqlx::query(
+            "INSERT INTO aerie_wakes (project, key, at, session) VALUES ($1, $2, $3, $4) \
+             ON CONFLICT DO NOTHING",
+        )
+        .bind(project.as_str())
+        .bind(&wake.key)
+        .bind(wake.at.get())
+        .bind(wake.session)
         .execute(&self.pool)
         .await
         .map_err(unreadable)?;

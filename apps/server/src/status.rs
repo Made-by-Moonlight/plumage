@@ -19,7 +19,7 @@ use plumage_backend_app::{AddWorkWaitError, ReadWorkWaitsError, RemoveWorkWaitEr
 use plumage_backend_app::{BrainStoreError, BriefBrainError, SearchBrainError, WriteBrainError};
 use plumage_backend_app::{
     ChangeMergeGatesError, ReadAerieError, ReadMergeGatesError, RecordAerieActError,
-    SetAerieAllowedError,
+    SetAerieAllowedError, SetAerieLimitError,
 };
 use plumage_backend_app::{
     ConnectIdeasError, DisconnectIdeasError, ReadIdeasError, SetIdeaLevelError,
@@ -1137,6 +1137,15 @@ pub fn set_aerie_allowed(error: &SetAerieAllowedError) -> Status {
         SetAerieAllowedError::UnknownProject => no_project(message),
         SetAerieAllowedError::NotAPerson { by } => only_a_person(by, message),
         SetAerieAllowedError::Unavailable(fault) => unavailable(fault),
+    }
+}
+
+pub fn set_aerie_limit(error: &SetAerieLimitError) -> Status {
+    let message = error.to_string();
+    match error {
+        SetAerieLimitError::UnknownProject => no_project(message),
+        SetAerieLimitError::NotAPerson { by } => only_a_person(by, message),
+        SetAerieLimitError::Unavailable(fault) => unavailable(fault),
     }
 }
 

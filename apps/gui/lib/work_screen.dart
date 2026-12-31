@@ -119,9 +119,31 @@ const _months = [
   'Dec',
 ];
 
-String suspendedSince(int at) {
+String dayAndMonth(int at) {
   final day = DateTime.fromMillisecondsSinceEpoch(at);
-  return 'Suspended since ${day.day} ${_months[day.month - 1]}';
+  return '${day.day} ${_months[day.month - 1]}';
+}
+
+String suspendedSince(int at) => 'Suspended since ${dayAndMonth(at)}';
+
+String projectCount(ProjectFeaturesDto project) => project.features.isEmpty
+    ? 'Nothing under way'
+    : featuresWords(project.features.length);
+
+String? lastFinishedNote(ProjectFeaturesDto project) {
+  final finished = project.lastFinished;
+  if (finished == null || project.features.isNotEmpty) {
+    return null;
+  }
+  return 'last finished ${dayAndMonth(finished.toInt())}';
+}
+
+String idleNote(ProjectFeaturesDto project) {
+  final planned = project.planned;
+  if (planned == null) {
+    return '';
+  }
+  return planned == 1 ? '1 planned' : '$planned planned';
 }
 
 String projectNote(ProjectFeaturesDto project) {
@@ -132,6 +154,9 @@ String projectNote(ProjectFeaturesDto project) {
   final need = project.needingYou;
   if (need > 0) {
     return need == 1 ? '1 needs you' : '$need need you';
+  }
+  if (project.features.isEmpty) {
+    return idleNote(project);
   }
   return '${project.waiting} waiting';
 }
@@ -829,6 +854,7 @@ class ProjectSection extends StatelessWidget {
     final name = projectName(project);
     final needs = project.needingYou > 0;
     final suspended = project.suspendedAt != null;
+    final finishedNote = lastFinishedNote(project);
     return Container(
       decoration: BoxDecoration(
         border: Border(top: BorderSide(color: colors.line)),
@@ -843,7 +869,7 @@ class ProjectSection extends StatelessWidget {
                 focusable: true,
                 expanded: isOpen,
                 label:
-                    '$name, ${featuresWords(project.features.length)}, '
+                    '$name, ${projectCount(project)}, '
                     '${projectNote(project)}',
                 excludeSemantics: true,
                 onTap: onToggle,
@@ -881,7 +907,7 @@ class ProjectSection extends StatelessWidget {
                               ),
                               const SizedBox(width: 10),
                               Text(
-                                featuresWords(project.features.length),
+                                projectCount(project),
                                 style: TextStyle(
                                   color: colors.textMuted,
                                   fontSize: 13,
@@ -892,10 +918,18 @@ class ProjectSection extends StatelessWidget {
                         ),
                         const SizedBox(width: 16),
                         Expanded(
-                          child: ActivityBars(
-                            activity: project.activity,
-                            scale: busiest,
-                          ),
+                          child: finishedNote == null
+                              ? ActivityBars(
+                                  activity: project.activity,
+                                  scale: busiest,
+                                )
+                              : Text(
+                                  finishedNote,
+                                  style: TextStyle(
+                                    color: colors.textMuted,
+                                    fontSize: 13,
+                                  ),
+                                ),
                         ),
                         const SizedBox(width: 16),
                         SizedBox(
