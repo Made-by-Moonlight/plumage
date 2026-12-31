@@ -119,6 +119,8 @@ pub struct ProjectFeaturesDto {
     pub waiting: u32,
     pub activity: Vec<u32>,
     pub suspended_at: Option<i64>,
+    pub planned: Option<u32>,
+    pub last_finished: Option<i64>,
 }
 
 pub struct UnderWayDto {
@@ -302,6 +304,8 @@ fn project_dto(project: &ProjectFeatures, now: plumage_kernel::UnixMillis) -> Pr
             .as_ref()
             .and_then(|home| home.suspended_at)
             .map(UnixMillis::get),
+        planned: project.planned.map(count),
+        last_finished: project.last_finished.map(UnixMillis::get),
     }
 }
 
@@ -401,6 +405,8 @@ mod tests {
                 aerie: None,
                 features: vec![asking],
                 activity: Vec::new(),
+                planned: None,
+                last_finished: None,
             },
             UnixMillis::new(100),
         );

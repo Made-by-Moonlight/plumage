@@ -334,6 +334,25 @@ async fn insert_designs(
     Ok(kept)
 }
 
+async fn remove_aerie(
+    connection: &mut SqliteConnection,
+    project: &ProjectId,
+) -> Result<(), ChatWriteError> {
+    for statement in [
+        "DELETE FROM aerie_off WHERE project = ?1",
+        "DELETE FROM aerie_acts WHERE project = ?1",
+        "DELETE FROM aerie_wakes WHERE project = ?1",
+        "DELETE FROM aerie_limits WHERE project = ?1",
+    ] {
+        sqlx::query(statement)
+            .bind(project.as_str())
+            .execute(&mut *connection)
+            .await
+            .map_err(unwritable_chat)?;
+    }
+    Ok(())
+}
+
 pub(crate) async fn has_project(
     connection: &mut SqliteConnection,
     project: &ProjectId,
@@ -1251,6 +1270,7 @@ impl ChatStore for SqliteItemStore {
             .execute(&mut *transaction)
             .await
             .map_err(unwritable_chat)?;
+        remove_aerie(&mut transaction, project).await?;
         sqlx::query("DELETE FROM project_suspensions WHERE project = ?1")
             .bind(project.as_str())
             .execute(&mut *transaction)

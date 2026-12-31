@@ -866,6 +866,35 @@ void main() {
       expect(desk.calls, ['resume finch']);
     });
 
+    testWidgets(
+      'a project with nothing under way is one row after the busy ones',
+      (tester) async {
+        final finished = DateTime(2026, 12, 24, 12).millisecondsSinceEpoch;
+        final desk = FakeProjectDesk();
+        await shown(
+          tester,
+          underWayOf([
+            project('Ninox', [moving]),
+            project('Murmur', [], planned: 3, lastFinished: finished),
+            project('Finch', [], suspendedAt: since),
+          ]),
+          projectDesk: desk,
+        );
+
+        expect(find.text('Nothing under way'), findsNWidgets(2));
+        expect(find.text('3 planned'), findsOneWidget);
+        expect(find.text('last finished 24 Dec'), findsOneWidget);
+        final busy = tester.getTopLeft(find.text('Ninox')).dy;
+        final quiet = tester.getTopLeft(find.text('Murmur')).dy;
+        final folded = tester.getTopLeft(find.text('Finch')).dy;
+        expect(busy < quiet && quiet < folded, isTrue);
+
+        await tester.tap(find.widgetWithText(TextButton, 'Suspend').at(1));
+        await tester.pump();
+        expect(desk.calls, ['suspend murmur']);
+      },
+    );
+
     testWidgets('the Needs you filter leaves suspended projects out', (
       tester,
     ) async {

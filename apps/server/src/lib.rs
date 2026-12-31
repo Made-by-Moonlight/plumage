@@ -14,7 +14,7 @@ use std::time::Duration;
 
 use plumage_backend_app::{
     AerieStore, BrainStore, ChatStore, Clock, Embedder, IdeaStore, ItemStore, PresenceStore,
-    SpecStore, SyncIdeas, Tracker, UsageStore, VectorCache, WorkWaitStore,
+    SpecStore, SyncIdeas, Tracker, UsageStore, VectorCache, WakeAerie, WorkWaitStore,
 };
 use plumage_backend_domain::{ClaimLimits, DefaultChecks};
 use plumage_protocol::board::v1::board_service_server::BoardServiceServer;
@@ -34,6 +34,7 @@ pub use tracker::{IssueTrackers, UnconfiguredTracker};
 const MAX_MESSAGE_BYTES: usize = 128 * 1024 * 1024;
 
 const IDEAS_EVERY: Duration = Duration::from_secs(300);
+const AERIE_LOOKS_EVERY: Duration = Duration::from_secs(60);
 
 pub struct BrainServices<B, E, V> {
     pub store: B,
@@ -111,6 +112,7 @@ where
         Arc::clone(&clock),
         default_checks.clone(),
     ));
+    tokio::spawn(wake_aerie_in(Arc::clone(&store), Arc::clone(&clock)));
     let project = ProjectHandler::new(
         Arc::clone(&store),
         Arc::clone(&clock),
@@ -166,6 +168,26 @@ async fn take_ideas_in<S, C, T>(
         .await;
         if let Err(error) = synced {
             eprintln!("plumage-server: taking ideas in: {error:?}");
+        }
+    }
+}
+
+async fn wake_aerie_in<S, C>(store: Arc<S>, clock: Arc<C>)
+where
+    S: AerieStore + ItemStore + ChatStore + UsageStore + 'static,
+    C: Clock + 'static,
+{
+    let mut ticker = tokio::time::interval(AERIE_LOOKS_EVERY);
+    loop {
+        ticker.tick().await;
+        let looked = WakeAerie {
+            store: &*store,
+            clock: &*clock,
+        }
+        .run()
+        .await;
+        if let Err(error) = looked {
+            eprintln!("plumage-server: waking aerie: {error:?}");
         }
     }
 }
