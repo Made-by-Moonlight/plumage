@@ -10,6 +10,8 @@ use super::Properties;
 
 const ROOT: i32 = 0;
 const FIRST_LINE: i32 = 100;
+const PULLS: i32 = 1000;
+const QUESTIONS: i32 = 2000;
 
 type Layout = (i32, Properties, Vec<Variant<'static>>);
 type Event = (i32, String, OwnedVariant, u32);
@@ -33,6 +35,9 @@ fn id_of(choice: Choice) -> i32 {
         Choice::Leave => 5,
         Choice::Retry => 6,
         Choice::OpenQuestions => 7,
+        Choice::MorePulls => 8,
+        Choice::OpenPull(place) => PULLS + i32::try_from(place).unwrap_or(0),
+        Choice::OpenQuestion(place) => QUESTIONS + i32::try_from(place).unwrap_or(0),
     }
 }
 
@@ -45,8 +50,14 @@ fn choice_of(id: i32) -> Option<Choice> {
         Choice::Leave,
         Choice::Retry,
         Choice::OpenQuestions,
+        Choice::MorePulls,
     ];
-    all.into_iter().find(|choice| id_of(*choice) == id)
+    let place = |first: i32| usize::try_from(id - first).unwrap_or_default();
+    match id {
+        PULLS..QUESTIONS => Some(Choice::OpenPull(place(PULLS))),
+        QUESTIONS.. => Some(Choice::OpenQuestion(place(QUESTIONS))),
+        _ => all.into_iter().find(|choice| id_of(*choice) == id),
+    }
 }
 
 fn numbered(menu: &[Entry]) -> impl Iterator<Item = (i32, &Entry)> {
