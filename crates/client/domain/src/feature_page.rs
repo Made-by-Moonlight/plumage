@@ -4,9 +4,15 @@ use plumage_kernel::{
     ItemName, Question, Spec, SpecCause, SpecLine, StepKind, Title, UnixMillis, Verdict,
 };
 
-use crate::piece::when_label;
+use crate::piece::{PieceTick, ticks_between, when_label};
 use crate::under_way::{family_of, stretches_between};
 use crate::{Card, CardState, ItemDetail, Stretch, age_label, span_label};
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LeftOut {
+    pub text: String,
+    pub decided_in: Option<u32>,
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct EventChoice {
@@ -68,7 +74,8 @@ pub struct FeaturePage {
     pub ended: Option<String>,
     pub events: Vec<FeatureEvent>,
     pub lines: Vec<FeatureLine>,
-    pub left_out: Vec<String>,
+    pub left_out: Vec<LeftOut>,
+    pub days: Vec<PieceTick>,
     pub has_spec: bool,
 }
 
@@ -131,8 +138,12 @@ impl FeaturePage {
                 .brief
                 .out_of_scope
                 .iter()
-                .map(|line| line.as_str().to_owned())
+                .map(|line| LeftOut {
+                    text: line.as_str().to_owned(),
+                    decided_in: None,
+                })
                 .collect(),
+            days: ticks_between(began, end, now).into_iter().skip(1).collect(),
         })
     }
 }
@@ -434,8 +445,8 @@ mod tests {
         UnixMillis, Verdict, WorkId,
     };
 
-    use super::{EventKind, FeaturePage};
-    use crate::{Brief, Card, CardState, ItemDetail, ItemStep, Links};
+    use super::{EventKind, FeaturePage, LeftOut};
+    use crate::{Brief, Card, CardState, ItemDetail, ItemStep, Links, PieceTick};
 
     const HOUR: i64 = 3_600_000;
 
@@ -690,7 +701,25 @@ mod tests {
         assert!(!added.agreed_at_start);
         assert_eq!(added.added_by, Some(2));
         assert_eq!(added.changed_by, None);
-        assert_eq!(shown.left_out, ["The live terminal"]);
+        assert_eq!(
+            shown.left_out,
+            [LeftOut {
+                text: "The live terminal".to_owned(),
+                decided_in: None
+            }]
+        );
+    }
+
+    #[test]
+    fn the_timeline_marks_each_day_that_starts_after_it_began() {
+        let shown = page(built());
+        assert_eq!(
+            shown.days,
+            [PieceTick {
+                label: "Today".to_owned(),
+                place: 7_666
+            }]
+        );
     }
 
     #[test]
