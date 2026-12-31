@@ -29,8 +29,7 @@ trait DbusMenu {
 fn panel(headline: &str, can_pause: bool) -> Panel {
     Panel {
         look: Look::Problem,
-        at_work: 1,
-        questions: 0,
+        waiting: 0,
         headline: headline.to_owned(),
         menu: vec![
             Entry::Text(headline.to_owned()),
@@ -121,10 +120,10 @@ async fn the_desktop_reads_the_icon_and_finds_the_menu() {
 
 #[test]
 fn a_waiting_question_needs_attention_whatever_the_plumes_do() {
-    let face = |questions| {
+    let face = |waiting| {
         let panel = Panel {
             look: Look::Fine,
-            questions,
+            waiting,
             ..panel("1 of 2 plumes at work", true)
         };
         panel.face()
