@@ -32,7 +32,10 @@ mod verify_again_reason;
 mod verify_when;
 mod work_wait;
 
-pub use aerie::{AerieAct, AerieKind, AerieSwitches, MOST_AERIE_ACTS};
+pub use aerie::{
+    AERIE_WAKER, AerieAct, AerieKind, AerieSwitches, AerieWake, DEFAULT_WAKES_A_DAY,
+    MOST_AERIE_ACTS, WAKE_DAY,
+};
 pub use awaiting_sign_off::awaiting_sign_off;
 pub use brain::{
     BrainEntry, BrainField, BrainFreshness, BrainOverlap, EntryDraft, EntryKind, FeatureItem,

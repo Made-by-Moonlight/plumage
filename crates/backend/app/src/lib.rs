@@ -57,6 +57,7 @@ mod suspend_project;
 mod take_work;
 mod verify_again;
 mod waiting_questions;
+mod wake_aerie;
 mod withdraw_question;
 mod work_waits;
 
@@ -68,7 +69,7 @@ pub use act_on_claim::{ActOnClaim, ActOnClaimError, ClaimAction};
 pub use add_item::{AddItem, AddItemError, NewItem};
 pub use aerie::{
     AerieLook, ReadAerie, ReadAerieError, RecordAerieAct, RecordAerieActError, SetAerieAllowed,
-    SetAerieAllowedError,
+    SetAerieAllowedError, SetAerieLimit, SetAerieLimitError,
 };
 pub use allow_item::{AllowItem, AllowItemError};
 pub use answer_in_chat::{AnswerInChat, AnswerInChatError, Answered, Reply};
@@ -150,6 +151,7 @@ pub use take_work::{
     OtherWork, ReadWorkBrief, ReadWorkBriefError, TakeWork, TakeWorkError, WorkBrief,
 };
 pub use verify_again::{VerifyAgain, VerifyAgainError};
+pub use wake_aerie::{WakeAerie, WakeAerieError, Woke};
 pub use withdraw_question::{WithdrawQuestion, WithdrawQuestionError};
 
 /// How many times a use case rereads an item after losing a race to update it.
