@@ -25,12 +25,12 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use plumage_client_app::{
     Changes, CheckoutError, CheckoutOrder, CleanError, DeleteBranchError, DesignOrder,
-    DiscardError, Freshness, GitIdentity, InspectError, Leftovers, Mergeability, MergeabilityError,
-    Opening, PICTURES_FOLDER, Picture, Place, PrepareError, Prepared, PublishError, Published,
-    Reach, ReachError, ReadOrder, Reading, ReadingOrder, RemoteAddress, ReplayError, ReplayOrder,
-    Replayed, RepoProblem, RepoSource, ResumeError, Resumed, Review, ReviewError, ReviewOrder,
-    SaveError, Saved, SharedCopy, StartFrom, Submitted, Toolchain, Trimmed, UnsavedWork, WorkOrder,
-    Workspaces,
+    DiscardError, DiskSpace, Freshness, GitIdentity, InspectError, Leftovers, Mergeability,
+    MergeabilityError, Opening, PICTURES_FOLDER, Picture, Place, PrepareError, Prepared,
+    PublishError, Published, Reach, ReachError, ReadOrder, Reading, ReadingOrder, RemoteAddress,
+    ReplayError, ReplayOrder, Replayed, RepoProblem, RepoSource, ResumeError, Resumed, Review,
+    ReviewError, ReviewOrder, SaveError, Saved, SharedCopy, StartFrom, Submitted, Toolchain,
+    Trimmed, UnsavedWork, WorkOrder, Workspaces,
 };
 use plumage_kernel::{BranchName, CommitId, Craft, ItemName, Line, PlumeName, RepoName};
 
@@ -1271,6 +1271,10 @@ impl Workspaces for GitWorkspaces {
     async fn trim(&self, limit: u64, busy: &[Place]) -> Result<Trimmed, CleanError> {
         let cleared = self.trim(limit, busy).await.map_err(trouble::cleaning)?;
         Ok(cleared)
+    }
+
+    fn disk_space(&self) -> impl Future<Output = Result<DiskSpace, CleanError>> + Send {
+        std::future::ready(self.disk_space().map_err(trouble::cleaning))
     }
 
     async fn machine_identity(&self) -> Option<GitIdentity> {

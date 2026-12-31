@@ -10,14 +10,14 @@ use super::signal::{Asks, Farewell, First, Rest, race};
 use super::trouble::Trouble;
 use crate::repo_check::missing_in;
 use crate::{
-    ChosenIdentity, Enforcement, Forge as _, GitIdentity, RepoProblem, ResourceChoice,
+    ChosenIdentity, DiskUse, Enforcement, Forge as _, GitIdentity, RepoProblem, ResourceChoice,
     ResourceGovernor as _, ResourceLimit,
 };
 use crate::{
-    Clock as _, Doing, Harnesses as _, Keeper, LoadRecordError, PlumeRecord, PlumeRecords as _,
-    PlumeSetup, PlumeStatus, REMOTE_CUT_OFF, RemoteAddress, Removal, Removed, RepoSource, Role,
-    RoostControlError, RoostPorts, RoostStatus, Tally, Toolchain, Transcript, UnsavedWork, Watcher,
-    Workspaces as _, full_reason,
+    Clock as _, Doing, Harnesses as _, Keeper, LoadRecordError, Place, PlumeRecord,
+    PlumeRecords as _, PlumeSetup, PlumeStatus, REMOTE_CUT_OFF, RemoteAddress, Removal, Removed,
+    RepoSource, Role, RoostControlError, RoostPorts, RoostStatus, Tally, Toolchain, Transcript,
+    Trimmed, UnsavedWork, Watcher, Workspaces as _, full_reason,
 };
 
 const DESIGNER: &str = "designer";
@@ -67,6 +67,13 @@ pub struct Known<P> {
     pub limited: BTreeMap<String, (UnixMillis, String)>,
     /// Harnesses that did not work when last tried.
     pub set_aside: BTreeMap<String, SetAside>,
+    /// One line for each workspace that could not be cleaned or holds what is not Plumage's, until
+    /// a cleaning finds nothing wrong with it.
+    pub cleaning: BTreeMap<String, String>,
+    /// What the workspaces take and when they were last cleaned, once a cleaning has run.
+    pub disk: Option<DiskUse>,
+    /// Why no new work starts, while the disk is too full.
+    pub short_of_room: Option<String>,
 }
 
 /// A plume's place among those taking work. It is given up when this is dropped, whether the plume
@@ -145,7 +152,73 @@ impl<P: RoostPorts> Known<P> {
             .unusable
             .iter()
             .map(|(repo, lines)| format!("work in {repo} will get stuck: {}", lines.join("; ")));
-        cut_off.into_iter().chain(unusable).collect()
+        cut_off
+            .into_iter()
+            .chain(unusable)
+            .chain(self.cleaning.values().cloned())
+            .chain(self.short_of_room.clone())
+            .collect()
+    }
+
+    /// The workspaces of items that plumes are still working on, or that await their checks.
+    pub fn busy_places(&self) -> Vec<Place> {
+        self.plumes
+            .values()
+            .map(|ledger| ledger.record())
+            .filter_map(|other| {
+                let (_, repo) = other.duty.holding()?;
+                Some(Place {
+                    plume: other.setup.plume.clone(),
+                    repo: repo.clone(),
+                })
+            })
+            .collect()
+    }
+
+    /// Remembers what a cleaning left, and says one line for each workspace that is not as it
+    /// should be. Workspaces that are fine are no longer said.
+    pub fn cleaned(&mut self, trimmed: &Trimmed, limit: u64, now: UnixMillis) {
+        let mut lines: BTreeMap<String, Vec<String>> = BTreeMap::new();
+        for stranger in &trimmed.strangers {
+            let workspace = stranger.path.parent().unwrap_or(&stranger.path);
+            lines
+                .entry(workspace.display().to_string())
+                .or_default()
+                .push(format!(
+                    "{} is not Plumage's and was left alone, it takes {} bytes",
+                    stranger.path.display(),
+                    stranger.size
+                ));
+        }
+        for workspace in &trimmed.failed {
+            lines
+                .entry(workspace.display().to_string())
+                .or_default()
+                .push("it could not be cleaned".to_owned());
+        }
+        self.cleaning = lines
+            .into_iter()
+            .map(|(workspace, said)| {
+                (
+                    workspace.clone(),
+                    format!("{workspace}: {}", said.join("; ")),
+                )
+            })
+            .collect();
+        let last = self.disk.as_ref().and_then(|disk| disk.cleaned_at);
+        self.disk = Some(DiskUse {
+            used: trimmed.size,
+            limit,
+            cleaned_at: if trimmed.cleared > 0 { Some(now) } else { last },
+        });
+    }
+
+    /// Says that no cleaning could be done at all.
+    pub fn could_not_clean(&mut self, why: &str) {
+        self.cleaning = BTreeMap::from([(
+            "all".to_owned(),
+            format!("workspaces could not be cleaned: {why}"),
+        )]);
     }
 
     pub fn reached(&mut self, remote: &RemoteAddress) {
@@ -228,6 +301,9 @@ impl<P: RoostPorts> Roost<P> {
             stumbled: BTreeSet::new(),
             limited: BTreeMap::new(),
             set_aside: BTreeMap::new(),
+            cleaning: BTreeMap::new(),
+            disk: None,
+            short_of_room: None,
         }));
         Self::apply_identities(
             &ports,
@@ -388,6 +464,27 @@ impl<P: RoostPorts> Roost<P> {
         )
     }
 
+    /// Deletes the workspaces of every plume in a repo the roost no longer takes work from, and
+    /// then the roost's copy of it. A workspace that holds work not on the remote, one still in
+    /// use and a copy that others need stay where they are. Call it once
+    /// [`remove_repo`](Self::remove_repo) has succeeded.
+    pub async fn forget_files_of(&self, name: &RepoName) {
+        let plumes: Vec<PlumeName> = self.known().plumes.keys().cloned().collect();
+        for plume in plumes {
+            let place = Place {
+                plume,
+                repo: name.clone(),
+            };
+            drop(
+                self.ports
+                    .workspaces()
+                    .discard(&place, UnsavedWork::Keep)
+                    .await,
+            );
+        }
+        drop(self.ports.workspaces().discard_copy(name).await);
+    }
+
     pub fn status(&self) -> RoostStatus {
         let known = self.known();
         RoostStatus {
@@ -410,6 +507,7 @@ impl<P: RoostPorts> Roost<P> {
             work_limit: known.work_limit,
             resource_limit: known.resource_limit.limit(),
             enforcement: known.enforcement.clone(),
+            disk: known.disk.clone(),
         }
     }
 
