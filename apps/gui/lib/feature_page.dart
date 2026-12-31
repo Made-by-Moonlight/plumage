@@ -277,6 +277,13 @@ class FeatureBody extends StatelessWidget {
 
 typedef Crumb = ({String label, VoidCallback? onTap});
 
+TextStyle linkText(PlumageColors colors) => TextStyle(
+  color: colors.accent,
+  fontSize: 13.5,
+  decoration: TextDecoration.underline,
+  decorationColor: colors.accent,
+);
+
 class Breadcrumb extends StatelessWidget {
   const Breadcrumb({
     super.key,
@@ -308,10 +315,7 @@ class Breadcrumb extends StatelessWidget {
             child: Container(
               constraints: const BoxConstraints(minHeight: 44),
               alignment: Alignment.center,
-              child: Text(
-                'All work',
-                style: TextStyle(color: colors.accent, fontSize: 13.5),
-              ),
+              child: Text('All work', style: linkText(colors)),
             ),
           ),
         ),
@@ -340,10 +344,7 @@ class Breadcrumb extends StatelessWidget {
                 child: Container(
                   constraints: const BoxConstraints(minHeight: 44),
                   alignment: Alignment.center,
-                  child: Text(
-                    crumb.label,
-                    style: TextStyle(color: colors.accent, fontSize: 13.5),
-                  ),
+                  child: Text(crumb.label, style: linkText(colors)),
                 ),
               ),
             )
@@ -406,6 +407,12 @@ class FeatureTimeline extends StatelessWidget {
     final colors = PlumageTheme.of(context);
     final waited = page.waited;
     final ended = page.ended;
+    final waitingFrom =
+        page.stretches
+            .where((stretch) => stretch.kind == StepKindDto.waitingForPerson)
+            .map((stretch) => stretch.from)
+            .firstOrNull ??
+        0;
     final present = [
       for (final kind in StepKindDto.values)
         if (page.stretches.any((stretch) => stretch.kind == kind)) kind,
@@ -491,7 +498,7 @@ class FeatureTimeline extends StatelessWidget {
                     ),
                     if (waited != null)
                       Positioned(
-                        left: width * 0.4,
+                        left: waitingFrom / wholeWeek * width,
                         top: 70,
                         child: Text(
                           waited,
@@ -711,7 +718,12 @@ class SpecLineRow extends StatelessWidget {
         onTap: onTap,
         focusColor: colors.accent.withValues(alpha: 0.25),
         child: Container(
-          padding: const EdgeInsets.all(12),
+          padding: EdgeInsets.fromLTRB(
+            line.agreedAtStart ? 12 : 36,
+            12,
+            12,
+            12,
+          ),
           decoration: BoxDecoration(
             color: isSelected && view != SpecView.first
                 ? colors.raised

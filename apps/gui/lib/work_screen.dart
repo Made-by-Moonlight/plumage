@@ -1206,7 +1206,7 @@ class FeatureRow extends StatelessWidget {
                 child: Row(
                   children: [
                     SizedBox(
-                      width: 62,
+                      width: 66,
                       child: stop == null
                           ? null
                           : GateDots(stop: stop, of: gates),
