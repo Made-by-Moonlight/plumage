@@ -119,6 +119,11 @@ mod confinement {
     }
 
     #[test]
+    fn the_program_finds_its_own_copy_in_place_of_the_persons_login() {
+        assert!(available().puts_copies_in_place());
+    }
+
+    #[test]
     fn the_copy_stays_in_place_under_a_tool_folder_around_it_and_tools_inside_it_still_run() {
         let bubblewrap = available();
         let workspace = tempfile::tempdir().expect("workspace");

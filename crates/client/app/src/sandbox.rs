@@ -68,4 +68,9 @@ pub trait Sandbox: std::fmt::Debug + Send + Sync {
 
     /// Applies every limit of the policy, or none.
     fn confine(&self, policy: &SandboxPolicy) -> Result<(), SandboxError>;
+
+    /// Whether the program finds the `copy` of each [`OwnCopy`] in place of the person's file.
+    /// When it does not, as with Seatbelt, it works in the person's own folders, and nothing is
+    /// copied between the two, so that Plumage never reads or writes where a session put a link.
+    fn puts_copies_in_place(&self) -> bool;
 }

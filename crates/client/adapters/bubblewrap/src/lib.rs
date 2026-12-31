@@ -138,6 +138,10 @@ impl Sandbox for Bubblewrap {
             reason: said.trim().to_owned(),
         })
     }
+
+    fn puts_copies_in_place(&self) -> bool {
+        true
+    }
 }
 
 fn require_absolute(limit: Limit, path: &Path) -> Result<(), SandboxError> {

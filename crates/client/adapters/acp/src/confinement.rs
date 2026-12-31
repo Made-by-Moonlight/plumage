@@ -2,6 +2,7 @@ use std::env::{split_paths, vars_os};
 use std::ffi::{OsStr, OsString};
 use std::fmt;
 use std::fs;
+use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -451,6 +452,18 @@ impl Confinement {
         drop(std::os::unix::fs::symlink(&persons, &programs));
     }
 
+    fn logins(
+        &self,
+        launch: &Launch<'_>,
+        scratch: &Path,
+        policy: &SandboxPolicy,
+    ) -> io::Result<Logins> {
+        if !self.sandbox.puts_copies_in_place() {
+            return Ok(Logins::default());
+        }
+        Logins::prepare(&policy.harness_login, &self.kept_logins(launch, scratch))
+    }
+
     pub fn command(&self, launch: &Launch<'_>, scratch: &Path) -> Result<Prepared, SandboxError> {
         let caches = self.cache_variables();
         for (_, folder) in &caches {
@@ -458,11 +471,12 @@ impl Confinement {
         }
         self.link_persons_cargo_programs();
         let policy = self.policy(launch, scratch);
-        let logins = Logins::prepare(&policy.harness_login, &self.kept_logins(launch, scratch))
-            .map_err(|error| SandboxError::LimitNotApplied {
+        let logins = self.logins(launch, scratch, &policy).map_err(|error| {
+            SandboxError::LimitNotApplied {
                 limit: Limit::HarnessLogin,
                 reason: format!("the session's own copy of its login could not be made: {error}"),
-            })?;
+            }
+        })?;
         let wrapped = self
             .sandbox
             .wrap(&policy, launch.program, launch.arguments)?;

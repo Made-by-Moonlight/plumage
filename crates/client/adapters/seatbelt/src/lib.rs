@@ -85,6 +85,10 @@ impl Sandbox for Seatbelt {
             reason: said.trim().to_owned(),
         })
     }
+
+    fn puts_copies_in_place(&self) -> bool {
+        false
+    }
 }
 
 fn resolved(limit: Limit, path: &Path) -> Result<String, SandboxError> {
@@ -139,4 +143,16 @@ fn profile(policy: &SandboxPolicy) -> Result<String, SandboxError> {
         readable = subpaths(readable),
         writable = subpaths(writable),
     ))
+}
+
+#[cfg(test)]
+mod tests {
+    use plumage_client_app::Sandbox;
+
+    use super::{SANDBOX_EXEC, Seatbelt};
+
+    #[test]
+    fn the_session_works_in_the_persons_own_folders_so_no_login_is_copied() {
+        assert!(!Seatbelt::at(SANDBOX_EXEC).puts_copies_in_place());
+    }
 }

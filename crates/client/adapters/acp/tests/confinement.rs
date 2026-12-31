@@ -409,6 +409,43 @@ mod confinement {
     }
 
     #[test]
+    fn where_the_sandbox_leaves_the_persons_folders_no_login_is_copied_and_no_link_is_followed() {
+        let room = Room::new();
+        let login = room.folder("home/.claude");
+        let secret = room.folder("home/.ssh").join("id");
+        write(&secret, "secret").unwrap();
+        symlink(&secret, login.join(".credentials.json")).unwrap();
+        let confinement = Confinement::new(
+            Arc::new(FakeSandbox::leaving_the_persons_folders()),
+            room.at("home"),
+        );
+        let toolchain = Toolchain::default();
+        let own_files = [".claude".to_owned()];
+        let login_files = [".claude/.credentials.json".to_owned()];
+        let launch = Launch {
+            workspace: &room.folder("workspace"),
+            toolchain: &toolchain,
+            own_files: &own_files,
+            login_files: &login_files,
+            login_env: &[],
+            mcp_servers: &[],
+            command: None,
+            program: Path::new("/usr/bin/env"),
+            arguments: &[],
+        };
+        let scratch = room.folder("scratch");
+        let mut prepared = confinement.command(&launch, &scratch).unwrap();
+        let mut told = prepared.logins.keep();
+        std::fs::remove_file(login.join(".credentials.json")).unwrap();
+        write(login.join(".credentials.json"), "written by the session").unwrap();
+        told.extend(prepared.logins.keep());
+        drop(prepared);
+        assert_eq!(told, []);
+        assert!(!room.at("scratch/own").exists());
+        assert_eq!(std::fs::read_to_string(&secret).unwrap(), "secret");
+    }
+
+    #[test]
     fn mise_uses_the_cache_as_cargo_home_and_finds_rust_through_the_persons_programs_alone() {
         let room = Room::new();
         let caches = room.at("roost/cache");

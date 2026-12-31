@@ -11,6 +11,7 @@ struct World {
     confined: Vec<SandboxPolicy>,
     wrap_failures: VecDeque<SandboxError>,
     wrapped: Vec<SandboxPolicy>,
+    leaves_the_persons_folders: bool,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -23,6 +24,12 @@ impl FakeSandbox {
 
     fn world(&self) -> MutexGuard<'_, World> {
         self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    pub fn leaving_the_persons_folders() -> Self {
+        let sandbox = Self::default();
+        sandbox.world().leaves_the_persons_folders = true;
+        sandbox
     }
 
     pub fn fail_next(&self, error: SandboxError) {
@@ -66,5 +73,9 @@ impl Sandbox for FakeSandbox {
         }
         world.confined.push(policy.clone());
         Ok(())
+    }
+
+    fn puts_copies_in_place(&self) -> bool {
+        !self.world().leaves_the_persons_folders
     }
 }

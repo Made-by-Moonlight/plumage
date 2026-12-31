@@ -45,6 +45,10 @@ impl Sandbox for Refusing {
     fn confine(&self, _policy: &SandboxPolicy) -> Result<(), SandboxError> {
         Err(self.refusal())
     }
+
+    fn puts_copies_in_place(&self) -> bool {
+        false
+    }
 }
 
 pub fn confined_or_refusing(
@@ -102,6 +106,10 @@ mod tests {
                 limit: Limit::Workspace,
                 reason: "bwrap: setting up uid map: Permission denied".to_owned(),
             })
+        }
+
+        fn puts_copies_in_place(&self) -> bool {
+            true
         }
     }
 
