@@ -5,6 +5,7 @@ use std::process::Command;
 use plumage_client_app::{Limit, Sandbox, SandboxError, SandboxPolicy, Wrapped};
 
 const SYSTEM_FOLDERS: [&str; 5] = ["/usr", "/bin", "/sbin", "/lib", "/lib64"];
+const SYSTEM_PROGRAM_FOLDERS: [&str; 3] = ["/usr/bin", "/bin", "/usr/local/bin"];
 const SYSTEM_FILES: [&str; 5] = [
     "/etc/ld.so.cache",
     "/etc/resolv.conf",
@@ -26,8 +27,14 @@ impl Bubblewrap {
     }
 
     pub fn found() -> Result<Self, SandboxError> {
-        let path = std::env::var_os("PATH").ok_or(SandboxError::Unsupported)?;
-        std::env::split_paths(&path)
+        Self::found_in(std::env::var_os("PATH").as_deref())
+    }
+
+    pub fn found_in(path: Option<&std::ffi::OsStr>) -> Result<Self, SandboxError> {
+        let searched = path.map(std::env::split_paths).into_iter().flatten();
+        let system = SYSTEM_PROGRAM_FOLDERS.into_iter().map(PathBuf::from);
+        searched
+            .chain(system)
             .map(|folder| folder.join("bwrap"))
             .find(|candidate| candidate.is_file())
             .map(Self::at)

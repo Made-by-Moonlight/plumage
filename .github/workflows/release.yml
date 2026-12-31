@@ -100,6 +100,10 @@ jobs:
         run: |
           sudo apt-get install --yes bubblewrap
           sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          if [[ -e /proc/sys/kernel/apparmor_restrict_unprivileged_unconfined ]]; then
+            sudo sysctl -w kernel.apparmor_restrict_unprivileged_unconfined=0
+          fi
+          bwrap --ro-bind / / --unshare-pid --die-with-parent -- /usr/bin/env true
       - name: Install and run the packages with Homebrew
         run: |
           set -euo pipefail

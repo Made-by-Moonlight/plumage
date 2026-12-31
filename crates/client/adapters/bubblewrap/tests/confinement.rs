@@ -150,4 +150,30 @@ mod confinement {
             })
         ));
     }
+
+    #[test]
+    fn a_path_without_bubblewrap_still_finds_the_one_the_system_has() {
+        let system = ["/usr/bin", "/bin", "/usr/local/bin"]
+            .iter()
+            .map(|folder| Path::new(folder).join("bwrap"))
+            .find(|candidate| candidate.is_file());
+        let Some(system) = system else {
+            let nothing = Bubblewrap::found_in(Some(OsString::new().as_os_str()));
+            assert!(matches!(nothing, Err(SandboxError::Unsupported)));
+            return;
+        };
+        let empty = tempfile::tempdir().expect("folder");
+        let found = Bubblewrap::found_in(Some(empty.path().as_os_str())).expect("found");
+        assert_eq!(found, Bubblewrap::at(system));
+        assert_eq!(Bubblewrap::found_in(None).expect("found"), found);
+    }
+
+    #[test]
+    fn a_bubblewrap_on_the_path_is_taken_before_the_system_one() {
+        let folder = tempfile::tempdir().expect("folder");
+        let own = folder.path().join("bwrap");
+        fs::write(&own, "").expect("write");
+        let found = Bubblewrap::found_in(Some(folder.path().as_os_str())).expect("found");
+        assert_eq!(found, Bubblewrap::at(own));
+    }
 }
