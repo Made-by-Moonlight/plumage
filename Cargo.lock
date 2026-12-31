@@ -2870,6 +2870,7 @@ dependencies = [
 name = "plumage-client-github"
 version = "0.0.0"
 dependencies = [
+ "jiff",
  "plumage-client-app",
  "plumage-client-domain",
  "plumage-client-testing",
@@ -3095,6 +3096,7 @@ dependencies = [
  "plumage-client-api",
  "plumage-client-app",
  "plumage-client-control",
+ "plumage-client-github",
  "plumage-client-homebrew",
  "plumage-client-records",
  "plumage-client-systemd",
