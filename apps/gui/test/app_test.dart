@@ -2512,6 +2512,23 @@ void main() {
       },
     );
 
+    testWidgets('says what the workspaces take of what they may', (
+      tester,
+    ) async {
+      await openPlumes(
+        tester,
+        const PlumesDto(
+          plumes: [],
+          here: true,
+          disk: 'workspaces take 3.5 GiB of the 20.0 GiB they may; no build output removed yet',
+        ),
+        FakePlumeLimitDesk(),
+      );
+
+      expect(find.byKey(const Key('plumes-disk')), findsOneWidget);
+      expect(find.textContaining('3.5 GiB of the 20.0 GiB'), findsOneWidget);
+    });
+
     testWidgets('has no limit to set without a roost on this computer', (
       tester,
     ) async {

@@ -634,6 +634,82 @@ mod designer {
     }
 
     #[test]
+    fn a_roost_gives_a_session_woken_by_a_rule_no_brain_facts_no_standing_and_no_other_work() {
+        let ports = chat_ports();
+        ports.board.put_brain_entry(fact(
+            "likes-short-answers",
+            "The person wants short answers and no lists.",
+        ));
+        block_on(ports.projects.say_in_project(
+            &project(),
+            Some(&WorkId::parse("store").unwrap()),
+            &PlumeName::parse(plumage_kernel::AERIE_WAKER).unwrap(),
+            &Prose::parse("Aerie, look at rotate: answers should be short.").unwrap(),
+            &[],
+        ))
+        .unwrap();
+        ports.harnesses.every_agent(agent([
+            WHOAMI,
+            FakeStep::Call(AgentCall::Reply(chat_reply("Done."))),
+        ]));
+
+        run_roost(&ports);
+
+        let answers = ports.harnesses.answers().join("\n");
+        assert!(answers.contains("Aerie, look at rotate"), "{answers}");
+        assert!(!answers.contains("likes-short-answers"), "{answers}");
+        assert!(!answers.contains("How things stand"), "{answers}");
+        assert!(!answers.contains("Other open work"), "{answers}");
+        assert!(!answers.contains("tui: The tui"), "{answers}");
+    }
+
+    #[test]
+    fn a_session_woken_by_a_rule_may_settle_the_one_item_and_asks_the_person_when_it_would_change_what_is_built()
+     {
+        let ports = chat_ports();
+        block_on(ports.projects.say_in_project(
+            &project(),
+            Some(&WorkId::parse("store").unwrap()),
+            &PlumeName::parse(plumage_kernel::AERIE_WAKER).unwrap(),
+            &Prose::parse("Aerie, look at rotate (Rotate tokens).").unwrap(),
+            &[],
+        ))
+        .unwrap();
+        let brief = block_on(ports.projects.take_chat_reply(&designer()))
+            .unwrap()
+            .unwrap();
+        let mut session = AgentSession::chatting(
+            ports.board.clone(),
+            FakeWorkspaces::new(),
+            seat(),
+            "/checks/owl/plumage".into(),
+            brief,
+        );
+        let AgentAnswer {
+            failed: false,
+            text,
+        } = block_on(session.answer(AgentCall::Whoami))
+        else {
+            panic!("whoami answers");
+        };
+        for told in [
+            "A rule of Plumage, not a person, woke you in this thread",
+            "you may settle it yourself",
+            "when the answer would change what is built, spend more than the project allows, \
+             delete something, or set aside a merge gate or a decision",
+            "Say that an agent answered",
+        ] {
+            let told = told.split_whitespace().collect::<Vec<_>>().join(" ");
+            let flat = text.split_whitespace().collect::<Vec<_>>().join(" ");
+            assert!(flat.contains(&told), "{told}: {text}");
+        }
+        assert!(
+            !text.contains("A person waits for your answer"),
+            "a person does not wait: {text}"
+        );
+    }
+
+    #[test]
     fn a_chat_designer_is_briefed_on_one_work_and_a_line_for_each_other() {
         let ports = chat_ports();
         said(&ports, "store");

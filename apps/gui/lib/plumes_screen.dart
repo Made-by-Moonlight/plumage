@@ -70,6 +70,14 @@ class PlumesScreen extends StatelessWidget {
           const SizedBox(height: 18),
           if (shown != null && shown.here) ...[
             PlumeLimitRow(limit: shown.limit, desk: limitDesk),
+            if (shown.disk != null) ...[
+              const SizedBox(height: 8),
+              Text(
+                shown.disk!,
+                key: const Key('plumes-disk'),
+                style: TextStyle(color: colors.textMuted, fontSize: 13),
+              ),
+            ],
             const SizedBox(height: 18),
           ],
           if (shown == null)

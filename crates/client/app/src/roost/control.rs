@@ -339,6 +339,31 @@ pub struct PlumeStatus {
     pub notices: Vec<String>,
 }
 
+impl DiskUse {
+    /// What the workspaces take, of what they may, and when build output was last removed.
+    pub fn words(&self, now: UnixMillis) -> String {
+        let cleaned = match self.cleaned_at {
+            Some(at) => format!("build output last removed {} ago", age_label(now, at)),
+            None => "no build output removed yet".to_owned(),
+        };
+        format!(
+            "workspaces take {} of the {} they may; {cleaned}",
+            sized(self.used),
+            sized(self.limit)
+        )
+    }
+}
+
+fn sized(bytes: u64) -> String {
+    const MIB: u64 = 1024 * 1024;
+    const GIB: u64 = 1024 * MIB;
+    if bytes >= GIB {
+        format!("{}.{} GiB", bytes / GIB, bytes % GIB * 10 / GIB)
+    } else {
+        format!("{} MiB", bytes / MIB)
+    }
+}
+
 impl RoostStatus {
     /// What happens to this work here while no plume works on it: it is merged, or it waits.
     pub fn waiting_work(&self, work: &ItemName) -> Option<String> {
@@ -404,6 +429,19 @@ pub struct RoostStatus {
     pub resource_limit: Option<ResourceLimit>,
     /// Whether that limit is held by the system; `None` until it was tried.
     pub enforcement: Option<Enforcement>,
+    /// What the workspaces take, of what they may, once the roost has cleaned for the first time.
+    pub disk: Option<DiskUse>,
+}
+
+/// What all workspaces take together and what was cleaned last.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DiskUse {
+    /// Bytes the workspaces take after the last cleaning.
+    pub used: u64,
+    /// Bytes they may take together.
+    pub limit: u64,
+    /// When build output was last removed, if it ever was.
+    pub cleaned_at: Option<UnixMillis>,
 }
 
 /// How far the removal of a plume got while the person waited.

@@ -154,6 +154,7 @@ impl RoostControl for RoostSocket {
                 work_limit,
                 resource_limit,
                 enforcement,
+                disk,
             } => Ok(RoostStatus {
                 paused: paused.map(UnixMillis::new),
                 plumes: plumes
@@ -179,6 +180,7 @@ impl RoostControl for RoostSocket {
                     .transpose()
                     .map_err(failed)?,
                 enforcement: enforcement.map(wire::WireEnforcement::parse),
+                disk: disk.map(wire::WireDisk::parse),
             }),
             Reply::Done
             | Reply::Watching { .. }

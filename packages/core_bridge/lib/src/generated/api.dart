@@ -1005,17 +1005,23 @@ class PlumesDto {
   final List<PlumeRowDto> plumes;
   final bool here;
   final int? limit;
+  final String? disk;
 
   const PlumesDto({
     this.paused,
     required this.plumes,
     required this.here,
     this.limit,
+    this.disk,
   });
 
   @override
   int get hashCode =>
-      paused.hashCode ^ plumes.hashCode ^ here.hashCode ^ limit.hashCode;
+      paused.hashCode ^
+      plumes.hashCode ^
+      here.hashCode ^
+      limit.hashCode ^
+      disk.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -1025,7 +1031,8 @@ class PlumesDto {
           paused == other.paused &&
           plumes == other.plumes &&
           here == other.here &&
-          limit == other.limit;
+          limit == other.limit &&
+          disk == other.disk;
 }
 
 class PriceDto {

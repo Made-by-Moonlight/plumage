@@ -5867,11 +5867,13 @@ impl SseDecode for crate::api::PlumesDto {
         let mut var_plumes = <Vec<crate::api::PlumeRowDto>>::sse_decode(deserializer);
         let mut var_here = <bool>::sse_decode(deserializer);
         let mut var_limit = <Option<u32>>::sse_decode(deserializer);
+        let mut var_disk = <Option<String>>::sse_decode(deserializer);
         return crate::api::PlumesDto {
             paused: var_paused,
             plumes: var_plumes,
             here: var_here,
             limit: var_limit,
+            disk: var_disk,
         };
     }
 }
@@ -5964,6 +5966,8 @@ impl SseDecode for crate::api::under_way::ProjectFeaturesDto {
         let mut var_waiting = <u32>::sse_decode(deserializer);
         let mut var_activity = <Vec<u32>>::sse_decode(deserializer);
         let mut var_suspendedAt = <Option<i64>>::sse_decode(deserializer);
+        let mut var_planned = <Option<u32>>::sse_decode(deserializer);
+        let mut var_lastFinished = <Option<i64>>::sse_decode(deserializer);
         return crate::api::under_way::ProjectFeaturesDto {
             id: var_id,
             title: var_title,
@@ -5975,6 +5979,8 @@ impl SseDecode for crate::api::under_way::ProjectFeaturesDto {
             waiting: var_waiting,
             activity: var_activity,
             suspended_at: var_suspendedAt,
+            planned: var_planned,
+            last_finished: var_lastFinished,
         };
     }
 }
@@ -8735,6 +8741,7 @@ impl flutter_rust_bridge::IntoDart for crate::api::PlumesDto {
             self.plumes.into_into_dart().into_dart(),
             self.here.into_into_dart().into_dart(),
             self.limit.into_into_dart().into_dart(),
+            self.disk.into_into_dart().into_dart(),
         ]
         .into_dart()
     }
@@ -8851,6 +8858,8 @@ impl flutter_rust_bridge::IntoDart for crate::api::under_way::ProjectFeaturesDto
             self.waiting.into_into_dart().into_dart(),
             self.activity.into_into_dart().into_dart(),
             self.suspended_at.into_into_dart().into_dart(),
+            self.planned.into_into_dart().into_dart(),
+            self.last_finished.into_into_dart().into_dart(),
         ]
         .into_dart()
     }
@@ -11655,6 +11664,7 @@ impl SseEncode for crate::api::PlumesDto {
         <Vec<crate::api::PlumeRowDto>>::sse_encode(self.plumes, serializer);
         <bool>::sse_encode(self.here, serializer);
         <Option<u32>>::sse_encode(self.limit, serializer);
+        <Option<String>>::sse_encode(self.disk, serializer);
     }
 }
 
@@ -11719,6 +11729,8 @@ impl SseEncode for crate::api::under_way::ProjectFeaturesDto {
         <u32>::sse_encode(self.waiting, serializer);
         <Vec<u32>>::sse_encode(self.activity, serializer);
         <Option<i64>>::sse_encode(self.suspended_at, serializer);
+        <Option<u32>>::sse_encode(self.planned, serializer);
+        <Option<i64>>::sse_encode(self.last_finished, serializer);
     }
 }
 

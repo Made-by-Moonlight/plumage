@@ -2654,6 +2654,8 @@ ProjectFeaturesDto project(
   List<GateAddDto> addable = const [],
   AerieDto? aerie,
   int? suspendedAt,
+  int? planned,
+  int? lastFinished,
 }) => ProjectFeaturesDto(
   id: title?.toLowerCase(),
   title: title,
@@ -2662,6 +2664,8 @@ ProjectFeaturesDto project(
   addableGates: addable,
   aerie: aerie,
   suspendedAt: suspendedAt,
+  planned: planned,
+  lastFinished: lastFinished,
   needingYou: suspendedAt != null
       ? 0
       : features.where((one) => one.attention == AttentionDto.needsYou).length,
