@@ -125,9 +125,9 @@ pub use under_way::{LoadUnderWayError, UnderWayActions};
 pub use update::{
     Backup, BoardBackup, BoardBackupError, COMING_UP, FAILED_LOOKS_BEFORE_SAYING,
     InstallUpdateError, LookForMissedError, LookForUpdateError, MissedRelease, NewestRelease,
-    NewestReleaseError, Packages, PackagesError, REACH_GRACE, Release, Releases, UpdateNotes,
-    UpdateNotesError, UpdateOutcome, UpdateWatch, Updater, UpdatesView, look_for_missed,
-    missed_release,
+    NewestReleaseError, Packages, PackagesError, REACH_GRACE, REACH_LOOK, Release, Releases,
+    UpdateNotes, UpdateNotesError, UpdateOutcome, UpdateWatch, Updater, UpdatesView,
+    look_for_missed, missed_release,
 };
 pub use watched::{
     Outcome, Presence, Pulse, SessionRead, WatchActions, WatchEntry, Watched, WatchedCommand,

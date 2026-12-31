@@ -6,7 +6,8 @@ mod reach {
     use futures_executor::block_on;
     use plumage_client_app::{
         Clock, LookForMissedError, MissedRelease, NewestRelease, NewestReleaseError, Packages,
-        PackagesError, REACH_GRACE, Release, UpdateWatch, look_for_missed, missed_release,
+        PackagesError, REACH_GRACE, REACH_LOOK, Release, UpdateWatch, look_for_missed,
+        missed_release,
     };
     use plumage_client_testing::{
         FakeBoardApi, FakeClock, FakePackages, FakeReleases, FakeRoostControl, FakeServices,
@@ -232,5 +233,27 @@ mod reach {
             at: published(),
         };
         assert_eq!(missed_release(&unreadable, "0.8.2", now), None);
+    }
+
+    #[test]
+    fn a_missed_release_is_found_by_the_first_reach_look_after_the_grace() {
+        block_on(async {
+            let (packages, _services) = packages_at("0.8.2");
+            let releases = releases_with("0.9.0");
+            let mut look = REACH_LOOK;
+            while look < REACH_GRACE {
+                let early = look_for_missed(&packages, &releases, &after(look)).await;
+                assert_eq!(early.unwrap(), None);
+                look += REACH_LOOK;
+            }
+            let found = look_for_missed(&packages, &releases, &after(look))
+                .await
+                .unwrap();
+            assert!(found.is_some(), "the look at {look:?} is past the grace");
+            assert!(
+                look <= REACH_GRACE + REACH_LOOK,
+                "said within a look of 30 minutes"
+            );
+        });
     }
 }

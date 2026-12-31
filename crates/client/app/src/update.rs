@@ -17,6 +17,9 @@ const BETWEEN_LOOKS: Duration = Duration::from_secs(2);
 const BETWEEN_WAITS: Duration = Duration::from_secs(30);
 /// How long a release may take to reach Homebrew before it counts as missed.
 pub const REACH_GRACE: Duration = Duration::from_mins(30);
+/// How often the tray checks whether a release has reached Homebrew, so that a missed one is said
+/// within a few minutes of [`REACH_GRACE`].
+pub const REACH_LOOK: Duration = Duration::from_mins(5);
 
 /// A version of Plumage that was released, such as `0.9.0`.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -55,11 +58,14 @@ pub fn missed_release(
     now: UnixMillis,
 ) -> Option<MissedRelease> {
     let behind = dotted(&published.version)? > dotted(offered)?;
-    let overdue = now >= published.at.plus(REACH_GRACE);
-    (behind && overdue).then(|| MissedRelease {
+    (behind && is_overdue(published, now)).then(|| MissedRelease {
         version: published.version.clone(),
         homebrew: offered.to_owned(),
     })
+}
+
+fn is_overdue(published: &NewestRelease, now: UnixMillis) -> bool {
+    now >= published.at.plus(REACH_GRACE)
 }
 
 fn dotted(version: &str) -> Option<Vec<u64>> {
@@ -232,11 +238,15 @@ where
     else {
         return Ok(None);
     };
+    let now = clock.now();
+    if !is_overdue(&published, now) {
+        return Ok(None);
+    }
     let offered = packages
         .offered()
         .await
         .map_err(LookForMissedError::Packages)?;
-    Ok(offered.and_then(|offered| missed_release(&published, &offered, clock.now())))
+    Ok(offered.and_then(|offered| missed_release(&published, &offered, now)))
 }
 
 #[derive(Debug, thiserror::Error)]
