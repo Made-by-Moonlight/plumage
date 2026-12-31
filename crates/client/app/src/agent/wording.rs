@@ -1678,7 +1678,7 @@ fn build_steps(
     }
     let steps = format!(
         "\n{LOOK_FIRST}\n\nDo this:\n\
-         1. Work only in that folder, and make the item's outcome true. Nothing more.\n\
+         1. Work only in that folder, and make the item's outcome true. Nothing more. {TEMP_ADVICE}\n\
          2. Run the item's checks until they pass.\n\
          3. Check your own work. Read the outcome, every point under `The verifier will judge` and \
          every point of the linked issues, and look for each in the code as it is now, not from \
@@ -1741,6 +1741,9 @@ fn explain_steps(assignment: &Assignment, question: &Question) -> String {
         folder = assignment.workspace.display(),
     )
 }
+
+const TEMP_ADVICE: &str = "Put any copy you need under $TMPDIR, which Plumage removes when the \
+     session ends, and never build in a second copy of the repo in /tmp.";
 
 const LAST_VERDICT: &str = "This work puts right what an earlier verdict faulted, given below under \
      `The last verdict`. A point that verdict did not fault passed then. If you fail one now, say \
@@ -1821,7 +1824,7 @@ fn review_steps(
          Folder: {folder}\n\
          Commit: {commit}\n\
          The files are exactly that commit. They were put there just now, after you started, so \
-         read them again. Nothing you change there is kept.\n\n\
+         read them again. Nothing you change there is kept. {TEMP_ADVICE}\n\n\
          {LOOK_FIRST}\n\n\
          Do this:\n\
          1. Find out for yourself whether the outcome of {work} is true. Do not rely on what its \
