@@ -6,17 +6,17 @@ mod wake_aerie {
     use futures_executor::block_on;
     use plumage_backend_app::{
         AddItem, AerieStore, AskQuestion, Change, ChatStore, ClaimItem, ItemStore, NewItem,
-        SuspendProject, WakeAerie, WakeAerieError, Woke,
+        SuspendProject, UsageStore, WakeAerie, WakeAerieError, Woke,
     };
     use plumage_backend_domain::{
-        Asking, Brief, Completion, DefaultChecks, Item, ItemState, Lease, Links, SCREEN_PIECE_TAG,
-        Task, WorkResult,
+        Asking, Brief, Completion, DefaultChecks, FOLLOW_UP_TAG, Item, ItemState, Lease, Links,
+        SCREEN_PIECE_TAG, Task, WorkResult,
     };
     use plumage_backend_testing::{FixedClock, InMemoryItemStore};
     use plumage_kernel::{
-        AERIE_WAKER, AerieKind, AerieWake, Choices, ItemLevel, ItemName, Outcome, PlumeName,
-        Project, ProjectId, Prose, QuestionText, Remark, RepoName, Statement, Title, UnixMillis,
-        Verdict, Withdrawal,
+        AERIE_WAKER, AerieKind, AerieWake, Choices, ItemLevel, ItemName, Line, Outcome, PlumeName,
+        Project, ProjectId, Prose, QuestionText, Remark, RepoName, Statement, Tag, Title,
+        UnixMillis, Verdict, Withdrawal,
     };
 
     const LEASE: Lease = Lease {
@@ -466,24 +466,31 @@ mod wake_aerie {
         });
     }
 
-    fn check_of(store: &InMemoryItemStore, raw: &str, of: &str, at: i64, verdict: Verdict) {
+    fn landed(store: &InMemoryItemStore, raw: &str, at: i64, pictures: &[&str]) {
+        let lines: Vec<Line> = pictures
+            .iter()
+            .map(|path| Line::parse(path).unwrap())
+            .collect();
+        block_on(store.keep_pictures(&item(raw), UnixMillis::new(at), &lines)).unwrap();
+    }
+
+    fn piece(store: &InMemoryItemStore, raw: &str, tag: &str, about: &str) {
         add(store, raw, &[], true);
         change(store, raw, |found| {
-            found.task = Task::Verify(item(of));
-            found.state = ItemState::Done(Completion {
-                by: plume("finch"),
-                at: UnixMillis::new(at),
-                verdict: Some(verdict),
-                craft: None,
-            });
+            found.tags = [Tag::parse(tag).unwrap()].into();
+            found.brief.why =
+                Some(Prose::parse(&format!("{about} differs from its design")).unwrap());
         });
     }
 
+    const UNDER_WAY: &str = "apps/gui/test/pictures/under_way.png";
+    const TOP_BAR: &str = "apps/gui/test/pictures/top_bar.png";
+
     #[test]
-    fn screen_work_that_passed_its_check_wakes_aerie_with_only_the_pictures_to_compare() {
+    fn work_that_changed_a_kept_picture_wakes_aerie_with_only_the_pictures_to_compare() {
         let store = stocked();
         screen_work(&store, "paint");
-        check_of(&store, "paint-check", "paint", 900, Verdict::Pass);
+        landed(&store, "paint", 900, &[UNDER_WAY]);
         let clock = clock();
         assert_eq!(
             look(&store, &clock),
@@ -497,6 +504,7 @@ mod wake_aerie {
         assert_eq!(messages[0].by.as_str(), AERIE_WAKER);
         let text = messages[0].text.as_str();
         assert!(text.contains("paint"));
+        assert!(text.contains("under_way"));
         assert!(text.contains("kept picture"));
         assert!(text.contains("design's picture"));
         assert!(text.contains("as one piece"));
@@ -509,37 +517,188 @@ mod wake_aerie {
         assert_eq!(kept.len(), 1);
         assert_eq!(kept[0].kind, AerieKind::PutFixesOnBoard);
         assert_eq!(look(&store, &clock), Woke::default());
-        assert_eq!(said(&store).len(), 1, "the same check wakes it once");
+        assert_eq!(said(&store).len(), 1, "the same work wakes it once");
     }
 
     #[test]
-    fn work_that_failed_or_reads_no_design_or_is_a_piece_of_aerie_wakes_nothing() {
+    fn two_finished_pieces_on_one_screen_lead_to_one_look_for_the_newest() {
         let store = stocked();
-        screen_work(&store, "failed");
-        check_of(&store, "failed-check", "failed", 900, Verdict::Fail);
-        add(&store, "plain", &[], true);
-        check_of(&store, "plain-check", "plain", 900, Verdict::Pass);
-        screen_work(&store, "piece");
-        change(&store, "piece", |found| {
-            found.tags = [plumage_kernel::Tag::parse(SCREEN_PIECE_TAG).unwrap()].into();
+        screen_work(&store, "older");
+        screen_work(&store, "newer");
+        landed(&store, "older", 800, &[UNDER_WAY, TOP_BAR]);
+        landed(&store, "newer", 900, &[UNDER_WAY]);
+        assert_eq!(
+            look(&store, &clock()),
+            Woke {
+                sessions: 2,
+                settled: 0
+            },
+            "the newer looks at under_way, the older is left only top_bar"
+        );
+        let messages = said(&store);
+        let newer = messages
+            .iter()
+            .find(|m| m.text.as_str().contains("of newer"))
+            .unwrap();
+        let older = messages
+            .iter()
+            .find(|m| m.text.as_str().contains("of older"))
+            .unwrap();
+        assert!(newer.text.as_str().contains("under_way"));
+        assert!(!older.text.as_str().contains("under_way"));
+        assert!(older.text.as_str().contains("top_bar"));
+    }
+
+    #[test]
+    fn older_work_on_a_screen_a_newer_one_changed_is_not_looked_at() {
+        let store = stocked();
+        screen_work(&store, "older");
+        screen_work(&store, "newer");
+        landed(&store, "older", 800, &[UNDER_WAY]);
+        landed(&store, "newer", 900, &[UNDER_WAY]);
+        assert_eq!(
+            look(&store, &clock()),
+            Woke {
+                sessions: 1,
+                settled: 0
+            }
+        );
+        let messages = said(&store);
+        assert_eq!(messages.len(), 1);
+        assert!(messages[0].text.as_str().contains("of newer"));
+    }
+
+    #[test]
+    fn a_newer_piece_of_aerie_on_the_screen_still_ends_the_look_for_older_work() {
+        let store = stocked();
+        screen_work(&store, "older");
+        screen_work(&store, "fixing");
+        change(&store, "fixing", |found| {
+            found.tags = [Tag::parse(SCREEN_PIECE_TAG).unwrap()].into();
         });
-        check_of(&store, "piece-check", "piece", 900, Verdict::Pass);
+        landed(&store, "older", 800, &[UNDER_WAY]);
+        landed(&store, "fixing", 900, &[UNDER_WAY]);
         assert_eq!(look(&store, &clock()), Woke::default());
         assert_eq!(said(&store).len(), 0);
     }
 
     #[test]
-    fn a_check_passed_over_a_day_ago_wakes_nothing_and_a_turned_off_kind_stays_quiet() {
+    fn work_that_changed_no_kept_picture_wakes_nobody() {
+        let store = stocked();
+        screen_work(&store, "none");
+        screen_work(&store, "code");
+        landed(&store, "code", 900, &["apps/gui/lib/under_way.dart"]);
+        screen_work(&store, "before");
+        assert_eq!(look(&store, &clock()), Woke::default());
+        assert_eq!(said(&store).len(), 0);
+    }
+
+    #[test]
+    fn work_without_a_design_or_that_is_a_piece_of_aerie_wakes_nothing() {
+        let store = stocked();
+        add(&store, "plain", &[], true);
+        landed(&store, "plain", 900, &[UNDER_WAY]);
+        screen_work(&store, "piece");
+        change(&store, "piece", |found| {
+            found.tags = [Tag::parse(SCREEN_PIECE_TAG).unwrap()].into();
+        });
+        landed(&store, "piece", 900, &[TOP_BAR]);
+        screen_work(&store, "follow");
+        change(&store, "follow", |found| {
+            found.tags = [Tag::parse(FOLLOW_UP_TAG).unwrap()].into();
+        });
+        landed(&store, "follow", 900, &["pictures/search.png"]);
+        assert_eq!(look(&store, &clock()), Woke::default());
+        assert_eq!(said(&store).len(), 0);
+    }
+
+    #[test]
+    fn work_landed_over_a_day_ago_wakes_nothing_and_a_turned_off_kind_stays_quiet() {
         let store = stocked();
         screen_work(&store, "old");
         let day = 24 * 60 * 60 * 1000;
-        check_of(&store, "old-check", "old", 10, Verdict::Pass);
+        landed(&store, "old", 10, &[UNDER_WAY]);
         let late = FixedClock::at(UnixMillis::new(2 * day));
         assert_eq!(look(&store, &late), Woke::default());
         screen_work(&store, "new");
-        check_of(&store, "new-check", "new", 2 * day - 5, Verdict::Pass);
+        landed(&store, "new", 2 * day - 5, &[TOP_BAR]);
         block_on(store.set_aerie_allowed(&project(), AerieKind::PutFixesOnBoard, false)).unwrap();
         assert_eq!(look(&store, &late), Woke::default());
         assert_eq!(said(&store).len(), 0);
+    }
+
+    #[test]
+    fn a_piece_about_the_screen_that_is_open_or_under_way_takes_what_is_missing_instead() {
+        let store = stocked();
+        piece(&store, "from-aerie", SCREEN_PIECE_TAG, "under_way");
+        piece(&store, "from-checker", FOLLOW_UP_TAG, "top bar");
+        piece(&store, "unrelated", SCREEN_PIECE_TAG, "settings");
+        screen_work(&store, "paint");
+        landed(&store, "paint", 900, &[UNDER_WAY, TOP_BAR]);
+        look(&store, &clock());
+        let messages = said(&store);
+        assert_eq!(messages.len(), 1);
+        let text = messages[0].text.as_str();
+        assert!(text.contains("from-aerie"));
+        assert!(text.contains("from-checker"));
+        assert!(!text.contains("unrelated"));
+        assert!(text.contains("Never add a second one"));
+        assert!(!text.contains("as one piece"));
+    }
+
+    #[test]
+    fn a_piece_that_is_done_or_withdrawn_no_longer_counts_as_open() {
+        let store = stocked();
+        piece(&store, "fixed", SCREEN_PIECE_TAG, "under_way");
+        change(&store, "fixed", |found| {
+            found.state = ItemState::Done(Completion {
+                by: plume("finch"),
+                at: UnixMillis::new(500),
+                verdict: None,
+                craft: None,
+            });
+        });
+        piece(&store, "dropped", FOLLOW_UP_TAG, "under_way");
+        withdraw(&store, "dropped", "sam");
+        screen_work(&store, "paint");
+        landed(&store, "paint", 900, &[UNDER_WAY]);
+        look(&store, &clock());
+        let text = said(&store).remove(0).text;
+        assert!(!text.as_str().contains("fixed"));
+        assert!(!text.as_str().contains("dropped"));
+        assert!(text.as_str().contains("as one piece"));
+    }
+
+    #[test]
+    fn what_the_work_and_earlier_pieces_keep_on_purpose_is_given_as_no_difference() {
+        let store = stocked();
+        piece(&store, "earlier", SCREEN_PIECE_TAG, "top bar");
+        change(&store, "earlier", |found| {
+            found.state = ItemState::Done(Completion {
+                by: plume("finch"),
+                at: UnixMillis::new(500),
+                verdict: None,
+                craft: None,
+            });
+            found.brief.out_of_scope =
+                vec![Line::parse("Search stays in the top bar on purpose").unwrap()];
+        });
+        piece(&store, "elsewhere", SCREEN_PIECE_TAG, "settings");
+        change(&store, "elsewhere", |found| {
+            found.brief.out_of_scope = vec![Line::parse("Settings keep a wide gutter").unwrap()];
+        });
+        screen_work(&store, "paint");
+        change(&store, "paint", |found| {
+            found.brief.out_of_scope = vec![Line::parse("The logo stays as it is").unwrap()];
+        });
+        landed(&store, "paint", 900, &[TOP_BAR]);
+        look(&store, &clock());
+        let text = said(&store).remove(0).text;
+        let text = text.as_str();
+        assert!(text.contains("The logo stays as it is"));
+        assert!(text.contains("Search stays in the top bar on purpose"));
+        assert!(!text.contains("Settings keep a wide gutter"));
+        assert!(text.contains("Never file it"));
+        assert!(text.contains("plumage find"));
     }
 }

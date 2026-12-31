@@ -219,7 +219,7 @@ mod top_bar {
             pull_request: Line::parse(address).unwrap(),
             gate: None,
         };
-        block_on(scene.board.report_merge(&name, Some(&wait))).unwrap();
+        block_on(scene.board.report_merge(&name, Some(&wait), &[])).unwrap();
     }
 
     fn asked(scene: &Scene, raw: &str, title: &str, project: &str) {
@@ -276,12 +276,17 @@ mod top_bar {
         );
         assert_eq!(scene.choose(Choice::OpenPull(7)), Next::Stay);
 
-        block_on(scene.board.report_merge(&"two".parse().unwrap(), None)).unwrap();
+        block_on(scene.board.report_merge(&"two".parse().unwrap(), None, &[])).unwrap();
         let panel = scene.looked();
         assert_eq!(panel.waiting, 1);
         assert!(has(&panel, "Pull requests that need your approval (1)"));
         assert!(!lines(&panel).iter().any(|line| line.contains("#212")));
-        block_on(scene.board.report_merge(&"three".parse().unwrap(), None)).unwrap();
+        block_on(
+            scene
+                .board
+                .report_merge(&"three".parse().unwrap(), None, &[]),
+        )
+        .unwrap();
         let panel = scene.looked();
         assert_eq!((panel.waiting, panel.face().number()), (0, None));
         assert!(!lines(&panel).iter().any(|line| line.contains("approval")));

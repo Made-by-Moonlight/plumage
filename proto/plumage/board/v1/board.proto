@@ -1179,6 +1179,9 @@ message ReportMergeRequest {
   string item = 1;
   // Unset once the pull request is merged or closed.
   MergeWait wait = 2;
+  // With no wait: the kept pictures the merged work changed, as paths in the repo, so that the
+  // screens it changed can be looked at once. The first report for the work stands.
+  repeated string pictures = 3;
 }
 
 message ReportMergeResponse {}

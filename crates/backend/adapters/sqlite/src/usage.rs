@@ -1,9 +1,30 @@
 use plumage_backend_app::{ItemStoreError, UsageStore};
-use plumage_backend_domain::{DesignUsage, MarkedStep, ModelPrice, SessionUsage};
-use plumage_kernel::{ItemName, Micros, PlumeName, StepKind, TokenUsage, UnixMillis, WorkId};
+use plumage_backend_domain::{DesignUsage, LandedPictures, MarkedStep, ModelPrice, SessionUsage};
+use plumage_kernel::{ItemName, Line, Micros, PlumeName, StepKind, TokenUsage, UnixMillis, WorkId};
 
-use crate::row::{CorruptRow, bad_name};
+use crate::row::{CorruptRow, bad_name, bad_text};
 use crate::{SqliteItemStore, corrupt, unreadable};
+
+fn landed_from(rows: Vec<(String, String, i64)>) -> Result<Vec<LandedPictures>, ItemStoreError> {
+    let mut landed: Vec<LandedPictures> = Vec::new();
+    for (item, path, at) in rows {
+        let name = ItemName::parse(&item)
+            .map_err(bad_name(&item, "item"))
+            .map_err(corrupt)?;
+        let picture = Line::parse(&path)
+            .map_err(bad_text(&item, "path"))
+            .map_err(corrupt)?;
+        match landed.iter_mut().find(|one| one.item == name) {
+            Some(one) => one.pictures.push(picture),
+            None => landed.push(LandedPictures {
+                item: name,
+                at: UnixMillis::new(at),
+                pictures: vec![picture],
+            }),
+        }
+    }
+    Ok(landed)
+}
 
 #[derive(Debug, sqlx::FromRow)]
 struct UsageRow {
@@ -219,6 +240,49 @@ impl UsageStore for SqliteItemStore {
             .map(|row| row.into_step(item))
             .collect::<Result<_, _>>()
             .map_err(corrupt)
+    }
+
+    async fn keep_pictures(
+        &self,
+        item: &ItemName,
+        at: UnixMillis,
+        pictures: &[Line],
+    ) -> Result<(), ItemStoreError> {
+        let mut transaction = self.pool.begin().await.map_err(unreadable)?;
+        let kept: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM item_pictures WHERE item = ?1")
+            .bind(item.as_str())
+            .fetch_one(&mut *transaction)
+            .await
+            .map_err(unreadable)?;
+        if kept == 0 {
+            for picture in pictures {
+                sqlx::query(
+                    "INSERT INTO item_pictures (item, path, at) VALUES (?1, ?2, ?3) \
+                     ON CONFLICT DO NOTHING",
+                )
+                .bind(item.as_str())
+                .bind(picture.as_str())
+                .bind(at.get())
+                .execute(&mut *transaction)
+                .await
+                .map_err(unreadable)?;
+            }
+        }
+        transaction.commit().await.map_err(unreadable)
+    }
+
+    async fn landed_pictures(
+        &self,
+        since: UnixMillis,
+    ) -> Result<Vec<LandedPictures>, ItemStoreError> {
+        let rows: Vec<(String, String, i64)> = sqlx::query_as(
+            "SELECT item, path, at FROM item_pictures WHERE at >= ?1 ORDER BY at, item, path",
+        )
+        .bind(since.get())
+        .fetch_all(&self.pool)
+        .await
+        .map_err(unreadable)?;
+        landed_from(rows)
     }
 
     async fn record_usage(&self, usage: &SessionUsage) -> Result<(), ItemStoreError> {

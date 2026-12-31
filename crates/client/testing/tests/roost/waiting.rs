@@ -429,7 +429,11 @@ fn work_withdrawn_while_its_merge_waits_is_not_merged() {
             pull_request: "https://forge.test/pull/1".parse().unwrap(),
             gate: None,
         };
-        let reported = world.0.board.report_merge(&name("a"), Some(&wait)).await;
+        let reported = world
+            .0
+            .board
+            .report_merge(&name("a"), Some(&wait), &[])
+            .await;
         reported.unwrap();
         let reason = Remark::pull_request_closed();
         world
