@@ -441,6 +441,11 @@ where
                     )
                 })
                 .collect(),
+            removed_after_closed_pull: board
+                .removed_after_closed_pull
+                .iter()
+                .map(ToString::to_string)
+                .collect(),
         }))
     }
 

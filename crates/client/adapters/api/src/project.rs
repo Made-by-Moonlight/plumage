@@ -134,6 +134,7 @@ fn wire_idea_host(host: IdeaHost) -> pb::IdeaHost {
     match host {
         IdeaHost::GitHub => pb::IdeaHost::Github,
         IdeaHost::GitLab => pb::IdeaHost::Gitlab,
+        IdeaHost::Linear => pb::IdeaHost::Linear,
     }
 }
 
@@ -141,6 +142,7 @@ fn idea_host(host: pb::IdeaHost) -> IdeaHost {
     match host {
         pb::IdeaHost::Unspecified | pb::IdeaHost::Github => IdeaHost::GitHub,
         pb::IdeaHost::Gitlab => IdeaHost::GitLab,
+        pb::IdeaHost::Linear => IdeaHost::Linear,
     }
 }
 

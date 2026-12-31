@@ -36,7 +36,8 @@ pub enum ConnectIdeasError {
     Unavailable(#[source] Fault),
 }
 
-/// Names the GitHub repo or GitLab project a project's ideas come from, and the people whose word counts there.
+/// Names the GitHub repo, GitLab project, or Linear team or project, a project's ideas come from,
+/// and the people whose word counts there.
 /// Issues open now come in as Keep. Connecting again starts over.
 pub struct ConnectIdeas<'a, S, C> {
     pub store: &'a S,

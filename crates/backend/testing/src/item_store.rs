@@ -448,7 +448,11 @@ impl InMemoryItemStore {
         Ok(())
     }
 
-    fn delete_now(&self, doomed: &[(ItemName, Revision)]) -> Result<(), UpdateError> {
+    fn delete_now(
+        &self,
+        changes: &[Change],
+        doomed: &[(ItemName, Revision)],
+    ) -> Result<(), UpdateError> {
         if let Some(fault) = self.fault() {
             return Err(UpdateError::Unavailable(fault));
         }
@@ -456,6 +460,7 @@ impl InMemoryItemStore {
             return Err(UpdateError::Stale);
         }
         let mut items = self.items();
+        let mut written = applied(&items, changes)?;
         let all_there = doomed.iter().all(|(name, revision)| {
             items
                 .get(name)
@@ -465,8 +470,9 @@ impl InMemoryItemStore {
             return Err(UpdateError::Stale);
         }
         for (name, _) in doomed {
-            items.remove(name);
+            written.remove(name);
         }
+        *items = written;
         self.usages
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
@@ -1677,9 +1683,10 @@ impl ItemStore for InMemoryItemStore {
 
     fn delete(
         &self,
+        changes: &[Change],
         items: &[(ItemName, Revision)],
     ) -> impl Future<Output = Result<(), UpdateError>> {
-        ready(self.delete_now(items))
+        ready(self.delete_now(changes, items))
     }
 
     fn asked_for_work(

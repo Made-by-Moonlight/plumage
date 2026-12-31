@@ -9,7 +9,7 @@ use plumage_kernel::{
     AerieKind, BuiltDifferently, ChatMessage, ChatProposal, Gate, GateChange, GateKind, Given,
     IdeaHost, Line, NamedWork, PlumeName, Preview, Project, ProjectId, ProposalId, Prose, SentItem,
     Settlement, Spec, SpecCause, SpecLine, SpecLineId, Title, Told, TrackerName, UnixMillis,
-    WorkId, WorkIdeas, WorkRef, WorkState, WorkWait, WorkWaits,
+    WHOLE_TEAM, WorkId, WorkIdeas, WorkRef, WorkState, WorkWait, WorkWaits,
 };
 
 use crate::commands::{named, print, say};
@@ -186,6 +186,8 @@ fn place(host: IdeaHost, owner: &TrackerName, repo: &TrackerName) -> String {
     match host {
         IdeaHost::GitHub => format!("github.com/{owner}/{repo}"),
         IdeaHost::GitLab => format!("gitlab.com/{owner}/{repo}"),
+        IdeaHost::Linear if repo.as_str() == WHOLE_TEAM => format!("Linear team {owner}"),
+        IdeaHost::Linear => format!("Linear team {owner}, project {repo}"),
     }
 }
 
@@ -246,13 +248,17 @@ async fn ideas_command<A: ProjectApi>(api: &A, command: IdeasCommand) -> ExitCod
             people,
             person,
         } => {
-            let Some((owner, name)) = repo.rsplit_once('/') else {
+            let split = match (host, repo.rsplit_once('/')) {
+                (IdeaHost::Linear, None) => Some((repo.as_str(), WHOLE_TEAM)),
+                (_, split) => split,
+            };
+            let Some((owner, name)) = split else {
                 eprintln!("plumage: repo: {repo:?} is not OWNER/REPO");
                 return ExitCode::FAILURE;
             };
             let owner = match host {
-                IdeaHost::GitHub => TrackerName::parse(owner),
                 IdeaHost::GitLab => TrackerName::parse_namespace(owner),
+                IdeaHost::GitHub | IdeaHost::Linear => TrackerName::parse(owner),
             };
             let (owner, name) = match (owner, TrackerName::parse(name)) {
                 (Ok(owner), Ok(name)) => (owner, name),
@@ -261,7 +267,10 @@ async fn ideas_command<A: ProjectApi>(api: &A, command: IdeasCommand) -> ExitCod
                     return ExitCode::FAILURE;
                 }
             };
-            let people = if people.is_empty() {
+            let people = if people.is_empty() && host == IdeaHost::Linear {
+                eprintln!("plumage: name at least one person with --person");
+                return ExitCode::FAILURE;
+            } else if people.is_empty() {
                 let first = owner.as_str().split('/').next().unwrap_or_default();
                 match TrackerName::parse(first) {
                     Ok(person) => vec![person],

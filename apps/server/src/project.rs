@@ -1409,8 +1409,8 @@ where
         let owner = reader.one(
             "owner",
             match host {
-                IdeaHost::GitHub => TrackerName::parse(&request.owner),
                 IdeaHost::GitLab => TrackerName::parse_namespace(&request.owner),
+                IdeaHost::GitHub | IdeaHost::Linear => TrackerName::parse(&request.owner),
             },
         );
         let repo = reader.one("repo", TrackerName::parse(&request.repo));
@@ -1613,6 +1613,7 @@ fn idea_host(host: pb::IdeaHost) -> IdeaHost {
     match host {
         pb::IdeaHost::Unspecified | pb::IdeaHost::Github => IdeaHost::GitHub,
         pb::IdeaHost::Gitlab => IdeaHost::GitLab,
+        pb::IdeaHost::Linear => IdeaHost::Linear,
     }
 }
 
@@ -1620,6 +1621,7 @@ fn wire_host(host: IdeaHost) -> pb::IdeaHost {
     match host {
         IdeaHost::GitHub => pb::IdeaHost::Github,
         IdeaHost::GitLab => pb::IdeaHost::Gitlab,
+        IdeaHost::Linear => pb::IdeaHost::Linear,
     }
 }
 

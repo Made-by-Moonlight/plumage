@@ -2553,11 +2553,17 @@ void main() {
       when: 'renewed 20 s ago',
       tags: [],
       withdrawn: false,
+      canDelete: false,
       projectSuspended: false,
       linkLines: [],
       chain: [],
     );
     final board = BoardDto(
+      withdrawn: const ColumnDto(
+        id: ColumnId.withdrawn,
+        heading: 'Withdrawn',
+        cards: [],
+      ),
       decisions: const [],
       waiting: const ColumnDto(
         id: ColumnId.waiting,

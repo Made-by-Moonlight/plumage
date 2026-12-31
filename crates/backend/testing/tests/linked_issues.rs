@@ -245,6 +245,74 @@ mod linked_issues {
     }
 
     #[test]
+    fn a_linear_issue_of_a_team_ideas_come_from_gives_only_the_text_a_person_approved() {
+        use plumage_backend_app::{ChatStore, IdeaStore};
+        use plumage_kernel::{
+            Idea, IdeaHost, IdeaLevel, IdeaSource, IdeaText, Project, ProjectId, Told, TrackerName,
+        };
+
+        let (store, tracker) = (InMemoryItemStore::new(), InMemoryTracker::new());
+        let login = |raw: &str| -> TrackerName { raw.parse().unwrap() };
+        let linear = |number: u64| {
+            IssueRef::parse(&format!("https://linear.app/acme/issue/ENG-{number}")).unwrap()
+        };
+        for (id, repo) in [("shop", "all"), ("blog", "abc123")] {
+            let project: ProjectId = id.parse().unwrap();
+            block_on(store.add_project(&Project {
+                id: project.clone(),
+                title: Title::parse("Shop").unwrap(),
+                created_at: UnixMillis::new(1),
+                suspended: None,
+            }))
+            .unwrap();
+            block_on(store.keep_idea_source(&IdeaSource {
+                project: project.clone(),
+                host: IdeaHost::Linear,
+                owner: login("eng"),
+                repo: login(repo),
+                people: vec![login("ada")],
+                connected_at: UnixMillis::new(1),
+            }))
+            .unwrap();
+        }
+        let idea = |project: &str, number: u64, vouched: Option<IdeaText>| Idea {
+            project: project.parse().unwrap(),
+            number,
+            level: IdeaLevel::WorkItOut,
+            level_at: UnixMillis::new(1),
+            held: true,
+            sent: false,
+            vouched,
+            work: None,
+            told: Told::Nothing,
+            blocked_by: Vec::new(),
+        };
+        let approved = IdeaText {
+            title: "Tokens".into(),
+            body: "What the person approved.".into(),
+        };
+        block_on(store.swap_idea(None, &idea("blog", 1, Some(approved)))).unwrap();
+        block_on(store.swap_idea(None, &idea("shop", 2, None))).unwrap();
+        for number in 1..=2 {
+            tracker.set_issue(linear(number), tracked("What a stranger wrote."));
+        }
+        let elsewhere = IssueRef::parse("https://linear.app/acme/issue/OPS-1").unwrap();
+        tracker.set_issue(elsewhere.clone(), tracked("Elsewhere."));
+        let work = item("a", Task::Work, &[linear(1), linear(2), elsewhere]);
+        let reading = ReadLinkedIssues {
+            store: &store,
+            tracker: &tracker,
+        };
+
+        let read = block_on(reading.run(&work)).unwrap();
+
+        assert_eq!(read.len(), 3);
+        assert!(matches!(&read[0].read, Ok(found) if found.body == "What the person approved."));
+        assert!(matches!(&read[1].read, Err(TrackerError::NoAccess)));
+        assert!(matches!(&read[2].read, Ok(found) if found.body == "Elsewhere."));
+    }
+
+    #[test]
     fn a_verification_reads_the_issues_of_its_work_too() {
         let (store, tracker) = (InMemoryItemStore::new(), InMemoryTracker::new());
         tracker.set_issue(issue(1), tracked("Of the work."));

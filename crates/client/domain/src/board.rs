@@ -173,7 +173,7 @@ impl Card {
     }
 
     pub fn can_delete(&self) -> bool {
-        matches!(self.state, CardState::Open) && !self.claimed_before
+        self.withdrawn.is_some() || (matches!(self.state, CardState::Open) && !self.claimed_before)
     }
 
     pub fn subtitle(&self) -> String {
@@ -752,6 +752,34 @@ mod tests {
     }
 
     #[test]
+    fn withdrawn_cards_leave_the_columns_for_their_own_section() {
+        let withdrawn = Card {
+            withdrawn: Some(Withdrawal {
+                by: PlumeName::parse("kit").unwrap(),
+                at: UnixMillis::new(HOUR),
+                reason: Remark::parse("Not needed.").unwrap(),
+            }),
+            ..card("gone", 0, CardState::Open)
+        };
+        let view = BoardView::arrange(
+            UnixMillis::new(2 * HOUR),
+            vec![withdrawn, card("live", 0, CardState::Open)],
+        );
+        assert_eq!(view.withdrawn.kind, ColumnKind::Withdrawn);
+        assert_eq!(view.withdrawn.kind.heading(), "Withdrawn");
+        assert_eq!(view.withdrawn.cards.len(), 1);
+        assert_eq!(view.withdrawn.cards[0].name.as_str(), "gone");
+        assert_eq!(view.columns[1].cards.len(), 1);
+        assert_eq!(view.columns[1].cards[0].name.as_str(), "live");
+        assert_eq!(view.card_count(), 2);
+        assert!(view.card(&withdrawn_name()).is_some());
+    }
+
+    fn withdrawn_name() -> ItemName {
+        ItemName::parse("gone").unwrap()
+    }
+
+    #[test]
     fn a_withdrawn_card_says_who_withdrew_it_and_why_and_cannot_be_changed() {
         let withdrawn = Card {
             withdrawn: Some(Withdrawal {
@@ -768,6 +796,11 @@ mod tests {
         );
         assert!(!withdrawn.can_change());
         assert!(withdrawn.can_delete());
+        let claimed_then_withdrawn = Card {
+            claimed_before: true,
+            ..withdrawn
+        };
+        assert!(claimed_then_withdrawn.can_delete());
         let waiting = Card {
             waits_on_withdrawn: vec![ItemName::parse("first").unwrap()],
             repo_gap: None,

@@ -52,7 +52,7 @@ macro_rules! select {
              judge, parent, needs, reworks, decision, added_at, state, plume, claimed_at, renewed_at, \
              expires_at, done_at, revision, given_up_by, paused_at, built_by, \
              needs_person, failed_tries, verdict, decided_in, withdrawn_by, withdrawn_at, \
-             withdrawn_reason, claimed_before, reads, harness, model, effort, issues, verify_after_merge, level, priority, first_claimed_at, worked_ms, merge_why, merge_pull, held_back_by, design_project, design_name, merge_gate, project, paused_for, \
+             withdrawn_reason, claimed_before, reads, harness, model, effort, issues, verify_after_merge, level, priority, first_claimed_at, worked_ms, merge_why, merge_pull, held_back_by, design_project, design_name, merge_gate, project, paused_for, listing, \
              (SELECT by_name FROM project_suspensions aside WHERE aside.project = items.project AND aside.ended_at IS NULL) AS suspended_by, \
              (SELECT at FROM project_suspensions aside WHERE aside.project = items.project AND aside.ended_at IS NULL) AS suspended_at, \
              (SELECT ends_sessions FROM project_suspensions aside WHERE aside.project = items.project AND aside.ended_at IS NULL) AS ends_sessions \
@@ -181,6 +181,7 @@ fn bind<'q>(
         .bind(c.merge_gate)
         .bind(c.project)
         .bind(c.paused_for)
+        .bind(c.listing)
 }
 
 fn replace(item: &Item, expected: Revision) -> Query<'_, Postgres, PgArguments> {
@@ -192,7 +193,7 @@ fn replace(item: &Item, expected: Revision) -> Query<'_, Postgres, PgArguments> 
                  renewed_at = $21, expires_at = $22, done_at = $23, given_up_by = $25, paused_at = $26, \
                  built_by = $27, needs_person = $28, failed_tries = $29, verdict = $30, decided_in = $31, \
                  withdrawn_by = $32, withdrawn_at = $33, withdrawn_reason = $34, claimed_before = $35, reads = $36, harness = $37, model = $38, effort = $39, issues = $40, verify_after_merge = $41, \
-                 level = $42, priority = $43, first_claimed_at = $44, worked_ms = $45, merge_why = $46, merge_pull = $47, held_back_by = $48, design_project = $49, design_name = $50, merge_gate = $51, project = $52, paused_for = $53, revision = revision + 1 \
+                 level = $42, priority = $43, first_claimed_at = $44, worked_ms = $45, merge_why = $46, merge_pull = $47, held_back_by = $48, design_project = $49, design_name = $50, merge_gate = $51, project = $52, paused_for = $53, listing = $54, revision = revision + 1 \
                  WHERE name = $1 AND revision = $24",
         ),
         item,
@@ -207,9 +208,9 @@ fn add(item: &Item) -> Query<'_, Postgres, PgArguments> {
                  judge, parent, needs, reworks, decision, added_at, state, plume, claimed_at, renewed_at, \
                  expires_at, done_at, revision, given_up_by, paused_at, \
                  built_by, needs_person, failed_tries, verdict, decided_in, withdrawn_by, withdrawn_at, \
-                 withdrawn_reason, claimed_before, reads, harness, model, effort, issues, verify_after_merge, level, priority, first_claimed_at, worked_ms, merge_why, merge_pull, held_back_by, design_project, design_name, merge_gate, project, paused_for) \
+                 withdrawn_reason, claimed_before, reads, harness, model, effort, issues, verify_after_merge, level, priority, first_claimed_at, worked_ms, merge_why, merge_pull, held_back_by, design_project, design_name, merge_gate, project, paused_for, listing) \
                  VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, \
-                 $21, $22, $23, $24, $25, $26, $27, $28, $29, $30, $31, $32, $33, $34, $35, $36, $37, $38, $39, $40, $41, $42, $43, $44, $45, $46, $47, $48, $49, $50, $51, $52, $53)",
+                 $21, $22, $23, $24, $25, $26, $27, $28, $29, $30, $31, $32, $33, $34, $35, $36, $37, $38, $39, $40, $41, $42, $43, $44, $45, $46, $47, $48, $49, $50, $51, $52, $53, $54)",
         ),
         item,
         Revision::FIRST,
@@ -643,12 +644,17 @@ impl ItemStore for PgItemStore {
         transaction.commit().await.map_err(unwritable)
     }
 
-    async fn delete(&self, items: &[(ItemName, Revision)]) -> Result<(), UpdateError> {
+    async fn delete(
+        &self,
+        changes: &[Change],
+        items: &[(ItemName, Revision)],
+    ) -> Result<(), UpdateError> {
         let mut transaction = self
             .pool
             .begin_with("BEGIN ISOLATION LEVEL READ COMMITTED")
             .await
             .map_err(unwritable)?;
+        apply_in(&mut transaction, changes).await?;
         delete_in(&mut transaction, items).await?;
         transaction.commit().await.map_err(unwritable)
     }
