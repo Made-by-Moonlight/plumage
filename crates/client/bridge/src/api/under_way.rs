@@ -72,6 +72,7 @@ pub struct GateAddDto {
 pub struct GateStopDto {
     pub place: u32,
     pub title: String,
+    pub words: String,
     pub waits_for_you: bool,
 }
 
@@ -86,6 +87,9 @@ pub struct FeatureDto {
     pub spec_changes: Vec<u32>,
     pub sign_off: Option<SignOffDto>,
     pub gate: Option<GateStopDto>,
+    pub pieces: u32,
+    pub pieces_merged: u32,
+    pub failed_tries: u32,
 }
 
 pub struct AerieRowDto {
@@ -166,6 +170,18 @@ fn gate_detail(kind: GateKind) -> &'static str {
     }
 }
 
+fn gate_words(kind: GateKind) -> &'static str {
+    match kind {
+        GateKind::FitsOnMain => "fitting onto main",
+        GateKind::ChecksAreGreen => "checks running",
+        GateKind::MatchesItsSpec => "spec check",
+        GateKind::DesignSignOff => "design sign-off",
+        GateKind::YourApproval => "your approval",
+        GateKind::RunCommand => "command running",
+        GateKind::CostLimit => "cost check",
+    }
+}
+
 fn gate_who(kind: GateKind) -> GateWho {
     match kind {
         GateKind::FitsOnMain
@@ -218,6 +234,7 @@ fn stop_dto(feature: &Feature, gates: Option<&MergeGates>) -> Option<GateStopDto
     Some(GateStopDto {
         place: count(place + 1),
         title: stop.kind.title().to_owned(),
+        words: gate_words(stop.kind).to_owned(),
         waits_for_you: stop.waits_for_person,
     })
 }
@@ -255,6 +272,9 @@ fn feature_dto(
             version: sign_off.version,
         }),
         gate: stop_dto(feature, gates),
+        pieces: count(feature.pieces.total),
+        pieces_merged: count(feature.pieces.merged),
+        failed_tries: feature.failed_tries,
     }
 }
 
@@ -382,7 +402,7 @@ mod tests {
 
     #[test]
     fn a_suspended_project_says_since_when_and_counts_nothing_that_needs_you() {
-        use plumage_client_app::{Attention, Feature, Home, ProjectFeatures};
+        use plumage_client_app::{Attention, Feature, Home, Pieces, ProjectFeatures};
         let asking = Feature {
             name: "song".parse().unwrap(),
             title: plumage_kernel::Title::parse("Sing").unwrap(),
@@ -393,6 +413,11 @@ mod tests {
             spec_changes: Vec::new(),
             sign_off: None,
             gate: None,
+            pieces: Pieces {
+                total: 8,
+                merged: 3,
+            },
+            failed_tries: 2,
         };
         let shown = project_dto(
             &ProjectFeatures {
@@ -413,5 +438,15 @@ mod tests {
         assert_eq!(shown.suspended_at, Some(42));
         assert_eq!(shown.features.len(), 1);
         assert_eq!(shown.needing_you, 0);
+        assert_eq!(shown.features[0].pieces, 8);
+        assert_eq!(shown.features[0].pieces_merged, 3);
+        assert_eq!(shown.features[0].failed_tries, 2);
+    }
+
+    #[test]
+    fn a_gate_is_named_in_the_words_a_row_uses() {
+        assert_eq!(gate_words(GateKind::MatchesItsSpec), "spec check");
+        assert_eq!(gate_words(GateKind::ChecksAreGreen), "checks running");
+        assert_eq!(gate_words(GateKind::DesignSignOff), "design sign-off");
     }
 }

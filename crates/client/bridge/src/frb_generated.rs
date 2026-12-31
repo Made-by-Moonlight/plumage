@@ -4005,6 +4005,9 @@ impl SseDecode for crate::api::under_way::FeatureDto {
         let mut var_specChanges = <Vec<u32>>::sse_decode(deserializer);
         let mut var_signOff = <Option<crate::api::under_way::SignOffDto>>::sse_decode(deserializer);
         let mut var_gate = <Option<crate::api::under_way::GateStopDto>>::sse_decode(deserializer);
+        let mut var_pieces = <u32>::sse_decode(deserializer);
+        let mut var_piecesMerged = <u32>::sse_decode(deserializer);
+        let mut var_failedTries = <u32>::sse_decode(deserializer);
         return crate::api::under_way::FeatureDto {
             name: var_name,
             title: var_title,
@@ -4016,6 +4019,9 @@ impl SseDecode for crate::api::under_way::FeatureDto {
             spec_changes: var_specChanges,
             sign_off: var_signOff,
             gate: var_gate,
+            pieces: var_pieces,
+            pieces_merged: var_piecesMerged,
+            failed_tries: var_failedTries,
         };
     }
 }
@@ -4234,10 +4240,12 @@ impl SseDecode for crate::api::under_way::GateStopDto {
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
         let mut var_place = <u32>::sse_decode(deserializer);
         let mut var_title = <String>::sse_decode(deserializer);
+        let mut var_words = <String>::sse_decode(deserializer);
         let mut var_waitsForYou = <bool>::sse_decode(deserializer);
         return crate::api::under_way::GateStopDto {
             place: var_place,
             title: var_title,
+            words: var_words,
             waits_for_you: var_waitsForYou,
         };
     }
@@ -7670,6 +7678,9 @@ impl flutter_rust_bridge::IntoDart for crate::api::under_way::FeatureDto {
             self.spec_changes.into_into_dart().into_dart(),
             self.sign_off.into_into_dart().into_dart(),
             self.gate.into_into_dart().into_dart(),
+            self.pieces.into_into_dart().into_dart(),
+            self.pieces_merged.into_into_dart().into_dart(),
+            self.failed_tries.into_into_dart().into_dart(),
         ]
         .into_dart()
     }
@@ -7950,6 +7961,7 @@ impl flutter_rust_bridge::IntoDart for crate::api::under_way::GateStopDto {
         [
             self.place.into_into_dart().into_dart(),
             self.title.into_into_dart().into_dart(),
+            self.words.into_into_dart().into_dart(),
             self.waits_for_you.into_into_dart().into_dart(),
         ]
         .into_dart()
@@ -10238,6 +10250,9 @@ impl SseEncode for crate::api::under_way::FeatureDto {
         <Vec<u32>>::sse_encode(self.spec_changes, serializer);
         <Option<crate::api::under_way::SignOffDto>>::sse_encode(self.sign_off, serializer);
         <Option<crate::api::under_way::GateStopDto>>::sse_encode(self.gate, serializer);
+        <u32>::sse_encode(self.pieces, serializer);
+        <u32>::sse_encode(self.pieces_merged, serializer);
+        <u32>::sse_encode(self.failed_tries, serializer);
     }
 }
 
@@ -10389,6 +10404,7 @@ impl SseEncode for crate::api::under_way::GateStopDto {
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
         <u32>::sse_encode(self.place, serializer);
         <String>::sse_encode(self.title, serializer);
+        <String>::sse_encode(self.words, serializer);
         <bool>::sse_encode(self.waits_for_you, serializer);
     }
 }

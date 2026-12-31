@@ -158,7 +158,7 @@ void main() {
       find.text('Paused on: Should withdrawn items have a Remove button?'),
       findsOneWidget,
     );
-    expect(find.text('needs you, 2 d'), findsOneWidget);
+    expect(find.text('asks you, 2 d'), findsOneWidget);
     expect(find.text('1 needs you'), findsOneWidget);
     final names = tester
         .widgetList<Text>(find.byType(Text))
@@ -197,7 +197,7 @@ void main() {
     expect(find.text('being checked'), findsOneWidget);
     expect(find.text('waiting 3 h'), findsOneWidget);
     expect(
-      find.bySemanticsLabel(RegExp('Title of asking, needs you, 2 d')),
+      find.bySemanticsLabel(RegExp('Title of asking, asks you, 2 d')),
       findsOneWidget,
     );
   });
@@ -250,9 +250,9 @@ void main() {
     await shown(tester, underWayOf([project('Plumage', many)]));
 
     expect(find.textContaining('Title of f1'), findsNWidgets(10));
-    expect(find.text('Show 3 more'), findsOneWidget);
+    expect(find.text('Show 3 more, all moving'), findsOneWidget);
 
-    await tester.tap(find.text('Show 3 more'));
+    await tester.tap(find.text('Show 3 more, all moving'));
     await tester.pump();
     expect(find.textContaining('Title of f1'), findsNWidgets(13));
     expect(find.textContaining('Show'), findsNothing);
@@ -543,6 +543,7 @@ void main() {
         gate: const GateStopDto(
           place: 5,
           title: 'Your approval',
+          words: 'your approval',
           waitsForYou: true,
         ),
       );
@@ -551,6 +552,7 @@ void main() {
         gate: const GateStopDto(
           place: 3,
           title: 'Matches its spec',
+          words: 'spec check',
           waitsForYou: false,
         ),
       );
@@ -640,6 +642,7 @@ void main() {
       gate: const GateStopDto(
         place: 5,
         title: 'Your approval',
+        words: 'your approval',
         waitsForYou: true,
       ),
       waited: '20 h',
@@ -651,10 +654,7 @@ void main() {
       ]),
     );
 
-    expect(
-      find.textContaining('needs you at Your approval, 20 h'),
-      findsOneWidget,
-    );
+    expect(find.text('your approval, asks you, 20 h'), findsOneWidget);
     expect(
       find.bySemanticsLabel(RegExp('At gate 5 of 5, Your approval')),
       findsOneWidget,
@@ -668,6 +668,7 @@ void main() {
       gate: const GateStopDto(
         place: 3,
         title: 'Matches its spec',
+        words: 'spec check',
         waitsForYou: false,
       ),
       stretches: const [
@@ -679,6 +680,7 @@ void main() {
       gate: const GateStopDto(
         place: 3,
         title: 'Matches its spec',
+        words: 'spec check',
         waitsForYou: false,
       ),
       stretches: const [],
@@ -690,11 +692,8 @@ void main() {
       ]),
     );
 
-    expect(
-      find.textContaining('waiting 3 h, at Matches its spec'),
-      findsOneWidget,
-    );
-    expect(find.textContaining('moving, at Matches its spec'), findsOneWidget);
+    expect(find.text('waiting 3 h'), findsOneWidget);
+    expect(find.text('spec check'), findsOneWidget);
   });
 
   testWidgets('the gate dot says in colour what the words say', (tester) async {
@@ -709,6 +708,7 @@ void main() {
             gate: const GateStopDto(
               place: 3,
               title: 'Matches its spec',
+              words: 'spec check',
               waitsForYou: true,
             ),
           ),
@@ -716,10 +716,7 @@ void main() {
       ]),
     );
 
-    expect(
-      find.textContaining('needs you at Matches its spec'),
-      findsOneWidget,
-    );
+    expect(find.text('spec check, asks you, 3 h'), findsOneWidget);
     final dots = tester.widgetList<Container>(
       find.descendant(
         of: find.byType(GateDots),
@@ -728,6 +725,232 @@ void main() {
     );
     final here = (dots.elementAt(2).decoration as BoxDecoration).color;
     expect(here, PlumageColors.night.attention);
+  });
+
+  testWidgets('a feature with several pieces says how many are in', (
+    tester,
+  ) async {
+    await shown(
+      tester,
+      underWayOf([
+        project('Plumage', [
+          feature(
+            'many',
+            pieces: 8,
+            piecesMerged: 3,
+            gate: const GateStopDto(
+              place: 3,
+              title: 'Matches its spec',
+              words: 'spec check',
+              waitsForYou: false,
+            ),
+          ),
+          feature(
+            'napping',
+            pieces: 5,
+            piecesMerged: 2,
+            attention: AttentionDto.waiting,
+            waited: '3 d',
+          ),
+          feature(
+            'checking',
+            pieces: 8,
+            piecesMerged: 7,
+            gate: const GateStopDto(
+              place: 2,
+              title: 'Checks are green',
+              words: 'checks running',
+              waitsForYou: false,
+            ),
+          ),
+          feature('single', pieces: 1),
+        ], gates: standardGates),
+      ]),
+    );
+
+    expect(find.text('3 of 8, spec check'), findsOneWidget);
+    expect(find.text('2 of 5, waiting 3 d'), findsOneWidget);
+    expect(find.text('7 of 8, checks running'), findsOneWidget);
+    expect(find.text('being built'), findsNothing);
+    expect(find.textContaining('1 of'), findsNothing);
+  });
+
+  testWidgets('every feature keeps its words on one line and one height', (
+    tester,
+  ) async {
+    await shown(
+      tester,
+      underWayOf([
+        project('Plumage', [
+          feature(
+            'asked',
+            attention: AttentionDto.needsYou,
+            gate: const GateStopDto(
+              place: 3,
+              title: 'Matches its spec',
+              words: 'spec check',
+              waitsForYou: true,
+            ),
+          ),
+          feature(
+            'failed',
+            attention: AttentionDto.needsYou,
+            failedTries: 3,
+            gate: const GateStopDto(
+              place: 3,
+              title: 'Matches its spec',
+              words: 'spec check',
+              waitsForYou: true,
+            ),
+          ),
+          feature(
+            'sign',
+            attention: AttentionDto.needsYou,
+            waited: '20 h',
+            signOff: const SignOffDto(
+              project: 'plumage',
+              name: 'sign',
+              version: 1,
+            ),
+            gate: const GateStopDto(
+              place: 4,
+              title: 'Design sign-off',
+              words: 'design sign-off',
+              waitsForYou: true,
+            ),
+          ),
+          feature('calm', pieces: 8, piecesMerged: 3),
+          feature('calmer', pieces: 13, piecesMerged: 10),
+        ], gates: standardGates),
+      ]),
+    );
+
+    expect(find.text('spec check, asks you, 3 h'), findsOneWidget);
+    expect(find.text('spec check, failed 3 times'), findsOneWidget);
+    expect(find.text('design sign-off, 20 h'), findsOneWidget);
+    for (final words in [
+      'spec check, asks you, 3 h',
+      'spec check, failed 3 times',
+      'design sign-off, 20 h',
+      '3 of 8, being checked',
+    ]) {
+      expect(tester.getSize(find.text(words)).height, lessThan(20));
+    }
+    final rows = find.byType(FeatureRow);
+    final calm = tester.getSize(rows.at(3)).height;
+    expect(tester.getSize(rows.at(4)).height, calm);
+  });
+
+  testWidgets('the dot of a gate is yellow where the person is waited for', (
+    tester,
+  ) async {
+    Color? dotAt(WidgetTester tester, int place) {
+      final dots = tester.widgetList<Container>(
+        find.descendant(
+          of: find.byType(GateDots),
+          matching: find.byType(Container),
+        ),
+      );
+      return (dots.elementAt(place - 1).decoration as BoxDecoration).color;
+    }
+
+    GateStopDto at(int place, {required bool you}) => GateStopDto(
+      place: place,
+      title: 'Matches its spec',
+      words: 'spec check',
+      waitsForYou: you,
+    );
+    final colors = PlumageColors.night;
+    await shown(
+      tester,
+      underWayOf([
+        project('Plumage', [
+          feature(
+            'asked',
+            attention: AttentionDto.needsYou,
+            gate: at(3, you: true),
+          ),
+        ], gates: standardGates),
+      ]),
+    );
+    expect(dotAt(tester, 1), colors.done);
+    expect(dotAt(tester, 2), colors.done);
+    expect(dotAt(tester, 3), colors.attention);
+    expect(dotAt(tester, 4), Colors.transparent);
+
+    await shown(
+      tester,
+      underWayOf([
+        project('Plumage', [
+          feature('checking', gate: at(3, you: false)),
+        ], gates: standardGates),
+      ]),
+    );
+    await tester.pump();
+    expect(dotAt(tester, 3), colors.decision);
+    expect(colors.decision, isNot(colors.attention));
+  });
+
+  testWidgets('waiting work is drawn in the bars of a project', (tester) async {
+    final activity = emptyActivity();
+    activity[StepKindDto.waiting.index] = 2;
+    activity[StepKindDto.built.index] = 1;
+    await shown(
+      tester,
+      underWayOf([
+        project('Plumage', [moving], activity: activity),
+      ]),
+    );
+
+    final colors = PlumageColors.night;
+    final bars = find.descendant(
+      of: find.byType(ActivityBars),
+      matching: find.byType(CustomPaint),
+    );
+    expect(
+      tester.renderObject(bars.first),
+      paints
+        ..rect(color: colors.work)
+        ..rect(color: colors.edge),
+    );
+  });
+
+  testWidgets('what is folded away says what it is doing', (tester) async {
+    final many = [
+      for (var i = 0; i < 10; i++) feature('shown$i'),
+      for (var i = 0; i < 3; i++) feature('moving$i'),
+    ];
+    await shown(tester, underWayOf([project('Plumage', many)]));
+    expect(find.text('Show 3 more, all moving'), findsOneWidget);
+
+    final mixed = [
+      for (var i = 0; i < 10; i++) feature('shown$i'),
+      feature('moving'),
+      feature('napping', attention: AttentionDto.waiting),
+      feature('napping2', attention: AttentionDto.waiting),
+    ];
+    await shown(tester, underWayOf([project('Plumage', mixed)]));
+    await tester.pump();
+    expect(find.text('Show 3 more, 1 moving, 2 waiting'), findsOneWidget);
+  });
+
+  testWidgets('Planned shows the number working now like Under way', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(1440, 1200);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    await tester.pumpWidget(
+      app(
+        underWay: underWayOf([
+          project('Plumage', [moving]),
+        ], working: 3),
+        workView: WorkView.planned,
+      ),
+    );
+    await tester.pump();
+
+    expect(find.text('3 working now'), findsOneWidget);
   });
 
   testWidgets('changing opens the gates and each action is sent', (
