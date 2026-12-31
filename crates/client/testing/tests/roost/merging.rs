@@ -1,6 +1,6 @@
 use plumage_client_app::{
-    Awaited, CheckEnd, CiState, FailedCheck, Judgement, MergeError, MergeMethod, ProjectApi as _,
-    Tally,
+    Awaited, CheckEnd, CiState, FailedCheck, Judgement, MergeError, MergeMethod, MergeabilityError,
+    ProjectApi as _, Tally,
 };
 use plumage_client_domain::{AfterMerge, BoardView, CardState};
 use plumage_kernel::{
@@ -1509,6 +1509,43 @@ fn work_held_at_a_removed_gate_that_now_conflicts_gets_a_rework_naming_the_files
     assert_eq!(opened.done, Prose::rework_opened(ReworkReason::Conflict));
     assert_eq!(opened.commit, Some(commit));
     assert_eq!(world.item("a").card.merge_wait, None);
+}
+
+#[test]
+fn work_held_at_your_approval_whose_pull_request_comes_to_conflict_gets_one_rework() {
+    let world = World::with_item("a");
+    let (_, commit) = held_at_your_approval(&world);
+    world.0.workspaces.conflict_next_merge(&["feature"]);
+
+    world.doing_after(HOUR);
+
+    assert_eq!(world.0.forge.merges(), []);
+    assert_eq!(reworks_of_a(&world), ["a-rework-1"]);
+    let opened = &world.item("a-rework-1").progress[0];
+    assert_eq!(opened.done, Prose::rework_opened(ReworkReason::Conflict));
+    assert_eq!(opened.commit, Some(commit));
+    let why = opened.learned.as_ref().expect("it says why").as_str();
+    assert!(why.contains("feature"), "{why}");
+    assert_eq!(world.item("a").card.merge_wait, None);
+}
+
+#[test]
+fn work_held_at_your_approval_that_is_only_behind_main_or_not_known_yet_gets_no_rework() {
+    let world = World::with_item("a");
+    held_at_your_approval(&world);
+    world
+        .0
+        .workspaces
+        .fail_next_mergeability(MergeabilityError::Busy);
+    let before = world.0.forge.asked().len();
+
+    world.doing_after(HOUR);
+
+    assert_eq!(reworks_of_a(&world), Vec::<String>::new());
+    let wait = world.item("a").card.merge_wait.expect("it still waits");
+    assert_eq!(wait.gate, Some(GateKind::YourApproval));
+    let asked = world.0.forge.asked().split_off(before);
+    assert!(asked.iter().all(|(what, _)| *what == "state"), "{asked:?}");
 }
 
 #[test]
