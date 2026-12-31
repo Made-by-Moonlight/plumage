@@ -5,9 +5,9 @@ use std::path::PathBuf;
 use std::str::FromStr;
 
 use plumage_client_app::{
-    ChosenIdentity, Doing, Enforcement, GitIdentity, HarnessMissing, IdentityError, IdentitySource,
-    PlumeSetup, PlumeStatus, RemoteAddress, Removed, RepoSource, ResourceLimit, Role,
-    RoostControlError, ToolCall, ToolKind, ToolStatus, Toolchain, ToolchainError,
+    ChosenIdentity, DiskUse, Doing, Enforcement, GitIdentity, HarnessMissing, IdentityError,
+    IdentitySource, PlumeSetup, PlumeStatus, RemoteAddress, Removed, RepoSource, ResourceLimit,
+    Role, RoostControlError, ToolCall, ToolKind, ToolStatus, Toolchain, ToolchainError,
     ToolchainVariable, Transcript, UnsavedWork, WaitingWork, full_reason,
 };
 use plumage_client_app::{Heard, Moment};
@@ -118,6 +118,32 @@ impl WireResources {
     }
 }
 
+#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
+pub struct WireDisk {
+    used: u64,
+    limit: u64,
+    #[serde(default)]
+    cleaned_at: Option<i64>,
+}
+
+impl WireDisk {
+    pub fn of(disk: &DiskUse) -> Self {
+        Self {
+            used: disk.used,
+            limit: disk.limit,
+            cleaned_at: disk.cleaned_at.map(UnixMillis::get),
+        }
+    }
+
+    pub fn parse(self) -> DiskUse {
+        DiskUse {
+            used: self.used,
+            limit: self.limit,
+            cleaned_at: self.cleaned_at.map(UnixMillis::new),
+        }
+    }
+}
+
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(tag = "held", rename_all = "snake_case")]
 pub enum WireEnforcement {
@@ -211,6 +237,8 @@ pub enum Reply {
         resource_limit: Option<WireResources>,
         #[serde(default)]
         enforcement: Option<WireEnforcement>,
+        #[serde(default)]
+        disk: Option<WireDisk>,
     },
     Enforcement(WireEnforcement),
     Findings {

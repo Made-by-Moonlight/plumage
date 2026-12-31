@@ -26,8 +26,8 @@ mod trouble;
 mod watching;
 
 pub use control::{
-    Doing, PlumeStatus, REMOTE_CUT_OFF, Removed, RoostControl, RoostControlError, RoostStatus,
-    Stage, WaitingWork, chat_notice, plumes_words, waiting_work,
+    DiskUse, Doing, PlumeStatus, REMOTE_CUT_OFF, Removed, RoostControl, RoostControlError,
+    RoostStatus, Stage, WaitingWork, chat_notice, plumes_words, waiting_work,
 };
 pub use identity::{ChosenIdentity, GitIdentity, IdentityError, IdentitySource, NO_IDENTITY};
 pub use keeper::Keeper;

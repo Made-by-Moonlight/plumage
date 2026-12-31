@@ -5,6 +5,7 @@ use plumage_kernel::{PlumeName, RepoName, UnixMillis};
 use super::pace::Backoff;
 use super::roster::Known;
 use super::signal::{Asks, Order, race};
+use super::sweeping::tidy;
 use crate::repo_check::missing_in;
 use crate::{
     Clock as _, Freshness, Place, Reading, ReadingOrder, RemoteAddress, RepoProblem, RoostPorts,
@@ -33,6 +34,7 @@ pub struct Watcher<P: RoostPorts> {
     tries: Vec<Try>,
     next_look_at_repos: UnixMillis,
     look_waits: Backoff,
+    next_sweep: UnixMillis,
 }
 
 impl<P: RoostPorts> Watcher<P> {
@@ -45,6 +47,7 @@ impl<P: RoostPorts> Watcher<P> {
             tries: Vec::new(),
             next_look_at_repos: UnixMillis::new(0),
             look_waits,
+            next_sweep: UnixMillis::new(0),
         }
     }
 
@@ -54,6 +57,7 @@ impl<P: RoostPorts> Watcher<P> {
         while self.asks.order() != Order::Stop {
             self.try_the_due().await;
             self.look_at_repos().await;
+            self.sweep_when_due().await;
             let asked = self.asks.anything_asked(Order::Run);
             race(self.ports.clock().sleep(look), asked).await;
         }
@@ -78,6 +82,15 @@ impl<P: RoostPorts> Watcher<P> {
                 one.due = now.plus(one.waits.step());
             }
         }
+    }
+
+    async fn sweep_when_due(&mut self) {
+        let now = self.ports.clock().now();
+        if now < self.next_sweep {
+            return;
+        }
+        self.next_sweep = now.plus(self.ports.pace().disk.sweep_every);
+        drop(tidy(&*self.ports, &self.known, None).await);
     }
 
     async fn look_at_repos(&mut self) {

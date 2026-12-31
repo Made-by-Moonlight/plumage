@@ -1659,6 +1659,7 @@ pub struct PlumesDto {
     pub plumes: Vec<PlumeRowDto>,
     pub here: bool,
     pub limit: Option<u32>,
+    pub disk: Option<String>,
 }
 
 pub struct LimitFailure {
@@ -1688,6 +1689,7 @@ fn plumes_dto(view: &PlumesView) -> PlumesDto {
         plumes: view.plumes.iter().map(plume_row_dto).collect(),
         here: view.roost_here,
         limit: view.work_limit.map(NonZeroU32::get),
+        disk: view.disk.as_ref().map(|disk| disk.words(view.now)),
     }
 }
 

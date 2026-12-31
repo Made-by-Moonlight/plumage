@@ -382,7 +382,10 @@ pub fn remove(path: &Path) -> Result<(), Trouble> {
         return Ok(());
     };
     if !kind.is_dir() {
-        return at(path, fs::remove_file(path));
+        return match fs::remove_file(path) {
+            Err(error) if error.kind() == ErrorKind::NotFound => Ok(()),
+            result => at(path, result),
+        };
     }
     let deadline = Instant::now() + LAST_WRITES;
     let mut opened = false;
