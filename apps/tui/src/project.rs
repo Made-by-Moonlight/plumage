@@ -1,21 +1,22 @@
 use std::process::ExitCode;
 
 use plumage_client_app::{
-    Accepted, Archival, AskedQuestion, OpenWork, ProjectApi, ProjectApiError, ProjectGates,
-    ProjectIdeas, ProjectList, ProjectView, RoostControl, Said, Searchable, ShownDesign, Suspended,
-    age_label, chat_notice, find_lines, read_in_full_hint, show_designs,
+    Accepted, AerieView, Archival, AskedQuestion, OpenWork, ProjectApi, ProjectApiError,
+    ProjectGates, ProjectIdeas, ProjectList, ProjectView, RoostControl, Said, Searchable,
+    ShownDesign, Suspended, age_label, chat_notice, find_lines, read_in_full_hint, show_designs,
 };
 use plumage_kernel::{
-    BuiltDifferently, ChatMessage, ChatProposal, Gate, GateChange, GateKind, Given, IdeaHost, Line,
-    NamedWork, PlumeName, Preview, Project, ProjectId, ProposalId, Prose, SentItem, Settlement,
-    Spec, SpecCause, SpecLine, SpecLineId, Title, Told, TrackerName, UnixMillis, WHOLE_TEAM,
-    WorkId, WorkIdeas, WorkRef, WorkState, WorkWait, WorkWaits,
+    AerieKind, BuiltDifferently, ChatMessage, ChatProposal, Gate, GateChange, GateKind, Given,
+    IdeaHost, Line, NamedWork, PlumeName, Preview, Project, ProjectId, ProposalId, Prose, SentItem,
+    Settlement, Spec, SpecCause, SpecLine, SpecLineId, Title, Told, TrackerName, UnixMillis,
+    WHOLE_TEAM, WorkId, WorkIdeas, WorkRef, WorkState, WorkWait, WorkWaits,
 };
 
 use crate::commands::{named, print, say};
 use crate::markdown::plain;
+use crate::plumes::now;
 use crate::questions::{needs, question_rows};
-use crate::{GatesCommand, IdeasCommand, ProjectCommand, SpecCommand, WaitsCommand};
+use crate::{AerieCommand, GatesCommand, IdeasCommand, ProjectCommand, SpecCommand, WaitsCommand};
 
 fn names(work: &[WorkId]) -> String {
     work.iter()
@@ -304,6 +305,83 @@ async fn ideas_command<A: ProjectApi>(api: &A, command: IdeasCommand) -> ExitCod
             .set_idea_level(&named(person), &project, number, level)
             .await
             .map(|()| format!("#{number} is set to {level}\n"))),
+    }
+}
+
+fn aerie_text(project: &ProjectId, view: &AerieView) -> String {
+    let switches: Vec<String> = view
+        .switches
+        .iter()
+        .map(|switch| {
+            format!(
+                "  {} ({}): {}",
+                switch.kind.title(),
+                switch.kind.slug(),
+                if switch.allowed { "on" } else { "turned off" }
+            )
+        })
+        .collect();
+    let acts = if view.rows.is_empty() {
+        "  nothing yet".to_owned()
+    } else {
+        view.rows
+            .iter()
+            .map(|row| format!("  {}", row.line()))
+            .collect::<Vec<_>>()
+            .join("\n")
+    };
+    format!(
+        "what Aerie may do by itself in {project}:\n{}\nwhat it did, newest first:\n{acts}",
+        switches.join("\n")
+    )
+}
+
+async fn aerie_show<A: ProjectApi>(api: &A, project: &ProjectId) -> ExitCode {
+    say(api
+        .read_aerie(project)
+        .await
+        .map(|shown| aerie_text(project, &AerieView::of(&shown.switches, &shown.acts, now()))))
+}
+
+async fn aerie_switch<A: ProjectApi>(
+    api: &A,
+    project: &ProjectId,
+    kind: &str,
+    allowed: bool,
+    person: Option<PlumeName>,
+) -> ExitCode {
+    let Some(kind) = AerieKind::from_slug(kind) else {
+        eprintln!(
+            "plumage: aerie: {kind:?} is not a kind of what Aerie does by itself; the kinds are {}",
+            AerieKind::ALL.map(AerieKind::slug).join(", ")
+        );
+        return ExitCode::FAILURE;
+    };
+    let changed = api
+        .set_aerie_allowed(project, kind, allowed, &named(person))
+        .await;
+    say(changed.map(|_switches| {
+        format!(
+            "{} is {} in {project}",
+            kind.title(),
+            if allowed { "allowed" } else { "turned off" }
+        )
+    }))
+}
+
+async fn aerie_command<A: ProjectApi>(api: &A, command: AerieCommand) -> ExitCode {
+    match command {
+        AerieCommand::Show { project } => aerie_show(api, &project).await,
+        AerieCommand::Stop {
+            project,
+            kind,
+            person,
+        } => aerie_switch(api, &project, &kind, false, person).await,
+        AerieCommand::Allow {
+            project,
+            kind,
+            person,
+        } => aerie_switch(api, &project, &kind, true, person).await,
     }
 }
 
@@ -1068,6 +1146,7 @@ pub async fn run<A: ProjectApi, R: RoostControl>(
         } => suspend(api, &project, now, person).await,
         ProjectCommand::Unsuspend { project, person } => unsuspend(api, &project, person).await,
         ProjectCommand::Gates(command) => gates_command(api, command).await,
+        ProjectCommand::Aerie(command) => aerie_command(api, command).await,
         ProjectCommand::Ideas(command) => ideas_command(api, command).await,
         ProjectCommand::SignOff {
             project,
@@ -1144,8 +1223,8 @@ mod tests {
     };
 
     use super::{
-        age_stamp, gates_text, ideas_text, list_text, searchable_in, suspended_text, view_text,
-        waits_text,
+        aerie_text, age_stamp, gates_text, ideas_text, list_text, searchable_in, suspended_text,
+        view_text, waits_text,
     };
 
     const PNG: [u8; 8] = [0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A];
@@ -1606,6 +1685,29 @@ mod tests {
             suspended_text(&finch, &suspended),
             "finch was already suspended by ana; the sessions working in it save their work and \
              end within a few minutes"
+        );
+    }
+
+    #[test]
+    fn what_aerie_did_is_listed_with_its_cause_and_reason_and_what_is_turned_off() {
+        use plumage_kernel::{AerieAct, AerieKind, AerieSwitches};
+        let act = AerieAct {
+            kind: AerieKind::AnswerQuestions,
+            at: UnixMillis::new(0),
+            woken_by: Line::parse("kite asked how long a token lasts").unwrap(),
+            did: Line::parse("answered: an hour").unwrap(),
+            why: Line::parse("the spec says so").unwrap(),
+        };
+        let switches = AerieSwitches::default().with(AerieKind::PutFixesOnBoard, false);
+        let view = plumage_client_app::AerieView::of(&switches, &[act], UnixMillis::new(180_000));
+        assert_eq!(
+            aerie_text(&ProjectId::parse("shop").unwrap(), &view),
+            "what Aerie may do by itself in shop:\n  Answer questions (answer-questions): on\n  Get stuck work going (get-stuck-work-going): on\n  Put fixes on the board (put-fixes-on-board): turned off\nwhat it did, newest first:\n  3 min ago | Answer questions | woken by: kite asked how long a token lasts | did: answered: an hour | why: the spec says so"
+        );
+        let nothing =
+            plumage_client_app::AerieView::of(&AerieSwitches::default(), &[], UnixMillis::new(0));
+        assert!(
+            aerie_text(&ProjectId::parse("shop").unwrap(), &nothing).ends_with("  nothing yet")
         );
     }
 

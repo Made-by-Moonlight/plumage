@@ -235,4 +235,49 @@ mod under_way_actions {
                 .all(|project| !project.is_suspended())
         );
     }
+
+    #[test]
+    fn each_projects_aerie_acts_and_switches_come_with_its_features() {
+        use plumage_client_app::ProjectApi;
+        use plumage_kernel::{AerieAct, AerieKind, Line, PlumeName};
+
+        let mut screen = Screen::new();
+        let finch: ProjectId = "finch".parse().unwrap();
+        screen.projects = screen.projects.with_project(Project {
+            id: finch.clone(),
+            title: Title::parse("Finch").unwrap(),
+            created_at: NOW,
+            suspended: None,
+        });
+        screen.add_in("tokens", Some(&finch));
+        let act = AerieAct {
+            kind: AerieKind::AnswerQuestions,
+            at: UnixMillis::new(NOW.get() - 120_000),
+            woken_by: Line::parse("a question waited").unwrap(),
+            did: Line::parse("answered it").unwrap(),
+            why: Line::parse("the spec says so").unwrap(),
+        };
+        block_on(screen.projects.record_aerie_act(&finch, &act)).unwrap();
+        block_on(screen.projects.set_aerie_allowed(
+            &finch,
+            AerieKind::PutFixesOnBoard,
+            false,
+            &PlumeName::parse("tawny").unwrap(),
+        ))
+        .unwrap();
+
+        let shown = block_on(screen.actions().load()).unwrap();
+        let aerie = shown.projects[0].aerie.as_ref().unwrap();
+        assert_eq!(
+            aerie.rows[0].line(),
+            "2 min ago | Answer questions | woken by: a question waited | did: answered it | why: the spec says so"
+        );
+        let turned_off: Vec<AerieKind> = aerie
+            .switches
+            .iter()
+            .filter(|switch| !switch.allowed)
+            .map(|switch| switch.kind)
+            .collect();
+        assert_eq!(turned_off, [AerieKind::PutFixesOnBoard]);
+    }
 }

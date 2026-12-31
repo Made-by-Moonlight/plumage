@@ -951,4 +951,70 @@ void main() {
       handle.dispose();
     });
   });
+
+  testWidgets(
+    'what Aerie did by itself is listed and each kind can be turned off',
+    (tester) async {
+      final desk = FakeProjectDesk();
+      await shown(
+        tester,
+        underWayOf([
+          project(
+            'Plumage',
+            [moving],
+            aerie: const AerieDto(
+              rows: [
+                AerieRowDto(
+                  kind: 'answer-questions',
+                  title: 'Answer questions',
+                  when: '3 min',
+                  wokenBy: 'kite asked how long a token lasts',
+                  did: 'answered: an hour',
+                  why: 'the spec says so',
+                ),
+              ],
+              switches: [
+                AerieSwitchDto(
+                  kind: 'answer-questions',
+                  title: 'Answer questions',
+                  allowed: true,
+                ),
+                AerieSwitchDto(
+                  kind: 'get-stuck-work-going',
+                  title: 'Get stuck work going',
+                  allowed: false,
+                ),
+                AerieSwitchDto(
+                  kind: 'put-fixes-on-board',
+                  title: 'Put fixes on the board',
+                  allowed: true,
+                ),
+              ],
+            ),
+          ),
+        ]),
+        projectDesk: desk,
+      );
+
+      expect(find.text('Aerie by itself'), findsOneWidget);
+      expect(find.textContaining('woken by'), findsNothing);
+      await tester.tap(find.text('What it did (1)'));
+      await tester.pump();
+      expect(
+        find.text(
+          '3 min ago · Answer questions · woken by: kite asked how long a '
+          'token lasts · did: answered: an hour · why: the spec says so',
+        ),
+        findsOneWidget,
+      );
+
+      await tester.tap(find.text('Answer questions').first);
+      await tester.tap(find.text('Get stuck work going'));
+      await tester.pump();
+      expect(desk.calls, [
+        'aerie plumage answer-questions false',
+        'aerie plumage get-stuck-work-going true',
+      ]);
+    },
+  );
 }

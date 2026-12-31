@@ -5,16 +5,17 @@ use std::time::Duration;
 
 use plumage_client_app::{
     Accepted, Archival, Assignee, Clock as _, IdeaSourceView, IdeaView, OpenWork, OtherWork,
-    ProjectApi, ProjectApiError, ProjectGates, ProjectIdeas, ProjectList, ProjectOpen, ProjectView,
-    Proposing, Suspended, WorkBrief,
+    ProjectAerie, ProjectApi, ProjectApiError, ProjectGates, ProjectIdeas, ProjectList,
+    ProjectOpen, ProjectView, Proposing, Suspended, WorkBrief,
 };
 use plumage_kernel::{
-    Awaited, BuiltDifferently, ChatFiling, ChatImage, ChatMessage, ChatProposal, Decision,
-    DesignPreview, DesignVersion, DraftItem, Fault, GateChange, GateRecord, Handled, IdeaHost,
-    IdeaLevel, ItemName, KeptDesign, Line, MergeGates, NamedWork, PlumeName, Previewed, Project,
-    ProjectId, ProposalId, Prose, Recorded, ReplyHold, SentItem, Settlement, SignOff, Spec,
-    SpecCause, SpecLine, SpecLineId, SpecWording, Suspension, Title, TrackerName, Work, WorkId,
-    WorkIdeas, WorkRef, WorkState, WorkWait, WorkWaits,
+    AerieAct, AerieKind, AerieSwitches, Awaited, BuiltDifferently, ChatFiling, ChatImage,
+    ChatMessage, ChatProposal, Decision, DesignPreview, DesignVersion, DraftItem, Fault,
+    GateChange, GateRecord, Handled, IdeaHost, IdeaLevel, ItemName, KeptDesign, Line,
+    MOST_AERIE_ACTS, MergeGates, NamedWork, PlumeName, Previewed, Project, ProjectId, ProposalId,
+    Prose, Recorded, ReplyHold, SentItem, Settlement, SignOff, Spec, SpecCause, SpecLine,
+    SpecLineId, SpecWording, Suspension, Title, TrackerName, Work, WorkId, WorkIdeas, WorkRef,
+    WorkState, WorkWait, WorkWaits,
 };
 
 use crate::FakeClock;
@@ -34,6 +35,8 @@ struct State {
     built: Vec<(ProjectId, BuiltDifferently)>,
     gates: Vec<(ProjectId, MergeGates)>,
     gate_changes: Vec<(ProjectId, GateRecord)>,
+    aerie_off: Vec<(ProjectId, AerieKind)>,
+    aerie_acts: Vec<(ProjectId, AerieAct)>,
     item_projects: Vec<(ItemName, ProjectId)>,
     waits: Vec<WorkWait>,
     idea_sources: Vec<(ProjectId, IdeaSourceView)>,
@@ -293,6 +296,8 @@ impl FakeProjectApi {
             built: Vec::new(),
             gates: Vec::new(),
             gate_changes: Vec::new(),
+            aerie_off: Vec::new(),
+            aerie_acts: Vec::new(),
             item_projects: Vec::new(),
             waits: Vec::new(),
             idea_sources: Vec::new(),
@@ -324,6 +329,16 @@ impl FakeProjectApi {
             .iter()
             .find(|(of, _)| of == project)
             .map_or_else(MergeGates::standard, |(_, gates)| gates.clone())
+    }
+
+    fn aerie_switches(state: &State, project: &ProjectId) -> AerieSwitches {
+        AerieSwitches::turned_off(
+            state
+                .aerie_off
+                .iter()
+                .filter(|(of, _)| of == project)
+                .map(|(_, kind)| *kind),
+        )
     }
 
     fn gates_view(state: &State, project: &ProjectId) -> ProjectGates {
@@ -1514,6 +1529,68 @@ impl ProjectApi for FakeProjectApi {
             .project_mut(project)
             .map(|project| project.suspended.take());
         std::future::ready(ended)
+    }
+
+    fn read_aerie(
+        &self,
+        project: &ProjectId,
+    ) -> impl Future<Output = Result<ProjectAerie, ProjectApiError>> + Send {
+        let state = self.state();
+        std::future::ready(state.project(project).map(|_| {
+            ProjectAerie {
+                switches: Self::aerie_switches(&state, project),
+                acts: state
+                    .aerie_acts
+                    .iter()
+                    .rev()
+                    .filter(|(of, _)| of == project)
+                    .map(|(_, act)| act.clone())
+                    .take(MOST_AERIE_ACTS)
+                    .collect(),
+            }
+        }))
+    }
+
+    fn set_aerie_allowed(
+        &self,
+        project: &ProjectId,
+        kind: AerieKind,
+        allowed: bool,
+        by: &PlumeName,
+    ) -> impl Future<Output = Result<AerieSwitches, ProjectApiError>> + Send {
+        let mut state = self.state();
+        let known = state.project(project).map(|_| ());
+        let done = known.and_then(|()| {
+            if by.is_acting_for() {
+                return Err(ProjectApiError::NotAPerson { by: by.clone() });
+            }
+            state
+                .aerie_off
+                .retain(|(of, turned)| !(of == project && *turned == kind));
+            if !allowed {
+                state.aerie_off.push((project.clone(), kind));
+            }
+            Ok(Self::aerie_switches(&state, project))
+        });
+        std::future::ready(done)
+    }
+
+    fn record_aerie_act(
+        &self,
+        project: &ProjectId,
+        act: &AerieAct,
+    ) -> impl Future<Output = Result<(), ProjectApiError>> + Send {
+        let mut state = self.state();
+        let known = state.project(project).map(|_| ());
+        let done = known.and_then(|()| {
+            if Self::aerie_switches(&state, project).allows(act.kind) {
+                state.aerie_acts.push((project.clone(), act.clone()));
+                Ok(())
+            } else {
+                Err(ProjectApiError::AerieTurnedOff { kind: act.kind })
+            }
+        });
+        std::future::ready(done)
     }
 
     fn item_merge_gates(

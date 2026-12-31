@@ -5,6 +5,7 @@ import 'package:core_bridge/core_bridge.dart';
 import 'package:design_system/design_system.dart';
 import 'package:material_ui/material_ui.dart';
 
+import 'aerie_panel.dart';
 import 'failures.dart';
 import 'feature_page.dart';
 import 'gates_panel.dart';
@@ -250,6 +251,7 @@ class WorkScreen extends StatelessWidget {
     required this.desk,
     required this.onSignOff,
     required this.onChangeGates,
+    required this.onSetAerieAllowed,
     required this.onSuspend,
     required this.onOpenChat,
     this.isPaused = false,
@@ -268,6 +270,7 @@ class WorkScreen extends StatelessWidget {
   final BoardDesk desk;
   final SignOffDesign onSignOff;
   final ChangeGates onChangeGates;
+  final SetAerieAllowed onSetAerieAllowed;
   final SuspendProject onSuspend;
   final VoidCallback onOpenChat;
   final bool isPaused;
@@ -330,6 +333,7 @@ class WorkScreen extends StatelessWidget {
       desk: desk,
       onSignOff: onSignOff,
       onChangeGates: onChangeGates,
+      onSetAerieAllowed: onSetAerieAllowed,
       onSuspend: onSuspend,
       onOpenFeature: onOpenFeature,
       isPaused: isPaused,
@@ -433,6 +437,7 @@ class UnderWayView extends StatefulWidget {
     required this.desk,
     required this.onSignOff,
     required this.onChangeGates,
+    required this.onSetAerieAllowed,
     required this.onSuspend,
     required this.onOpenFeature,
     this.isPaused = false,
@@ -445,6 +450,7 @@ class UnderWayView extends StatefulWidget {
   final BoardDesk desk;
   final SignOffDesign onSignOff;
   final ChangeGates onChangeGates;
+  final SetAerieAllowed onSetAerieAllowed;
   final SuspendProject onSuspend;
   final ValueChanged<String> onOpenFeature;
   final bool isPaused;
@@ -589,6 +595,19 @@ class _UnderWayViewState extends State<UnderWayView> {
     }
   }
 
+  Future<void> setAerieAllowed(
+    String project,
+    String kind,
+    bool allowed,
+  ) async {
+    final failure = await widget.onSetAerieAllowed(project, kind, allowed);
+    if (failure != null && mounted) {
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text(projectFailureMessage(failure))));
+    }
+  }
+
   Future<void> suspend(String project, {required bool suspend}) async {
     final failure = await widget.onSuspend(project, suspend: suspend);
     if (failure != null && mounted) {
@@ -642,6 +661,8 @@ class _UnderWayViewState extends State<UnderWayView> {
           }),
           onChangeGates: (operation, gate, place) =>
               unawaited(changeGates(key, operation, gate, place)),
+          onSetAerie: (kind, allowed) =>
+              unawaited(setAerieAllowed(key, kind, allowed)),
           onOpen: widget.onOpenFeature,
         ),
       );
@@ -779,6 +800,7 @@ class ProjectSection extends StatelessWidget {
     required this.isEditingGates,
     required this.onEditGates,
     required this.onChangeGates,
+    required this.onSetAerie,
     required this.onOpen,
   });
 
@@ -795,6 +817,7 @@ class ProjectSection extends StatelessWidget {
   final VoidCallback onEditGates;
   final void Function(GateOperation operation, String gate, int place)
   onChangeGates;
+  final void Function(String kind, bool allowed) onSetAerie;
   final ValueChanged<String> onOpen;
 
   @override
@@ -923,6 +946,12 @@ class ProjectSection extends StatelessWidget {
               ),
             if (project.gates.isNotEmpty && isEditingGates)
               GatesEditor(project: project, onChange: onChangeGates),
+            if (project.aerie != null)
+              AerieLine(
+                project: project,
+                aerie: project.aerie!,
+                onSet: onSetAerie,
+              ),
             for (final feature in listed)
               FeatureRow(
                 feature: feature,

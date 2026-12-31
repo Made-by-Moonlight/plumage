@@ -1,6 +1,6 @@
 use std::collections::{BTreeMap, BTreeSet};
 
-use plumage_client_domain::{Card, Home, ItemDetail, Thread, UnderWay};
+use plumage_client_domain::{AerieView, Card, Home, ItemDetail, Thread, UnderWay};
 use plumage_kernel::{
     DesignWait, Fault, ItemKind, MergeGates, ProjectId, Spec, SpecCause, UnixMillis,
 };
@@ -43,7 +43,7 @@ impl<B: BoardApi, P: ProjectApi> UnderWayActions<'_, B, P> {
         let (homes, unsigned) = self.homes().await;
         let gates = self.gates(&homes, &snapshot.cards).await;
         let rewrites = self.rewrites(&snapshot.cards).await;
-        Ok(UnderWay::of(
+        let mut shown = UnderWay::of(
             &snapshot.cards,
             &details,
             &homes,
@@ -51,7 +51,16 @@ impl<B: BoardApi, P: ProjectApi> UnderWayActions<'_, B, P> {
             &gates,
             &rewrites,
             snapshot.now,
-        ))
+        );
+        for project in &mut shown.projects {
+            let Some(home) = &project.home else {
+                continue;
+            };
+            if let Ok(kept) = self.projects.read_aerie(&home.id).await {
+                project.aerie = Some(AerieView::of(&kept.switches, &kept.acts, snapshot.now));
+            }
+        }
+        Ok(shown)
     }
 
     async fn rewrites(&self, cards: &[Card]) -> BTreeMap<Thread, Vec<UnixMillis>> {

@@ -6,11 +6,11 @@ use plumage_backend_domain::{
 };
 use plumage_kernel::ItemEdit;
 use plumage_kernel::{
-    Awaited, BuiltDifferently, ChatMessage, ChatProposal, Decision, Design, DesignPreview,
-    DesignVersion, Fault, GateRecord, Handled, Idea, IdeaSource, IssueRef, ItemName, KeptDesign,
-    Line, MergeGates, PastSuspension, PlumeName, PlumePresence, Previewed, Project, ProjectId,
-    ProposalId, QuestionId, RepoName, SentItem, SignOff, SpecLine, SpecLineId, SpecWording,
-    StepKind, Suspension, UnixMillis, Work, WorkId, WorkIdeas, WorkWait,
+    AerieAct, AerieKind, AerieSwitches, Awaited, BuiltDifferently, ChatMessage, ChatProposal,
+    Decision, Design, DesignPreview, DesignVersion, Fault, GateRecord, Handled, Idea, IdeaSource,
+    IssueRef, ItemName, KeptDesign, Line, MergeGates, PastSuspension, PlumeName, PlumePresence,
+    Previewed, Project, ProjectId, ProposalId, QuestionId, RepoName, SentItem, SignOff, SpecLine,
+    SpecLineId, SpecWording, StepKind, Suspension, UnixMillis, Work, WorkId, WorkIdeas, WorkWait,
 };
 
 /// The time now. Comes in through a port so tests and simulations control it.
@@ -666,6 +666,38 @@ pub trait WorkWaitStore: Send + Sync {
         &self,
         wait: &WorkWait,
     ) -> impl Future<Output = Result<bool, ItemStoreError>> + Send;
+}
+
+/// What Aerie did by itself, and which kinds of that a project turned off.
+pub trait AerieStore: Send + Sync {
+    /// The kinds a project turned off; none for a project that never did.
+    fn aerie_switches(
+        &self,
+        project: &ProjectId,
+    ) -> impl Future<Output = Result<AerieSwitches, ItemStoreError>> + Send;
+
+    /// Turns a kind off for a project, or allows it again. Doing either twice changes nothing.
+    fn set_aerie_allowed(
+        &self,
+        project: &ProjectId,
+        kind: AerieKind,
+        allowed: bool,
+    ) -> impl Future<Output = Result<(), ItemStoreError>> + Send;
+
+    /// Keeps what Aerie did, unless its kind is turned off for the project, decided in the same
+    /// step so turning it off cannot lose the race. It says whether the act was kept.
+    fn record_aerie_act(
+        &self,
+        project: &ProjectId,
+        act: &AerieAct,
+    ) -> impl Future<Output = Result<bool, ItemStoreError>> + Send;
+
+    /// The newest acts of a project, newest first, at most `most`.
+    fn aerie_acts(
+        &self,
+        project: &ProjectId,
+        most: usize,
+    ) -> impl Future<Output = Result<Vec<AerieAct>, ItemStoreError>> + Send;
 }
 
 /// What the harnesses reported spending, and what a token of each model costs.
