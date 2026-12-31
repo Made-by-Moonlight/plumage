@@ -235,6 +235,47 @@ void main() {
     expectInFull(greeting);
   });
 
+  testWidgets('opens on the question it is asked for, not the oldest', (
+    tester,
+  ) async {
+    await sized(tester);
+    await tester.pumpWidget(
+      app(
+        projectDesk: desk(),
+        opensOnQuestions: true,
+        opensOnQuestion: 'greeting-q1',
+        questions: waitingOn([
+          asked('footer-q1', 'Is a footer wanted?'),
+          asked('greeting-q1', 'Hello or hi?'),
+        ]),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expectInFull(greeting);
+    expect(shownQuestion('footer-q1'), findsNothing);
+  });
+
+  testWidgets('opens on the oldest question when the one asked for is gone', (
+    tester,
+  ) async {
+    await sized(tester);
+    await tester.pumpWidget(
+      app(
+        projectDesk: desk(),
+        opensOnQuestions: true,
+        opensOnQuestion: 'gone-q1',
+        questions: waitingOn([
+          asked('footer-q1', 'Is a footer wanted?'),
+          asked('greeting-q1', 'Hello or hi?'),
+        ]),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expectInFull(footer);
+  });
+
   testWidgets('the thread for other questions cannot be archived', (
     tester,
   ) async {

@@ -9,14 +9,16 @@ mod top_bar {
         RoostControlError, ServiceError, ServiceState, TopBar, Window,
     };
     use plumage_client_testing::{
-        FakeBoardApi, FakeClock, FakeRoostControl, FakeServices, InjectedFault,
+        FakeBoardApi, FakeClock, FakeProjectApi, FakeRoostControl, FakeServices, InjectedFault,
     };
-    use plumage_kernel::{Choices, Fault, ItemName, Line, MergeWait, Statement, Title, UnixMillis};
+    use plumage_kernel::{
+        Choices, Fault, ItemName, Line, MergeWait, Project, Statement, Title, UnixMillis,
+    };
 
     const SERVER: &str = "plumage.test:7777";
     const VERSION: &str = "0.7.2";
 
-    type Bar = TopBar<FakeRoostControl, FakeBoardApi, FakeClock, FakeServices>;
+    type Bar = TopBar<FakeRoostControl, FakeBoardApi, FakeProjectApi, FakeClock, FakeServices>;
 
     fn plume(name: &str, doing: Doing, notices: &[&str]) -> PlumeStatus {
         PlumeStatus {
@@ -80,6 +82,7 @@ mod top_bar {
     fn scene(plumes: Vec<PlumeStatus>) -> Scene {
         let roost = FakeRoostControl::with(plumes);
         let (board, clock) = (FakeBoardApi::default(), FakeClock::default());
+        let projects = FakeProjectApi::new(&clock, Duration::from_secs(60));
         let services = FakeServices::running(&roost, &board);
         let known = LocalServices {
             manager: services.clone(),
@@ -88,12 +91,21 @@ mod top_bar {
         let bar = TopBar::new(
             roost.clone(),
             board.clone(),
+            projects.clone(),
             clock.clone(),
             SERVER.to_owned(),
             Some(known),
             VERSION,
         );
         bar.can_open(Some(Window::App));
+        for (id, title) in [("plumage", "Plumage"), ("harbour", "Harbour")] {
+            projects.start(Project {
+                id: id.parse().unwrap(),
+                title: Title::parse(title).unwrap(),
+                created_at: UnixMillis::new(0),
+                suspended: None,
+            });
+        }
         Scene {
             roost,
             board,
@@ -108,6 +120,7 @@ mod top_bar {
         TopBar::new(
             roost.clone(),
             board,
+            FakeProjectApi::new(&FakeClock::default(), Duration::from_secs(60)),
             FakeClock::default(),
             SERVER.to_owned(),
             None,
@@ -264,8 +277,8 @@ mod top_bar {
                 "Plumage",
                 "Connected to plumage.test:7777",
                 "Pull requests that need your approval (2)",
-                "[Sign in again without losing work: plumage #212, changes guarded files]",
-                "[Drop the old session table: harbour !48, deletes or converts stored data]",
+                "[Sign in again without losing work\nPlumage #212, changes protected files · Open]",
+                "[Drop the old session table\nHarbour !48, deletes or converts stored data · Open]",
             ]
         );
         assert_eq!(lines(&panel)[5], "On this computer");
@@ -293,6 +306,16 @@ mod top_bar {
     }
 
     #[test]
+    fn a_project_the_server_does_not_list_shows_by_its_id() {
+        let scene = scene(vec![plume("barn", Doing::Idle, &[])]);
+        asked(&scene, "one", "Rotate tokens", "stray");
+        assert!(has(
+            &scene.looked(),
+            "[Rotate tokens\nstray, asked 0 s ago · Answer]"
+        ));
+    }
+
+    #[test]
     fn a_pull_request_that_is_not_a_web_address_is_listed_but_cannot_be_opened() {
         let scene = scene(vec![plume("barn", Doing::Idle, &[])]);
         unmerged(
@@ -304,7 +327,7 @@ mod top_bar {
             "it costs too much",
         );
         let panel = scene.looked();
-        assert!(has(&panel, "(Rotate: plumage, costs too much)"));
+        assert!(has(&panel, "(Rotate\nPlumage, costs too much)"));
         assert_eq!(scene.choose(Choice::OpenPull(0)), Next::Stay);
     }
 
@@ -333,11 +356,14 @@ mod top_bar {
             .iter()
             .position(|row| row.ends_with("approval (7)"))
             .unwrap();
-        assert_eq!(rows[heading + 1], "[Pull: plumage #1, is risky]");
-        assert_eq!(rows[heading + 5], "[Pull: plumage #5, is risky]");
+        assert_eq!(rows[heading + 1], "[Pull\nPlumage #1, is risky · Open]");
+        assert_eq!(rows[heading + 5], "[Pull\nPlumage #5, is risky · Open]");
         assert_eq!(rows[heading + 6], "[and 2 more]");
         assert_eq!(rows[heading + 7], "Questions (5)");
-        assert_eq!(rows[heading + 12], "[Question: plumage]");
+        assert_eq!(
+            rows[heading + 12],
+            "[Question\nPlumage, asked 0 s ago · Answer]"
+        );
         assert_eq!(rows[heading + 13], "On this computer");
         assert_eq!(scene.choose(Choice::MorePulls), Next::OpenQuestions);
 
@@ -345,7 +371,10 @@ mod top_bar {
         let rows = lines(&scene.looked());
         assert!(rows.contains(&"[and 1 more]".to_owned()));
         assert_eq!(scene.choose(Choice::OpenQuestions), Next::OpenQuestions);
-        assert_eq!(scene.choose(Choice::OpenQuestion(2)), Next::OpenQuestions);
+        assert_eq!(
+            scene.choose(Choice::OpenQuestion(2)),
+            Next::OpenQuestion("ask-3-q1".parse().unwrap())
+        );
     }
 
     #[test]
@@ -393,6 +422,15 @@ mod top_bar {
     }
 
     #[test]
+    fn the_unreachable_mark_stays_while_plumes_are_paused() {
+        let scene = scene(vec![plume("barn", Doing::Idle, &[])]);
+        assert_eq!(scene.choose(Choice::Pause), Next::Stay);
+        assert_eq!(scene.looked().look, Look::Paused);
+        scene.board.go_offline(true);
+        assert_eq!(scene.looked().look, Look::Unreachable);
+    }
+
+    #[test]
     fn counts_the_questions_that_wait_until_they_are_answered() {
         let scene = scene(vec![plume("barn", Doing::Idle, &[])]);
         let holder = "barn".parse().unwrap();
@@ -407,8 +445,8 @@ mod top_bar {
                 "Plumage",
                 "Connected to plumage.test:7777",
                 "Questions (2)",
-                "[Rotate tokens: plumage]",
-                "[Rotate keys: harbour]",
+                "[Rotate tokens\nPlumage, asked 0 s ago · Answer]",
+                "[Rotate keys\nHarbour, asked 0 s ago · Answer]",
                 "On this computer",
             ]
         );
@@ -416,9 +454,17 @@ mod top_bar {
             lines(&panel)[6],
             "Nothing is being built until you answer the waiting questions"
         );
-        assert_eq!(scene.choose(Choice::OpenQuestion(0)), Next::OpenQuestions);
+        assert_eq!(
+            scene.choose(Choice::OpenQuestion(1)),
+            Next::OpenQuestion("two-q1".parse().unwrap())
+        );
+        assert_eq!(
+            scene.choose(Choice::OpenQuestion(0)),
+            Next::OpenQuestion("one-q1".parse().unwrap())
+        );
+        assert_eq!(scene.choose(Choice::OpenQuestion(7)), Next::OpenQuestions);
         scene.bar.can_open(Some(Window::Terminal));
-        assert!(has(&scene.looked(), "Rotate tokens: plumage"));
+        assert!(has(&scene.looked(), "Rotate tokens Plumage, asked 0 s ago"));
         scene.bar.can_open(Some(Window::App));
 
         let answer = |id: &str| {
@@ -432,7 +478,10 @@ mod top_bar {
         block_on(scene.board.ask(&"two".parse().unwrap(), &holder, &asking())).unwrap();
         assert_eq!(scene.looked().waiting, 2);
         answer("one-q1");
-        assert!(has(&scene.looked(), "[Rotate keys: harbour]"));
+        assert!(has(
+            &scene.looked(),
+            "[Rotate keys\nHarbour, asked 0 s ago · Answer]"
+        ));
         scene.board.go_offline(true);
         assert_eq!(scene.looked().waiting, 0);
         scene.board.go_offline(false);
@@ -826,6 +875,7 @@ mod top_bar {
         let bar: Bar = TopBar::new(
             roost,
             FakeBoardApi::default(),
+            FakeProjectApi::new(&FakeClock::default(), Duration::from_secs(60)),
             FakeClock::default(),
             SERVER.to_owned(),
             None,

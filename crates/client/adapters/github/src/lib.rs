@@ -1,7 +1,10 @@
 mod fault;
 mod gh;
+mod releases;
 mod remote;
 mod wire;
+
+pub use releases::GithubReleases;
 
 use std::path::PathBuf;
 use std::time::Duration;
