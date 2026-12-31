@@ -2,11 +2,11 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use plumage_backend_domain::{
     Cause, Event, Item, ItemState, Question, SCREEN_PIECE_TAG, Settling, Task, events, has_room,
-    settling,
+    kept_on_purpose, open_pieces, settling,
 };
 use plumage_kernel::{
     AERIE_WAKER, AerieAct, AerieWake, Awaited, ChatMessage, Fault, ItemName, Line, PlumeName,
-    Project, ProjectId, Prose, Title, Verdict, Work, WorkId, WorkState,
+    Project, ProjectId, Prose, Title, UnixMillis, Verdict, WAKE_DAY, Work, WorkId, WorkState,
 };
 
 use crate::{
@@ -34,6 +34,10 @@ fn chat_unavailable(error: ChatWriteError) -> WakeAerieError {
         | ChatWriteError::AlreadyExists
         | ChatWriteError::Changed => WakeAerieError::Unavailable(Fault::new(error)),
     }
+}
+
+fn day_millis() -> i64 {
+    i64::try_from(WAKE_DAY.as_millis()).unwrap_or(i64::MAX)
 }
 
 /// What one look at the boards did.
@@ -68,7 +72,12 @@ impl<S: AerieStore + ChatStore + ItemStore + UsageStore, C: Clock> WakeAerie<'_,
         let stored = self.store.list().await.map_err(unavailable)?;
         let items: Vec<&Item> = stored.iter().map(|one| &one.item).collect();
         let mut by_project: BTreeMap<ProjectId, Vec<Event>> = BTreeMap::new();
-        for event in events(items.iter().copied(), now) {
+        let landed = self
+            .store
+            .landed_pictures(UnixMillis::new(now.get() - day_millis()))
+            .await
+            .map_err(unavailable)?;
+        for event in events(items.iter().copied(), &landed, now) {
             by_project
                 .entry(event.project.clone())
                 .or_default()
@@ -128,7 +137,7 @@ impl<S: AerieStore + ChatStore + ItemStore + UsageStore, C: Clock> WakeAerie<'_,
             if asked.is_empty() || !has_room(&kept, now, limit) {
                 continue;
             }
-            let session = self.wake(project, item, asked).await?;
+            let session = self.wake(project, item, asked, items).await?;
             if let Some(session) = session {
                 woke.sessions += 1;
                 kept.push(session.0);
@@ -228,6 +237,7 @@ impl<S: AerieStore + ChatStore + ItemStore + UsageStore, C: Clock> WakeAerie<'_,
         project: &Project,
         item: &Item,
         group: Vec<Event>,
+        items: &[&Item],
     ) -> Result<Option<(AerieWake, Vec<String>)>, WakeAerieError> {
         let at = self.clock.now();
         let mut woken = Vec::new();
@@ -262,18 +272,34 @@ impl<S: AerieStore + ChatStore + ItemStore + UsageStore, C: Clock> WakeAerie<'_,
             at,
             session: true,
         };
-        let text = self.text(item, &allowed).await?;
+        let text = self.text(project, item, &allowed, items).await?;
         self.file(&project.id, item, &text).await?;
         let keys = allowed.iter().map(Event::key).collect();
         Ok(Some((session, keys)))
     }
 
-    async fn text(&self, item: &Item, group: &[Event]) -> Result<Prose, WakeAerieError> {
+    async fn text(
+        &self,
+        project: &Project,
+        item: &Item,
+        group: &[Event],
+        items: &[&Item],
+    ) -> Result<Prose, WakeAerieError> {
+        let screens: Vec<String> = group
+            .iter()
+            .flat_map(|event| match &event.cause {
+                Cause::ScreensChanged { screens } => screens.clone(),
+                Cause::Asked { .. } | Cause::BehindWithdrawn { .. } | Cause::Faulted { .. } => {
+                    Vec::new()
+                }
+            })
+            .collect();
+        let words = screens_words(project, item, &screens, items);
         if group
             .iter()
-            .all(|event| matches!(event.cause, Cause::ScreensChecked { .. }))
+            .all(|event| matches!(event.cause, Cause::ScreensChanged { .. }))
         {
-            return Ok(Prose::lossy(&screens_words(item)));
+            return Ok(Prose::lossy(&words));
         }
         let mut parts = vec![format!(
             "Aerie, look at {} ({}).\n",
@@ -297,7 +323,7 @@ impl<S: AerieStore + ChatStore + ItemStore + UsageStore, C: Clock> WakeAerie<'_,
                         names.join(", ")
                     ));
                 }
-                Cause::ScreensChecked { .. } => parts.push(screens_words(item)),
+                Cause::ScreensChanged { .. } => parts.push(words.clone()),
                 Cause::Faulted { .. } => {
                     let by: Vec<&str> = item.given_up_by.keys().map(PlumeName::as_str).collect();
                     parts.push(format!(
@@ -399,19 +425,49 @@ impl<S: AerieStore + ChatStore + ItemStore + UsageStore, C: Clock> WakeAerie<'_,
     }
 }
 
-fn screens_words(item: &Item) -> String {
-    format!(
-        "Aerie, look at the screens of {} ({}). Its work passed its check.\n\n\
-         Look only at the screens it changed: open the kept picture of each, in the repo it \
-         worked in, beside the design's picture of the same screen, in the design repo's \
-         `pictures` folder, and read nothing else about it. If they differ, put what differs on \
-         the board as one piece for all of its screens, with `plumage add`, tagged `{SCREEN_PIECE_TAG}`, \
-         reading the same repos, its outcome that every screen matches its design and its why \
-         listing each difference, one line each. If they match, add nothing. Say in your answer \
-         that you are an agent and what you saw, in one line for each screen.\n",
+fn screens_words(project: &Project, item: &Item, screens: &[String], items: &[&Item]) -> String {
+    let mut parts = vec![format!(
+        "Aerie, look at the screens of {} ({}). It is the newest work that changed these screens \
+         on the default branch: {}.\n\n\
+         Look only at those screens: open the kept picture of each, in the repo it worked in, \
+         beside the design's picture of the same screen, in the design repo's `pictures` folder, \
+         and read nothing else about it.\n",
         item.name,
         item.title.as_str(),
-    )
+        screens.join(", "),
+    )];
+    let kept = kept_on_purpose(items, item, screens);
+    if !kept.is_empty() {
+        parts.push("\nKept on purpose, so it is no difference. Never file it:\n".to_owned());
+        parts.extend(kept.iter().map(|line| format!("- {line}\n")));
+    }
+    parts.push(
+        "\nRead what the project decided about each screen with `plumage find`, and leave out \
+         whatever a decision keeps on purpose.\n"
+            .to_owned(),
+    );
+    let open = open_pieces(items, &project.id, screens);
+    if open.is_empty() {
+        parts.push(format!(
+            "\nIf they differ, put what differs on the board as one piece for all of its \
+             screens, with `plumage add`, tagged `{SCREEN_PIECE_TAG}`, reading the same repos, \
+             its outcome that every screen matches its design and its why listing each \
+             difference, one line each. If they match, add nothing.\n",
+        ));
+    } else {
+        let names: Vec<&str> = open.iter().map(ItemName::as_str).collect();
+        parts.push(format!(
+            "\nA piece about these screens is open already: {}. Never add a second one. Add \
+             only what it is missing to that piece, with `plumage edit`, or add nothing.\n",
+            names.join(", "),
+        ));
+    }
+    parts.push(
+        "\nSay in your answer that you are an agent and what you saw, in one line for each \
+         screen.\n"
+            .to_owned(),
+    );
+    parts.concat()
 }
 
 fn question_words(question: Option<&Question>) -> String {

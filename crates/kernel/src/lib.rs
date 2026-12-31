@@ -34,7 +34,7 @@ mod work_wait;
 
 pub use aerie::{
     AERIE_WAKER, AerieAct, AerieKind, AerieSwitches, AerieWake, DEFAULT_WAKES_A_DAY,
-    MOST_AERIE_ACTS, WAKE_DAY,
+    MOST_AERIE_ACTS, WAKE_DAY, screen_of,
 };
 pub use awaiting_sign_off::awaiting_sign_off;
 pub use brain::{

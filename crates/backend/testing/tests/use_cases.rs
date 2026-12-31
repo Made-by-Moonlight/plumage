@@ -472,6 +472,29 @@ mod board {
             block_on(merge.run(&name(raw), wait))
         }
 
+        fn report_landed(&self, raw: &str, pictures: &[&str]) -> Result<(), ReportMergeError> {
+            let merge = ReportMerge {
+                store: &self.store,
+                clock: &self.clock,
+            };
+            let lines: Vec<Line> = pictures
+                .iter()
+                .map(|path| Line::parse(path).unwrap())
+                .collect();
+            block_on(merge.landed(&name(raw), &lines))
+        }
+
+        fn landed_pictures(&self) -> Vec<(String, Vec<String>)> {
+            block_on(self.store.landed_pictures(UnixMillis::new(0)))
+                .unwrap()
+                .into_iter()
+                .map(|one| {
+                    let paths = one.pictures.iter().map(ToString::to_string).collect();
+                    (one.item.to_string(), paths)
+                })
+                .collect()
+        }
+
         fn allow(&self, raw: &str) -> Result<Item, AllowItemError> {
             let allow = AllowItem {
                 store: &self.store,
@@ -1439,6 +1462,37 @@ mod board {
             pull_request: Line::parse("https://example.test/pull/7").unwrap(),
             gate: None,
         }
+    }
+
+    #[test]
+    fn the_pictures_merged_work_changed_are_kept_once_with_it() {
+        let world = World::new();
+        world.add("x", Task::Work).unwrap();
+        world.build("x", "tawny");
+        world.report_landed("x", &["pictures/a.png"]).unwrap();
+        world.report_landed("x", &["pictures/b.png"]).unwrap();
+        assert_eq!(
+            world.landed_pictures(),
+            vec![("x".to_owned(), vec!["pictures/a.png".to_owned()])]
+        );
+        assert_eq!(world.get("x").unwrap().merge_wait, None);
+    }
+
+    #[test]
+    fn pictures_of_work_not_done_waiting_or_withdrawn_are_not_kept() {
+        let world = World::new();
+        world.add("open", Task::Work).unwrap();
+        world.report_landed("open", &["pictures/a.png"]).unwrap();
+        world.add("waits", Task::Work).unwrap();
+        world.build("waits", "tawny");
+        world.report_merge("waits", Some(merge_wait())).unwrap();
+        world.report_merge("waits", None).unwrap();
+        world.report_landed("waits", &[]).unwrap();
+        assert_eq!(world.landed_pictures(), Vec::new());
+        assert!(matches!(
+            world.report_landed("nobody", &["pictures/a.png"]),
+            Err(ReportMergeError::NotFound)
+        ));
     }
 
     #[test]

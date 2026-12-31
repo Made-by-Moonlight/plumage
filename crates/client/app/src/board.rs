@@ -2,7 +2,7 @@ use std::collections::BTreeMap;
 
 use plumage_client_domain::{BoardView, Card, CheckRun, ItemDetail, QuestionsView};
 use plumage_kernel::{
-    AnswerText, CheckCommand, CheckOutput, CommitId, Fault, ItemCost, ItemName, MergeWait,
+    AnswerText, CheckCommand, CheckOutput, CommitId, Fault, ItemCost, ItemName, Line, MergeWait,
     PlumeName, PlumePresence, ProjectId, Prose, Question, QuestionId, Remark, ReworkReason,
     UnixMillis, VerifyAgainReason,
 };
@@ -1250,7 +1250,20 @@ impl<A: BoardApi> BoardActions<'_, A> {
         wait: Option<&MergeWait>,
     ) -> Result<(), ReportMergeError> {
         self.api
-            .report_merge(work, wait)
+            .report_merge(work, wait, &[])
+            .await
+            .map_err(merge_not_reported)
+    }
+
+    /// Says that work reached the default branch, and which kept pictures it changed. Saying the
+    /// same again is safe.
+    pub async fn report_landed(
+        &self,
+        work: &ItemName,
+        pictures: &[Line],
+    ) -> Result<(), ReportMergeError> {
+        self.api
+            .report_merge(work, None, pictures)
             .await
             .map_err(merge_not_reported)
     }

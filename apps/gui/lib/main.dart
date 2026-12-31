@@ -12,6 +12,7 @@ const defaultServer = String.fromEnvironment(
 );
 const serverOption = '--server=';
 const questionsOption = '--design-questions';
+const questionOption = '--design-question=';
 
 String serverIn(List<String> arguments) {
   final named = arguments.where((one) => one.startsWith(serverOption));
@@ -22,6 +23,11 @@ String serverIn(List<String> arguments) {
 
 bool opensOnQuestions(List<String> arguments) =>
     arguments.contains(questionsOption);
+
+String? questionIn(List<String> arguments) {
+  final named = arguments.where((one) => one.startsWith(questionOption));
+  return named.isEmpty ? null : named.last.substring(questionOption.length);
+}
 
 Future<void> openInBrowser(String url) async {
   try {
@@ -37,7 +43,9 @@ Future<void> main(List<String> arguments) async {
     PlumageApp(
       home: HomePage(
         server: serverIn(arguments),
-        opensOnQuestions: opensOnQuestions(arguments),
+        opensOnQuestions:
+            opensOnQuestions(arguments) || questionIn(arguments) != null,
+        opensOnQuestion: questionIn(arguments),
       ),
     ),
   );

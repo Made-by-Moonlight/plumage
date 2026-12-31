@@ -791,6 +791,50 @@ fn verified_work_of_a_repo_without_ci_is_merged() {
 }
 
 #[test]
+fn merged_work_reports_the_kept_pictures_it_changed_and_no_other_file() {
+    let world = World::with_item("a");
+    world.built_by_someone_else();
+    world.0.workspaces.change_in_every_commit(
+        &[
+            "apps/gui/test/pictures/under_way.png",
+            "apps/gui/lib/under_way.dart",
+            "docs/pictures-notes.txt",
+        ],
+        None,
+    );
+
+    world.verify_with(Verdict::Pass);
+
+    assert_eq!(world.0.forge.merges().len(), 1);
+    let kept: Vec<String> = world
+        .0
+        .board
+        .landed_pictures(&name("a"))
+        .iter()
+        .map(ToString::to_string)
+        .collect();
+    assert_eq!(kept, ["apps/gui/test/pictures/under_way.png"]);
+}
+
+#[test]
+fn merged_work_that_changed_no_kept_picture_reports_none() {
+    let world = World::with_item("a");
+    world.built_by_someone_else();
+    world
+        .0
+        .workspaces
+        .change_in_every_commit(&["apps/gui/lib/under_way.dart"], None);
+
+    world.verify_with(Verdict::Pass);
+
+    assert_eq!(world.0.forge.merges().len(), 1);
+    assert_eq!(
+        world.0.board.landed_pictures(&name("a")),
+        Vec::<Line>::new()
+    );
+}
+
+#[test]
 fn a_branch_brought_up_to_date_by_the_forge_is_merged_at_its_new_head_once_its_checks_pass() {
     let world = World::with_item("a");
     let built = world.built_by_someone_else();
@@ -1749,7 +1793,13 @@ fn work_held_at_a_removed_gate_that_another_gate_now_holds_names_that_gate() {
         pull_request: Line::parse("pull request #1").unwrap(),
         gate: Some(GateKind::DesignSignOff),
     };
-    block_on(world.0.board.report_merge(&name("a"), Some(&at_sign_off))).unwrap();
+    block_on(
+        world
+            .0
+            .board
+            .report_merge(&name("a"), Some(&at_sign_off), &[]),
+    )
+    .unwrap();
     block_on(world.0.projects.change_merge_gates(
         &project,
         GateChange::Remove(GateKind::DesignSignOff),

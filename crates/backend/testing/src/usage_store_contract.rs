@@ -1,6 +1,6 @@
 use plumage_backend_app::UsageStore;
-use plumage_backend_domain::{DesignUsage, MarkedStep, ModelPrice, SessionUsage};
-use plumage_kernel::{ItemName, Micros, PlumeName, StepKind, TokenUsage, UnixMillis, WorkId};
+use plumage_backend_domain::{DesignUsage, LandedPictures, MarkedStep, ModelPrice, SessionUsage};
+use plumage_kernel::{ItemName, Line, Micros, PlumeName, StepKind, TokenUsage, UnixMillis, WorkId};
 
 pub use crate::item_store_contract::Breach;
 use crate::item_store_contract::{ensure, must};
@@ -279,7 +279,45 @@ async fn keeps_steps_of_one_kind_that_begin_in_the_same_millisecond<S: UsageStor
     ensure(found == expected, check, &found)
 }
 
+async fn keeps_the_first_pictures_reported_for_an_item<S: UsageStore>(
+    store: &S,
+) -> Result<(), Breach> {
+    let check = "keeps the pictures first reported for an item, and lists those since a time";
+    let item = valid(ItemName::parse("pictured-item"))?;
+    let other = valid(ItemName::parse("other-pictured-item"))?;
+    let at = UnixMillis::new;
+    let line = |text: &str| valid(Line::parse(text));
+    let first = [line("pictures/b.png")?, line("pictures/a.png")?];
+    must(store.keep_pictures(&item, at(100), &first).await, check)?;
+    must(
+        store
+            .keep_pictures(&item, at(200), &[line("pictures/c.png")?])
+            .await,
+        check,
+    )?;
+    must(
+        store
+            .keep_pictures(&other, at(50), &[line("pictures/d.png")?])
+            .await,
+        check,
+    )?;
+    let found = must(store.landed_pictures(at(60)).await, check)?;
+    let expected = [LandedPictures {
+        item: item.clone(),
+        at: at(100),
+        pictures: vec![line("pictures/a.png")?, line("pictures/b.png")?],
+    }];
+    ensure(found == expected, check, &found)?;
+    let all = must(store.landed_pictures(at(0)).await, check)?;
+    ensure(
+        all.iter().map(|one| &one.item).eq([&other, &item]),
+        check,
+        &all,
+    )
+}
+
 pub async fn run<S: UsageStore>(store: &S) -> Result<(), Breach> {
+    keeps_the_first_pictures_reported_for_an_item(store).await?;
     keeps_the_last_report_of_each_run(store).await?;
     knows_no_runs_of_an_item_nobody_reported(store).await?;
     keeps_the_last_design_report_of_each_run(store).await?;

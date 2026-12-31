@@ -508,6 +508,20 @@ mod board {
         ) -> Result<Vec<plumage_backend_domain::MarkedStep>, ItemStoreError> {
             self.store.marked_steps(item).await
         }
+        async fn keep_pictures(
+            &self,
+            item: &ItemName,
+            at: UnixMillis,
+            pictures: &[plumage_kernel::Line],
+        ) -> Result<(), ItemStoreError> {
+            self.store.keep_pictures(item, at, pictures).await
+        }
+        async fn landed_pictures(
+            &self,
+            since: UnixMillis,
+        ) -> Result<Vec<plumage_backend_domain::LandedPictures>, ItemStoreError> {
+            self.store.landed_pictures(since).await
+        }
         async fn record_usage(&self, usage: &SessionUsage) -> Result<(), ItemStoreError> {
             self.store.record_usage(usage).await
         }
