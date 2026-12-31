@@ -74,24 +74,32 @@ String headline(UnderWayDto shown) {
   return '${featuresWords(shown.features)} under way, $needs';
 }
 
+String triesWords(int tries) => tries == 1 ? '1 time' : '$tries times';
+
+String piecesWords(FeatureDto feature) =>
+    feature.pieces > 1 ? '${feature.piecesMerged} of ${feature.pieces}, ' : '';
+
 String stateWords(FeatureDto feature) {
   final gate = feature.gate;
+  final at = gate?.words;
   if (feature.attention == AttentionDto.needsYou) {
-    return gate == null
-        ? 'needs you, ${feature.waited}'
-        : 'needs you at ${gate.title}, ${feature.waited}';
+    final asks = feature.signOff != null ? null : 'asks you';
+    final what = feature.failedTries > 0
+        ? 'failed ${triesWords(feature.failedTries)}'
+        : asks;
+    final since = feature.failedTries > 0 ? null : feature.waited;
+    return [at, what, since].nonNulls.join(', ');
   }
   final last = feature.stretches.lastOrNull;
-  final at = gate == null ? '' : ', at ${gate.title}';
-  if (last == null) {
-    return feature.attention == AttentionDto.waiting
-        ? 'waiting ${feature.waited}$at'
-        : 'moving$at';
+  final lead = piecesWords(feature);
+  final idle = last != null && last.kind == StepKindDto.waiting;
+  if (idle || feature.attention == AttentionDto.waiting) {
+    return '${lead}waiting ${feature.waited}';
   }
-  final words = doingWords(last.kind);
-  return last.kind == StepKindDto.waiting
-      ? '$words ${feature.waited}$at'
-      : '$words$at';
+  if (at != null) {
+    return '$lead$at';
+  }
+  return '$lead${last == null ? 'moving' : doingWords(last.kind)}';
 }
 
 bool keeps(WorkFilter filter, FeatureDto feature) => switch (filter) {
@@ -99,6 +107,25 @@ bool keeps(WorkFilter filter, FeatureDto feature) => switch (filter) {
   WorkFilter.needsYou => feature.attention == AttentionDto.needsYou,
   WorkFilter.waiting => feature.attention == AttentionDto.waiting,
 };
+
+String hiddenWords(List<FeatureDto> hidden) {
+  int count(AttentionDto kind) =>
+      hidden.where((one) => one.attention == kind).length;
+  final need = count(AttentionDto.needsYou);
+  final waiting = count(AttentionDto.waiting);
+  final moving = count(AttentionDto.moving);
+  if (need == 0 && waiting == 0) {
+    return 'all moving';
+  }
+  if (need == 0 && moving == 0) {
+    return 'all waiting';
+  }
+  return [
+    if (need > 0) '$need need you',
+    if (moving > 0) '$moving moving',
+    if (waiting > 0) '$waiting waiting',
+  ].join(', ');
+}
 
 String projectKey(ProjectFeaturesDto project) => project.id ?? '';
 
@@ -851,6 +878,7 @@ class ProjectSection extends StatelessWidget {
     final cap = showsAll ? rows.length : shownFirst;
     final listed = rows.take(cap).toList();
     final hidden = rows.length - listed.length;
+    final hiddenRows = rows.skip(listed.length).toList();
     final name = projectName(project);
     final needs = project.needingYou > 0;
     final suspended = project.suspendedAt != null;
@@ -998,7 +1026,10 @@ class ProjectSection extends StatelessWidget {
                 alignment: Alignment.centerLeft,
                 child: TextButton(
                   onPressed: onShowAll,
-                  child: Text('Show $hidden more'),
+                  style: TextButton.styleFrom(
+                    padding: const EdgeInsets.symmetric(horizontal: 20),
+                  ),
+                  child: Text('Show $hidden more, ${hiddenWords(hiddenRows)}'),
                 ),
               ),
             const SizedBox(height: 10),
@@ -1175,7 +1206,7 @@ class FeatureRow extends StatelessWidget {
                     Expanded(
                       child: Text(
                         state,
-                        maxLines: 2,
+                        maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: TextStyle(
                           color: needs ? colors.attention : colors.textMuted,

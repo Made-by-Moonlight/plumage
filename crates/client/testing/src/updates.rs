@@ -17,6 +17,7 @@ struct Installed {
     breaks: Vec<Program>,
     refusals: VecDeque<PackagesError>,
     orders: Vec<String>,
+    clean_up_refusal: Option<PackagesError>,
     migrates: Option<FakeBoardBackup>,
 }
 
@@ -35,6 +36,7 @@ impl FakePackages {
                 breaks: Vec::new(),
                 refusals: VecDeque::new(),
                 orders: Vec::new(),
+                clean_up_refusal: None,
                 migrates: None,
             })),
             services: services.clone(),
@@ -59,6 +61,10 @@ impl FakePackages {
 
     pub fn refuse_next(&self, error: PackagesError) {
         self.lock().refusals.push_back(error);
+    }
+
+    pub fn refuse_clean_up(&self, error: PackagesError) {
+        self.lock().clean_up_refusal = Some(error);
     }
 
     pub fn version(&self) -> String {
@@ -114,6 +120,13 @@ impl Packages for FakePackages {
             }
         }
         ready(installed)
+    }
+
+    fn clean_up(&self, before: &String) -> impl Future<Output = Result<(), PackagesError>> {
+        let installed = self.version();
+        let ordered = self.order(format!("clean up, keeping {installed} and {before}"));
+        let refusal = self.lock().clean_up_refusal.take();
+        ready(refusal.map_or(ordered, Err))
     }
 
     fn roll_back(&self, before: &String) -> impl Future<Output = Result<(), PackagesError>> {

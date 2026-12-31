@@ -71,7 +71,7 @@ mod updates {
             self.clock.run(self.updater().look()).unwrap()
         }
 
-        fn install(&self) -> Result<(), InstallUpdateError> {
+        fn install(&self) -> Result<Option<PackagesError>, InstallUpdateError> {
             let release = Release {
                 version: "0.9.0".to_owned(),
             };
@@ -196,6 +196,44 @@ mod updates {
     }
 
     #[test]
+    fn older_versions_are_removed_once_the_release_runs_keeping_the_one_before() {
+        let scene = scene(Vec::new());
+        scene.install().unwrap();
+        assert_eq!(
+            scene.packages.orders().last().map(String::as_str),
+            Some("clean up, keeping 0.9.0 and 0.8.2")
+        );
+    }
+
+    #[test]
+    fn nothing_is_removed_when_the_release_is_rolled_back() {
+        let scene = scene(Vec::new());
+        scene.packages.breaking(Program::Roost);
+        scene.install().unwrap_err();
+        assert!(
+            !scene
+                .packages
+                .orders()
+                .iter()
+                .any(|order| order.starts_with("clean up"))
+        );
+    }
+
+    #[test]
+    fn a_failing_clean_up_leaves_the_update_installed() {
+        let scene = scene(Vec::new());
+        let fault = PackagesError::Unavailable(Fault::new(InjectedFault));
+        scene.packages.refuse_clean_up(fault);
+        let failure = scene.install().unwrap();
+        assert!(matches!(failure, Some(PackagesError::Unavailable(_))));
+        assert_eq!(scene.packages.version(), "0.9.0");
+        assert!(matches!(
+            scene.notes.last_outcome(),
+            Some(UpdateOutcome::Installed { .. })
+        ));
+    }
+
+    #[test]
     fn says_so_when_even_the_old_version_cannot_come_back() {
         let scene = scene(Vec::new());
         let fault = || PackagesError::Unavailable(Fault::new(InjectedFault));
@@ -291,7 +329,7 @@ mod updates {
         scene.packages.offer("0.10.0");
         let updater = scene.updater();
         let installed = scene.clock.run(updater.install_in_turn(&found)).unwrap();
-        assert_eq!(installed.unwrap().unwrap().version, "0.10.0");
+        assert_eq!(installed.unwrap().unwrap().release.version, "0.10.0");
         assert_eq!(scene.packages.version(), "0.10.0");
         assert_eq!(scene.look().unwrap(), None);
         assert_eq!(scene.orders(), stopped_then_started());
@@ -306,7 +344,7 @@ mod updates {
             .refuse_next(PackagesError::Unavailable(Fault::new(InjectedFault)));
         let updater = scene.updater();
         let installed = scene.clock.run(updater.install_in_turn(&found)).unwrap();
-        assert_eq!(installed.unwrap().unwrap().version, "0.9.0");
+        assert_eq!(installed.unwrap().unwrap().release.version, "0.9.0");
         assert_eq!(scene.packages.version(), "0.9.0");
     }
 

@@ -3414,8 +3414,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   FeatureDto dco_decode_feature_dto(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 10)
-      throw Exception('unexpected arr length: expect 10 but see ${arr.length}');
+    if (arr.length != 13)
+      throw Exception('unexpected arr length: expect 13 but see ${arr.length}');
     return FeatureDto(
       name: dco_decode_String(arr[0]),
       title: dco_decode_String(arr[1]),
@@ -3427,6 +3427,9 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       specChanges: dco_decode_list_prim_u_32_strict(arr[7]),
       signOff: dco_decode_opt_box_autoadd_sign_off_dto(arr[8]),
       gate: dco_decode_opt_box_autoadd_gate_stop_dto(arr[9]),
+      pieces: dco_decode_u_32(arr[10]),
+      piecesMerged: dco_decode_u_32(arr[11]),
+      failedTries: dco_decode_u_32(arr[12]),
     );
   }
 
@@ -3585,12 +3588,13 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   GateStopDto dco_decode_gate_stop_dto(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 3)
-      throw Exception('unexpected arr length: expect 3 but see ${arr.length}');
+    if (arr.length != 4)
+      throw Exception('unexpected arr length: expect 4 but see ${arr.length}');
     return GateStopDto(
       place: dco_decode_u_32(arr[0]),
       title: dco_decode_String(arr[1]),
-      waitsForYou: dco_decode_bool(arr[2]),
+      words: dco_decode_String(arr[2]),
+      waitsForYou: dco_decode_bool(arr[3]),
     );
   }
 
@@ -5846,6 +5850,9 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_specChanges = sse_decode_list_prim_u_32_strict(deserializer);
     var var_signOff = sse_decode_opt_box_autoadd_sign_off_dto(deserializer);
     var var_gate = sse_decode_opt_box_autoadd_gate_stop_dto(deserializer);
+    var var_pieces = sse_decode_u_32(deserializer);
+    var var_piecesMerged = sse_decode_u_32(deserializer);
+    var var_failedTries = sse_decode_u_32(deserializer);
     return FeatureDto(
       name: var_name,
       title: var_title,
@@ -5857,6 +5864,9 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       specChanges: var_specChanges,
       signOff: var_signOff,
       gate: var_gate,
+      pieces: var_pieces,
+      piecesMerged: var_piecesMerged,
+      failedTries: var_failedTries,
     );
   }
 
@@ -6045,10 +6055,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     // Codec=Sse (Serialization based), see doc to use other codecs
     var var_place = sse_decode_u_32(deserializer);
     var var_title = sse_decode_String(deserializer);
+    var var_words = sse_decode_String(deserializer);
     var var_waitsForYou = sse_decode_bool(deserializer);
     return GateStopDto(
       place: var_place,
       title: var_title,
+      words: var_words,
       waitsForYou: var_waitsForYou,
     );
   }
@@ -8819,6 +8831,9 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_list_prim_u_32_strict(self.specChanges, serializer);
     sse_encode_opt_box_autoadd_sign_off_dto(self.signOff, serializer);
     sse_encode_opt_box_autoadd_gate_stop_dto(self.gate, serializer);
+    sse_encode_u_32(self.pieces, serializer);
+    sse_encode_u_32(self.piecesMerged, serializer);
+    sse_encode_u_32(self.failedTries, serializer);
   }
 
   @protected
@@ -8954,6 +8969,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_u_32(self.place, serializer);
     sse_encode_String(self.title, serializer);
+    sse_encode_String(self.words, serializer);
     sse_encode_bool(self.waitsForYou, serializer);
   }
 

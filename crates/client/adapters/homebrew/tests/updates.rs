@@ -6,8 +6,8 @@ mod updates {
     use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
     use plumage_client_app::{
-        BoardBackup, Clock, InstallUpdateError, LocalServices, Machine, Packages, Program, Release,
-        UpdateOutcome, Updater,
+        BoardBackup, Clock, InstallUpdateError, LocalServices, Machine, Packages, PackagesError,
+        Program, Release, UpdateOutcome, Updater,
     };
     use plumage_client_homebrew::{BoardFolder, Homebrew};
     use plumage_client_testing::{FakeBoardApi, FakeRoostControl, FakeServices, FakeUpdateNotes};
@@ -50,9 +50,10 @@ case $1 in
       ln -sfn "../Cellar/$package/0.9.0" "$here/opt/$package"
     done
     echo "changed by 0.9.0" >> "$here/var/plumage-server/plumage.db" ;;
+  --cache) echo "$here/cache" ;;
   unlink) exit 0 ;;
   link)
-    only=$(ls "$here/Cellar/$3")
+    only=$(ls "$here/Cellar/$3" | grep -x 0.8.2)
     ln -sfn "../Cellar/$3/$only" "$here/opt/$3" ;;
   *) echo "Error: Unknown command: $1" >&2; exit 1 ;;
 esac
@@ -94,6 +95,28 @@ esac
             "fix-login\nadd-search\n",
         )
         .unwrap();
+        for (package, versions) in [
+            ("plumage", ["0.7.0", "0.7.1", "0.8.1", "0.10.0"]),
+            ("plumage-server", ["0.7.0", "0.7.1", "0.8.1", "0.10.0"]),
+            ("other", ["0.1.0", "0.2.0", "0.8.1", "0.10.0"]),
+        ] {
+            for version in versions {
+                fs::create_dir_all(at(&format!("Cellar/{package}/{version}/bin"))).unwrap();
+            }
+        }
+        for name in [
+            "aaa--plumage--0.7.0.arm64_sonoma.bottle.tar.gz",
+            "bbb--plumage--0.8.1.arm64_sonoma.bottle.tar.gz",
+            "ccc--plumage--0.8.2.arm64_sonoma.bottle.tar.gz",
+            "ddd--plumage-server--0.7.1.arm64_sonoma.bottle.tar.gz",
+            "eee--plumage-server--0.8.2.arm64_sonoma.bottle.tar.gz",
+            "fff--plumage-desktop--0.7.0.arm64_sonoma.bottle.tar.gz",
+            "ggg--other--0.7.0.arm64_sonoma.bottle.tar.gz",
+            "hhh--plumage--0.8.20.arm64_sonoma.bottle.tar.gz",
+        ] {
+            fs::create_dir_all(at("cache/downloads")).unwrap();
+            fs::write(at(&format!("cache/downloads/{name}")), "x").unwrap();
+        }
         let program = at("Cellar/plumage/0.8.2/bin/plumage-roost");
         let homebrew = Homebrew::of_program(&program).unwrap();
         Prefix { folder, homebrew }
@@ -112,7 +135,12 @@ esac
             fs::read_link(self.at(&format!("opt/{package}"))).unwrap()
         }
 
-        async fn update(&self) -> (Result<(), InstallUpdateError>, FakeUpdateNotes) {
+        async fn update(
+            &self,
+        ) -> (
+            Result<Option<PackagesError>, InstallUpdateError>,
+            FakeUpdateNotes,
+        ) {
             let (roost, board) = (FakeRoostControl::default(), FakeBoardApi::default());
             let services = LocalServices {
                 manager: FakeServices::running(&roost, &board),
@@ -144,6 +172,26 @@ esac
         }
     }
 
+    impl Prefix {
+        fn versions(&self, package: &str) -> Vec<String> {
+            let mut found: Vec<String> = fs::read_dir(self.at(&format!("Cellar/{package}")))
+                .unwrap()
+                .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+                .collect();
+            found.sort();
+            found
+        }
+
+        fn downloads(&self) -> Vec<String> {
+            let mut found: Vec<String> = fs::read_dir(self.at("cache/downloads"))
+                .unwrap()
+                .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+                .collect();
+            found.sort();
+            found
+        }
+    }
+
     #[tokio::test]
     async fn a_new_server_that_does_not_run_leaves_the_old_version_and_its_board() {
         let prefix = prefix();
@@ -172,6 +220,11 @@ esac
             "plumage-server 0.8.2\n"
         );
         assert_eq!(prefix.board(), "fix-login\nadd-search\n");
+        assert_eq!(
+            prefix.versions("plumage"),
+            ["0.10.0", "0.7.0", "0.7.1", "0.8.1", "0.8.2"]
+        );
+        assert_eq!(prefix.downloads().len(), 8);
         let aside = fs::read_to_string(prefix.at("var/plumage-server.failed/plumage.db"));
         assert_eq!(aside.unwrap(), "fix-login\nadd-search\nchanged by 0.9.0\n");
         assert!(matches!(
@@ -201,7 +254,8 @@ esac
             [
                 "update --quiet",
                 "outdated --formula --json=v2 plumage-server plumage",
-                upgrade
+                upgrade,
+                "--cache"
             ]
         );
         assert_eq!(
@@ -210,6 +264,48 @@ esac
                 .command("plumage-desktop", "plumage-desktop"),
             prefix.at("opt/plumage-desktop/bin/plumage-desktop")
         );
+    }
+
+    #[tokio::test]
+    async fn keeps_the_installed_version_and_the_one_before_and_removes_the_rest() {
+        let prefix = prefix();
+        let (installed, _) = prefix.update().await;
+        assert!(installed.is_ok());
+        for package in ["plumage", "plumage-server"] {
+            assert_eq!(prefix.versions(package), ["0.8.2", "0.9.0"]);
+        }
+        assert_eq!(
+            prefix.versions("other"),
+            ["0.1.0", "0.10.0", "0.2.0", "0.8.1"]
+        );
+        assert_eq!(
+            prefix.downloads(),
+            [
+                "ccc--plumage--0.8.2.arm64_sonoma.bottle.tar.gz",
+                "eee--plumage-server--0.8.2.arm64_sonoma.bottle.tar.gz",
+                "fff--plumage-desktop--0.7.0.arm64_sonoma.bottle.tar.gz",
+                "ggg--other--0.7.0.arm64_sonoma.bottle.tar.gz",
+            ]
+        );
+    }
+
+    #[tokio::test]
+    async fn a_clean_up_that_fails_leaves_the_update_installed() {
+        let prefix = prefix();
+        let broken = prefix.at("cache");
+        fs::remove_dir_all(&broken).unwrap();
+        fs::write(&broken, "not a folder").unwrap();
+        let (installed, notes) = prefix.update().await;
+        assert!(matches!(installed, Ok(Some(_))));
+        assert!(matches!(
+            notes.last_outcome(),
+            Some(UpdateOutcome::Installed { .. })
+        ));
+        assert_eq!(
+            prefix.uses("plumage"),
+            PathBuf::from("../Cellar/plumage/0.9.0")
+        );
+        assert_eq!(prefix.versions("plumage"), ["0.8.2", "0.9.0"]);
     }
 
     #[tokio::test]

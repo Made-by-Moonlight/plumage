@@ -32,12 +32,13 @@ List<StretchDto> _rounds(int start, {int rounds = 3, int round = 1500}) {
 Uint32List designActivity(int from, int busiest) {
   final activity = Uint32List(activityBuckets * 7);
   for (var bucket = from; bucket < activityBuckets; bucket++) {
-    final height = 1 + (bucket - from) * busiest ~/ (activityBuckets - from);
-    activity[bucket * 7 + StepKindDto.built.index] = height * 4 ~/ 10 + 1;
+    final across = (bucket - from) / (activityBuckets - from);
+    final height = 1 + (math.sqrt(across) * busiest).round();
+    activity[bucket * 7 + StepKindDto.built.index] = height * 3 ~/ 10 + 1;
     activity[bucket * 7 + StepKindDto.checked.index] = height * 2 ~/ 10;
     activity[bucket * 7 + StepKindDto.fixed.index] = height ~/ 10;
-    activity[bucket * 7 + StepKindDto.merged.index] = height * 2 ~/ 10;
-    activity[bucket * 7 + StepKindDto.waiting.index] = height ~/ 10;
+    activity[bucket * 7 + StepKindDto.merged.index] = height ~/ 10;
+    activity[bucket * 7 + StepKindDto.waiting.index] = height * 3 ~/ 10;
   }
   return activity;
 }
@@ -45,7 +46,8 @@ Uint32List designActivity(int from, int busiest) {
 const _gateOf = GateStopDto(
   place: 3,
   title: 'Matches its spec',
-  waitsForYou: false,
+  words: 'spec check',
+  waitsForYou: true,
 );
 
 FeatureDto _moving(
@@ -57,7 +59,12 @@ FeatureDto _moving(
   GateStopDto? gate,
   String waited = '1 h',
   AttentionDto attention = AttentionDto.moving,
+  int pieces = 1,
+  int merged = 0,
 }) => FeatureDto(
+  failedTries: 0,
+  pieces: pieces,
+  piecesMerged: merged,
   name: title.toLowerCase().replaceAll(' ', '-'),
   title: title,
   priority: priority,
@@ -68,11 +75,14 @@ FeatureDto _moving(
   stretches: _rounds(start, rounds: rounds),
 );
 
-GateStopDto _at(int place, String title, {bool you = false}) =>
-    GateStopDto(place: place, title: title, waitsForYou: you);
+GateStopDto _at(int place, String title, String words, {bool you = false}) =>
+    GateStopDto(place: place, title: title, words: words, waitsForYou: you);
 
 final _plumageFeatures = [
   FeatureDto(
+    pieces: 1,
+    piecesMerged: 0,
+    failedTries: 0,
     name: 'withdrawn-section',
     title: 'Withdrawn section on the board',
     priority: false,
@@ -93,6 +103,8 @@ final _plumageFeatures = [
     ],
   ),
   FeatureDto(
+    pieces: 1,
+    piecesMerged: 0,
     name: 'work-put-off',
     title: 'Work put off when files overlap',
     priority: false,
@@ -100,7 +112,8 @@ final _plumageFeatures = [
     reason:
         'It has failed its checks three times. What should the next try do '
         'differently?',
-    waited: '3 times',
+    waited: '3 d',
+    failedTries: 3,
     gate: _gateOf,
     specChanges: Uint32List.fromList(const [2200, 3800, 5200]),
     stretches: [
@@ -116,13 +129,16 @@ final _plumageFeatures = [
     ],
   ),
   FeatureDto(
+    pieces: 1,
+    piecesMerged: 0,
+    failedTries: 0,
     name: 'set-number-of-plumes',
     title: 'Set the number of plumes',
     priority: false,
     attention: AttentionDto.needsYou,
     reason: 'It adds a screen you have not signed off. It merges as soon as you do.',
     waited: '20 h',
-    gate: _at(4, 'Design sign-off', you: true),
+    gate: _at(4, 'Design sign-off', 'design sign-off', you: true),
     signOff: const SignOffDto(
       project: 'plumage',
       name: 'set-number-of-plumes',
@@ -143,14 +159,19 @@ final _plumageFeatures = [
     priority: true,
     start: 6200,
     changes: const [7000, 8800],
-    gate: _at(3, 'spec check'),
+    pieces: 8,
+    merged: 3,
+    gate: _at(3, 'Matches its spec', 'spec check'),
   ),
   FeatureDto(
+    failedTries: 0,
     name: 'updates-on-finished-work',
     title: 'Updates on finished work',
     priority: false,
     attention: AttentionDto.waiting,
     waited: '3 d',
+    pieces: 5,
+    piecesMerged: 2,
     specChanges: Uint32List(0),
     stretches: [
       _stretch(_worked, 5600, 5800),
@@ -164,15 +185,44 @@ final _plumageFeatures = [
     start: 3000,
     rounds: 5,
     changes: const [3800, 5000],
+    pieces: 8,
+    merged: 7,
+    gate: _at(2, 'Checks are green', 'checks running'),
   ),
-  _moving('Tray on macOS', start: 7000, rounds: 2),
-  _moving('Prices per model', start: 7600, rounds: 2, changes: const [8200]),
-  _moving('Collapsible threads', start: 5800, rounds: 4, changes: const [6900]),
+  _moving(
+    'Tray on macOS',
+    start: 7000,
+    rounds: 2,
+    pieces: 3,
+    merged: 2,
+    gate: _at(3, 'Matches its spec', 'spec check'),
+  ),
+  _moving(
+    'Prices per model',
+    start: 7600,
+    rounds: 2,
+    changes: const [8200],
+    pieces: 5,
+    merged: 3,
+    attention: AttentionDto.waiting,
+  ),
+  _moving(
+    'Collapsible threads',
+    start: 5800,
+    rounds: 4,
+    changes: const [6900],
+    pieces: 8,
+    merged: 6,
+    gate: _at(3, 'Matches its spec', 'spec check'),
+  ),
   _moving(
     'Idle tickets on the board',
     start: 1000,
     rounds: 7,
     changes: const [3000, 5200, 8000],
+    pieces: 13,
+    merged: 10,
+    attention: AttentionDto.waiting,
   ),
   for (var one = 0; one < 13; one++)
     _moving('Plumage feature ${one + 1}', start: 4000 + one * 300),
@@ -183,6 +233,9 @@ FeatureDto _other(
   int index, {
   required AttentionDto attention,
 }) => FeatureDto(
+  pieces: 1,
+  piecesMerged: 0,
+  failedTries: 0,
   name: '$project-$index',
   title: '$project feature $index',
   priority: false,
@@ -236,13 +289,13 @@ final underWayDesign = UnderWayDto(
       aerie: null,
       needingYou: 3,
       waiting: 1,
-      activity: designActivity(4, 34),
+      activity: designActivity(4, 22),
       suspendedAt: null,
     ),
-    _closed('Ninox', 18, AttentionDto.needsYou, 1, 30, 4),
-    _closed('Murmur', 11, AttentionDto.waiting, 9, 24, 2),
-    _closed('Website', 6, AttentionDto.waiting, 3, 12, 2),
-    _closed('Homebrew tap', 4, AttentionDto.waiting, 1, 8, 24),
+    _closed('Ninox', 18, AttentionDto.needsYou, 1, 17, 4),
+    _closed('Murmur', 11, AttentionDto.waiting, 9, 10, 2),
+    _closed('Website', 6, AttentionDto.waiting, 3, 5, 2),
+    _closed('Homebrew tap', 4, AttentionDto.waiting, 1, 3, 24),
   ],
   features: 62,
   needingYou: 4,
