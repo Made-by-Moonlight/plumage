@@ -1545,7 +1545,55 @@ fn work_held_at_your_approval_that_is_only_behind_main_or_not_known_yet_gets_no_
     let wait = world.item("a").card.merge_wait.expect("it still waits");
     assert_eq!(wait.gate, Some(GateKind::YourApproval));
     let asked = world.0.forge.asked().split_off(before);
-    assert!(asked.iter().all(|(what, _)| *what == "state"), "{asked:?}");
+    assert!(
+        asked
+            .iter()
+            .all(|(what, _)| *what == "state" || *what == "ci"),
+        "{asked:?}"
+    );
+}
+
+#[test]
+fn work_held_at_your_approval_whose_checks_turn_red_gets_one_rework_naming_the_check() {
+    let world = World::with_item("a");
+    let (_, commit) = held_at_your_approval(&world);
+    world.0.forge.report_ci(&commit, CiState::Failed);
+    world.0.forge.rerun_ends_as(CiState::Failed);
+    world.0.forge.report_failures(vec![failed_job()]);
+
+    world.doing_after(HOUR);
+    world.doing_after(HOUR);
+
+    assert_eq!(world.0.forge.merges(), []);
+    assert_eq!(reworks_of_a(&world), ["a-rework-1"]);
+    let opened = &world.item("a-rework-1").progress[0];
+    assert_eq!(opened.done, Prose::rework_opened(ReworkReason::CiFailed));
+    let why = opened.learned.as_ref().expect("it says why").as_str();
+    assert!(why.contains("Failed job: rust, step: just test"), "{why}");
+    assert_eq!(world.item("a").card.merge_wait, None);
+}
+
+#[test]
+fn work_held_at_your_approval_whose_checks_pass_is_asked_about_them_once() {
+    let world = World::with_item("a");
+    let (_, commit) = held_at_your_approval(&world);
+    world.0.forge.report_ci(&commit, CiState::Passed);
+    let before = ci_reads(&world);
+
+    world.doing_after(10 * HOUR);
+
+    assert_eq!(ci_reads(&world) - before, 1);
+    assert_eq!(reworks_of_a(&world), Vec::<String>::new());
+}
+
+fn ci_reads(world: &World) -> usize {
+    world
+        .0
+        .forge
+        .asked()
+        .iter()
+        .filter(|(what, _)| *what == "ci")
+        .count()
 }
 
 #[test]
