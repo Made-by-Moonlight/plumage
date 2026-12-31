@@ -4,9 +4,10 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use plumage_client_app::{
-    Backup, BoardBackup, BoardBackupError, Packages, PackagesError, Program, Release, UpdateNotes,
-    UpdateNotesError, UpdateOutcome,
+    Backup, BoardBackup, BoardBackupError, NewestRelease, NewestReleaseError, Packages,
+    PackagesError, Program, Release, Releases, UpdateNotes, UpdateNotesError, UpdateOutcome,
 };
+use plumage_kernel::UnixMillis;
 
 use crate::FakeServices;
 
@@ -106,6 +107,16 @@ impl Packages for FakePackages {
         )
     }
 
+    fn offered(&self) -> impl Future<Output = Result<Option<String>, PackagesError>> {
+        let state = self.lock();
+        let offered = state
+            .offered
+            .clone()
+            .unwrap_or_else(|| state.version.clone());
+        drop(state);
+        ready(Ok(Some(offered)))
+    }
+
     fn before(&self) -> impl Future<Output = Result<String, PackagesError>> {
         ready(Ok(self.version()))
     }
@@ -135,6 +146,51 @@ impl Packages for FakePackages {
             self.put(before, false);
         }
         ready(rolled)
+    }
+}
+
+#[derive(Debug, Default)]
+struct Releasing {
+    newest: Option<NewestRelease>,
+    down: bool,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct FakeReleases(Arc<Mutex<Releasing>>);
+
+impl FakeReleases {
+    fn lock(&self) -> MutexGuard<'_, Releasing> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    pub fn publish(&self, version: &str, at: UnixMillis) {
+        self.lock().newest = Some(NewestRelease {
+            version: version.to_owned(),
+            at,
+        });
+    }
+
+    pub fn unreachable(&self) {
+        self.lock().down = true;
+    }
+
+    pub fn reachable(&self) {
+        self.lock().down = false;
+    }
+}
+
+impl Releases for FakeReleases {
+    fn newest(&self) -> impl Future<Output = Result<Option<NewestRelease>, NewestReleaseError>> {
+        let state = self.lock();
+        let answer = if state.down {
+            Err(NewestReleaseError::Unavailable(
+                "GitHub can't be reached".to_owned(),
+            ))
+        } else {
+            Ok(state.newest.clone())
+        };
+        drop(state);
+        ready(answer)
     }
 }
 

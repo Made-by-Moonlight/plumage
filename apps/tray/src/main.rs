@@ -15,6 +15,7 @@ use clap::Parser;
 use plumage_client_api::{BadServerUrl, GrpcBoardApi, is_on_this_machine};
 use plumage_client_app::{LocalServices, Machine, StartPlumageError, TopBar, full_reason};
 use plumage_client_control::{RoostSocket, default_home};
+use plumage_client_github::GithubReleases;
 use plumage_client_homebrew::Homebrew;
 use plumage_client_records::UpdateFile;
 use plumage_client_systemd::{BadServices, SystemdUnits};
@@ -163,6 +164,7 @@ fn start(args: Args) -> Result<(), StartError> {
             board: board.clone(),
             services,
             homebrew,
+            releases: GithubReleases::default(),
             notes: UpdateFile::in_home(&home),
             watch,
         });
