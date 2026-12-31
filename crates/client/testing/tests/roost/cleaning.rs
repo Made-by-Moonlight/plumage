@@ -179,6 +179,7 @@ fn a_workspace_is_noticed_once_however_many_strangers_it_holds_and_not_after_cle
     let left = Trimmed {
         cleared: 0,
         size: 5_000,
+        in_progress: 0,
         failed: vec![PathBuf::from("/w/two")],
         strangers: vec![
             stranger("/w/one/x"),
@@ -219,6 +220,7 @@ fn a_cleaning_that_removed_something_is_remembered_with_its_time() {
     let cleared = Trimmed {
         cleared: 2,
         size: 700,
+        in_progress: 300,
         failed: Vec::new(),
         strangers: Vec::new(),
     };
@@ -228,6 +230,7 @@ fn a_cleaning_that_removed_something_is_remembered_with_its_time() {
         world.wait(MINUTE).await;
         let disk = roost.status().disk.unwrap();
         assert_eq!((disk.used, disk.limit), (700, 20 * 1024 * 1024 * 1024));
+        assert_eq!(disk.in_progress, 300);
         assert!(disk.cleaned_at.is_some());
     });
 }

@@ -47,7 +47,7 @@ class _Span {
   double to;
 }
 
-Map<String, Uint32List> _designActivities() {
+Map<String, List<List<_Span>>> _designSpansByProject() {
   var seed = 11;
   double next() {
     seed = (seed * 48271) % 2147483647;
@@ -169,11 +169,30 @@ Map<String, Uint32List> _designActivities() {
   }
   kept.add(_Span(_yours, 155, _activityNow));
   byProject['Ninox']![1] = kept;
-  return {
-    for (final entry in byProject.entries)
-      entry.key: _binned(entry.value.length, entry.value),
-  };
+  return byProject;
 }
+
+final _designSpans = _designSpansByProject();
+
+Map<String, Uint32List> _designActivities() => {
+  for (final entry in _designSpans.entries)
+    entry.key: _binned(entry.value.length, entry.value),
+};
+
+List<StretchDto> _designStretches(int index) => [
+  for (final span in _designSpans['Plumage']![index])
+    StretchDto(
+      kind: span.kind,
+      from: (span.from / _activityNow * 10000).round(),
+      to: (span.to / _activityNow * 10000).round(),
+    ),
+];
+
+Uint32List _planChanges(int index) => Uint32List.fromList([
+  for (final span in _designSpans['Plumage']![index])
+    if (span.kind == StepKindDto.fixed)
+      (span.from / _activityNow * 10000).round(),
+]);
 
 List<_Span> _spans(List<List<Object>> parts) => [
   for (final part in parts)
@@ -225,6 +244,7 @@ FeatureDto _moving(
   AttentionDto attention = AttentionDto.moving,
   int pieces = 1,
   int merged = 0,
+  int? plan,
 }) => FeatureDto(
   failedTries: 0,
   pieces: pieces,
@@ -235,8 +255,10 @@ FeatureDto _moving(
   attention: attention,
   waited: waited,
   gate: gate,
-  specChanges: Uint32List.fromList(changes),
-  stretches: _rounds(start, rounds: rounds),
+  specChanges: plan == null ? Uint32List.fromList(changes) : _planChanges(plan),
+  stretches: plan == null
+      ? _rounds(start, rounds: rounds)
+      : _designStretches(plan),
 );
 
 GateStopDto _at(int place, String title, String words, {bool you = false}) =>
@@ -256,15 +278,8 @@ final _plumageFeatures = [
         'button?',
     waited: '2 d',
     gate: _gateOf,
-    specChanges: Uint32List(0),
-    stretches: [
-      _stretch(_built, 4500, 5800),
-      _stretch(_checked, 5800, 6000),
-      _stretch(_quiet, 6000, 7600),
-      _stretch(_built, 7600, 8400),
-      _stretch(_checked, 8400, 8600),
-      _stretch(_yours, 8600, 10000),
-    ],
+    specChanges: _planChanges(0),
+    stretches: _designStretches(0),
   ),
   FeatureDto(
     pieces: 1,
@@ -279,18 +294,8 @@ final _plumageFeatures = [
     waited: '3 d',
     failedTries: 3,
     gate: _gateOf,
-    specChanges: Uint32List.fromList(const [2200, 3800, 5200]),
-    stretches: [
-      _stretch(_worked, 1800, 2000),
-      _stretch(_built, 2200, 3600),
-      _stretch(_checked, 3600, 3800),
-      _stretch(_quiet, 3800, 5000),
-      _stretch(_built, 5000, 6000),
-      _stretch(_fixed, 6000, 6800),
-      _stretch(_checked, 6800, 7000),
-      _stretch(_fixed, 7000, 7800),
-      _stretch(_yours, 7800, 10000),
-    ],
+    specChanges: _planChanges(1),
+    stretches: _designStretches(1),
   ),
   FeatureDto(
     pieces: 1,
@@ -308,24 +313,16 @@ final _plumageFeatures = [
       name: 'set-number-of-plumes',
       version: 2,
     ),
-    specChanges: Uint32List(0),
-    stretches: [
-      _stretch(_worked, 5800, 6000),
-      _stretch(_built, 6200, 7200),
-      _stretch(_checked, 7200, 7400),
-      _stretch(_built, 7800, 8600),
-      _stretch(_checked, 8600, 8800),
-      _stretch(_yours, 8800, 10000),
-    ],
+    specChanges: _planChanges(4),
+    stretches: _designStretches(4),
   ),
   _moving(
     'Designs drawn in the chat',
     priority: true,
-    start: 6200,
-    changes: const [7000, 8800],
     pieces: 8,
     merged: 3,
     gate: _at(3, 'Matches its spec', 'spec check'),
+    plan: 3,
   ),
   FeatureDto(
     failedTries: 0,
@@ -336,57 +333,43 @@ final _plumageFeatures = [
     waited: '3 d',
     pieces: 5,
     piecesMerged: 2,
-    specChanges: Uint32List(0),
-    stretches: [
-      _stretch(_worked, 5600, 5800),
-      _stretch(_built, 6000, 6600),
-      _stretch(_checked, 6600, 6800),
-      _stretch(_quiet, 6800, 8400),
-    ],
+    specChanges: _planChanges(9),
+    stretches: _designStretches(9),
   ),
   _moving(
     'Limits per harness',
-    start: 3000,
-    rounds: 5,
-    changes: const [3800, 5000],
     pieces: 8,
     merged: 7,
     gate: _at(2, 'Checks are green', 'checks running'),
+    plan: 14,
   ),
   _moving(
     'Tray on macOS',
-    start: 7000,
-    rounds: 2,
     pieces: 3,
     merged: 2,
     gate: _at(3, 'Matches its spec', 'spec check'),
+    plan: 16,
   ),
   _moving(
     'Prices per model',
-    start: 7600,
-    rounds: 2,
-    changes: const [8200],
     pieces: 5,
     merged: 3,
     attention: AttentionDto.waiting,
+    plan: 13,
   ),
   _moving(
     'Collapsible threads',
-    start: 5800,
-    rounds: 4,
-    changes: const [6900],
     pieces: 8,
     merged: 6,
     gate: _at(3, 'Matches its spec', 'spec check'),
+    plan: 6,
   ),
   _moving(
     'Idle tickets on the board',
-    start: 1000,
-    rounds: 7,
-    changes: const [3000, 5200, 8000],
     pieces: 13,
     merged: 10,
     attention: AttentionDto.waiting,
+    plan: 8,
   ),
   for (var one = 0; one < 13; one++)
     _moving('Plumage feature ${one + 1}', start: 4000 + one * 300),
@@ -1066,6 +1049,207 @@ const pieceDesign = PieceDto(
       sessions: [],
     ),
   ],
+);
+
+FeaturePageDto designFeaturePage() => FeaturePageDto(
+  name: 'idle-tickets',
+  title: 'Idle tickets on the board',
+  project: 'Plumage',
+  what:
+      'The board lists only work that is really open, and every ticket nobody '
+      'can take says why.',
+  why:
+      'Half of the 17 open tickets were withdrawn, and one had sat for 4 days '
+      'with no reason given. You asked: "There are a few plumage tickets in '
+      'the board but not being worked on, why is that?"',
+  stretches: const [
+    StretchDto(kind: StepKindDto.built, from: 0, to: 549),
+    StretchDto(kind: StepKindDto.waiting, from: 549, to: 3502),
+    StretchDto(kind: StepKindDto.built, from: 3502, to: 3673),
+    StretchDto(kind: StepKindDto.checked, from: 3673, to: 3708),
+    StretchDto(kind: StepKindDto.waiting, from: 3708, to: 5081),
+    StretchDto(kind: StepKindDto.fixed, from: 5081, to: 5218),
+    StretchDto(kind: StepKindDto.checked, from: 5218, to: 5235),
+    StretchDto(kind: StepKindDto.waitingForPerson, from: 5235, to: 9440),
+    StretchDto(kind: StepKindDto.checked, from: 9440, to: 9458),
+    StretchDto(kind: StepKindDto.waitingForPerson, from: 9458, to: 9499),
+    StretchDto(kind: StepKindDto.waiting, from: 9499, to: 9852),
+    StretchDto(kind: StepKindDto.fixed, from: 9852, to: 9979),
+    StretchDto(kind: StepKindDto.checked, from: 9979, to: 10000),
+  ],
+  began: 'Fri 11:47',
+  waited: '12 h waiting for an answer',
+  ended: 'passed Sat 16:55',
+  events: [
+    const FeatureEventDto(
+      number: 1,
+      kind: EventKindDto.agreed,
+      place: 0,
+      title: 'You asked, and it was agreed',
+      when: 'Fri 11:47, in the chat',
+      body:
+          'Three things were promised: withdrawn work leaves the open list, '
+          'work that waits on something withdrawn says so, and every ticket '
+          'nobody can take gives a reason.',
+      choices: [],
+      did: 'First version of the spec',
+    ),
+    const FeatureEventDto(
+      number: 2,
+      kind: EventKindDto.failedCheck,
+      place: 3708,
+      title: 'The first check sent it back',
+      when: 'Fri 22:31, found by kite',
+      body:
+          'A ticket waiting on work that was built but not yet checked still '
+          'showed a tick, as if it could start. The spec had not mentioned '
+          'that case.',
+      choices: [],
+      did: 'Added one line',
+    ),
+    const FeatureEventDto(
+      number: 3,
+      kind: EventKindDto.question,
+      place: 5235,
+      title:
+          'Should tickets with no repo, or a repo no machine serves, give a '
+          'reason too?',
+      when: 'Sat 03:02, asked by wren while checking',
+      body:
+          'The goal named only withdrawn work, but the points to check said '
+          'every ticket. These two cases still showed nothing on the board.',
+      choices: [
+        EventChoiceDto(
+          text: 'Pass it as it is, and track the repo reasons separately',
+          chosen: false,
+        ),
+        EventChoiceDto(text: 'Require both repo reasons now', chosen: true),
+        EventChoiceDto(
+          text: 'Also show withdrawn work in the live terminal',
+          chosen: false,
+        ),
+      ],
+      answer: EventAnswerDto(
+        by: 'Answered by claude, 12 h later',
+        text:
+            'Require both. A ticket with no repo, and one whose repo nobody '
+            'serves, must say so on the board itself. The live terminal is '
+            'not needed.',
+        byAgent: false,
+      ),
+      did: 'Added two lines, left one thing out',
+    ),
+    const FeatureEventDto(
+      number: 4,
+      kind: EventKindDto.question,
+      place: 9499,
+      title: 'What should the next try do differently?',
+      when: 'Sat 15:19, asked after the second failed check',
+      body:
+          'Two tries had failed, so nobody would start a third without '
+          'something new to go on.',
+      choices: [],
+      answer: EventAnswerDto(
+        by: 'Answered by claude, 8 min later',
+        text:
+            'Keep what passed. Give the no-repo reason on the ticket page '
+            'too, and say "being reworked" when work has been sent back. '
+            'Leave out checks that were added early.',
+        byAgent: false,
+      ),
+      did: 'Changed two lines, left one thing out',
+    ),
+    const FeatureEventDto(
+      number: 5,
+      kind: EventKindDto.merged,
+      place: 10000,
+      title: 'The third check passed',
+      when: 'Sat 16:55, checked by wren',
+      body:
+          'The third try did what both answers asked for. The check did not '
+          'mention that one line was built differently.',
+      choices: [],
+      did: 'No change to the spec',
+    ),
+  ],
+  lines: [
+    FeatureLineDto(
+      first:
+          'Withdrawn work is not listed as open. You can still see it when '
+          'you ask for it.',
+      now:
+          'Withdrawn work is not listed as open. You can still see it when '
+          'you ask for it.',
+      agreedAtStart: true,
+      causedBy: Uint32List.fromList([1]),
+    ),
+    FeatureLineDto(
+      first:
+          'Work that waits on something withdrawn says so, and asks you what '
+          'to do.',
+      now:
+          'Work that waits on something withdrawn says so, and asks you what '
+          'to do.',
+      flag:
+          'Built differently: it shows a line on the ticket but does not ask '
+          'you a question. Nobody was asked about this.',
+      agreedAtStart: true,
+      causedBy: Uint32List.fromList([1]),
+    ),
+    FeatureLineDto(
+      first:
+          'Every open ticket that no plume can take shows its reason, in the '
+          'app and the terminal.',
+      now:
+          'Every open ticket that no plume can take shows its reason, in the '
+          'app and the terminal.',
+      agreedAtStart: true,
+      causedBy: Uint32List.fromList([1]),
+    ),
+    FeatureLineDto(
+      first:
+          'Waiting on work that is built but not checked: "built, not '
+          'verified yet".',
+      now:
+          'Waiting on work that is built but not checked: "built, not '
+          'verified yet".',
+      agreedAtStart: false,
+      addedBy: 2,
+      causedBy: Uint32List.fromList([2]),
+    ),
+    FeatureLineDto(
+      first: 'Waiting on work that was sent back: "built, not verified yet".',
+      now: 'Waiting on work that was sent back: "being reworked".',
+      was: 'Waiting on work that was sent back: "built, not verified yet".',
+      agreedAtStart: false,
+      changedBy: 4,
+      causedBy: Uint32List.fromList([4]),
+    ),
+    FeatureLineDto(
+      first:
+          'No repo: "Names no repo, so no plume can take it", on the board '
+          'and on the ticket page.',
+      now:
+          'No repo: "Names no repo, so no plume can take it", on the board '
+          'and on the ticket page.',
+      agreedAtStart: false,
+      addedBy: 3,
+      changedBy: 4,
+      causedBy: Uint32List.fromList([3, 4]),
+    ),
+    FeatureLineDto(
+      first: 'A repo that no machine is serving: the reason names that repo.',
+      now: 'A repo that no machine is serving: the reason names that repo.',
+      agreedAtStart: false,
+      addedBy: 3,
+      causedBy: Uint32List.fromList([3]),
+    ),
+  ],
+  leftOut: const [
+    'Showing withdrawn work in the live terminal',
+    'Checks that were added before their work was finished',
+  ],
+  hasSpec: true,
 );
 
 FakeBoardDesk designPiecesDesk() =>

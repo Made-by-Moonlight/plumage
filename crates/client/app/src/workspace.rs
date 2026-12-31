@@ -534,6 +534,9 @@ pub struct Trimmed {
     pub cleared: usize,
     /// What all workspaces take together now, in bytes.
     pub size: u64,
+    /// What the workspaces of plumes holding work take, in bytes, which is part of `size`. Nothing
+    /// is removed from them.
+    pub in_progress: u64,
     /// The workspaces that could not be cleaned, and were left for the next time.
     pub failed: Vec<PathBuf>,
     /// What lies beside the trees and is not Plumage's, which is never removed.

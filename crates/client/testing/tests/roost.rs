@@ -1398,7 +1398,11 @@ mod roost {
         assert!(world.is_done("a"), "{:?}", world.item("a").card.state);
         let launches = world.0.harnesses.launches();
         assert_ne!(launches, []);
-        assert!(launches.iter().all(|launch| launch.toolchain == toolchain));
+        assert!(
+            launches
+                .iter()
+                .all(|launch| launch.toolchain.folders() == toolchain.folders())
+        );
 
         roost.set_toolchain(&Toolchain::default()).unwrap();
         assert!(matches!(
