@@ -7,8 +7,89 @@ import '../frb_generated.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-// These functions are ignored because they are not marked as `pub`: `addable_dto`, `count`, `failed`, `feature_dto`, `gate_detail`, `gate_who`, `gates_dto`, `kind_dto`, `project_dto`, `stop_dto`, `under_way_dto`
+// These functions are ignored because they are not marked as `pub`: `addable_dto`, `aerie_dto`, `count`, `failed`, `feature_dto`, `gate_detail`, `gate_who`, `gates_dto`, `kind_dto`, `project_dto`, `stop_dto`, `under_way_dto`
 // These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`
+
+class AerieDto {
+  final List<AerieRowDto> rows;
+  final List<AerieSwitchDto> switches;
+
+  const AerieDto({required this.rows, required this.switches});
+
+  @override
+  int get hashCode => rows.hashCode ^ switches.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is AerieDto &&
+          runtimeType == other.runtimeType &&
+          rows == other.rows &&
+          switches == other.switches;
+}
+
+class AerieRowDto {
+  final String kind;
+  final String title;
+  final String when;
+  final String wokenBy;
+  final String did;
+  final String why;
+
+  const AerieRowDto({
+    required this.kind,
+    required this.title,
+    required this.when,
+    required this.wokenBy,
+    required this.did,
+    required this.why,
+  });
+
+  @override
+  int get hashCode =>
+      kind.hashCode ^
+      title.hashCode ^
+      when.hashCode ^
+      wokenBy.hashCode ^
+      did.hashCode ^
+      why.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is AerieRowDto &&
+          runtimeType == other.runtimeType &&
+          kind == other.kind &&
+          title == other.title &&
+          when == other.when &&
+          wokenBy == other.wokenBy &&
+          did == other.did &&
+          why == other.why;
+}
+
+class AerieSwitchDto {
+  final String kind;
+  final String title;
+  final bool allowed;
+
+  const AerieSwitchDto({
+    required this.kind,
+    required this.title,
+    required this.allowed,
+  });
+
+  @override
+  int get hashCode => kind.hashCode ^ title.hashCode ^ allowed.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is AerieSwitchDto &&
+          runtimeType == other.runtimeType &&
+          kind == other.kind &&
+          title == other.title &&
+          allowed == other.allowed;
+}
 
 enum AttentionDto { needsYou, waiting, moving }
 
@@ -160,6 +241,7 @@ class ProjectFeaturesDto {
   final List<FeatureDto> features;
   final List<GateDto> gates;
   final List<GateAddDto> addableGates;
+  final AerieDto? aerie;
   final int needingYou;
   final int waiting;
   final Uint32List activity;
@@ -171,6 +253,7 @@ class ProjectFeaturesDto {
     required this.features,
     required this.gates,
     required this.addableGates,
+    this.aerie,
     required this.needingYou,
     required this.waiting,
     required this.activity,
@@ -184,6 +267,7 @@ class ProjectFeaturesDto {
       features.hashCode ^
       gates.hashCode ^
       addableGates.hashCode ^
+      aerie.hashCode ^
       needingYou.hashCode ^
       waiting.hashCode ^
       activity.hashCode ^
@@ -199,6 +283,7 @@ class ProjectFeaturesDto {
           features == other.features &&
           gates == other.gates &&
           addableGates == other.addableGates &&
+          aerie == other.aerie &&
           needingYou == other.needingYou &&
           waiting == other.waiting &&
           activity == other.activity &&

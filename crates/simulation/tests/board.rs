@@ -370,6 +370,60 @@ mod board {
         }
     }
 
+    impl plumage_backend_app::AerieStore for SharedStore {
+        async fn aerie_switches(
+            &self,
+            project: &ProjectId,
+        ) -> Result<plumage_kernel::AerieSwitches, ItemStoreError> {
+            self.store.aerie_switches(project).await
+        }
+        async fn set_aerie_allowed(
+            &self,
+            project: &ProjectId,
+            kind: plumage_kernel::AerieKind,
+            allowed: bool,
+        ) -> Result<(), ItemStoreError> {
+            self.store.set_aerie_allowed(project, kind, allowed).await
+        }
+        async fn record_aerie_act(
+            &self,
+            project: &ProjectId,
+            act: &plumage_kernel::AerieAct,
+        ) -> Result<bool, ItemStoreError> {
+            self.store.record_aerie_act(project, act).await
+        }
+        async fn aerie_limit(&self, project: &ProjectId) -> Result<u32, ItemStoreError> {
+            self.store.aerie_limit(project).await
+        }
+        async fn set_aerie_limit(
+            &self,
+            project: &ProjectId,
+            wakes_a_day: u32,
+        ) -> Result<(), ItemStoreError> {
+            self.store.set_aerie_limit(project, wakes_a_day).await
+        }
+        async fn aerie_wakes(
+            &self,
+            project: &ProjectId,
+        ) -> Result<Vec<plumage_kernel::AerieWake>, ItemStoreError> {
+            self.store.aerie_wakes(project).await
+        }
+        async fn keep_aerie_wake(
+            &self,
+            project: &ProjectId,
+            wake: &plumage_kernel::AerieWake,
+        ) -> Result<bool, ItemStoreError> {
+            self.store.keep_aerie_wake(project, wake).await
+        }
+        async fn aerie_acts(
+            &self,
+            project: &ProjectId,
+            most: usize,
+        ) -> Result<Vec<plumage_kernel::AerieAct>, ItemStoreError> {
+            self.store.aerie_acts(project, most).await
+        }
+    }
+
     impl plumage_backend_app::WorkWaitStore for SharedStore {
         async fn work_waits(&self) -> Result<Vec<plumage_kernel::WorkWait>, ItemStoreError> {
             self.store.work_waits().await
@@ -2157,6 +2211,7 @@ mod board {
         NoRepo,
         NotAPerson,
         WorkWaitLoop,
+        AerieTurnedOff,
     }
 
     fn chat_project() -> ProjectId {
@@ -2418,6 +2473,22 @@ mod board {
                     .unwrap();
                 world.api.add_work_wait(&wait(&refresh, &chat_work())).await
             }
+            InChat::AerieTurnedOff => {
+                let kind = plumage_kernel::AerieKind::PutFixesOnBoard;
+                world
+                    .api
+                    .set_aerie_allowed(&project, kind, false, &PlumeName::parse("sam").unwrap())
+                    .await
+                    .unwrap();
+                let act = plumage_kernel::AerieAct {
+                    kind,
+                    at: world.clock.now(),
+                    woken_by: plumage_kernel::Line::parse("a repeated fault").unwrap(),
+                    did: plumage_kernel::Line::parse("put a fix on the board").unwrap(),
+                    why: plumage_kernel::Line::parse("the same check failed twice").unwrap(),
+                };
+                world.api.record_aerie_act(&project, &act).await
+            }
             InChat::DraftedTwice => world.owl_answers(&proposing(&["rotate", "rotate"])).await,
             InChat::NoRepo => {
                 let mut proposed = proposing(&["rotate"]);
@@ -2577,6 +2648,7 @@ mod board {
             | ErrorReason::TooLong
             | ErrorReason::NoRepo
             | ErrorReason::NotAPerson
+            | ErrorReason::AerieTurnedOff
             | ErrorReason::ProjectNotFound
             | ErrorReason::BoundElsewhere
             | ErrorReason::WorkNotFound
@@ -2661,6 +2733,7 @@ mod board {
             | ErrorReason::BrainNoRepo
             | ErrorReason::BrainBrokenPage
             | ErrorReason::NotAPerson
+            | ErrorReason::AerieTurnedOff
             | ErrorReason::ProjectNotFound
             | ErrorReason::BoundElsewhere
             | ErrorReason::WorkNotFound
@@ -2685,6 +2758,7 @@ mod board {
             ErrorReason::NoRepo => return in_chat(InChat::NoRepo).await,
             ErrorReason::NotAPerson => return in_chat(InChat::NotAPerson).await,
             ErrorReason::WorkWaitLoop => return in_chat(InChat::WorkWaitLoop).await,
+            ErrorReason::AerieTurnedOff => return in_chat(InChat::AerieTurnedOff).await,
             ErrorReason::NotVerified => return Tried::Raw(rework_unverified_work(world).await),
             ErrorReason::VerifiedTooOften => verify_too_often(world).await,
             ErrorReason::SplitRefused => split_into_nothing(world).await,
@@ -3027,6 +3101,7 @@ mod board {
                 "ERROR_REASON_BOUND_ELSEWHERE -> BoundElsewhere(work, finch)",
                 "ERROR_REASON_PROJECT_SUSPENDED -> Suspended(ana)",
                 "ERROR_REASON_RESULTS_REFUSED -> ResultsRefused",
+                "ERROR_REASON_AERIE_TURNED_OFF -> Err(AerieTurnedOff { kind: PutFixesOnBoard })",
             ]
         );
     }

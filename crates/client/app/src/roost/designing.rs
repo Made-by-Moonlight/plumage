@@ -10,7 +10,7 @@ use crate::check::CheckRunner as _;
 use crate::workspace::pictures_of;
 use crate::{
     Admittance as _, AgentDoor as _, AgentSession, Assignee, Clock as _, CommandAccess,
-    DesignerContext, Doing, Freshness, HarnessSession as _, Place, ProjectApi as _,
+    DesignerContext, DesignerKnows, Doing, Freshness, HarnessSession as _, Place, ProjectApi as _,
     ProjectApiError, Proposing, Reading, ReadingOrder, RepoSource, RoostPorts, Seat, SessionLaunch,
     Standing, WorkBrief, Workspaces as _, full_reason,
 };
@@ -102,6 +102,21 @@ impl<P: RoostPorts> Keeper<P> {
         drop(self.ledger.asks.unless_halted(letting_go).await);
     }
 
+    async fn known_for(&self, brief: &WorkBrief, repos: &[RepoName]) -> DesignerKnows {
+        if brief.woken_by_rule() {
+            return DesignerKnows {
+                text: String::new(),
+                seen: Vec::new(),
+            };
+        }
+        DesignerContext {
+            brain: self.ports.board(),
+            projects: self.ports.projects(),
+        }
+        .run(brief, repos)
+        .await
+    }
+
     async fn write_reply(
         &mut self,
         brief: &WorkBrief,
@@ -132,12 +147,7 @@ impl<P: RoostPorts> Keeper<P> {
         };
         let (board, workspaces) = (self.ports.board().clone(), self.ports.workspaces().clone());
         let names: Vec<RepoName> = self.repos().iter().map(|one| one.name.clone()).collect();
-        let known = DesignerContext {
-            brain: self.ports.board(),
-            projects: self.ports.projects(),
-        }
-        .run(brief, &names)
-        .await;
+        let known = self.known_for(brief, &names).await;
         let session =
             AgentSession::chatting(board, workspaces, seat, folder.clone(), brief.clone())
                 .knowing(known.text)

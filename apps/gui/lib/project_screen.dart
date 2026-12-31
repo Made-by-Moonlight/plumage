@@ -58,6 +58,11 @@ abstract interface class ProjectDesk {
     String gate,
     int place,
   );
+  Future<ProjectFailure?> setAerieAllowed(
+    String project,
+    String kind,
+    bool allowed,
+  );
   Future<ProjectFailure?> suspendProject(
     String project, {
     required bool suspend,

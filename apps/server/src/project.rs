@@ -1,17 +1,19 @@
 use std::sync::Arc;
 
 use plumage_backend_app::{
-    AcceptChatProposal, AddWorkWait, AnswerInChat, ArchiveWork, Archived, BrainStore,
+    AcceptChatProposal, AddWorkWait, AerieStore, AnswerInChat, ArchiveWork, Archived, BrainStore,
     ChangeMergeGates, ChatStore, Clock, ConnectIdeas, DiscardChatProposal, DisconnectIdeas,
     IdeaStore, ItemMergeGates, ItemStore, JoinWork, KeepChatReply, KeepPreview, ListDesigns,
     ListPreviewed, ListProjects, ListSignOffs, OpenWork, OtherWork, PresenceStore, ProjectGates,
-    ProjectOpen, ProjectView, ReadDesign, ReadIdeas, ReadMergeGates, ReadPreview, ReadProject,
-    ReadSpec, ReadWorkBrief, ReadWorkWaits, RemoveProject, RemoveWork, RemoveWorkWait, Reply,
-    ReportBuiltDifferently, RestoreWork, RewriteSpecLine, SayInProject, SetIdeaLevel,
-    SignOffDesign, SpecStore, StartProject, SuspendProject, TakeWork, UnsuspendProject, UsageStore,
-    WorkBrief, WorkWaitStore, WriteSpecLine,
+    ProjectOpen, ProjectView, ReadAerie, ReadDesign, ReadIdeas, ReadMergeGates, ReadPreview,
+    ReadProject, ReadSpec, ReadWorkBrief, ReadWorkWaits, RecordAerieAct, RemoveProject, RemoveWork,
+    RemoveWorkWait, Reply, ReportBuiltDifferently, RestoreWork, RewriteSpecLine, SayInProject,
+    SetAerieAllowed, SetAerieLimit, SetIdeaLevel, SignOffDesign, SpecStore, StartProject,
+    SuspendProject, TakeWork, UnsuspendProject, UsageStore, WorkBrief, WorkWaitStore,
+    WriteSpecLine,
 };
 use plumage_backend_domain::{Assignee, ChatProposed, DefaultChecks, Lease};
+use plumage_kernel::{AerieAct, AerieKind, AerieSwitches};
 use plumage_kernel::{
     ChatFiling, ChatImage, ChatMessage, ChatProposal, CheckCommand, DecisionId, Design,
     DesignError, DesignPreview, DesignVersion, DraftItem, GateChange, GateRecord, IssueRef,
@@ -314,6 +316,31 @@ fn design_sign_off(sign_off: &SignOff) -> pb::DesignSignOff {
     }
 }
 
+fn aerie_slugs(switches: &AerieSwitches) -> Vec<String> {
+    switches
+        .off()
+        .iter()
+        .map(|kind| kind.slug().to_owned())
+        .collect()
+}
+
+fn aerie_act_message(act: &AerieAct) -> pb::AerieAct {
+    pb::AerieAct {
+        kind: act.kind.slug().to_owned(),
+        at_ms: act.at.get(),
+        woken_by: act.woken_by.as_str().to_owned(),
+        did: act.did.as_str().to_owned(),
+        why: act.why.as_str().to_owned(),
+    }
+}
+
+fn aerie_kind(reader: &mut Reader, field: &'static str, slug: &str) -> Option<AerieKind> {
+    reader.one(
+        field,
+        AerieKind::from_slug(slug).ok_or("is not a kind of what Aerie does by itself"),
+    )
+}
+
 fn gate_slugs(gates: &MergeGates) -> Vec<String> {
     gates.gates().iter().map(Gate::text).collect()
 }
@@ -517,7 +544,8 @@ fn invalid(reader: &Reader) -> Status {
 #[tonic::async_trait]
 impl<S, C, B> ProjectService for ProjectHandler<S, C, B>
 where
-    S: ChatStore
+    S: AerieStore
+        + ChatStore
         + IdeaStore
         + ItemStore
         + PresenceStore
@@ -1244,6 +1272,103 @@ where
             gates: listed,
             changes: records,
         }))
+    }
+
+    async fn read_aerie(
+        &self,
+        request: Request<pb::ReadAerieRequest>,
+    ) -> Result<Response<pb::ReadAerieResponse>, Status> {
+        let mut reader = Reader::default();
+        let id = reader.one("project", ProjectId::parse(&request.get_ref().project));
+        let Some(id) = id else {
+            return Err(invalid(&reader));
+        };
+        let look = ReadAerie {
+            store: &*self.store,
+        }
+        .run(&id)
+        .await
+        .map_err(|error| status::read_aerie(&error))?;
+        Ok(Response::new(pb::ReadAerieResponse {
+            acts: look.acts.iter().map(aerie_act_message).collect(),
+            turned_off: aerie_slugs(&look.switches),
+        }))
+    }
+
+    async fn set_aerie_allowed(
+        &self,
+        request: Request<pb::SetAerieAllowedRequest>,
+    ) -> Result<Response<pb::SetAerieAllowedResponse>, Status> {
+        let request = request.get_ref();
+        let mut reader = Reader::default();
+        let id = reader.one("project", ProjectId::parse(&request.project));
+        let by = reader.one("by", PlumeName::parse(&request.by));
+        let kind = aerie_kind(&mut reader, "kind", &request.kind);
+        let (Some(id), Some(by), Some(kind)) = (id, by, kind) else {
+            return Err(invalid(&reader));
+        };
+        let switches = SetAerieAllowed {
+            store: &*self.store,
+        }
+        .run(&id, kind, request.allowed, &by)
+        .await
+        .map_err(|error| status::set_aerie_allowed(&error))?;
+        Ok(Response::new(pb::SetAerieAllowedResponse {
+            turned_off: aerie_slugs(&switches),
+        }))
+    }
+
+    async fn set_aerie_limit(
+        &self,
+        request: Request<pb::SetAerieLimitRequest>,
+    ) -> Result<Response<pb::SetAerieLimitResponse>, Status> {
+        let request = request.get_ref();
+        let mut reader = Reader::default();
+        let id = reader.one("project", ProjectId::parse(&request.project));
+        let by = reader.one("by", PlumeName::parse(&request.by));
+        let (Some(id), Some(by)) = (id, by) else {
+            return Err(invalid(&reader));
+        };
+        let wakes_a_day = SetAerieLimit {
+            store: &*self.store,
+        }
+        .run(&id, request.wakes_a_day, &by)
+        .await
+        .map_err(|error| status::set_aerie_limit(&error))?;
+        Ok(Response::new(pb::SetAerieLimitResponse { wakes_a_day }))
+    }
+
+    async fn record_aerie_act(
+        &self,
+        request: Request<pb::RecordAerieActRequest>,
+    ) -> Result<Response<pb::RecordAerieActResponse>, Status> {
+        let request = request.get_ref();
+        let mut reader = Reader::default();
+        let id = reader.one("project", ProjectId::parse(&request.project));
+        let sent = reader.one("act", request.act.as_ref().ok_or("is missing"));
+        let act = sent.and_then(|sent| {
+            let kind = aerie_kind(&mut reader, "act.kind", &sent.kind);
+            let woken_by = reader.one("act.woken_by", Line::parse(&sent.woken_by));
+            let did = reader.one("act.did", Line::parse(&sent.did));
+            let why = reader.one("act.why", Line::parse(&sent.why));
+            Some(AerieAct {
+                kind: kind?,
+                at: plumage_kernel::UnixMillis::new(sent.at_ms),
+                woken_by: woken_by?,
+                did: did?,
+                why: why?,
+            })
+        });
+        let (Some(id), Some(act)) = (id, act) else {
+            return Err(invalid(&reader));
+        };
+        RecordAerieAct {
+            store: &*self.store,
+        }
+        .run(&id, &act)
+        .await
+        .map_err(|error| status::record_aerie_act(&error))?;
+        Ok(Response::new(pb::RecordAerieActResponse {}))
     }
 
     async fn suspend_project(

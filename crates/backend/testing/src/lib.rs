@@ -1,3 +1,4 @@
+pub mod aerie_store_contract;
 pub mod belonging_contract;
 mod brain_store;
 pub mod brain_store_contract;

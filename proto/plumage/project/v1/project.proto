@@ -80,6 +80,16 @@ service ProjectService {
   // Takes a suspended project up again where it stopped: every claim, pause and wait of its items
   // has as long left as it had. A project that is not suspended stays as it is.
   rpc UnsuspendProject(UnsuspendProjectRequest) returns (UnsuspendProjectResponse);
+  // What Aerie did by itself in the project, newest first and at most 50, with the kinds of it a
+  // person turned off.
+  rpc ReadAerie(ReadAerieRequest) returns (ReadAerieResponse);
+  // A person turns one kind of what Aerie does by itself off for the project, or allows it again.
+  // A plume, or the designer acting for a person, is refused with ERROR_REASON_NOT_A_PERSON.
+  rpc SetAerieAllowed(SetAerieAllowedRequest) returns (SetAerieAllowedResponse);
+  rpc SetAerieLimit(SetAerieLimitRequest) returns (SetAerieLimitResponse);
+  // Keeps what Aerie did by itself. Refused with ERROR_REASON_AERIE_TURNED_OFF when a person
+  // turned that kind off for the project.
+  rpc RecordAerieAct(RecordAerieActRequest) returns (RecordAerieActResponse);
   // The gates an item must pass: those of the project it belongs to, or the standard five.
   rpc ReadItemMergeGates(ReadItemMergeGatesRequest) returns (ReadItemMergeGatesResponse);
   // What a designer needs to answer in one piece of work, without taking it.
@@ -864,3 +874,60 @@ message ReadIdeasResponse {
   IdeaSource source = 1;
   repeated Idea ideas = 2;
 }
+
+// What Aerie did by itself, in three lines.
+message AerieAct {
+  // The slug of the kind: answer-questions, get-stuck-work-going or put-fixes-on-board.
+  string kind = 1;
+  int64 at_ms = 2;
+  // What woke Aerie.
+  string woken_by = 3;
+  // What it did.
+  string did = 4;
+  // Why.
+  string why = 5;
+}
+
+message ReadAerieRequest {
+  string project = 1;
+}
+
+message ReadAerieResponse {
+  // Newest first.
+  repeated AerieAct acts = 1;
+  // The slugs of the kinds a person turned off.
+  repeated string turned_off = 2;
+}
+
+message SetAerieAllowedRequest {
+  string project = 1;
+  // Who decides.
+  string by = 2;
+  // The slug of the kind.
+  string kind = 3;
+  bool allowed = 4;
+}
+
+message SetAerieAllowedResponse {
+  // The slugs of the kinds now turned off.
+  repeated string turned_off = 1;
+}
+
+message SetAerieLimitRequest {
+  string project = 1;
+  // Who decides.
+  string by = 2;
+  // How many sessions of Aerie the project allows in a day. Zero allows none.
+  uint32 wakes_a_day = 3;
+}
+
+message SetAerieLimitResponse {
+  uint32 wakes_a_day = 1;
+}
+
+message RecordAerieActRequest {
+  string project = 1;
+  AerieAct act = 2;
+}
+
+message RecordAerieActResponse {}

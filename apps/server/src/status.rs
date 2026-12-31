@@ -17,7 +17,10 @@ use plumage_backend_app::{
 };
 use plumage_backend_app::{AddWorkWaitError, ReadWorkWaitsError, RemoveWorkWaitError};
 use plumage_backend_app::{BrainStoreError, BriefBrainError, SearchBrainError, WriteBrainError};
-use plumage_backend_app::{ChangeMergeGatesError, ReadMergeGatesError};
+use plumage_backend_app::{
+    ChangeMergeGatesError, ReadAerieError, ReadMergeGatesError, RecordAerieActError,
+    SetAerieAllowedError, SetAerieLimitError,
+};
 use plumage_backend_app::{
     ConnectIdeasError, DisconnectIdeasError, ReadIdeasError, SetIdeaLevelError,
 };
@@ -1118,6 +1121,46 @@ fn only_a_person(by: &PlumeName, message: String) -> Status {
         message,
         vec![("by".to_owned(), by.to_string())],
     )
+}
+
+pub fn read_aerie(error: &ReadAerieError) -> Status {
+    let message = error.to_string();
+    match error {
+        ReadAerieError::UnknownProject => no_project(message),
+        ReadAerieError::Unavailable(fault) => unavailable(fault),
+    }
+}
+
+pub fn set_aerie_allowed(error: &SetAerieAllowedError) -> Status {
+    let message = error.to_string();
+    match error {
+        SetAerieAllowedError::UnknownProject => no_project(message),
+        SetAerieAllowedError::NotAPerson { by } => only_a_person(by, message),
+        SetAerieAllowedError::Unavailable(fault) => unavailable(fault),
+    }
+}
+
+pub fn set_aerie_limit(error: &SetAerieLimitError) -> Status {
+    let message = error.to_string();
+    match error {
+        SetAerieLimitError::UnknownProject => no_project(message),
+        SetAerieLimitError::NotAPerson { by } => only_a_person(by, message),
+        SetAerieLimitError::Unavailable(fault) => unavailable(fault),
+    }
+}
+
+pub fn record_aerie_act(error: &RecordAerieActError) -> Status {
+    let message = error.to_string();
+    match error {
+        RecordAerieActError::UnknownProject => no_project(message),
+        RecordAerieActError::TurnedOff(kind) => status_with(
+            Code::FailedPrecondition,
+            ErrorReason::AerieTurnedOff,
+            message,
+            vec![("kind".to_owned(), kind.slug().to_owned())],
+        ),
+        RecordAerieActError::Unavailable(fault) => unavailable(fault),
+    }
 }
 
 pub fn suspend_project(error: &SuspendProjectError) -> Status {

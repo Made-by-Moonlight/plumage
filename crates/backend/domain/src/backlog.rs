@@ -486,6 +486,11 @@ impl<'a> Backlog<'a> {
             .collect()
     }
 
+    pub fn withdrawn_by(&self, name: &ItemName) -> Option<&'a PlumeName> {
+        let item = self.items.get(name)?;
+        item.withdrawn.as_ref().map(|withdrawal| &withdrawal.by)
+    }
+
     pub fn suspended_behind(&self, item: &Item) -> BTreeSet<(&'a ItemName, &'a ProjectId)> {
         if item.suspended.is_some() {
             return BTreeSet::new();

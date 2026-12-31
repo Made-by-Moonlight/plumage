@@ -5,20 +5,20 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use plumage_backend_app::{
-    Change, ChatStore, ChatWriteError, Detail, IdeaStore, IdeasWrite, InsertError, ItemStore,
-    ItemStoreError, PresenceStore, Revision, SpecStore, Stored, SuspensionWrite, TakeError,
-    UpdateError, UsageStore, WorkAsked, WorkWaitStore,
+    AerieStore, Change, ChatStore, ChatWriteError, Detail, IdeaStore, IdeasWrite, InsertError,
+    ItemStore, ItemStoreError, PresenceStore, Revision, SpecStore, Stored, SuspensionWrite,
+    TakeError, UpdateError, UsageStore, WorkAsked, WorkWaitStore,
 };
 use plumage_backend_domain::{
     DesignUsage, Item, ItemState, MarkedStep, ModelPrice, ProgressEntry, Question, SessionUsage,
     StatusReport, WorkResult,
 };
 use plumage_kernel::{
-    Awaited, BuiltDifferently, ChatMessage, DecisionId, Design, DesignPreview, DesignVersion,
-    Fault, GateRecord, Idea, IdeaSource, ItemName, KeptDesign, Line, MergeGates, PastSuspension,
-    PlumeName, PlumePresence, Previewed, Project, ProjectId, QuestionId, RepoName, Settlement,
-    SignOff, SpecCause, SpecLine, SpecLineId, SpecWording, Suspension, UnixMillis, Work, WorkId,
-    WorkIdeas, WorkRef, WorkWait,
+    AerieAct, AerieKind, AerieSwitches, AerieWake, Awaited, BuiltDifferently, ChatMessage,
+    DEFAULT_WAKES_A_DAY, DecisionId, Design, DesignPreview, DesignVersion, Fault, GateRecord, Idea,
+    IdeaSource, ItemName, KeptDesign, Line, MergeGates, PastSuspension, PlumeName, PlumePresence,
+    Previewed, Project, ProjectId, QuestionId, RepoName, Settlement, SignOff, SpecCause, SpecLine,
+    SpecLineId, SpecWording, Suspension, UnixMillis, Work, WorkId, WorkIdeas, WorkRef, WorkWait,
 };
 use plumage_kernel::{ItemEdit, StepKind};
 
@@ -105,6 +105,10 @@ pub struct InMemoryItemStore {
     steps: Mutex<Vec<(ItemName, MarkedStep)>>,
     specs: Mutex<Vec<(ProjectId, SpecLine)>>,
     waits: Mutex<Vec<WorkWait>>,
+    aerie_off: Mutex<Vec<(ProjectId, AerieKind)>>,
+    aerie_acts: Mutex<Vec<(ProjectId, AerieAct)>>,
+    aerie_wakes: Mutex<Vec<(ProjectId, AerieWake)>>,
+    aerie_limits: Mutex<Vec<(ProjectId, u32)>>,
     idea_sources: Mutex<BTreeMap<ProjectId, (IdeaSource, Option<String>)>>,
     ideas: Mutex<Vec<Idea>>,
     built: Mutex<Vec<(ProjectId, BuiltDifferently)>>,
@@ -1160,6 +1164,22 @@ impl ChatStore for InMemoryItemStore {
                 .lock()
                 .unwrap_or_else(PoisonError::into_inner)
                 .retain(|(of, _)| of != project);
+            self.aerie_off
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .retain(|(of, _)| of != project);
+            self.aerie_acts
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .retain(|(of, _)| of != project);
+            self.aerie_wakes
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .retain(|(of, _)| of != project);
+            self.aerie_limits
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .retain(|(of, _)| of != project);
             Ok(())
         }))
     }
@@ -1185,6 +1205,153 @@ impl PresenceStore for InMemoryItemStore {
             plumes.values().cloned().collect()
         });
         ready(noted)
+    }
+}
+
+impl AerieStore for InMemoryItemStore {
+    fn aerie_switches(
+        &self,
+        project: &ProjectId,
+    ) -> impl Future<Output = Result<AerieSwitches, ItemStoreError>> {
+        ready(self.available().map(|()| {
+            let off = self
+                .aerie_off
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner);
+            AerieSwitches::turned_off(
+                off.iter()
+                    .filter(|(held, _)| held == project)
+                    .map(|(_, kind)| *kind),
+            )
+        }))
+    }
+
+    fn set_aerie_allowed(
+        &self,
+        project: &ProjectId,
+        kind: AerieKind,
+        allowed: bool,
+    ) -> impl Future<Output = Result<(), ItemStoreError>> {
+        ready(self.available().map(|()| {
+            let mut off = self
+                .aerie_off
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner);
+            off.retain(|(held, turned)| !(held == project && *turned == kind));
+            if !allowed {
+                off.push((project.clone(), kind));
+            }
+        }))
+    }
+
+    fn record_aerie_act(
+        &self,
+        project: &ProjectId,
+        act: &AerieAct,
+    ) -> impl Future<Output = Result<bool, ItemStoreError>> {
+        ready(self.available().map(|()| {
+            let off = self
+                .aerie_off
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner);
+            if off.contains(&(project.clone(), act.kind)) {
+                return false;
+            }
+            self.aerie_acts
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .push((project.clone(), act.clone()));
+            true
+        }))
+    }
+
+    fn aerie_limit(
+        &self,
+        project: &ProjectId,
+    ) -> impl Future<Output = Result<u32, ItemStoreError>> {
+        ready(self.available().map(|()| {
+            let limits = self
+                .aerie_limits
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner);
+            limits
+                .iter()
+                .find(|(held, _)| held == project)
+                .map_or(DEFAULT_WAKES_A_DAY, |(_, limit)| *limit)
+        }))
+    }
+
+    fn set_aerie_limit(
+        &self,
+        project: &ProjectId,
+        wakes_a_day: u32,
+    ) -> impl Future<Output = Result<(), ItemStoreError>> {
+        ready(self.available().map(|()| {
+            let mut limits = self
+                .aerie_limits
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner);
+            limits.retain(|(held, _)| held != project);
+            limits.push((project.clone(), wakes_a_day));
+        }))
+    }
+
+    fn aerie_wakes(
+        &self,
+        project: &ProjectId,
+    ) -> impl Future<Output = Result<Vec<AerieWake>, ItemStoreError>> {
+        ready(self.available().map(|()| {
+            let wakes = self
+                .aerie_wakes
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner);
+            let mut kept: Vec<AerieWake> = wakes
+                .iter()
+                .filter(|(held, _)| held == project)
+                .map(|(_, wake)| wake.clone())
+                .collect();
+            kept.sort_by(|a, b| (a.at, &a.key).cmp(&(b.at, &b.key)));
+            kept
+        }))
+    }
+
+    fn keep_aerie_wake(
+        &self,
+        project: &ProjectId,
+        wake: &AerieWake,
+    ) -> impl Future<Output = Result<bool, ItemStoreError>> {
+        ready(self.available().map(|()| {
+            let mut wakes = self
+                .aerie_wakes
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner);
+            let known = wakes
+                .iter()
+                .any(|(held, kept)| held == project && kept.key == wake.key);
+            if !known {
+                wakes.push((project.clone(), wake.clone()));
+            }
+            !known
+        }))
+    }
+
+    fn aerie_acts(
+        &self,
+        project: &ProjectId,
+        most: usize,
+    ) -> impl Future<Output = Result<Vec<AerieAct>, ItemStoreError>> {
+        ready(self.available().map(|()| {
+            let acts = self
+                .aerie_acts
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner);
+            acts.iter()
+                .rev()
+                .filter(|(held, _)| held == project)
+                .map(|(_, act)| act.clone())
+                .take(most)
+                .collect()
+        }))
     }
 }
 

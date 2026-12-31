@@ -148,6 +148,7 @@ impl<B: BoardApi, P: ProjectApi> PlannedActions<'_, B, P> {
                 | ProjectApiError::ProposalNotFound
                 | ProjectApiError::ProposalHandled { .. }
                 | ProjectApiError::ProposalRefused(_)
+                | ProjectApiError::AerieTurnedOff { .. }
                 | ProjectApiError::WorkWaitLoop(_)
                 | ProjectApiError::Contended
                 | ProjectApiError::NotHeld { .. }

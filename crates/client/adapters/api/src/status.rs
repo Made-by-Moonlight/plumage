@@ -201,6 +201,7 @@ fn board_reason(
         | ErrorReason::BrainNoRepo
         | ErrorReason::BrainBrokenPage
         | ErrorReason::NotAPerson
+        | ErrorReason::AerieTurnedOff
         | ErrorReason::WorkWaitLoop => bad(WireError::OtherReason(info.reason.clone())),
     }
 }
@@ -246,6 +247,10 @@ pub fn into_project_error(status: Status) -> ProjectApiError {
         },
         ErrorReason::NotAPerson => match named(info, "by", wire::plume) {
             Ok(by) => ProjectApiError::NotAPerson { by },
+            Err(error) => project_bad(error),
+        },
+        ErrorReason::AerieTurnedOff => match named(info, "kind", wire::aerie_kind) {
+            Ok(kind) => ProjectApiError::AerieTurnedOff { kind },
             Err(error) => project_bad(error),
         },
         ErrorReason::ProposalNotFound => ProjectApiError::ProposalNotFound,
@@ -367,6 +372,7 @@ pub fn into_brain_error(status: Status) -> BrainApiError {
         | ErrorReason::Contended
         | ErrorReason::ItemWithdrawn
         | ErrorReason::ProjectSuspended
+        | ErrorReason::AerieTurnedOff
         | ErrorReason::NeedsItself
         | ErrorReason::BoundElsewhere
         | ErrorReason::OutcomeOnVerification

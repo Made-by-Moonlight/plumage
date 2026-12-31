@@ -116,6 +116,8 @@ pub enum CorruptRow {
         column: &'static str,
         value: String,
     },
+    #[error("stored Aerie row {row:?} names no kind of act {value:?}")]
+    Aerie { row: String, value: String },
     #[error("stored gates {row:?} name no gate {value:?}")]
     Gate { row: String, value: String },
     #[error("stored gates {row:?} are not a valid list")]

@@ -612,6 +612,43 @@ enum IdeasCommand {
 }
 
 #[derive(Debug, Subcommand)]
+enum AerieCommand {
+    #[command(
+        about = "List what Aerie did by itself in a project, newest first, each with what woke it \
+                 and why, and which kinds of it are turned off."
+    )]
+    Show { project: ProjectId },
+    #[command(
+        about = "Turn off one kind of what Aerie does by itself in a project: answer-questions, \
+                 get-stuck-work-going or put-fixes-on-board. Only a person does this."
+    )]
+    Stop {
+        project: ProjectId,
+        kind: String,
+        #[arg(long = "as", help = AS_PERSON)]
+        person: Option<PlumeName>,
+    },
+    #[command(
+        about = "Set how many sessions of Aerie a project allows in a day; 0 allows none. A \
+                 plume's question, stuck work or a repeated fault wakes Aerie only up to it. Only a \
+                 person does this."
+    )]
+    Limit {
+        project: ProjectId,
+        wakes_a_day: u32,
+        #[arg(long = "as", help = AS_PERSON)]
+        person: Option<PlumeName>,
+    },
+    #[command(about = "Allow a kind of what Aerie does by itself in a project again.")]
+    Allow {
+        project: ProjectId,
+        kind: String,
+        #[arg(long = "as", help = AS_PERSON)]
+        person: Option<PlumeName>,
+    },
+}
+
+#[derive(Debug, Subcommand)]
 enum GatesCommand {
     #[command(
         about = "Show the gates in order, and every change made to them with who made it and when."
@@ -754,6 +791,13 @@ enum ProjectCommand {
                  cost-limit."
     )]
     Gates(GatesCommand),
+    #[command(
+        subcommand,
+        about = "Show what Aerie did by itself in a project, with what woke it and why, and turn \
+                 off the kinds of it a project does not want: answer-questions, \
+                 get-stuck-work-going and put-fixes-on-board."
+    )]
+    Aerie(AerieCommand),
     #[command(
         subcommand,
         about = "Take a project's ideas in from the issues of a GitHub repo or GitLab project, and set how far each \

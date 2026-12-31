@@ -5,7 +5,7 @@ use plumage_kernel::{
     WorkId,
 };
 
-use crate::{Card, CardState, ItemDetail, ItemStep};
+use crate::{AerieView, Card, CardState, ItemDetail, ItemStep};
 
 const WEEK_MS: i64 = 7 * 24 * 3_600_000;
 const BUCKET_MS: i64 = 2 * 3_600_000;
@@ -78,6 +78,7 @@ impl Thread {
 pub struct ProjectFeatures {
     pub home: Option<Home>,
     pub gates: Option<MergeGates>,
+    pub aerie: Option<AerieView>,
     pub features: Vec<Feature>,
     pub activity: Vec<[u32; 7]>,
 }
@@ -167,6 +168,7 @@ impl UnderWay {
                 let seen = all_steps.remove(&home).unwrap_or_default();
                 ProjectFeatures {
                     gates: home.and_then(|home| gates.get(&home.id)).cloned(),
+                    aerie: None,
                     home: home.cloned(),
                     features,
                     activity: activity(&seen, now),

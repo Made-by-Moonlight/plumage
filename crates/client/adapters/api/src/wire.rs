@@ -13,14 +13,15 @@ use plumage_client_domain::{
     UnreadIssue, WorkResult,
 };
 use plumage_kernel::{
-    AnswerText, BranchName, CheckCommand, CheckOutput, Choice, Choices, ChoicesError, CommitId,
-    CommitIdError, Craft, Decision, DecisionId, DesignWait, EntryName, FieldChange, Finding, Gate,
-    GateError, GateKind, Giver, ImageError, IssueRef, IssueRefError, ItemCost, ItemEdit, ItemField,
-    ItemKind, ItemLevel, ItemName, Line, MergeWait, Micros, NameError, Opening, Outcome, Phase,
-    PlumeName, PlumePresence, PlumeRole, ProjectId, Prose, Question, QuestionId, QuestionText,
-    Recorded, ReleaseReason, Remark, RepoName, Results, ReworkReason, Ruling, SessionCost, Stage,
-    Statement, StatusSource, Step, StepKind, Suspension, Tag, TextError, Title, TitleError,
-    TokenUsage, Turn, UnixMillis, Verdict, VerifyAgainReason, VerifyWhen, Withdrawal, WorkId,
+    AerieKind, AnswerText, BranchName, CheckCommand, CheckOutput, Choice, Choices, ChoicesError,
+    CommitId, CommitIdError, Craft, Decision, DecisionId, DesignWait, EntryName, FieldChange,
+    Finding, Gate, GateError, GateKind, Giver, ImageError, IssueRef, IssueRefError, ItemCost,
+    ItemEdit, ItemField, ItemKind, ItemLevel, ItemName, Line, MergeWait, Micros, NameError,
+    Opening, Outcome, Phase, PlumeName, PlumePresence, PlumeRole, ProjectId, Prose, Question,
+    QuestionId, QuestionText, Recorded, ReleaseReason, Remark, RepoName, Results, ReworkReason,
+    Ruling, SessionCost, Stage, Statement, StatusSource, Step, StepKind, Suspension, Tag,
+    TextError, Title, TitleError, TokenUsage, Turn, UnixMillis, Verdict, VerifyAgainReason,
+    VerifyWhen, Withdrawal, WorkId,
 };
 use plumage_protocol::board::v1 as pb;
 
@@ -125,6 +126,8 @@ pub enum WireError {
         #[source]
         source: GateError,
     },
+    #[error("{field} names no kind of what Aerie does by itself: {raw:?}")]
+    UnknownAerieKind { field: &'static str, raw: String },
     #[error("{field} names no merge gate: {raw:?}")]
     UnknownGate { field: &'static str, raw: String },
     #[error("a piece of work is missing")]
@@ -243,6 +246,13 @@ pub fn work_id(field: &'static str, raw: &str) -> Result<WorkId, WireError> {
 
 pub fn gate(field: &'static str, raw: &str) -> Result<GateKind, WireError> {
     GateKind::from_slug(raw).ok_or_else(|| WireError::UnknownGate {
+        field,
+        raw: raw.to_owned(),
+    })
+}
+
+pub fn aerie_kind(field: &'static str, raw: &str) -> Result<AerieKind, WireError> {
+    AerieKind::from_slug(raw).ok_or_else(|| WireError::UnknownAerieKind {
         field,
         raw: raw.to_owned(),
     })
