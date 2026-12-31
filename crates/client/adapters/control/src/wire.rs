@@ -121,6 +121,8 @@ impl WireResources {
 #[derive(Debug, Clone, Copy, Serialize, Deserialize)]
 pub struct WireDisk {
     used: u64,
+    #[serde(default)]
+    in_progress: u64,
     limit: u64,
     #[serde(default)]
     cleaned_at: Option<i64>,
@@ -130,6 +132,7 @@ impl WireDisk {
     pub fn of(disk: &DiskUse) -> Self {
         Self {
             used: disk.used,
+            in_progress: disk.in_progress,
             limit: disk.limit,
             cleaned_at: disk.cleaned_at.map(UnixMillis::get),
         }
@@ -138,6 +141,7 @@ impl WireDisk {
     pub fn parse(self) -> DiskUse {
         DiskUse {
             used: self.used,
+            in_progress: self.in_progress,
             limit: self.limit,
             cleaned_at: self.cleaned_at.map(UnixMillis::new),
         }
@@ -238,7 +242,7 @@ pub enum Reply {
         #[serde(default)]
         enforcement: Option<WireEnforcement>,
         #[serde(default)]
-        disk: Option<WireDisk>,
+        disk: Option<Box<WireDisk>>,
     },
     Enforcement(WireEnforcement),
     Findings {

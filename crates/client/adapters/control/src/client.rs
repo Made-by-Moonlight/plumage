@@ -180,7 +180,7 @@ impl RoostControl for RoostSocket {
                     .transpose()
                     .map_err(failed)?,
                 enforcement: enforcement.map(wire::WireEnforcement::parse),
-                disk: disk.map(wire::WireDisk::parse),
+                disk: disk.map(|disk| wire::WireDisk::parse(*disk)),
             }),
             Reply::Done
             | Reply::Watching { .. }

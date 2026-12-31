@@ -16,7 +16,7 @@ use super::pace::{Backoff, Pace};
 use super::roster::{Known, SetAside, Slot};
 use super::session::{Ending, PROMPT, PROMPT_AGAIN, permissions};
 use super::signal::{First, Order, race};
-use super::sweeping::{HELD_BACK_SLOWDOWN, with_build_jobs};
+use super::sweeping::{HELD_BACK_SLOWDOWN, with_build_jobs, with_debug_info};
 use super::tending::{Tender, is_changed};
 use super::trouble::Trouble;
 use crate::agent::{Files, checks_failed, failed_checks, failing_checks};
@@ -244,6 +244,7 @@ impl<P: RoostPorts> Desk<P> {
     pub(super) fn toolchain(&self) -> Toolchain {
         let known = self.known.lock().unwrap_or_else(PoisonError::into_inner);
         let toolchain = self.with_shared_cache(known.toolchain.clone());
+        let toolchain = with_debug_info(toolchain);
         with_build_jobs(toolchain, known.resource_limit.limit())
     }
 
