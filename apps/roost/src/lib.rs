@@ -2,6 +2,7 @@ mod forges;
 mod ports;
 mod running;
 mod surroundings;
+mod unconfined;
 
 use std::io;
 use std::path::{Path, PathBuf};
@@ -27,6 +28,7 @@ pub use forges::Forges;
 use ports::{Outside, SystemClock};
 use running::Running;
 use surroundings::{Surroundings, ssh_agent, variable};
+use unconfined::confined_or_refusing;
 
 fn applications_folders() -> Vec<PathBuf> {
     let mut folders = vec![PathBuf::from("/Applications")];
@@ -59,10 +61,6 @@ pub enum RunError {
     },
     #[error("could not use the workspaces folder")]
     Workspaces(#[source] io::Error),
-    #[error(
-        "agents and checks cannot be confined on this machine, and they do not run without it; on Linux install bubblewrap and allow user namespaces"
-    )]
-    Unconfined(#[source] SandboxError),
     #[error("did not start, so that nothing is lost")]
     Records(#[source] LoadRecordError),
 }
@@ -77,25 +75,31 @@ const TOOL_FOLDERS: [&str; 7] = [
     ".local/share/pnpm",
 ];
 
+fn sandbox(packages: Option<&Path>) -> Result<Arc<dyn Sandbox>, SandboxError> {
+    if cfg!(target_os = "macos") {
+        return Ok(Arc::new(Seatbelt::found()?));
+    }
+    let path = std::env::var_os("PATH");
+    Ok(Arc::new(Bubblewrap::found_in(path.as_deref(), packages)?))
+}
+
 fn confinement(
     home: &Path,
     user_home: &Path,
     packages: Option<&Path>,
-) -> Result<Confinement, RunError> {
-    let sandbox: Arc<dyn Sandbox> = if cfg!(target_os = "macos") {
-        Arc::new(Seatbelt::found().map_err(RunError::Unconfined)?)
-    } else {
-        let path = std::env::var_os("PATH");
-        let found = Bubblewrap::found_in(path.as_deref(), packages);
-        Arc::new(found.map_err(RunError::Unconfined)?)
-    };
+) -> (Confinement, Option<String>) {
     let cache = home.join("cache");
-    let confinement = Confinement::new(sandbox, user_home)
-        .with_build_output([cache.clone()])
-        .with_caches(cache)
-        .with_tools(TOOL_FOLDERS.map(|folder| user_home.join(folder)));
-    confinement.check(home).map_err(RunError::Unconfined)?;
-    Ok(confinement)
+    let shape = |sandbox| {
+        Confinement::new(sandbox, user_home)
+            .with_build_output([cache.clone()])
+            .with_caches(&cache)
+            .with_tools(TOOL_FOLDERS.map(|folder| user_home.join(folder)))
+    };
+    let (confinement, unconfined) = confined_or_refusing(sandbox(packages), home, shape);
+    if let Some(why) = &unconfined {
+        eprintln!("plumage-roost: {why}");
+    }
+    (confinement, unconfined)
 }
 
 fn account_home(from_environment: Option<PathBuf>, roost_home: &Path) -> PathBuf {
@@ -160,7 +164,7 @@ pub async fn run<F: Forge + 'static, G: ResourceGovernor + 'static>(
     )
     .map_err(RunError::Workspaces)?;
     let user_home = account_home(variable("HOME"), &home);
-    let confinement = confinement(&home, &user_home, packages.as_deref())?;
+    let (confinement, unconfined) = confinement(&home, &user_home, packages.as_deref());
     let programs = Programs::new(packages);
     let surroundings = Surroundings {
         programs: programs.clone(),
@@ -168,6 +172,7 @@ pub async fn run<F: Forge + 'static, G: ResourceGovernor + 'static>(
         relay: relay.clone(),
         variable,
         workspaces: home.join("workspaces"),
+        unconfined,
     };
     eprintln!("plumage-roost: {}", ssh_agent());
     let look = pace.look;
