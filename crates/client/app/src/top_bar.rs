@@ -570,6 +570,14 @@ enum Mood {
 }
 
 fn overview(seen: &Seen) -> (Look, Mood) {
+    let (look, mood) = roost_overview(seen);
+    if seen.server == Some(Err(ServerTrouble::Unreachable)) {
+        return (Look::Unreachable, mood);
+    }
+    (look, mood)
+}
+
+fn roost_overview(seen: &Seen) -> (Look, Mood) {
     let roost = match &seen.roost {
         None | Some(Err(_)) => return (Look::NoRoost, Mood::Away),
         Some(Ok(roost)) => roost,
@@ -581,11 +589,6 @@ fn overview(seen: &Seen) -> (Look, Mood) {
     let is_fine = roost.advice.is_empty() && !doing().any(Doing::is_in_trouble);
     let look = if is_fine { Look::Fine } else { Look::Problem };
     let is_unreachable = seen.server == Some(Err(ServerTrouble::Unreachable));
-    let look = if is_unreachable {
-        Look::Unreachable
-    } else {
-        look
-    };
     let mood = if is_unreachable {
         Mood::Unreachable
     } else if roost.plumes.is_empty() {
@@ -669,6 +672,7 @@ fn pull_number(address: &str) -> Option<String> {
 fn short_why(why: &str) -> String {
     let why = why.split(':').next().unwrap_or(why).trim();
     let why = why.strip_prefix("it ").unwrap_or(why);
+    let why = why.replace("guarded files", "protected files");
     why.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
