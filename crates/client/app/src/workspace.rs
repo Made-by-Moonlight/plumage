@@ -534,6 +534,18 @@ pub struct Trimmed {
     pub cleared: usize,
     /// What all workspaces take together now, in bytes.
     pub size: u64,
+    /// How many workspaces could not be cleaned, and were left for the next time.
+    pub failed: usize,
+    /// What lies beside the trees and is not Plumage's, which is never removed.
+    pub strangers: Vec<Stranger>,
+}
+
+/// A file or folder in a workspace that Plumage did not make.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Stranger {
+    pub path: PathBuf,
+    /// Its size in bytes.
+    pub size: u64,
 }
 
 /// What became of this machine's own copy of a repo.
