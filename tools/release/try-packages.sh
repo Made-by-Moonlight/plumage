@@ -79,6 +79,12 @@ until_it_works() {
   "$@"
 }
 
+confined() {
+  if grep "cannot be confined" "$logs/plumage-roost.log" >&2; then
+    echo "The roost outside brew test runs no agent, as it says above, so no packaged harness started in its sandbox" >&2
+    exit 1
+  fi
+}
 says() { "$plumage" plumes | tr -s ' ' | grep "$@"; }
 last_found() { grep 'found these harnesses\|no harness is installed' "$logs/plumage-roost.log" | tail -n 1 | grep "$@"; }
 sums() { find "$(brew --prefix)/opt/plumage-$1/libexec/" -type f -exec shasum -a 256 {} + | LC_ALL=C sort; }
@@ -172,9 +178,10 @@ try_harness() {
   "$plumage" add "for-$harness" --title "Try $harness" --outcome "It was tried" --repo "for-$harness"
   "$plumage" spawn "$plume" --harness "$harness" --repo "for-$harness" --remote "$repo"
   until_it_works says "^$plume .*$harness is not logged in.*/opt/plumage-$harness/libexec/login"
+  confined
 }
 
-step "Add one harness while the roost runs, and see it start without a login"
+step "Add one harness while the roost runs, and see its own program start in the sandbox and ask for a login"
 try_harness codex coot
 last_found "harnesses: codex$"
 step "Add the other"
