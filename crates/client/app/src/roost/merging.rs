@@ -503,6 +503,14 @@ impl<P: RoostPorts> Desk<P> {
                 .map_err(opened)?;
             match state {
                 PullState::Open => {
+                    if held_at == Some(GateKind::YourApproval)
+                        && let Some(verification) = passing_verification(&work, &cards)
+                        && self
+                            .rework_if_it_no_longer_fits(&verification, &work, &source)
+                            .await?
+                    {
+                        continue;
+                    }
                     if gate_gone.is_none()
                         && let Some(gate) = held_at
                         && let Some(verification) = self
@@ -548,20 +556,67 @@ impl<P: RoostPorts> Desk<P> {
                 Some(_) | None => return Ok(None),
             }
         }
-        Ok(cards
+        Ok(passing_verification(work, cards))
+    }
+
+    /// Has work that waits for a person, whose pull request now conflicts with the default branch,
+    /// put right by one rework, which takes it off the wait. It says whether it did. Whether it conflicts is found out in
+    /// this machine's copy of the repo, so the forge is asked only once something conflicts. A
+    /// pull request that is only behind, or whose mergeability cannot be told yet, is left alone.
+    async fn rework_if_it_no_longer_fits(
+        &self,
+        verification: &ItemName,
+        work: &ItemName,
+        source: &RepoSource,
+    ) -> Result<bool, Trouble> {
+        let Some(verified) = self
+            .read(verification)
+            .await?
+            .result
+            .and_then(|result| result.final_commit)
+        else {
+            return Ok(false);
+        };
+        let Ok(Mergeability::Conflicts(files)) = self
+            .ports
+            .workspaces()
+            .mergeability(source, &verified)
+            .await
+        else {
+            return Ok(false);
+        };
+        let branch = BranchName::for_item(work);
+        let Some(pull) = self
+            .ports
+            .forge()
+            .find(source, &branch)
+            .await
+            .map_err(opened)?
+        else {
+            return Ok(false);
+        };
+        if pull.closed || pull.merged {
+            return Ok(false);
+        }
+        let files: Vec<String> = files
             .iter()
-            .filter(|card| {
-                card.verifies.as_ref() == Some(work)
-                    && matches!(
-                        card.state,
-                        CardState::Done {
-                            verdict: Some(Verdict::Pass),
-                            ..
-                        }
-                    )
-            })
-            .max_by_key(|card| card.added_at)
-            .map(|card| card.name.clone()))
+            .map(|file| file.display().to_string())
+            .collect();
+        let why = format!(
+            "{} conflicts with the default branch in: {}",
+            pull.name,
+            files.join(", ")
+        );
+        self.rework(
+            verification,
+            work,
+            GateKind::FitsOnMain,
+            &why,
+            std::slice::from_ref(&why),
+            &pull,
+        )
+        .await?;
+        Ok(true)
     }
 
     /// Makes landing work held at a removed gate the duty of this plume, if it holds nothing.
@@ -966,6 +1021,23 @@ impl<P: RoostPorts> Desk<P> {
         })?;
         Ok(())
     }
+}
+
+fn passing_verification(work: &ItemName, cards: &[Card]) -> Option<ItemName> {
+    cards
+        .iter()
+        .filter(|card| {
+            card.verifies.as_ref() == Some(work)
+                && matches!(
+                    card.state,
+                    CardState::Done {
+                        verdict: Some(Verdict::Pass),
+                        ..
+                    }
+                )
+        })
+        .max_by_key(|card| card.added_at)
+        .map(|card| card.name.clone())
 }
 
 fn one_line(text: &str) -> Line {
