@@ -3,7 +3,9 @@ use plumage_backend_app::{
     ItemStore, ItemStoreError, PresenceStore, Revision, SpecStore, Stored, SuspensionWrite,
     TakeError, UpdateError, UsageStore, WorkAsked, WorkWaitStore,
 };
-use plumage_backend_domain::{DesignUsage, Item, MarkedStep, ModelPrice, Question, SessionUsage};
+use plumage_backend_domain::{
+    DesignUsage, Item, LandedPictures, MarkedStep, ModelPrice, Question, SessionUsage,
+};
 use plumage_backend_postgres::PgItemStore;
 use plumage_backend_sqlite::SqliteItemStore;
 use plumage_kernel::{
@@ -172,6 +174,28 @@ impl UsageStore for AnyStore {
         match self {
             AnyStore::Sqlite(store) => store.marked_steps(item).await,
             AnyStore::Postgres(store) => store.marked_steps(item).await,
+        }
+    }
+
+    async fn keep_pictures(
+        &self,
+        item: &ItemName,
+        at: UnixMillis,
+        pictures: &[Line],
+    ) -> Result<(), ItemStoreError> {
+        match self {
+            AnyStore::Sqlite(store) => store.keep_pictures(item, at, pictures).await,
+            AnyStore::Postgres(store) => store.keep_pictures(item, at, pictures).await,
+        }
+    }
+
+    async fn landed_pictures(
+        &self,
+        since: UnixMillis,
+    ) -> Result<Vec<LandedPictures>, ItemStoreError> {
+        match self {
+            AnyStore::Sqlite(store) => store.landed_pictures(since).await,
+            AnyStore::Postgres(store) => store.landed_pictures(since).await,
         }
     }
 

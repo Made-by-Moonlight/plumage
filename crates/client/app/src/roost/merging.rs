@@ -4,7 +4,7 @@ use plumage_client_domain::{Card, CardState, Guarded, StoredData};
 use plumage_kernel::{
     BranchName, CheckCommand, CommitId, Gate, GateKind, ItemName, Line, MOST_REWORKS_TO_LAND,
     MergeGates, MergeWait, Micros, PlumeName, Prose, Remark, RepoName, ReworkReason, Verdict,
-    VerifyAgainReason,
+    VerifyAgainReason, screen_of,
 };
 
 use super::keeper::Desk;
@@ -107,7 +107,7 @@ impl<P: RoostPorts> Desk<P> {
         };
         let source = self.source(repo)?;
         if self.is_on_default(&source, &commit).await? {
-            self.merge_settled(&work).await?;
+            self.merge_landed(&work, &source, &commit).await?;
             self.over(&judged)?;
             return Ok(Merge::Over);
         }
@@ -150,7 +150,8 @@ impl<P: RoostPorts> Desk<P> {
             | Landing::CommandFailed(_)
             | Landing::Conflicts(_)
             | Landing::Blocked(_)) => {
-                self.after_landing(&judged, &work, landing, &pull).await?;
+                self.after_landing(&judged, &work, landing, &pull, (&source, &commit))
+                    .await?;
                 Ok(Merge::Over)
             }
         }
@@ -165,10 +166,11 @@ impl<P: RoostPorts> Desk<P> {
         work: &ItemName,
         landing: Landing,
         pull: &PullRequest,
+        built: (&RepoSource, &CommitId),
     ) -> Result<(), Trouble> {
         match landing {
             Landing::Merged(_) => {
-                self.merge_settled(work).await?;
+                self.merge_landed(work, built.0, built.1).await?;
                 self.close_pulls_after_a_merge().await?;
                 self.over(judged)
             }
@@ -520,7 +522,9 @@ impl<P: RoostPorts> Desk<P> {
                         gate_gone = Some((verification, repo));
                     }
                 }
-                PullState::Merged | PullState::Missing => self.merge_settled(&work).await?,
+                PullState::Merged | PullState::Missing => {
+                    self.merge_held_work_landed(&work, &source, &cards).await?;
+                }
                 PullState::Closed if self.replaced_by_a_merged_version(&work, &cards).await? => {
                     self.merge_settled(&work).await?;
                 }
@@ -684,7 +688,61 @@ impl<P: RoostPorts> Desk<P> {
     }
 
     pub(super) async fn merge_settled(&self, work: &ItemName) -> Result<(), Trouble> {
-        match self.board().report_merge(work, None).await {
+        self.report_landed(work, &[]).await
+    }
+
+    /// Settles the merge of work that reached the default branch, saying which kept pictures it
+    /// changed.
+    async fn merge_landed(
+        &self,
+        work: &ItemName,
+        source: &RepoSource,
+        commit: &CommitId,
+    ) -> Result<(), Trouble> {
+        let pictures = self.kept_pictures(source, commit).await?;
+        self.report_landed(work, &pictures).await
+    }
+
+    async fn merge_held_work_landed(
+        &self,
+        work: &ItemName,
+        source: &RepoSource,
+        cards: &[Card],
+    ) -> Result<(), Trouble> {
+        let Some(verification) = passing_verification(work, cards) else {
+            return self.merge_settled(work).await;
+        };
+        let reviewed = self
+            .read(&verification)
+            .await?
+            .result
+            .and_then(|result| result.final_commit);
+        match reviewed {
+            Some(commit) => self.merge_landed(work, source, &commit).await,
+            None => self.merge_settled(work).await,
+        }
+    }
+
+    async fn kept_pictures(
+        &self,
+        source: &RepoSource,
+        commit: &CommitId,
+    ) -> Result<Vec<Line>, Trouble> {
+        match self.ports.workspaces().changes(source, commit).await {
+            Ok(changes) => Ok(changes
+                .files
+                .iter()
+                .map(|file| file.display().to_string())
+                .filter(|path| screen_of(path).is_some())
+                .flat_map(|path| Line::parse(&path))
+                .collect()),
+            Err(MergeabilityError::UnknownCommit(_)) => Ok(Vec::new()),
+            Err(error) => Err(merging(error)),
+        }
+    }
+
+    async fn report_landed(&self, work: &ItemName, pictures: &[Line]) -> Result<(), Trouble> {
+        match self.board().report_landed(work, pictures).await {
             Ok(()) | Err(ReportMergeError::NotFound | ReportMergeError::NotDoneWork) => Ok(()),
             Err(
                 error @ (ReportMergeError::Contended

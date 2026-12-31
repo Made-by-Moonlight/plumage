@@ -117,6 +117,25 @@ impl AerieSwitches {
     }
 }
 
+/// The screen a kept picture shows: its path below the `pictures` folder, without the extension.
+/// A file outside a `pictures` folder shows none.
+pub fn screen_of(path: &str) -> Option<String> {
+    let mut below = None;
+    let mut rest = path;
+    while let Some((folder, tail)) = rest.split_once('/') {
+        if folder == "pictures" {
+            below = Some(tail);
+        }
+        rest = tail;
+    }
+    let below = below?;
+    let screen = match below.rsplit_once('.') {
+        Some((stem, _)) if !stem.is_empty() => stem,
+        Some(_) | None => below,
+    };
+    (!screen.is_empty()).then(|| screen.to_owned())
+}
+
 #[cfg(test)]
 mod tests {
     use super::{AerieKind, AerieSwitches};
@@ -145,5 +164,20 @@ mod tests {
             assert_eq!(AerieKind::from_slug(kind.slug()), Some(kind));
         }
         assert_eq!(AerieKind::from_slug("everything"), None);
+    }
+
+    #[test]
+    fn a_kept_picture_shows_the_screen_below_its_pictures_folder() {
+        assert_eq!(
+            super::screen_of("apps/gui/test/pictures/under_way.png").as_deref(),
+            Some("under_way")
+        );
+        assert_eq!(
+            super::screen_of("pictures/work/top_bar.png").as_deref(),
+            Some("work/top_bar")
+        );
+        assert_eq!(super::screen_of("apps/gui/lib/under_way.dart"), None);
+        assert_eq!(super::screen_of("pictures"), None);
+        assert_eq!(super::screen_of("pictures/"), None);
     }
 }
