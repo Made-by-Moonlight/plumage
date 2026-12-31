@@ -77,7 +77,7 @@ async fn files_vanishing_while_measuring_do_not_stop_the_clean_up() {
     let trimmed = Workspaces::trim(&bench.workspaces, 0, &[]).await.unwrap();
     racing.join().unwrap();
     assert!(!path.join("build").exists());
-    assert_eq!(trimmed.failed, 0);
+    assert_eq!(trimmed.failed.len(), 0);
     assert!(trimmed.size > 0);
 }
 
@@ -158,4 +158,14 @@ async fn work_not_on_the_remote_and_strangers_are_never_removed() {
     };
     assert_eq!(stranger.path, folder.join("someone-elses"));
     assert!(stranger.size >= 64 * 1024);
+}
+
+#[tokio::test]
+async fn the_disk_says_what_it_holds_and_what_is_free() {
+    let bench = Bench::new();
+
+    let space = Workspaces::disk_space(&bench.workspaces).await.unwrap();
+
+    assert!(space.total > 0);
+    assert!(space.free <= space.total);
 }

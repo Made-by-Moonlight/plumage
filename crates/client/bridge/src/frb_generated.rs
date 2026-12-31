@@ -5867,11 +5867,13 @@ impl SseDecode for crate::api::PlumesDto {
         let mut var_plumes = <Vec<crate::api::PlumeRowDto>>::sse_decode(deserializer);
         let mut var_here = <bool>::sse_decode(deserializer);
         let mut var_limit = <Option<u32>>::sse_decode(deserializer);
+        let mut var_disk = <Option<String>>::sse_decode(deserializer);
         return crate::api::PlumesDto {
             paused: var_paused,
             plumes: var_plumes,
             here: var_here,
             limit: var_limit,
+            disk: var_disk,
         };
     }
 }
@@ -8735,6 +8737,7 @@ impl flutter_rust_bridge::IntoDart for crate::api::PlumesDto {
             self.plumes.into_into_dart().into_dart(),
             self.here.into_into_dart().into_dart(),
             self.limit.into_into_dart().into_dart(),
+            self.disk.into_into_dart().into_dart(),
         ]
         .into_dart()
     }
@@ -11655,6 +11658,7 @@ impl SseEncode for crate::api::PlumesDto {
         <Vec<crate::api::PlumeRowDto>>::sse_encode(self.plumes, serializer);
         <bool>::sse_encode(self.here, serializer);
         <Option<u32>>::sse_encode(self.limit, serializer);
+        <Option<String>>::sse_encode(self.disk, serializer);
     }
 }
 

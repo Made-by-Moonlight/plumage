@@ -3,7 +3,7 @@ use std::os::unix::fs::MetadataExt;
 use std::path::{Component, Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
-use plumage_client_app::{Place, Stranger, Trimmed};
+use plumage_client_app::{DiskSpace, Place, Stranger, Trimmed};
 
 use crate::command::Call;
 use crate::disk::{self, Lock};
@@ -48,7 +48,7 @@ impl GitWorkspaces {
         all.sort_by_key(|used| used.touched_at);
         all.retain(|used| !held.contains(&used.folder));
         let mut cleared = 0;
-        let mut failed = 0;
+        let mut failed: Vec<PathBuf> = Vec::new();
         for name in [CHECKS, TREE] {
             for used in &all {
                 if size <= limit {
@@ -60,7 +60,9 @@ impl GitWorkspaces {
                 let folder = used.folder.join(name);
                 let before = size_of(&folder).unwrap_or(0);
                 if self.remove_ignored(&lock, &folder).await.is_err() {
-                    failed += 1;
+                    if !failed.contains(&used.folder) {
+                        failed.push(used.folder.clone());
+                    }
                     continue;
                 }
                 let after = size_of(&folder).unwrap_or(before);
@@ -75,6 +77,24 @@ impl GitWorkspaces {
             size,
             failed,
             strangers,
+        })
+    }
+
+    pub(crate) fn disk_space(&self) -> Result<DiskSpace, Trouble> {
+        let existing = self
+            .root
+            .ancestors()
+            .find(|folder| folder.exists())
+            .unwrap_or(&self.root);
+        let found = at(
+            existing,
+            nix::sys::statvfs::statvfs(existing).map_err(std::io::Error::from),
+        )?;
+        let unit = u128::from(found.fragment_size());
+        let bytes = |blocks: u128| u64::try_from(blocks.saturating_mul(unit)).unwrap_or(u64::MAX);
+        Ok(DiskSpace {
+            free: bytes(u128::from(found.blocks_available())),
+            total: bytes(u128::from(found.blocks())),
         })
     }
 

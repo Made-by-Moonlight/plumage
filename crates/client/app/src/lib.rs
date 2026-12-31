@@ -111,7 +111,7 @@ pub use reason::full_reason;
 pub use repo_check::{HostUnfit, InspectError, RepoProblem};
 pub use roost::{
     AdmitError, Admittance, AgentDoor, Awaited, ChosenIdentity, Clock, Conversation, DiskPlan,
-    Doing, Duty, Enforcement, GitIdentity, Heard, IdentityError, IdentitySource, Keeper,
+    DiskUse, Doing, Duty, Enforcement, GitIdentity, Heard, IdentityError, IdentitySource, Keeper,
     LoadRecordError, MachineSize, Moment, NO_IDENTITY, Offered, OfferedFolder, Pace, PlumeRecord,
     PlumeRecords, PlumeSetup, PlumeStatus, REMOTE_CUT_OFF, Removal, Removed, ResourceChoice,
     ResourceGovernor, ResourceLimit, Role, Roost, RoostControl, RoostControlError, RoostPorts,
@@ -133,9 +133,9 @@ pub use watched::{
 };
 pub use workspace::{
     Changes, CheckoutError, CheckoutOrder, CleanError, DeleteBranchError, DesignOrder,
-    DiscardError, Freshness, Leftovers, Mergeability, MergeabilityError, Needed, Opening,
-    PICTURES_FOLDER, Picture, Place, PrepareError, Prepared, PublishError, Published, Reach,
-    ReachError, ReadOrder, Reading, ReadingOrder, RemoteAddress, ReplayError, ReplayOrder,
+    DiscardError, DiskSpace, Freshness, Leftovers, Mergeability, MergeabilityError, Needed,
+    Opening, PICTURES_FOLDER, Picture, Place, PrepareError, Prepared, PublishError, Published,
+    Reach, ReachError, ReadOrder, Reading, ReadingOrder, RemoteAddress, ReplayError, ReplayOrder,
     Replayed, RepoSource, ResumeError, Resumed, Review, ReviewError, ReviewOrder, SaveError, Saved,
     SavedKind, SavedWork, SharedCopy, StartFrom, Stranger, Submitted, Trimmed, UnsavedWork,
     WorkOrder, Workspaces,

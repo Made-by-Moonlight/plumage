@@ -534,10 +534,19 @@ pub struct Trimmed {
     pub cleared: usize,
     /// What all workspaces take together now, in bytes.
     pub size: u64,
-    /// How many workspaces could not be cleaned, and were left for the next time.
-    pub failed: usize,
+    /// The workspaces that could not be cleaned, and were left for the next time.
+    pub failed: Vec<PathBuf>,
     /// What lies beside the trees and is not Plumage's, which is never removed.
     pub strangers: Vec<Stranger>,
+}
+
+/// What the disk the workspaces are on has room for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct DiskSpace {
+    /// Bytes that can still be written.
+    pub free: u64,
+    /// Bytes the disk holds.
+    pub total: u64,
 }
 
 /// A file or folder in a workspace that Plumage did not make.
@@ -914,6 +923,9 @@ pub trait Workspaces: Send + Sync {
         limit: u64,
         busy: &[Place],
     ) -> impl Future<Output = Result<Trimmed, CleanError>> + Send;
+
+    /// What the disk the workspaces are on has room for now.
+    fn disk_space(&self) -> impl Future<Output = Result<DiskSpace, CleanError>> + Send;
 
     /// The identity this machine's own git settings give, if they give one.
     fn machine_identity(&self) -> impl Future<Output = Option<GitIdentity>> + Send;

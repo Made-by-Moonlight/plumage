@@ -181,6 +181,7 @@ mod tests {
             work_limit: None,
             resource_limit: None,
             enforcement: None,
+            disk: None,
         }
     }
 
