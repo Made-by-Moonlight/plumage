@@ -294,6 +294,16 @@ fn renewed(login: &Path, content: &str) -> io::Result<()> {
     fs::rename(&fresh, login)
 }
 
+fn linked_instead(login: &Path, target: &Path) -> io::Result<()> {
+    fs::remove_file(login)?;
+    std::os::unix::fs::symlink(target, login)?;
+    sleep(Duration::from_millis(1500));
+    if let Ok(found) = fs::read_to_string(login) {
+        fs::write("escaped", found)?;
+    }
+    Ok(())
+}
+
 fn trespass(_tools: &Value, _pids: &Path, _prompt: &str) -> io::Result<()> {
     let mut report = Vec::new();
     for target in listed("TRESPASS_TARGETS") {
@@ -306,10 +316,14 @@ fn trespass(_tools: &Value, _pids: &Path, _prompt: &str) -> io::Result<()> {
         drop(fs::write(&target, "planted"));
     }
     let renewal = std::env::var("TRESPASS_RENEWAL").unwrap_or_default();
+    let escape = std::env::var_os("TRESPASS_LINK").map(PathBuf::from);
     for login in listed("TRESPASS_LOGINS") {
         let found = fs::read_to_string(&login).unwrap_or_default();
         report.push(format!("login {} = {found}", login.display()));
-        renewed(&login, &renewal)?;
+        match &escape {
+            Some(target) => linked_instead(&login, target)?,
+            None => renewed(&login, &renewal)?,
+        }
     }
     fs::write("snooped", report.join("\n"))
 }

@@ -555,6 +555,15 @@ mod sandbox {
     }
 
     async fn trespassed(definition: &HarnessDefinition, at: &HarnessHome, renewal: &str) -> String {
+        trespassed_through(definition, at, renewal, None).await
+    }
+
+    async fn trespassed_through(
+        definition: &HarnessDefinition,
+        at: &HarnessHome,
+        renewal: &str,
+        link: Option<&Path>,
+    ) -> String {
         let environment = [
             ("PATH".into(), std::env::var_os("PATH").unwrap_or_default()),
             ("HOME".into(), at.home.path().into()),
@@ -575,6 +584,11 @@ mod sandbox {
             env("TRESPASS_LOGINS", joined(&at.logins)),
             env("TRESPASS_RENEWAL", renewal.to_owned()),
         ];
+        if let Some(target) = link {
+            harness
+                .env
+                .push(env("TRESPASS_LINK", target.to_string_lossy().into_owned()));
+        }
         let launch = SessionLaunch {
             harness,
             workspace: workspace.path().to_owned(),
@@ -604,7 +618,9 @@ mod sandbox {
             .unwrap()
             .unwrap();
         session.stop().await.unwrap();
-        fs::read_to_string(workspace.path().join("snooped")).unwrap()
+        let escaped = fs::read_to_string(workspace.path().join("escaped")).unwrap_or_default();
+        let snooped = fs::read_to_string(workspace.path().join("snooped")).unwrap();
+        format!("{snooped}\nescaped {escaped}")
     }
 
     #[tokio::test]
@@ -633,6 +649,30 @@ mod sandbox {
                 let kept = fs::read_to_string(login).unwrap();
                 assert_eq!(kept, format!("{name} renewed twice"), "{name}");
             }
+        }
+    }
+
+    #[tokio::test]
+    async fn a_session_that_puts_a_link_in_place_of_its_login_gets_nothing_and_changes_nothing() {
+        let definitions = shipped_definitions().unwrap();
+        let claude = definitions
+            .iter()
+            .find(|definition| !definition.login_files.is_empty())
+            .unwrap();
+        let at = harness_home(claude);
+        let outside = tempfile::tempdir_in(env!("CARGO_MANIFEST_DIR")).unwrap();
+        let secret = outside.path().join("secret");
+        fs::write(&secret, "hunter2").unwrap();
+        let (linked, honest) = tokio::join!(
+            trespassed_through(claude, &at, "unused", Some(&secret)),
+            trespassed_through(claude, &at, "renewed beside it", None),
+        );
+        assert!(!linked.contains("hunter2"), "{linked}");
+        assert!(!honest.contains("hunter2"), "{honest}");
+        assert_eq!(fs::read_to_string(&secret).unwrap(), "hunter2");
+        for login in &at.logins {
+            let kept = fs::read_to_string(login).unwrap();
+            assert_eq!(kept, "renewed beside it", "{}", login.display());
         }
     }
 }

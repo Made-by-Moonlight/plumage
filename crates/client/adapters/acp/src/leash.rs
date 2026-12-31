@@ -148,7 +148,10 @@ pub struct Leash {
 }
 
 fn keep_logins(logins: &Mutex<Logins>) {
-    logins.lock().unwrap_or_else(PoisonError::into_inner).keep();
+    let not_kept = logins.lock().unwrap_or_else(PoisonError::into_inner).keep();
+    for refused in not_kept {
+        eprintln!("plumage-roost: {refused}");
+    }
 }
 
 impl Drop for Leash {

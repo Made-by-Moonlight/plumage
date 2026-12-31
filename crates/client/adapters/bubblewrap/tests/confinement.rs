@@ -257,6 +257,30 @@ mod confinement {
     }
 
     #[test]
+    fn whoami_names_the_person_running_it() {
+        let bubblewrap = available();
+        let workspace = tempfile::tempdir().expect("workspace");
+        let named = |output: std::process::Output| {
+            assert!(
+                output.status.success(),
+                "{}",
+                String::from_utf8_lossy(&output.stderr)
+            );
+            output.stdout
+        };
+        let outside = std::process::Command::new("whoami")
+            .output()
+            .expect("whoami");
+        let inside = bubblewrap
+            .command(&policy(workspace.path()), "whoami", &[])
+            .expect("command")
+            .output()
+            .expect("run");
+
+        assert_eq!(named(inside), named(outside));
+    }
+
+    #[test]
     fn relative_paths_are_a_limit_not_applied() {
         let bubblewrap = available();
         let mut policy = policy(Path::new("/tmp"));
