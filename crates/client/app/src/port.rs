@@ -514,6 +514,7 @@ pub trait BoardApi: Send + Sync {
         &self,
         work: &ItemName,
         wait: Option<&MergeWait>,
+        pictures: &[Line],
     ) -> impl Future<Output = Result<(), BoardApiError>> + Send;
 
     /// Says how the checks of submitted work went, one run for each check the item names.

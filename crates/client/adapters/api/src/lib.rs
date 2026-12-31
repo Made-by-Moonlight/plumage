@@ -14,7 +14,7 @@ use plumage_client_app::{
 };
 use plumage_client_domain::{Card, CheckRun, ItemDetail};
 use plumage_kernel::{
-    AnswerText, CommitId, DesignVersion, DesignWait, Fault, ItemCost, ItemName, KeptDesign,
+    AnswerText, CommitId, DesignVersion, DesignWait, Fault, ItemCost, ItemName, KeptDesign, Line,
     MergeWait, PlumeName, PlumePresence, Prose, Question, QuestionId, Remark, ReworkReason,
     UnixMillis, VerifyAgainReason, WorkId, awaiting_sign_off,
 };
@@ -479,12 +479,14 @@ impl BoardApi for GrpcBoardApi {
         &self,
         work: &ItemName,
         wait: Option<&MergeWait>,
+        pictures: &[Line],
     ) -> Result<(), BoardApiError> {
         self.client
             .clone()
             .report_merge(pb::ReportMergeRequest {
                 item: work.to_string(),
                 wait: wait.map(wire::merge_wait),
+                pictures: pictures.iter().map(ToString::to_string).collect(),
             })
             .await
             .map_err(status::into_api_error)?;

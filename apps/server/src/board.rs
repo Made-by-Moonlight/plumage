@@ -929,19 +929,27 @@ where
         let mut reader = Reader::default();
         let item = reader.one("item", ItemName::parse(&request.item));
         let wait = reader.merge_wait(request.wait.as_ref());
+        let pictures: Vec<Line> = request
+            .pictures
+            .iter()
+            .filter_map(|path| reader.one("pictures", Line::parse(path)))
+            .collect();
         let Some(item) = item else {
             return Err(status::invalid(&reader.violations));
         };
         if !reader.violations.is_empty() {
             return Err(status::invalid(&reader.violations));
         }
-        ReportMerge {
+        let reporting = ReportMerge {
             store: &*self.store,
             clock: &*self.clock,
-        }
-        .run(&item, wait)
-        .await
-        .map_err(|error| status::report_merge(&error))?;
+        };
+        let reported = if wait.is_none() && !pictures.is_empty() {
+            reporting.landed(&item, &pictures).await
+        } else {
+            reporting.run(&item, wait).await
+        };
+        reported.map_err(|error| status::report_merge(&error))?;
         Ok(Response::new(pb::ReportMergeResponse {}))
     }
 

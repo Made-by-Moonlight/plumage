@@ -1,11 +1,11 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use plumage_kernel::{
-    AERIE_WAKER, AerieKind, AerieWake, ItemName, PlumeName, ProjectId, QuestionId, UnixMillis,
-    Verdict, WAKE_DAY,
+    AERIE_WAKER, AerieKind, AerieWake, ItemName, Line, PlumeName, ProjectId, QuestionId,
+    UnixMillis, WAKE_DAY, screen_of,
 };
 
-use crate::{Backlog, Item, ItemState, Stage, Task};
+use crate::{Backlog, FOLLOW_UP_TAG, Item, ItemState, Stage, Task};
 
 pub const SCREEN_PIECE_TAG: &str = "screen-differences";
 
@@ -14,7 +14,7 @@ pub enum Cause {
     Asked { question: QuestionId },
     BehindWithdrawn { withdrawn: Vec<ItemName> },
     Faulted { latest: UnixMillis },
-    ScreensChecked { check: ItemName },
+    ScreensChanged { screens: Vec<String> },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -29,7 +29,7 @@ impl Event {
         match &self.cause {
             Cause::Asked { .. } => AerieKind::AnswerQuestions,
             Cause::BehindWithdrawn { .. } | Cause::Faulted { .. } => AerieKind::GetStuckWorkGoing,
-            Cause::ScreensChecked { .. } => AerieKind::PutFixesOnBoard,
+            Cause::ScreensChanged { .. } => AerieKind::PutFixesOnBoard,
         }
     }
 
@@ -41,14 +41,14 @@ impl Event {
                 format!("behind:{}:{}", self.item, names.join(","))
             }
             Cause::Faulted { latest } => format!("fault:{}:{}", self.item, latest.get()),
-            Cause::ScreensChecked { check } => format!("screens:{check}"),
+            Cause::ScreensChanged { .. } => format!("screens:{}", self.item),
         }
     }
 
     pub fn retry_key(&self) -> Option<String> {
         match &self.cause {
             Cause::Faulted { .. } => Some(format!("retry:{}", self.item)),
-            Cause::Asked { .. } | Cause::BehindWithdrawn { .. } | Cause::ScreensChecked { .. } => {
+            Cause::Asked { .. } | Cause::BehindWithdrawn { .. } | Cause::ScreensChanged { .. } => {
                 None
             }
         }
@@ -66,7 +66,9 @@ impl Event {
                 )
             }
             Cause::Faulted { .. } => format!("plumes gave {} up again and again", self.item),
-            Cause::ScreensChecked { .. } => format!("{} passed its check", self.item),
+            Cause::ScreensChanged { screens } => {
+                format!("{} changed the screens {}", self.item, screens.join(", "))
+            }
         }
     }
 }
@@ -90,6 +92,7 @@ fn by_aerie(name: &PlumeName) -> bool {
 
 pub fn events<'a>(
     items: impl IntoIterator<Item = &'a Item> + Clone,
+    landed: &[LandedPictures],
     now: UnixMillis,
 ) -> Vec<Event> {
     let all: Vec<&Item> = items.clone().into_iter().collect();
@@ -140,51 +143,125 @@ pub fn events<'a>(
         }
     }
     let mut events: Vec<Event> = found.into_values().flatten().collect();
-    events.extend(screens_checked(&all, now));
+    events.extend(screens_changed(&all, landed, now));
     events
 }
 
-fn screens_checked(items: &[&Item], now: UnixMillis) -> Vec<Event> {
-    let since = now.get() - i64::try_from(WAKE_DAY.as_millis()).unwrap_or(i64::MAX);
-    let mut latest: BTreeMap<&ItemName, (UnixMillis, &ItemName)> = BTreeMap::new();
-    for check in items {
-        let Task::Verify(work) = &check.task else {
-            continue;
-        };
-        let ItemState::Done(done) = &check.state else {
-            continue;
-        };
-        if done.verdict != Some(Verdict::Pass) || done.at.get() <= since {
-            continue;
-        }
-        let newer = latest.get(work).is_none_or(|(at, _)| done.at > *at);
-        if newer {
-            latest.insert(work, (done.at, &check.name));
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LandedPictures {
+    pub item: ItemName,
+    pub at: UnixMillis,
+    pub pictures: Vec<Line>,
+}
+
+fn is_piece(item: &Item) -> bool {
+    item.tags
+        .iter()
+        .any(|tag| tag.as_str() == SCREEN_PIECE_TAG || tag.as_str() == FOLLOW_UP_TAG)
+}
+
+fn spoken(text: &str) -> String {
+    text.to_lowercase().replace(['_', '-', '/'], " ")
+}
+
+fn says_about(item: &Item, screens: &[String]) -> bool {
+    let text = spoken(&format!(
+        "{} {} {}",
+        item.title.as_str(),
+        item.brief
+            .outcome
+            .as_ref()
+            .map_or("", |outcome| outcome.as_str()),
+        item.brief.why.as_ref().map_or("", |why| why.as_str()),
+    ));
+    screens.iter().any(|screen| text.contains(&spoken(screen)))
+}
+
+pub fn open_pieces(items: &[&Item], project: &ProjectId, screens: &[String]) -> Vec<ItemName> {
+    items
+        .iter()
+        .filter(|item| {
+            is_piece(item)
+                && item.links.project.as_ref() == Some(project)
+                && item.withdrawn.is_none()
+                && !matches!(item.state, ItemState::Done(_))
+                && says_about(item, screens)
+        })
+        .map(|item| item.name.clone())
+        .collect()
+}
+
+pub fn kept_on_purpose(items: &[&Item], work: &Item, screens: &[String]) -> Vec<Line> {
+    let mut kept: Vec<Line> = work.brief.out_of_scope.clone();
+    for item in items {
+        if is_piece(item)
+            && item.links.project == work.links.project
+            && item.name != work.name
+            && says_about(item, screens)
+        {
+            for line in &item.brief.out_of_scope {
+                if !kept.contains(line) {
+                    kept.push(line.clone());
+                }
+            }
         }
     }
-    let mut events = Vec::new();
-    for (work, (_, check)) in latest {
-        let Some(item) = items.iter().find(|one| &one.name == work) else {
+    kept
+}
+
+fn screens_changed(items: &[&Item], landed: &[LandedPictures], now: UnixMillis) -> Vec<Event> {
+    let since = now.get() - i64::try_from(WAKE_DAY.as_millis()).unwrap_or(i64::MAX);
+    let mut newest: BTreeMap<(ProjectId, String), (UnixMillis, &ItemName)> = BTreeMap::new();
+    let mut changed: Vec<(&Item, UnixMillis, Vec<String>)> = Vec::new();
+    for one in landed.iter().filter(|one| one.at.get() > since) {
+        let Some(item) = items.iter().find(|item| item.name == one.item) else {
             continue;
         };
         let Some(project) = item.links.project.clone() else {
             continue;
         };
-        let is_piece = item.tags.iter().any(|tag| tag.as_str() == SCREEN_PIECE_TAG);
-        if !matches!(item.task, Task::Work)
-            || item.brief.reads.is_empty()
-            || is_piece
-            || item.withdrawn.is_some()
-            || item.suspended.is_some()
-        {
+        if !matches!(item.task, Task::Work) || item.withdrawn.is_some() {
+            continue;
+        }
+        let screens: BTreeSet<String> = one
+            .pictures
+            .iter()
+            .filter_map(|picture| screen_of(picture.as_str()))
+            .collect();
+        for screen in &screens {
+            let key = (project.clone(), screen.clone());
+            let later = newest
+                .get(&key)
+                .is_none_or(|(at, name)| (one.at, &one.item) > (*at, *name));
+            if later {
+                newest.insert(key, (one.at, &one.item));
+            }
+        }
+        changed.push((item, one.at, screens.into_iter().collect()));
+    }
+    let mut events = Vec::new();
+    for (item, _, screens) in changed {
+        let Some(project) = item.links.project.clone() else {
+            continue;
+        };
+        if is_piece(item) || item.brief.reads.is_empty() || item.suspended.is_some() {
+            continue;
+        }
+        let own: Vec<String> = screens
+            .into_iter()
+            .filter(|screen| {
+                newest
+                    .get(&(project.clone(), screen.clone()))
+                    .is_some_and(|(_, name)| *name == &item.name)
+            })
+            .collect();
+        if own.is_empty() {
             continue;
         }
         events.push(Event {
             item: item.name.clone(),
             project,
-            cause: Cause::ScreensChecked {
-                check: check.clone(),
-            },
+            cause: Cause::ScreensChanged { screens: own },
         });
     }
     events
@@ -237,13 +314,13 @@ mod tests {
         let later = event(Cause::Faulted {
             latest: UnixMillis::new(6),
         });
-        let screens = event(Cause::ScreensChecked {
-            check: ItemName::parse("rotate-check").unwrap(),
+        let screens = event(Cause::ScreensChanged {
+            screens: vec!["under_way".to_owned()],
         });
         assert_eq!(screens.kind(), AerieKind::PutFixesOnBoard);
-        assert_eq!(screens.key(), "screens:rotate-check");
+        assert_eq!(screens.key(), "screens:rotate");
         assert_eq!(screens.retry_key(), None);
-        assert!(screens.says().contains("passed its check"));
+        assert!(screens.says().contains("under_way"));
         assert_eq!(asked.kind(), AerieKind::AnswerQuestions);
         assert_eq!(behind.kind(), AerieKind::GetStuckWorkGoing);
         assert_eq!(first.kind(), AerieKind::GetStuckWorkGoing);

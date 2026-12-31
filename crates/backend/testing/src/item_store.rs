@@ -10,8 +10,8 @@ use plumage_backend_app::{
     TakeError, UpdateError, UsageStore, WorkAsked, WorkWaitStore,
 };
 use plumage_backend_domain::{
-    DesignUsage, Item, ItemState, MarkedStep, ModelPrice, ProgressEntry, Question, SessionUsage,
-    StatusReport, WorkResult,
+    DesignUsage, Item, ItemState, LandedPictures, MarkedStep, ModelPrice, ProgressEntry, Question,
+    SessionUsage, StatusReport, WorkResult,
 };
 use plumage_kernel::{
     AerieAct, AerieKind, AerieSwitches, AerieWake, Awaited, BuiltDifferently, ChatMessage,
@@ -103,6 +103,7 @@ pub struct InMemoryItemStore {
     usages: Mutex<Vec<SessionUsage>>,
     design_usages: Mutex<Vec<DesignUsage>>,
     steps: Mutex<Vec<(ItemName, MarkedStep)>>,
+    pictures: Mutex<Vec<LandedPictures>>,
     specs: Mutex<Vec<(ProjectId, SpecLine)>>,
     waits: Mutex<Vec<WorkWait>>,
     aerie_off: Mutex<Vec<(ProjectId, AerieKind)>>,
@@ -1573,6 +1574,45 @@ impl UsageStore for InMemoryItemStore {
                 .collect();
             mine.sort_by_key(|step| (step.started_at, step.kind));
             mine
+        });
+        ready(found)
+    }
+
+    fn keep_pictures(
+        &self,
+        item: &ItemName,
+        at: UnixMillis,
+        pictures: &[Line],
+    ) -> impl Future<Output = Result<(), ItemStoreError>> {
+        let kept = self.available().map(|()| {
+            let mut landed = self.pictures.lock().unwrap_or_else(PoisonError::into_inner);
+            if !landed.iter().any(|one| &one.item == item) && !pictures.is_empty() {
+                let mut sorted = pictures.to_vec();
+                sorted.sort();
+                sorted.dedup();
+                landed.push(LandedPictures {
+                    item: item.clone(),
+                    at,
+                    pictures: sorted,
+                });
+            }
+        });
+        ready(kept)
+    }
+
+    fn landed_pictures(
+        &self,
+        since: UnixMillis,
+    ) -> impl Future<Output = Result<Vec<LandedPictures>, ItemStoreError>> {
+        let found = self.available().map(|()| {
+            let landed = self.pictures.lock().unwrap_or_else(PoisonError::into_inner);
+            let mut recent: Vec<LandedPictures> = landed
+                .iter()
+                .filter(|one| one.at >= since)
+                .cloned()
+                .collect();
+            recent.sort_by(|a, b| (a.at, &a.item).cmp(&(b.at, &b.item)));
+            recent
         });
         ready(found)
     }
