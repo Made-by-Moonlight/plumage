@@ -51,6 +51,7 @@ void main() {
   screen('Feature', const Size(1440, 1120), (tester, colors) async {
     await tester.pumpWidget(
       app(
+        designSignOffs: 1,
         underWay: underWayDesign,
         workView: WorkView.underWay,
         boardDesk: FakeBoardDesk(featurePage: designFeaturePage()),
@@ -68,6 +69,7 @@ void main() {
         underWay: underWayDesign,
         workView: WorkView.underWay,
         boardDesk: designPiecesDesk(),
+        designSignOffs: 1,
         colors: colors,
       ),
     );
@@ -84,6 +86,7 @@ void main() {
         underWay: underWayDesign,
         workView: WorkView.underWay,
         boardDesk: designPiecesDesk(),
+        designSignOffs: 1,
         colors: colors,
       ),
     );

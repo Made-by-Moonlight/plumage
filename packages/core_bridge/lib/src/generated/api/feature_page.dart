@@ -7,9 +7,10 @@ import '../frb_generated.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
+import 'pieces.dart';
 import 'under_way.dart';
 
-// These functions are ignored because they are not marked as `pub`: `event_dto`, `event_kind`, `failed`, `feature_page_dto`, `line_dto`
+// These functions are ignored because they are not marked as `pub`: `event_dto`, `event_kind`, `failed`, `feature_page_dto`, `left_out_dto`, `line_dto`
 // These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`
 
 class EventAnswerDto {
@@ -166,7 +167,8 @@ class FeaturePageDto {
   final String? ended;
   final List<FeatureEventDto> events;
   final List<FeatureLineDto> lines;
-  final List<String> leftOut;
+  final List<LeftOutDto> leftOut;
+  final List<PieceTickDto> days;
   final bool hasSpec;
 
   const FeaturePageDto({
@@ -182,6 +184,7 @@ class FeaturePageDto {
     required this.events,
     required this.lines,
     required this.leftOut,
+    required this.days,
     required this.hasSpec,
   });
 
@@ -199,6 +202,7 @@ class FeaturePageDto {
       events.hashCode ^
       lines.hashCode ^
       leftOut.hashCode ^
+      days.hashCode ^
       hasSpec.hashCode;
 
   @override
@@ -218,6 +222,7 @@ class FeaturePageDto {
           events == other.events &&
           lines == other.lines &&
           leftOut == other.leftOut &&
+          days == other.days &&
           hasSpec == other.hasSpec;
 }
 
@@ -243,4 +248,22 @@ enum FeaturePageProblem {
   boardUnavailable,
   serverMisbehaved,
   noSuchFeature,
+}
+
+class LeftOutDto {
+  final String text;
+  final int? decidedIn;
+
+  const LeftOutDto({required this.text, this.decidedIn});
+
+  @override
+  int get hashCode => text.hashCode ^ decidedIn.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is LeftOutDto &&
+          runtimeType == other.runtimeType &&
+          text == other.text &&
+          decidedIn == other.decidedIn;
 }
