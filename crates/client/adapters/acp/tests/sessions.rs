@@ -7,12 +7,13 @@ mod sessions {
 
     use nix::sys::signal::kill;
     use nix::unistd::Pid;
-    use plumage_client_acp::{AcpHarnesses, AcpSession, Limits, shipped_definitions};
+    use plumage_client_acp::{AcpHarnesses, AcpSession, Confinement, Limits, shipped_definitions};
     use plumage_client_app::{
         EnvVar, GitIdentity, HarnessDefinition, HarnessEvent, HarnessSession, Harnesses,
-        InstructionChannel, McpServer, McpToolMark, PermissionPolicy, PromptError, SessionId,
-        SessionLaunch, StartSessionError, ToolKind, Toolchain, TurnEnd, full_reason,
+        InstructionChannel, McpServer, McpToolMark, PermissionPolicy, PromptError, SandboxError,
+        SessionId, SessionLaunch, StartSessionError, ToolKind, Toolchain, TurnEnd, full_reason,
     };
+    use plumage_client_testing::FakeSandbox;
     use plumage_client_testing::harness_contract::{self, WAIT, WORK};
     use plumage_kernel::TokenUsage;
     use serde_json::{Value, json};
@@ -25,6 +26,53 @@ mod sessions {
         before_kill: Duration::from_millis(200),
     };
     const SOON: Duration = Duration::from_secs(10);
+
+    fn unconfined() -> Confinement {
+        Confinement::new(Arc::new(FakeSandbox::new()), "/nonexistent")
+    }
+
+    #[tokio::test]
+    async fn a_session_starts_inside_a_policy_with_its_workspace_login_and_tools() {
+        let (workspace, home) = (TempDir::new().unwrap(), TempDir::new().unwrap());
+        std::fs::write(home.path().join(".fake-login"), "x").unwrap();
+        let mut launch = launch(&workspace, &[]);
+        launch.harness.login_files = vec![".fake-login".to_owned(), ".missing".to_owned()];
+        let sandbox = FakeSandbox::new();
+        let confinement = Confinement::new(Arc::new(sandbox.clone()), home.path());
+        let session = AcpHarnesses::new(LIMITS, confinement)
+            .start(&launch, Arc::new(()))
+            .await
+            .unwrap();
+        session.stop().await.unwrap();
+        let policies = sandbox.wrapped();
+        assert_eq!(policies.len(), 1);
+        assert_eq!(policies[0].workspace, workspace.path());
+        assert_eq!(policies[0].harness_login, [home.path().join(".fake-login")]);
+        let program = Path::new(env!("CARGO_BIN_EXE_fake-harness"));
+        assert!(
+            policies[0]
+                .tools
+                .contains(&program.parent().unwrap().to_path_buf())
+        );
+    }
+
+    #[tokio::test]
+    async fn a_session_does_not_start_when_the_sandbox_cannot_confine_it() {
+        let workspace = TempDir::new().unwrap();
+        let sandbox = FakeSandbox::new();
+        sandbox.fail_next_wrap(SandboxError::Unsupported);
+        let confinement = Confinement::new(Arc::new(sandbox), "/nonexistent");
+        let refused = AcpHarnesses::new(LIMITS, confinement)
+            .start(&launch(&workspace, &[]), Arc::new(()))
+            .await;
+        assert!(matches!(
+            refused,
+            Err(StartSessionError::LimitNotApplied(
+                SandboxError::Unsupported
+            ))
+        ));
+        assert!(!workspace.path().join("received.jsonl").exists());
+    }
 
     fn launch(workspace: &TempDir, behaviour: &[&str]) -> SessionLaunch {
         SessionLaunch {
@@ -42,6 +90,7 @@ mod sessions {
                 bundle: None,
                 install: "install fake".to_owned(),
                 login: "log in to fake".to_owned(),
+                login_files: Vec::new(),
                 build_env: Vec::new(),
                 env: Vec::new(),
             },
@@ -71,9 +120,12 @@ mod sessions {
     }
 
     async fn start(launch: &SessionLaunch) -> Result<AcpSession, StartSessionError> {
-        timeout(SOON, AcpHarnesses::new(LIMITS).start(launch, Arc::new(())))
-            .await
-            .unwrap()
+        timeout(
+            SOON,
+            AcpHarnesses::new(LIMITS, unconfined()).start(launch, Arc::new(())),
+        )
+        .await
+        .unwrap()
     }
 
     async fn failure(launch: &SessionLaunch) -> StartSessionError {
@@ -116,7 +168,7 @@ mod sessions {
         let workspace = TempDir::new().unwrap();
         let launch = launch(&workspace, &[]);
         assert_eq!(
-            harness_contract::run(&AcpHarnesses::new(LIMITS), &launch).await,
+            harness_contract::run(&AcpHarnesses::new(LIMITS, unconfined()), &launch).await,
             Ok(())
         );
     }
@@ -126,7 +178,7 @@ mod sessions {
         let workspace = TempDir::new().unwrap();
         let launch = launch(&workspace, &["clutter"]);
         assert_eq!(
-            harness_contract::run(&AcpHarnesses::new(LIMITS), &launch).await,
+            harness_contract::run(&AcpHarnesses::new(LIMITS, unconfined()), &launch).await,
             Ok(())
         );
     }
@@ -328,10 +380,13 @@ mod sessions {
 
     #[tokio::test]
     async fn gives_up_on_a_harness_that_is_silent_and_leaves_nothing_behind() {
-        let quick = AcpHarnesses::new(Limits {
-            start_up_call: Duration::from_millis(500),
-            ..LIMITS
-        });
+        let quick = AcpHarnesses::new(
+            Limits {
+                start_up_call: Duration::from_millis(500),
+                ..LIMITS
+            },
+            unconfined(),
+        );
         let workspace = TempDir::new().unwrap();
         let silent = quick
             .start(&launch(&workspace, &["silent-at-start"]), Arc::new(()))
@@ -349,7 +404,7 @@ mod sessions {
     async fn leaves_nothing_behind_when_starting_is_abandoned() {
         let workspace = TempDir::new().unwrap();
         let launch = launch(&workspace, &["silent-when-opening"]);
-        let harnesses = AcpHarnesses::new(LIMITS);
+        let harnesses = AcpHarnesses::new(LIMITS, unconfined());
         let pid_file = workspace.path().join("pids/orphan");
         tokio::select! {
             started = harnesses.start(&launch, Arc::new(())) => panic!("{:?}", started.map(|_| ())),

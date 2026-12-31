@@ -2,7 +2,7 @@ use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use plumage_client_app::{Limit, Sandbox, SandboxError, SandboxPolicy};
+use plumage_client_app::{Limit, Sandbox, SandboxError, SandboxPolicy, Wrapped};
 
 const SYSTEM_FOLDERS: [&str; 5] = ["/usr", "/bin", "/sbin", "/lib", "/lib64"];
 const SYSTEM_FILES: [&str; 5] = [
@@ -40,14 +40,30 @@ impl Bubblewrap {
         program: impl AsRef<Path>,
         arguments: &[OsString],
     ) -> Result<Command, SandboxError> {
-        let mut command = Command::new(&self.program);
-        command.args(flags(policy)?);
-        command.arg("--").arg(program.as_ref()).args(arguments);
+        let wrapped = self.wrap(policy, program.as_ref(), arguments)?;
+        let mut command = Command::new(wrapped.program);
+        command.args(wrapped.arguments);
         Ok(command)
     }
 }
 
 impl Sandbox for Bubblewrap {
+    fn wrap(
+        &self,
+        policy: &SandboxPolicy,
+        program: &Path,
+        arguments: &[OsString],
+    ) -> Result<Wrapped, SandboxError> {
+        let mut line = flags(policy)?;
+        line.push("--".into());
+        line.push(program.into());
+        line.extend(arguments.iter().cloned());
+        Ok(Wrapped {
+            program: self.program.clone(),
+            arguments: line,
+        })
+    }
+
     fn confine(&self, policy: &SandboxPolicy) -> Result<(), SandboxError> {
         let mut probe = self.command(policy, "/usr/bin/env", &[])?;
         let output = probe
@@ -77,6 +93,17 @@ fn require_absolute(limit: Limit, path: &Path) -> Result<(), SandboxError> {
     })
 }
 
+fn in_system_folder(path: &Path) -> bool {
+    let real = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
+    SYSTEM_FOLDERS
+        .into_iter()
+        .map(Path::new)
+        .any(|folder| match folder.canonicalize() {
+            Ok(folder) => real.starts_with(folder),
+            Err(_) => false,
+        })
+}
+
 fn bind(flags: &mut Vec<OsString>, how: &str, path: &Path) {
     flags.push(how.into());
     flags.push(path.into());
@@ -89,7 +116,11 @@ fn flags(policy: &SandboxPolicy) -> Result<Vec<OsString>, SandboxError> {
         .map(OsString::from)
         .collect();
     for folder in SYSTEM_FOLDERS.into_iter().map(Path::new) {
-        if folder.exists() {
+        if let Ok(target) = std::fs::read_link(folder) {
+            flags.push("--symlink".into());
+            flags.push(target.into());
+            flags.push(folder.into());
+        } else if folder.exists() {
             bind(&mut flags, "--ro-bind", folder);
         }
     }
@@ -109,7 +140,9 @@ fn flags(policy: &SandboxPolicy) -> Result<Vec<OsString>, SandboxError> {
     for (limit, how, paths) in groups {
         for path in paths {
             require_absolute(limit, path)?;
-            bind(&mut flags, how, path);
+            if !in_system_folder(path) {
+                bind(&mut flags, how, path);
+            }
         }
     }
     require_absolute(Limit::Workspace, &policy.workspace)?;

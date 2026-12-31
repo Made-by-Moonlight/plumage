@@ -8,7 +8,7 @@ use std::time::Duration;
 use plumage_client_domain::CheckRun;
 use plumage_kernel::{CheckCommand, CheckOutput, Fault};
 
-use crate::{SaveRecordError, SessionWitness, StopSessionError, Toolchain};
+use crate::{SandboxError, SaveRecordError, SessionWitness, StopSessionError, Toolchain};
 
 /// How many characters the server keeps of what all checks of an item printed.
 const MOST_PRINTED: usize = 100_000;
@@ -56,6 +56,9 @@ pub enum RunCheckError {
     NoSpace { left: u64 },
     #[error("the check could not be started")]
     CannotLaunch(#[source] Fault),
+    /// Starting it without the sandbox would give it more reach than the policy allows.
+    #[error("the check could not be confined")]
+    LimitNotApplied(#[source] SandboxError),
     /// It could not have been found again after a crash.
     #[error("the check could not be written down")]
     NotRecorded(#[source] SaveRecordError),

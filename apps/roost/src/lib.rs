@@ -6,13 +6,19 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use plumage_client_acp::{AcpHarnesses, Programs, ShellChecks};
+use plumage_client_acp::{
+    AcpHarnesses, CheckLimits, Confinement, Limits as SessionLimits, Programs, ShellChecks,
+};
 use plumage_client_api::{BadServerUrl, GrpcBoardApi};
-use plumage_client_app::{Forge, HarnessDefinition, LoadRecordError, Pace, Roost, full_reason};
+use plumage_client_app::{
+    Forge, HarnessDefinition, LoadRecordError, Pace, Roost, Sandbox, SandboxError, full_reason,
+};
+use plumage_client_bubblewrap::Bubblewrap;
 use plumage_client_control::{SOCKET, run_folder, serve};
 use plumage_client_git::{GitWorkspaces, Identity, Limits};
 use plumage_client_mcp::{Door, OpenDoorError, PrivateFolder};
 use plumage_client_records::RecordFiles;
+use plumage_client_seatbelt::Seatbelt;
 
 use ports::{Outside, SystemClock};
 use running::Running;
@@ -42,8 +48,35 @@ pub enum RunError {
     },
     #[error("could not use the workspaces folder")]
     Workspaces(#[source] io::Error),
+    #[error("there is no home folder to find the harnesses' logins in; set HOME")]
+    NoUserHome,
+    #[error("agents and checks cannot be confined on this machine, and they do not run without it")]
+    Unconfined(#[source] SandboxError),
     #[error("did not start, so that nothing is lost")]
     Records(#[source] LoadRecordError),
+}
+
+const TOOL_FOLDERS: [&str; 7] = [
+    ".rustup",
+    ".local/share/mise",
+    ".nvm",
+    ".volta",
+    ".pyenv",
+    ".bun",
+    ".local/share/pnpm",
+];
+
+fn confinement(home: &Path, user_home: &Path) -> Result<Confinement, RunError> {
+    let sandbox: Arc<dyn Sandbox> = if cfg!(target_os = "macos") {
+        Arc::new(Seatbelt::found().map_err(RunError::Unconfined)?)
+    } else {
+        Arc::new(Bubblewrap::found().map_err(RunError::Unconfined)?)
+    };
+    let confinement = Confinement::new(sandbox, user_home)
+        .with_build_output([home.join("cache")])
+        .with_tools(TOOL_FOLDERS.map(|folder| user_home.join(folder)));
+    confinement.check(home).map_err(RunError::Unconfined)?;
+    Ok(confinement)
 }
 
 fn shared_cache(mut pace: Pace, home: &Path) -> Pace {
@@ -88,6 +121,8 @@ pub async fn run<F: Forge + 'static>(
         Limits::default(),
     )
     .map_err(RunError::Workspaces)?;
+    let user_home = variable("HOME").ok_or(RunError::NoUserHome)?;
+    let confinement = confinement(&home, &user_home)?;
     let programs = Programs::new(packages);
     let surroundings = Surroundings {
         programs: programs.clone(),
@@ -102,8 +137,9 @@ pub async fn run<F: Forge + 'static>(
     let outside = Outside {
         board,
         workspaces,
-        harnesses: AcpHarnesses::default().with_programs(programs),
-        checks: ShellChecks::default(),
+        harnesses: AcpHarnesses::new(SessionLimits::default(), confinement.clone())
+            .with_programs(programs),
+        checks: ShellChecks::new(CheckLimits::default(), confinement),
         forge,
         records: RecordFiles::new(home.join("records")),
         door,

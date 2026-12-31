@@ -1,3 +1,4 @@
+use std::ffi::OsString;
 use std::path::Path;
 use std::process::Stdio;
 use std::sync::{Arc, Mutex, PoisonError};
@@ -14,6 +15,7 @@ use tokio::process::{Child, Command};
 use tokio::task::JoinSet;
 use tokio::time::{sleep, timeout};
 
+use crate::confinement::{Confinement, Launch};
 use crate::connection::{Answer, Connection, TurnRefused, read_messages, write_messages};
 use crate::leash::{
     IncompleteChild, LaunchError, Leash, TIME_TO_DRAIN, Tail, remove_scratch_of, with_identity,
@@ -44,17 +46,19 @@ impl Default for Limits {
     }
 }
 
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone)]
 pub struct AcpHarnesses {
     limits: Limits,
     programs: Programs,
+    confinement: Confinement,
 }
 
 impl AcpHarnesses {
-    pub fn new(limits: Limits) -> Self {
+    pub fn new(limits: Limits, confinement: Confinement) -> Self {
         Self {
             limits,
             programs: Programs::default(),
+            confinement,
         }
     }
 
@@ -76,32 +80,42 @@ impl Harness {
     fn launch(
         launch: &SessionLaunch,
         program: &Path,
+        confinement: &Confinement,
         witness: Arc<dyn SessionWitness>,
     ) -> Result<Self, StartSessionError> {
         let cannot = |source| StartSessionError::CannotLaunch {
             command: launch.harness.command.clone(),
             source,
         };
-        let mut command = Command::new(program);
-        command
-            .args(&launch.harness.args)
-            .current_dir(&launch.workspace)
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped());
-        with_toolchain(&mut command, &launch.toolchain);
-        let env = &launch.harness.env;
-        command.envs(env.iter().map(|var| (&var.name, &var.value)));
-        if launch.builds {
-            let build_env = &launch.harness.build_env;
-            command.envs(build_env.iter().map(|var| (&var.name, &var.value)));
-        }
-        with_identity(&mut command, &launch.identity);
-        let (leash, mut child, lookout) =
-            Leash::launch(&mut command, witness).map_err(|error| match error {
-                LaunchError::Cannot(source) => cannot(source),
-                LaunchError::NotRecorded(error) => StartSessionError::NotRecorded(error),
-            })?;
+        let arguments: Vec<OsString> = launch.harness.args.iter().map(OsString::from).collect();
+        let to_run = Launch {
+            workspace: &launch.workspace,
+            toolchain: &launch.toolchain,
+            login_files: &launch.harness.login_files,
+            mcp_servers: &launch.mcp_servers,
+            program,
+            arguments: &arguments,
+        };
+        let configure = |command: &mut Command| {
+            command
+                .stdin(Stdio::piped())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::piped());
+            with_toolchain(command, &launch.toolchain);
+            let env = &launch.harness.env;
+            command.envs(env.iter().map(|var| (&var.name, &var.value)));
+            if launch.builds {
+                let build_env = &launch.harness.build_env;
+                command.envs(build_env.iter().map(|var| (&var.name, &var.value)));
+            }
+            with_identity(command, &launch.identity);
+        };
+        let (leash, mut child, lookout) = Leash::launch(confinement, &to_run, configure, witness)
+            .map_err(|error| match error {
+            LaunchError::Cannot(source) => cannot(source),
+            LaunchError::Confined(error) => StartSessionError::LimitNotApplied(error),
+            LaunchError::NotRecorded(error) => StartSessionError::NotRecorded(error),
+        })?;
         let (Some(input), Some(output), Some(errors)) =
             (child.stdin.take(), child.stdout.take(), child.stderr.take())
         else {
@@ -265,7 +279,7 @@ impl Harnesses for AcpHarnesses {
             harness: launch.harness.name.clone(),
             login,
         };
-        let harness = Harness::launch(launch, &command, witness)?;
+        let harness = Harness::launch(launch, &command, &self.confinement, witness)?;
         let initialized = harness
             .start_up_call("initialize", &wire::initialize_params(), limit)
             .await?

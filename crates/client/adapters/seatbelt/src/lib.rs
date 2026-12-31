@@ -2,7 +2,7 @@ use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use plumage_client_app::{Limit, Sandbox, SandboxError, SandboxPolicy};
+use plumage_client_app::{Limit, Sandbox, SandboxError, SandboxPolicy, Wrapped};
 
 const SANDBOX_EXEC: &str = "/usr/bin/sandbox-exec";
 const SYSTEM_READABLE: [&str; 11] = [
@@ -45,15 +45,29 @@ impl Seatbelt {
         program: impl AsRef<Path>,
         arguments: &[OsString],
     ) -> Result<Command, SandboxError> {
-        let mut command = Command::new(&self.program);
-        command.arg("-p").arg(profile(policy)?);
-        command.arg(program.as_ref()).args(arguments);
+        let wrapped = self.wrap(policy, program.as_ref(), arguments)?;
+        let mut command = Command::new(wrapped.program);
+        command.args(wrapped.arguments);
         command.current_dir(&policy.workspace);
         Ok(command)
     }
 }
 
 impl Sandbox for Seatbelt {
+    fn wrap(
+        &self,
+        policy: &SandboxPolicy,
+        program: &Path,
+        arguments: &[OsString],
+    ) -> Result<Wrapped, SandboxError> {
+        let mut line: Vec<OsString> = vec!["-p".into(), profile(policy)?.into(), program.into()];
+        line.extend(arguments.iter().cloned());
+        Ok(Wrapped {
+            program: self.program.clone(),
+            arguments: line,
+        })
+    }
+
     fn confine(&self, policy: &SandboxPolicy) -> Result<(), SandboxError> {
         let mut probe = self.command(policy, "/usr/bin/true", &[])?;
         let output = probe

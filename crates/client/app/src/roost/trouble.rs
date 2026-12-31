@@ -150,6 +150,7 @@ impl From<RunCheckError> for Trouble {
             RunCheckError::NotEnded(error) => error.into(),
             error @ (RunCheckError::BadFolder(_)
             | RunCheckError::NoSpace { .. }
+            | RunCheckError::LimitNotApplied(_)
             | RunCheckError::CannotLaunch(_)) => Self::Checks(full_reason(&error)),
         }
     }

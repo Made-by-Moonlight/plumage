@@ -2,11 +2,12 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 use std::sync::Arc;
 
-use plumage_client_acp::{AcpHarnesses, shipped_definitions};
+use plumage_client_acp::{AcpHarnesses, Confinement, Limits as SessionLimits, shipped_definitions};
 use plumage_client_app::{
     EnvVar, GitIdentity, HarnessSession, Harnesses, McpServer, PermissionPolicy, SessionLaunch,
     ToolKind, Toolchain,
 };
+use plumage_client_testing::FakeSandbox;
 
 const USAGE: &str =
     "usage: try_harness <harness> <workspace> <model or -> <prompt> <mcp command> [mcp args...]";
@@ -54,7 +55,13 @@ async fn main() -> ExitCode {
             email: "test@localhost".to_owned(),
         },
     };
-    let session = match AcpHarnesses::default().start(&launch, Arc::new(())).await {
+    let session = match AcpHarnesses::new(
+        SessionLimits::default(),
+        Confinement::new(Arc::new(FakeSandbox::new()), "/nonexistent"),
+    )
+    .start(&launch, Arc::new(()))
+    .await
+    {
         Ok(session) => session,
         Err(error) => {
             eprintln!("{error:?}");

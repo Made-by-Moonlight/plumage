@@ -118,6 +118,21 @@ mod confinement {
     }
 
     #[test]
+    fn system_folders_named_as_tools_are_already_there_even_when_they_are_links() {
+        let Some(bubblewrap) = available() else {
+            return;
+        };
+        let workspace = tempfile::tempdir().expect("workspace");
+        let mut policy = policy(workspace.path());
+        policy.tools = ["/bin", "/usr/bin", "/sbin", "/usr/sbin", "/lib"]
+            .into_iter()
+            .map(Into::into)
+            .collect();
+
+        assert!(shell(&bubblewrap, &policy, "ls /bin > /dev/null"));
+    }
+
+    #[test]
     fn relative_paths_are_a_limit_not_applied() {
         let Ok(bubblewrap) = Bubblewrap::found() else {
             return;

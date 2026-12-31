@@ -28,6 +28,9 @@ pub struct HarnessDefinition {
     pub install: String,
     /// The shell command that logs in to a harness that is not from [`bundle`](Self::bundle).
     pub login: String,
+    /// Files and folders under the home folder that the harness reads and writes to stay logged
+    /// in. A sandboxed session can reach these and nothing else of the home folder.
+    pub login_files: Vec<String>,
     /// Environment variables for a session that builds, so that it can commit and merge in its
     /// workspace. Sessions that judge or design do not get them.
     pub build_env: Vec<EnvVar>,
