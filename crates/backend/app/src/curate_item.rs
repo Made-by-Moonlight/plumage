@@ -1,15 +1,15 @@
 use std::collections::BTreeSet;
 
 use plumage_backend_domain::{
-    CurateError, DeleteError, Item, ItemChanges, TakenError, deletable, family_of,
+    CurateError, DeleteError, Item, ItemChanges, Listing, TakenError, family_of, removal,
 };
 use plumage_kernel::ItemEdit;
 use plumage_kernel::{Fault, ItemName, PlumeName, ProjectId, QuestionId, Remark, UnixMillis};
 
 use crate::following::follow;
 use crate::{
-    Change, ChatStore, Clock, ItemStore, ItemStoreError, MAX_ATTEMPTS, Revision, UpdateError,
-    UsageStore,
+    Change, ChatStore, Clock, ItemStore, ItemStoreError, MAX_ATTEMPTS, Revision, Stored,
+    UpdateError, UsageStore,
 };
 
 /// An item was not withdrawn.
@@ -245,8 +245,9 @@ impl<S: ItemStore + UsageStore + ChatStore, C: Clock> EditItem<'_, S, C> {
     }
 }
 
-/// A person deletes items that no plume ever claimed, such as ones sent by mistake. Items that
-/// others need go only with those others. All of them go, or none.
+/// A person deletes items that no plume ever claimed, such as ones sent by mistake. A withdrawn
+/// item that a plume once claimed leaves the board for good, and its history, questions and costs
+/// are kept. Items that others need go only with those others. All of them go, or none.
 pub struct DeleteItems<'a, S> {
     pub store: &'a S,
 }
@@ -260,20 +261,35 @@ impl<S: ItemStore> DeleteItems<'_, S> {
             let mut doomed = Vec::new();
             for name in names {
                 let found = board.iter().find(|stored| &stored.item.name == name);
-                doomed.push(found.ok_or_else(|| DeleteItemsError::NotFound(name.clone()))?);
+                let stored = found.ok_or_else(|| DeleteItemsError::NotFound(name.clone()))?;
+                if stored.item.listing == Listing::Listed {
+                    doomed.push(stored);
+                }
             }
             let items: Vec<&Item> = doomed.iter().map(|stored| &stored.item).collect();
-            deletable(&items, board.iter().map(|stored| &stored.item)).map_err(|refusal| {
-                match refusal {
-                    DeleteError::HasHistory { item } => DeleteItemsError::HasHistory { item },
-                    DeleteError::NeededBy { item, by } => DeleteItemsError::NeededBy { item, by },
-                }
-            })?;
-            let at: Vec<(ItemName, Revision)> = doomed
+            let going =
+                removal(&items, board.iter().map(|stored| &stored.item)).map_err(|refusal| {
+                    match refusal {
+                        DeleteError::HasHistory { item } => DeleteItemsError::HasHistory { item },
+                        DeleteError::NeededBy { item, by } => {
+                            DeleteItemsError::NeededBy { item, by }
+                        }
+                    }
+                })?;
+            let (kept, deleted): (Vec<&Stored>, Vec<&Stored>) = board
+                .iter()
+                .filter(|stored| going.contains(&stored.item.name))
+                .partition(|stored| stored.item.has_history());
+            let removals: Vec<Change> = kept
+                .iter()
+                .map(|stored| Change::to(stored.item.removed_from_board(), Some(stored.revision)))
+                .collect();
+            let at: Vec<(ItemName, Revision)> = deleted
                 .iter()
                 .map(|stored| (stored.item.name.clone(), stored.revision))
                 .collect();
-            match self.store.delete(&at).await {
+            let written = self.store.delete(&removals, &at).await;
+            match written {
                 Ok(()) => return Ok(()),
                 Err(UpdateError::Stale) => {}
                 Err(UpdateError::Unavailable(fault)) => {

@@ -316,16 +316,22 @@ enum AtlasProblem {
 class BoardDto {
   final ColumnDto waiting;
   final List<ColumnDto> columns;
+  final ColumnDto withdrawn;
   final List<DecisionGroupDto> decisions;
 
   const BoardDto({
     required this.waiting,
     required this.columns,
+    required this.withdrawn,
     required this.decisions,
   });
 
   @override
-  int get hashCode => waiting.hashCode ^ columns.hashCode ^ decisions.hashCode;
+  int get hashCode =>
+      waiting.hashCode ^
+      columns.hashCode ^
+      withdrawn.hashCode ^
+      decisions.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -334,6 +340,7 @@ class BoardDto {
           runtimeType == other.runtimeType &&
           waiting == other.waiting &&
           columns == other.columns &&
+          withdrawn == other.withdrawn &&
           decisions == other.decisions;
 }
 
@@ -364,6 +371,7 @@ class CardDto {
   final String? mergeGate;
   final String? mergePullRequest;
   final bool withdrawn;
+  final bool canDelete;
   final bool projectSuspended;
   final List<String> linkLines;
   final String? waitsSummary;
@@ -386,6 +394,7 @@ class CardDto {
     this.mergeGate,
     this.mergePullRequest,
     required this.withdrawn,
+    required this.canDelete,
     required this.projectSuspended,
     required this.linkLines,
     this.waitsSummary,
@@ -410,6 +419,7 @@ class CardDto {
       mergeGate.hashCode ^
       mergePullRequest.hashCode ^
       withdrawn.hashCode ^
+      canDelete.hashCode ^
       projectSuspended.hashCode ^
       linkLines.hashCode ^
       waitsSummary.hashCode ^
@@ -436,6 +446,7 @@ class CardDto {
           mergeGate == other.mergeGate &&
           mergePullRequest == other.mergePullRequest &&
           withdrawn == other.withdrawn &&
+          canDelete == other.canDelete &&
           projectSuspended == other.projectSuspended &&
           linkLines == other.linkLines &&
           waitsSummary == other.waitsSummary &&

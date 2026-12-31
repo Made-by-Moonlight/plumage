@@ -32,6 +32,7 @@ pub fn draw(frame: &mut Frame, screen: &Screen) {
     draw_header(frame, header, screen);
     if let Some(board) = screen.board {
         let body = draw_waiting(frame, body, board);
+        let body = draw_withdrawn(frame, body, board);
         let columns: [Rect; 3] = Layout::horizontal([Constraint::Ratio(1, 3); 3])
             .spacing(1)
             .areas(body);
@@ -106,6 +107,37 @@ fn draw_waiting(frame: &mut Frame, body: Rect, board: &BoardView) -> Rect {
     let [band, rest] =
         Layout::vertical([Constraint::Length(height), Constraint::Min(0)]).areas(body);
     frame.render_widget(Paragraph::new(lines).block(block), band);
+    rest
+}
+
+fn draw_withdrawn(frame: &mut Frame, body: Rect, board: &BoardView) -> Rect {
+    let cards = &board.withdrawn.cards;
+    if cards.is_empty() {
+        return body;
+    }
+    let lines: Vec<Line> = cards
+        .iter()
+        .map(|card| {
+            Line::from(vec![
+                Span::styled(
+                    card.title.as_str().to_owned(),
+                    Style::new().fg(theme::TEXT_2),
+                ),
+                Span::styled(
+                    format!("  {}", card.subtitle()),
+                    Style::new().fg(theme::TEXT_MUTED),
+                ),
+            ])
+        })
+        .collect();
+    let wanted = u16::try_from(lines.len()).unwrap_or(u16::MAX);
+    let height = wanted.saturating_add(1).min(body.height / 3);
+    let [rest, band] =
+        Layout::vertical([Constraint::Min(0), Constraint::Length(height)]).areas(body);
+    frame.render_widget(
+        Paragraph::new(lines).block(heading(&board.withdrawn, theme::TEXT_MUTED)),
+        band,
+    );
     rest
 }
 
@@ -203,7 +235,9 @@ fn card_lines(card: &Card, board: &BoardView) -> Vec<Line<'static>> {
 #[cfg(test)]
 mod tests {
     use plumage_client_app::{BoardView, Card, CardState};
-    use plumage_kernel::{Craft, ItemKind, ItemName, PlumeName, Tag, Title, UnixMillis};
+    use plumage_kernel::{
+        Craft, ItemKind, ItemName, PlumeName, Remark, Tag, Title, UnixMillis, Withdrawal,
+    };
     use ratatui::Terminal;
     use ratatui::backend::TestBackend;
 
@@ -367,6 +401,36 @@ mod tests {
         assert!(text.contains("      holds up budget\n"), "{text}");
         assert!(text.contains("      waits on adapter\n"), "{text}");
         assert!(text.contains("      verifies adapter\n"), "{text}");
+    }
+
+    fn withdrawn_board() -> BoardView {
+        let gone = Card {
+            withdrawn: Some(Withdrawal {
+                by: PlumeName::parse("kit").unwrap(),
+                at: UnixMillis::new(60_000),
+                reason: Remark::parse("Not needed.").unwrap(),
+            }),
+            title: Title::parse("Gone feature").unwrap(),
+            ..card("gone", ItemKind::Work, CardState::Open)
+        };
+        let live = card("live", ItemKind::Work, CardState::Open);
+        BoardView::arrange(UnixMillis::new(120_000), vec![gone, live])
+    }
+
+    #[test]
+    fn shows_withdrawn_items_in_their_own_section() {
+        let text = render(&Screen {
+            server: "http://127.0.0.1:7457",
+            board: Some(&withdrawn_board()),
+            status: Status::Loaded,
+        });
+
+        assert!(text.contains("Withdrawn 1"), "{text}");
+        assert!(
+            text.contains("Gone feature  Withdrawn: Not needed."),
+            "{text}"
+        );
+        assert!(text.contains("2 items"), "{text}");
     }
 
     #[test]

@@ -186,9 +186,16 @@ impl BoardApi for GrpcBoardApi {
             .map(wire::card)
             .collect::<Result<Vec<_>, _>>()
             .map_err(|error| BoardApiError::BadResponse(Fault::new(error)))?;
+        let removed_after_closed_pull = response
+            .removed_after_closed_pull
+            .iter()
+            .map(|raw| wire::name("removed_after_closed_pull", raw))
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(|error| BoardApiError::BadResponse(Fault::new(error)))?;
         Ok(Snapshot {
             now: UnixMillis::new(response.now_ms),
             cards,
+            removed_after_closed_pull,
         })
     }
 

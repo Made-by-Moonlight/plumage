@@ -311,10 +311,11 @@ pub trait ItemStore: Send + Sync {
     /// open question, if it has one, and as waiting exactly while that awaits a person.
     fn apply(&self, changes: &[Change]) -> impl Future<Output = Result<(), UpdateError>> + Send;
 
-    /// Deletes every item with everything recorded about it, or none of them if any is no longer
-    /// at its revision.
+    /// Makes the changes and deletes every item with everything recorded about it as one
+    /// transaction: all of it, or none if any change or deletion is no longer at its revision.
     fn delete(
         &self,
+        changes: &[Change],
         items: &[(ItemName, Revision)],
     ) -> impl Future<Output = Result<(), UpdateError>> + Send;
 

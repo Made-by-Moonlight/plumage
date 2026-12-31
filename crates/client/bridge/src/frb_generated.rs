@@ -3408,10 +3408,12 @@ impl SseDecode for crate::api::BoardDto {
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
         let mut var_waiting = <crate::api::ColumnDto>::sse_decode(deserializer);
         let mut var_columns = <Vec<crate::api::ColumnDto>>::sse_decode(deserializer);
+        let mut var_withdrawn = <crate::api::ColumnDto>::sse_decode(deserializer);
         let mut var_decisions = <Vec<crate::api::DecisionGroupDto>>::sse_decode(deserializer);
         return crate::api::BoardDto {
             waiting: var_waiting,
             columns: var_columns,
+            withdrawn: var_withdrawn,
             decisions: var_decisions,
         };
     }
@@ -3650,6 +3652,7 @@ impl SseDecode for crate::api::CardDto {
         let mut var_mergeGate = <Option<String>>::sse_decode(deserializer);
         let mut var_mergePullRequest = <Option<String>>::sse_decode(deserializer);
         let mut var_withdrawn = <bool>::sse_decode(deserializer);
+        let mut var_canDelete = <bool>::sse_decode(deserializer);
         let mut var_projectSuspended = <bool>::sse_decode(deserializer);
         let mut var_linkLines = <Vec<String>>::sse_decode(deserializer);
         let mut var_waitsSummary = <Option<String>>::sse_decode(deserializer);
@@ -3671,6 +3674,7 @@ impl SseDecode for crate::api::CardDto {
             merge_gate: var_mergeGate,
             merge_pull_request: var_mergePullRequest,
             withdrawn: var_withdrawn,
+            can_delete: var_canDelete,
             project_suspended: var_projectSuspended,
             link_lines: var_linkLines,
             waits_summary: var_waitsSummary,
@@ -6922,6 +6926,7 @@ impl flutter_rust_bridge::IntoDart for crate::api::BoardDto {
         [
             self.waiting.into_into_dart().into_dart(),
             self.columns.into_into_dart().into_dart(),
+            self.withdrawn.into_into_dart().into_dart(),
             self.decisions.into_into_dart().into_dart(),
         ]
         .into_dart()
@@ -7239,6 +7244,7 @@ impl flutter_rust_bridge::IntoDart for crate::api::CardDto {
             self.merge_gate.into_into_dart().into_dart(),
             self.merge_pull_request.into_into_dart().into_dart(),
             self.withdrawn.into_into_dart().into_dart(),
+            self.can_delete.into_into_dart().into_dart(),
             self.project_suspended.into_into_dart().into_dart(),
             self.link_lines.into_into_dart().into_dart(),
             self.waits_summary.into_into_dart().into_dart(),
@@ -9756,6 +9762,7 @@ impl SseEncode for crate::api::BoardDto {
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
         <crate::api::ColumnDto>::sse_encode(self.waiting, serializer);
         <Vec<crate::api::ColumnDto>>::sse_encode(self.columns, serializer);
+        <crate::api::ColumnDto>::sse_encode(self.withdrawn, serializer);
         <Vec<crate::api::DecisionGroupDto>>::sse_encode(self.decisions, serializer);
     }
 }
@@ -9962,6 +9969,7 @@ impl SseEncode for crate::api::CardDto {
         <Option<String>>::sse_encode(self.merge_gate, serializer);
         <Option<String>>::sse_encode(self.merge_pull_request, serializer);
         <bool>::sse_encode(self.withdrawn, serializer);
+        <bool>::sse_encode(self.can_delete, serializer);
         <bool>::sse_encode(self.project_suspended, serializer);
         <Vec<String>>::sse_encode(self.link_lines, serializer);
         <Option<String>>::sse_encode(self.waits_summary, serializer);

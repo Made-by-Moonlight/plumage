@@ -33,6 +33,7 @@ const waitingCard = CardDto(
   tags: [],
   questionId: 'greeting-q1',
   withdrawn: false,
+  canDelete: false,
   projectSuspended: false,
   linkLines: [],
   chain: [],
@@ -52,6 +53,7 @@ const mergeCard = CardDto(
   mergeGate: 'Your approval',
   mergePullRequest: 'https://forge.test/pull/1',
   withdrawn: false,
+  canDelete: false,
   projectSuspended: false,
   linkLines: [],
   chain: [],
@@ -74,6 +76,7 @@ const columns = [
         when: 'renewed 20 s ago',
         tags: ['auth', 'sessions'],
         withdrawn: false,
+        canDelete: false,
         projectSuspended: false,
         linkLines: [],
         chain: [],
@@ -95,6 +98,7 @@ const columns = [
         when: 'added 2 min ago',
         tags: ['auth'],
         withdrawn: false,
+        canDelete: false,
         projectSuspended: false,
         linkLines: [],
         chain: [],
@@ -108,13 +112,21 @@ const columns = [
   ),
 ];
 
-BoardDto boardWith(List<CardDto> waiting) => BoardDto(
+BoardDto boardWith(
+  List<CardDto> waiting, {
+  List<CardDto> withdrawn = const [],
+}) => BoardDto(
   waiting: ColumnDto(
     id: ColumnId.waiting,
     heading: 'Waiting on a design decision',
     cards: waiting,
   ),
   columns: columns,
+  withdrawn: ColumnDto(
+    id: ColumnId.withdrawn,
+    heading: 'Withdrawn',
+    cards: withdrawn,
+  ),
   decisions: [],
 );
 
@@ -2357,6 +2369,7 @@ CardDto _showcaseCard(
   tags: tags,
   questionId: questionId,
   withdrawn: false,
+  canDelete: false,
   projectSuspended: false,
   linkLines: const [],
   chain: const [],
@@ -2480,6 +2493,7 @@ final showcaseBoard = BoardDto(
       ],
     ),
   ],
+  withdrawn: ColumnDto(id: ColumnId.withdrawn, heading: 'Withdrawn', cards: []),
   decisions: const [],
 );
 

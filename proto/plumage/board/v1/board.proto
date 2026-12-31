@@ -462,6 +462,9 @@ message ListItemsResponse {
   // The server's clock when it read the board, so clients can show ages without trusting their own.
   int64 now_ms = 1;
   repeated Item items = 2;
+  // Finished work taken off the board after its pull request was closed. A reopened pull request
+  // puts it back.
+  repeated string removed_after_closed_pull = 3;
 }
 
 message WatchBoardRequest {}
