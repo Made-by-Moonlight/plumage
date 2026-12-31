@@ -7,7 +7,7 @@ import '../frb_generated.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-// These functions are ignored because they are not marked as `pub`: `addable_dto`, `aerie_dto`, `count`, `failed`, `feature_dto`, `gate_detail`, `gate_who`, `gates_dto`, `kind_dto`, `project_dto`, `stop_dto`, `under_way_dto`
+// These functions are ignored because they are not marked as `pub`: `addable_dto`, `aerie_dto`, `count`, `failed`, `feature_dto`, `gate_detail`, `gate_who`, `gate_words`, `gates_dto`, `kind_dto`, `project_dto`, `stop_dto`, `under_way_dto`
 // These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`
 
 class AerieDto {
@@ -104,6 +104,9 @@ class FeatureDto {
   final Uint32List specChanges;
   final SignOffDto? signOff;
   final GateStopDto? gate;
+  final int pieces;
+  final int piecesMerged;
+  final int failedTries;
 
   const FeatureDto({
     required this.name,
@@ -116,6 +119,9 @@ class FeatureDto {
     required this.specChanges,
     this.signOff,
     this.gate,
+    required this.pieces,
+    required this.piecesMerged,
+    required this.failedTries,
   });
 
   @override
@@ -129,7 +135,10 @@ class FeatureDto {
       stretches.hashCode ^
       specChanges.hashCode ^
       signOff.hashCode ^
-      gate.hashCode;
+      gate.hashCode ^
+      pieces.hashCode ^
+      piecesMerged.hashCode ^
+      failedTries.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -145,7 +154,10 @@ class FeatureDto {
           stretches == other.stretches &&
           specChanges == other.specChanges &&
           signOff == other.signOff &&
-          gate == other.gate;
+          gate == other.gate &&
+          pieces == other.pieces &&
+          piecesMerged == other.piecesMerged &&
+          failedTries == other.failedTries;
 }
 
 class GateAddDto {
@@ -212,16 +224,19 @@ class GateDto {
 class GateStopDto {
   final int place;
   final String title;
+  final String words;
   final bool waitsForYou;
 
   const GateStopDto({
     required this.place,
     required this.title,
+    required this.words,
     required this.waitsForYou,
   });
 
   @override
-  int get hashCode => place.hashCode ^ title.hashCode ^ waitsForYou.hashCode;
+  int get hashCode =>
+      place.hashCode ^ title.hashCode ^ words.hashCode ^ waitsForYou.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -230,6 +245,7 @@ class GateStopDto {
           runtimeType == other.runtimeType &&
           place == other.place &&
           title == other.title &&
+          words == other.words &&
           waitsForYou == other.waitsForYou;
 }
 

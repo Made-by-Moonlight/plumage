@@ -1888,6 +1888,123 @@ mod board {
     }
 
     #[test]
+    fn work_only_waiting_for_checks_never_says_plumage_is_paused() {
+        let world = World::new();
+        world.add_here("served", Task::Work);
+        world.add_here("waiting", Task::Work);
+        assert_eq!(
+            assign_with_repos(&world, "wren", &["plumage"]).as_deref(),
+            Some("served")
+        );
+        world
+            .act("served", "wren", ClaimAction::AwaitChecks)
+            .unwrap();
+        let list = ListBoard {
+            store: &world.store,
+            clock: &world.clock,
+        };
+        let board = block_on(list.run()).unwrap();
+        assert_eq!(board.repo_gaps.get(&name("waiting")), None);
+        let get = GetItem {
+            store: &world.store,
+            clock: &world.clock,
+        };
+        let view = block_on(get.run(&name("waiting"))).unwrap();
+        assert_eq!(view.repo_gap, None);
+    }
+
+    #[test]
+    fn a_free_plume_that_asked_lately_gives_no_reason_after_its_work_is_given_up() {
+        let world = World::new();
+        world.add_here("served", Task::Work);
+        world.add_here("waiting", Task::Work);
+        assert_eq!(
+            assign_with_repos(&world, "wren", &["plumage"]).as_deref(),
+            Some("served")
+        );
+        world
+            .act(
+                "served",
+                "wren",
+                ClaimAction::Release(ReleaseReason::GaveUp),
+            )
+            .unwrap();
+        let list = ListBoard {
+            store: &world.store,
+            clock: &world.clock,
+        };
+        let board = block_on(list.run()).unwrap();
+        assert_eq!(board.repo_gaps.get(&name("waiting")), None);
+        let get = GetItem {
+            store: &world.store,
+            clock: &world.clock,
+        };
+        let view = block_on(get.run(&name("waiting"))).unwrap();
+        assert_eq!(view.repo_gap, None);
+    }
+
+    #[test]
+    fn a_free_plume_that_asked_lately_gives_no_reason_when_its_other_work_waits_for_checks() {
+        let world = World::new();
+        world.add_here("served", Task::Work);
+        world.add_here("waiting", Task::Work);
+        assert_eq!(
+            assign_with_repos(&world, "wren", &["plumage"]).as_deref(),
+            Some("served")
+        );
+        world
+            .act("served", "wren", ClaimAction::AwaitChecks)
+            .unwrap();
+        let list = ListBoard {
+            store: &world.store,
+            clock: &world.clock,
+        };
+        let board = block_on(list.run()).unwrap();
+        assert_eq!(board.repo_gaps.get(&name("waiting")), None);
+        let get = GetItem {
+            store: &world.store,
+            clock: &world.clock,
+        };
+        let view = block_on(get.run(&name("waiting"))).unwrap();
+        assert_eq!(view.repo_gap, None);
+    }
+
+    #[test]
+    fn work_waiting_for_checks_beside_really_paused_work_still_says_plumage_is_paused() {
+        let world = World::new();
+        world.add_here("served", Task::Work);
+        world.add_here("held", Task::Work);
+        let checking = assign_with_repos(&world, "wren", &["plumage"]).unwrap();
+        let pausing = assign_with_repos(&world, "lark", &["plumage"]).unwrap();
+        assert_ne!(checking, pausing);
+        world.add_here("waiting", Task::Work);
+        world
+            .act(&checking, "wren", ClaimAction::AwaitChecks)
+            .unwrap();
+        let list = ListBoard {
+            store: &world.store,
+            clock: &world.clock,
+        };
+        let get = GetItem {
+            store: &world.store,
+            clock: &world.clock,
+        };
+        let board = block_on(list.run()).unwrap();
+        assert_eq!(
+            board.repo_gaps.get(&name("waiting")),
+            Some(&RepoGap::Busy { paused: false })
+        );
+        world.act(&pausing, "lark", ClaimAction::Pause).unwrap();
+        let board = block_on(list.run()).unwrap();
+        assert_eq!(
+            board.repo_gaps.get(&name("waiting")),
+            Some(&RepoGap::Busy { paused: true })
+        );
+        let view = block_on(get.run(&name("waiting"))).unwrap();
+        assert_eq!(view.repo_gap, Some(RepoGap::Busy { paused: true }));
+    }
+
+    #[test]
     fn an_open_item_names_only_the_repo_no_machine_has_when_others_are_busy() {
         let world = World::new();
         world.add_here("served", Task::Work);
