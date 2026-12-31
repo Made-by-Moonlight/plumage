@@ -208,6 +208,7 @@ impl<P: RoostPorts> Known<P> {
         let last = self.disk.as_ref().and_then(|disk| disk.cleaned_at);
         self.disk = Some(DiskUse {
             used: trimmed.size,
+            in_progress: trimmed.in_progress,
             limit,
             cleaned_at: if trimmed.cleared > 0 { Some(now) } else { last },
         });

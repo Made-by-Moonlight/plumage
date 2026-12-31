@@ -46,6 +46,11 @@ impl GitWorkspaces {
         let mut size: u64 = all.iter().map(|used| used.size).sum();
         let strangers = all.iter().flat_map(|used| used.strangers.clone()).collect();
         all.sort_by_key(|used| used.touched_at);
+        let in_progress = all
+            .iter()
+            .filter(|used| held.contains(&used.folder))
+            .map(|used| used.size)
+            .sum();
         all.retain(|used| !held.contains(&used.folder));
         let mut cleared = 0;
         let mut failed: Vec<PathBuf> = Vec::new();
@@ -75,6 +80,7 @@ impl GitWorkspaces {
         Ok(Trimmed {
             cleared,
             size,
+            in_progress,
             failed,
             strangers,
         })

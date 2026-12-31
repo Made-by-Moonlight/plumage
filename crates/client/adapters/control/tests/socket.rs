@@ -115,6 +115,7 @@ mod socket {
             enforcement: Some(Enforcement::NotEnforced("no cgroups".to_owned())),
             disk: Some(DiskUse {
                 used: 3_000,
+                in_progress: 1_000,
                 limit: 20_000,
                 cleaned_at: Some(UnixMillis::new(7)),
             }),

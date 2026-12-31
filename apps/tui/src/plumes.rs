@@ -860,10 +860,11 @@ mod tests {
         let taking = RoostStatus {
             disk: Some(plumage_client_app::DiskUse {
                 used: 3 * 1024 * 1024 * 1024 + 512 * 1024 * 1024,
+                in_progress: 1024 * 1024 * 1024,
                 limit: 20 * 1024 * 1024 * 1024,
                 cleaned_at: Some(UnixMillis::new(1_000)),
             }),
-            ..empty
+            ..empty.clone()
         };
         let words = plumes_text(
             &taking,
@@ -875,6 +876,30 @@ mod tests {
         assert!(
             words.starts_with(
                 "workspaces take 3.5 GiB of the 20.0 GiB they may; build output last removed 10 min ago"
+            ),
+            "{words}"
+        );
+        assert!(!words.contains("work in progress alone"), "{words}");
+
+        let crowded = RoostStatus {
+            disk: Some(plumage_client_app::DiskUse {
+                used: 69 * 1024 * 1024 * 1024,
+                in_progress: 21 * 1024 * 1024 * 1024,
+                limit: 20 * 1024 * 1024 * 1024,
+                cleaned_at: None,
+            }),
+            ..empty
+        };
+        let words = plumes_text(
+            &crowded,
+            &BTreeMap::new(),
+            &[],
+            None,
+            UnixMillis::new(601_000),
+        );
+        assert!(
+            words.contains(
+                "no build output removed yet; work in progress alone takes 21.0 GiB, more than they may"
             ),
             "{words}"
         );
