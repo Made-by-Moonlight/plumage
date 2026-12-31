@@ -96,6 +96,10 @@ jobs:
           merge-multiple: true
       - name: Install what the Linux app needs and a screen to show it on
         run: sudo apt-get update && sudo apt-get install --yes libegl1 libgl1-mesa-dri libgles2 libgtk-3-0 xvfb
+      - name: Let the roost sandbox its agents with bubblewrap
+        run: |
+          sudo apt-get install --yes bubblewrap
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
       - name: Install and run the packages with Homebrew
         run: |
           set -euo pipefail

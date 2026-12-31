@@ -61,7 +61,9 @@ pub enum RunError {
     Workspaces(#[source] io::Error),
     #[error("there is no home folder to find the harnesses' logins in; set HOME")]
     NoUserHome,
-    #[error("agents and checks cannot be confined on this machine, and they do not run without it")]
+    #[error(
+        "agents and checks cannot be confined on this machine, and they do not run without it; on Linux install bubblewrap and allow user namespaces"
+    )]
     Unconfined(#[source] SandboxError),
     #[error("did not start, so that nothing is lost")]
     Records(#[source] LoadRecordError),
