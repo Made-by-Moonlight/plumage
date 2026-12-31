@@ -6,7 +6,7 @@ mod socket {
     use std::sync::{Arc, Mutex};
 
     use plumage_client_app::{
-        ChosenIdentity, Doing, Enforcement, GitIdentity, HarnessMissing, IdentitySource,
+        ChosenIdentity, DiskUse, Doing, Enforcement, GitIdentity, HarnessMissing, IdentitySource,
         PlumeSetup, PlumeStatus, RemoteAddress, Removed, RepoSource, ResourceLimit, Role,
         RoostControl, RoostControlError, RoostStatus, ToolCall, ToolKind, ToolStatus, Toolchain,
         Transcript, UnsavedWork, WaitingWork, full_reason,
@@ -113,6 +113,11 @@ mod socket {
             work_limit: NonZeroU32::new(2),
             resource_limit: Some(resources(4, 8192)),
             enforcement: Some(Enforcement::NotEnforced("no cgroups".to_owned())),
+            disk: Some(DiskUse {
+                used: 3_000,
+                limit: 20_000,
+                cleaned_at: Some(UnixMillis::new(7)),
+            }),
             identity: Some(GitIdentity::parse("Roost", "roost@example.com").unwrap()),
             repos: vec![
                 RepoSource {

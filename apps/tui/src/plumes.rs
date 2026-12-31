@@ -140,6 +140,9 @@ fn plumes_text(
             identity.words()
         ));
     }
+    if let Some(disk) = &roost.disk {
+        lines.push(disk.words(now));
+    }
     lines.extend(roost.advice.iter().cloned());
     if roost.plumes.is_empty() {
         lines.push("no plumes here yet; add one with `plumage spawn`".to_owned());
@@ -815,6 +818,7 @@ mod tests {
             work_limit: None,
             resource_limit: None,
             enforcement: None,
+            disk: None,
             identity: Some(GitIdentity::parse("Roost", "roost@example.com").unwrap()),
             repos: repos(),
         };
@@ -825,6 +829,15 @@ mod tests {
             None,
             UnixMillis::new(1_000)
         ));
+        insta::assert_snapshot!(repos_text(&running), @"
+        plumage                  https://kit:***@example.com/plumage.git
+            check: just check
+            check: just test
+        ");
+    }
+
+    #[test]
+    fn says_what_is_missing_and_what_the_workspaces_take_of_what_they_may() {
         let empty = RoostStatus {
             designer: None,
             paused: None,
@@ -834,6 +847,7 @@ mod tests {
             work_limit: None,
             resource_limit: None,
             enforcement: None,
+            disk: None,
             identity: None,
             repos: Vec::new(),
         };
@@ -842,12 +856,28 @@ mod tests {
         no plumes here yet; add one with `plumage spawn`
         no repos here yet; add one with `plumage repo add NAME REMOTE`
         ");
-        insta::assert_snapshot!(repos_text(&running), @"
-        plumage                  https://kit:***@example.com/plumage.git
-            check: just check
-            check: just test
-        ");
         insta::assert_snapshot!(repos_text(&empty), @"no repos here yet; add one with `plumage repo add NAME REMOTE`");
+        let taking = RoostStatus {
+            disk: Some(plumage_client_app::DiskUse {
+                used: 3 * 1024 * 1024 * 1024 + 512 * 1024 * 1024,
+                limit: 20 * 1024 * 1024 * 1024,
+                cleaned_at: Some(UnixMillis::new(1_000)),
+            }),
+            ..empty
+        };
+        let words = plumes_text(
+            &taking,
+            &BTreeMap::new(),
+            &[],
+            None,
+            UnixMillis::new(601_000),
+        );
+        assert!(
+            words.starts_with(
+                "workspaces take 3.5 GiB of the 20.0 GiB they may; build output last removed 10 min ago"
+            ),
+            "{words}"
+        );
     }
 
     #[test]
@@ -875,6 +905,7 @@ mod tests {
             work_limit: None,
             resource_limit: None,
             enforcement: None,
+            disk: None,
             identity: None,
             repos: Vec::new(),
         };
@@ -946,6 +977,7 @@ mod tests {
             work_limit: None,
             resource_limit: None,
             enforcement: None,
+            disk: None,
             identity: None,
             repos: repos(),
         };
@@ -987,6 +1019,7 @@ mod tests {
             work_limit,
             resource_limit: None,
             enforcement: None,
+            disk: None,
             identity: None,
             repos: Vec::new(),
         };
@@ -1026,6 +1059,7 @@ mod tests {
             work_limit: None,
             resource_limit: None,
             enforcement: None,
+            disk: None,
             identity,
             repos: Vec::new(),
         };
@@ -1067,6 +1101,7 @@ mod tests {
             work_limit: None,
             resource_limit: None,
             enforcement: None,
+            disk: None,
             identity: None,
             repos: repos(),
         };
@@ -1112,6 +1147,7 @@ mod tests {
             work_limit: None,
             resource_limit: None,
             enforcement: None,
+            disk: None,
             identity: None,
             repos: repos(),
         };
@@ -1163,6 +1199,7 @@ mod tests {
             work_limit: None,
             resource_limit: None,
             enforcement: None,
+            disk: None,
             identity: None,
             repos: repos(),
         };

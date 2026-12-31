@@ -5,12 +5,12 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use plumage_client_app::{
     Changes, CheckoutError, CheckoutOrder, CleanError, DeleteBranchError, DesignOrder,
-    DiscardError, Freshness, GitIdentity, InspectError, Leftovers, Mergeability, MergeabilityError,
-    Opening, Picture, Place, PrepareError, Prepared, PublishError, Published, Reach, ReachError,
-    ReadOrder, Reading, ReadingOrder, RemoteAddress, ReplayError, ReplayOrder, Replayed,
-    RepoProblem, RepoSource, ResumeError, Resumed, Review, ReviewError, ReviewOrder, SaveError,
-    Saved, SavedKind, SavedWork, SharedCopy, StartFrom, Submitted, Toolchain, Trimmed, UnsavedWork,
-    WorkOrder, Workspaces,
+    DiscardError, DiskSpace, Freshness, GitIdentity, InspectError, Leftovers, Mergeability,
+    MergeabilityError, Opening, Picture, Place, PrepareError, Prepared, PublishError, Published,
+    Reach, ReachError, ReadOrder, Reading, ReadingOrder, RemoteAddress, ReplayError, ReplayOrder,
+    Replayed, RepoProblem, RepoSource, ResumeError, Resumed, Review, ReviewError, ReviewOrder,
+    SaveError, Saved, SavedKind, SavedWork, SharedCopy, StartFrom, Submitted, Toolchain, Trimmed,
+    UnsavedWork, WorkOrder, Workspaces,
 };
 use plumage_kernel::{BranchName, CommitId, Craft, Fault, ItemName, Line, PlumeName, RepoName};
 
@@ -97,8 +97,12 @@ struct World {
     discard_failures: VecDeque<DiscardError>,
     copy_failures: VecDeque<DiscardError>,
     clean_failures: VecDeque<CleanError>,
+    trim_failures: VecDeque<CleanError>,
     cleaned: Vec<Place>,
     trims: Vec<(u64, Vec<Place>)>,
+    trimmed: VecDeque<Trimmed>,
+    space: Option<DiskSpace>,
+    space_after_trim: Option<DiskSpace>,
     machine: Option<GitIdentity>,
     identities: HashMap<PlumeName, GitIdentity>,
     crafts: HashMap<PlumeName, Craft>,
@@ -663,6 +667,22 @@ impl FakeWorkspaces {
         self.world().clean_failures.push_back(error);
     }
 
+    pub fn next_trim_leaves(&self, trimmed: Trimmed) {
+        self.world().trimmed.push_back(trimmed);
+    }
+
+    pub fn set_space(&self, space: DiskSpace) {
+        self.world().space = Some(space);
+    }
+
+    pub fn set_space_after_cleaning(&self, space: DiskSpace) {
+        self.world().space_after_trim = Some(space);
+    }
+
+    pub fn fail_next_trim(&self, error: CleanError) {
+        self.world().trim_failures.push_back(error);
+    }
+
     pub fn cleaned(&self) -> Vec<Place> {
         self.world().cleaned.clone()
     }
@@ -674,6 +694,12 @@ impl FakeWorkspaces {
     pub fn write_in_every_desk(&self, file: &str, text: &str) {
         for desk in self.world().desks.values_mut() {
             desk.files.insert(file.to_owned(), text.to_owned());
+        }
+    }
+
+    pub fn hold_work_in_every_desk(&self, item: Option<&ItemName>) {
+        for desk in self.world().desks.values_mut() {
+            desk.used_for = item.map_or(Use::Nothing, |item| Use::Work(item.clone()));
         }
     }
 
@@ -1496,16 +1522,22 @@ impl Workspaces for FakeWorkspaces {
         let mut world = self.world();
         world.calls.push("trim");
         world.trims.push((limit, busy.to_vec()));
-        let answer = world.clean_failures.pop_front().map_or(
-            Ok(Trimmed {
-                cleared: 0,
-                size: 0,
-                failed: 0,
-                strangers: Vec::new(),
-            }),
-            Err,
-        );
+        if let (0, Some(after)) = (limit, world.space_after_trim) {
+            world.space = Some(after);
+        }
+        let next = world.trimmed.pop_front().unwrap_or(Trimmed {
+            cleared: 0,
+            size: 0,
+            failed: Vec::new(),
+            strangers: Vec::new(),
+        });
+        let answer = world.trim_failures.pop_front().map_or(Ok(next), Err);
         ready(answer)
+    }
+
+    fn disk_space(&self) -> impl Future<Output = Result<DiskSpace, CleanError>> + Send {
+        let world = self.world();
+        ready(Ok(world.space.unwrap_or(DiskSpace { free: 1, total: 1 })))
     }
 
     fn machine_identity(&self) -> impl Future<Output = Option<GitIdentity>> + Send {
