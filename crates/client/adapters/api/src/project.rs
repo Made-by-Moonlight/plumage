@@ -1,16 +1,16 @@
 use plumage_client_app::{
-    Accepted, Archival, Assignee, IdeaSourceView, IdeaView, OpenWork, OtherWork, ProjectApi,
-    ProjectApiError, ProjectGates, ProjectIdeas, ProjectList, ProjectOpen, ProjectView, Proposing,
-    Suspended, WorkBrief,
+    Accepted, Archival, Assignee, IdeaSourceView, IdeaView, OpenWork, OtherWork, ProjectAerie,
+    ProjectApi, ProjectApiError, ProjectGates, ProjectIdeas, ProjectList, ProjectOpen, ProjectView,
+    Proposing, Suspended, WorkBrief,
 };
 use plumage_kernel::{
-    AnswerText, BuiltDifferently, ChatFiling, ChatImage, ChatMessage, ChatProposal, CheckCommand,
-    DesignPreview, DesignVersion, DraftItem, Fault, FeatureItem, GateChange, GateRecord, Given,
-    Giver, Handled, IdeaHost, IdeaLevel, ItemName, KeptDesign, Line, MergeGates, NamedWork,
-    Outcome, PlumeName, Preview, PreviewFailure, Previewed, Project, ProjectId, ProposalId, Prose,
-    QuestionId, RepoName, SentItem, Settlement, SignOff, Spec, SpecCause, SpecLine, SpecLineId,
-    SpecWording, Suspension, Title, Told, TrackerName, UnixMillis, Work, WorkId, WorkIdeas,
-    WorkRef, WorkState, WorkWait, WorkWaits,
+    AerieAct, AerieKind, AerieSwitches, AnswerText, BuiltDifferently, ChatFiling, ChatImage,
+    ChatMessage, ChatProposal, CheckCommand, DesignPreview, DesignVersion, DraftItem, Fault,
+    FeatureItem, GateChange, GateRecord, Given, Giver, Handled, IdeaHost, IdeaLevel, ItemName,
+    KeptDesign, Line, MergeGates, NamedWork, Outcome, PlumeName, Preview, PreviewFailure,
+    Previewed, Project, ProjectId, ProposalId, Prose, QuestionId, RepoName, SentItem, Settlement,
+    SignOff, Spec, SpecCause, SpecLine, SpecLineId, SpecWording, Suspension, Title, Told,
+    TrackerName, UnixMillis, Work, WorkId, WorkIdeas, WorkRef, WorkState, WorkWait, WorkWaits,
 };
 use plumage_protocol::brain::v1::FeatureItem as BrainFeatureItem;
 use plumage_protocol::project::v1 as pb;
@@ -25,6 +25,27 @@ use crate::wire::{
 
 fn unreadable(error: WireError) -> ProjectApiError {
     ProjectApiError::BadResponse(Fault::new(error))
+}
+
+fn aerie_acts(sent: &[pb::AerieAct]) -> Result<Vec<AerieAct>, WireError> {
+    sent.iter()
+        .map(|act| {
+            Ok(AerieAct {
+                kind: wire::aerie_kind("act.kind", &act.kind)?,
+                at: UnixMillis::new(act.at_ms),
+                woken_by: text("act.woken_by", Line::parse)(&act.woken_by)?,
+                did: text("act.did", Line::parse)(&act.did)?,
+                why: text("act.why", Line::parse)(&act.why)?,
+            })
+        })
+        .collect()
+}
+
+fn aerie_switches(sent: &[String]) -> Result<AerieSwitches, WireError> {
+    sent.iter()
+        .map(|slug| wire::aerie_kind("turned_off", slug))
+        .collect::<Result<Vec<_>, _>>()
+        .map(AerieSwitches::turned_off)
 }
 
 fn gate_records(sent: &[pb::GateChangeRecord]) -> Result<Vec<GateRecord>, WireError> {
@@ -1362,6 +1383,66 @@ impl ProjectApi for GrpcBoardApi {
             .map(wire::suspension)
             .transpose()
             .map_err(unreadable)
+    }
+
+    async fn read_aerie(&self, project: &ProjectId) -> Result<ProjectAerie, ProjectApiError> {
+        let response = self
+            .project
+            .clone()
+            .read_aerie(pb::ReadAerieRequest {
+                project: project.to_string(),
+            })
+            .await
+            .map_err(into_project_error)?
+            .into_inner();
+        Ok(ProjectAerie {
+            switches: aerie_switches(&response.turned_off).map_err(unreadable)?,
+            acts: aerie_acts(&response.acts).map_err(unreadable)?,
+        })
+    }
+
+    async fn set_aerie_allowed(
+        &self,
+        project: &ProjectId,
+        kind: AerieKind,
+        allowed: bool,
+        by: &PlumeName,
+    ) -> Result<AerieSwitches, ProjectApiError> {
+        let response = self
+            .project
+            .clone()
+            .set_aerie_allowed(pb::SetAerieAllowedRequest {
+                project: project.to_string(),
+                by: by.to_string(),
+                kind: kind.slug().to_owned(),
+                allowed,
+            })
+            .await
+            .map_err(into_project_error)?
+            .into_inner();
+        aerie_switches(&response.turned_off).map_err(unreadable)
+    }
+
+    async fn record_aerie_act(
+        &self,
+        project: &ProjectId,
+        act: &AerieAct,
+    ) -> Result<(), ProjectApiError> {
+        self.project
+            .clone()
+            .record_aerie_act(pb::RecordAerieActRequest {
+                project: project.to_string(),
+                act: Some(pb::AerieAct {
+                    kind: act.kind.slug().to_owned(),
+                    at_ms: act.at.get(),
+                    woken_by: act.woken_by.as_str().to_owned(),
+                    did: act.did.as_str().to_owned(),
+                    why: act.why.as_str().to_owned(),
+                }),
+            })
+            .await
+            .map(|_done| ())
+            .map_err(into_project_error)
     }
 
     async fn item_merge_gates(&self, item: &ItemName) -> Result<MergeGates, ProjectApiError> {

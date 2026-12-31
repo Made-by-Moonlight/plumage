@@ -19,7 +19,7 @@ use plumage_kernel::{ItemCost, ItemName, PlumeName, RepoName, Title, UnixMillis}
 
 use crate::{PlumeCommand, RepoCommand, SpawnArgs};
 
-fn now() -> UnixMillis {
+pub(crate) fn now() -> UnixMillis {
     let since = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .unwrap_or_default();

@@ -1,3 +1,4 @@
+mod aerie;
 mod age;
 mod atlas;
 mod board;
@@ -22,6 +23,7 @@ mod standing;
 mod stored_data;
 mod under_way;
 
+pub use aerie::{AerieRow, AerieSwitch, AerieView};
 pub use age::{age_label, span_label};
 pub use atlas::{Area, AreaGraph, AreaLink, FOCUS_REACH, Focus, Neighbour, PLUME_PRESENT};
 pub use board::{
