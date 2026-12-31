@@ -218,6 +218,23 @@ mod checks {
         assert!(!folder.path().join("ran").exists());
     }
 
+    #[tokio::test]
+    async fn a_check_that_ran_out_of_space_did_not_fail_the_work() {
+        let folder = TempDir::new().unwrap();
+        let checks = ShellChecks::new(LIMITS);
+        for says in ["No space left on device", "Disk quota exceeded"] {
+            let order = order(&format!("echo '{says}' >&2; exit 1"), folder.path(), SOON);
+            let ran = checks.run(&order, Arc::new(())).await;
+            assert!(matches!(ran, Err(RunCheckError::NoSpace { .. })), "{says}");
+        }
+        let failed = order("echo 'a real failure'; exit 1", folder.path(), SOON);
+        let ran = checks.run(&failed, Arc::new(())).await.unwrap();
+        assert_eq!(ran.end, CheckEnd::Exited(1));
+        let passed = order("echo 'no space left on device'", folder.path(), SOON);
+        let ran = checks.run(&passed, Arc::new(())).await.unwrap();
+        assert_eq!(ran.end, CheckEnd::Exited(0));
+    }
+
     #[test]
     fn a_check_sees_none_of_plumages_own_variables() {
         let test = std::env::current_exe().unwrap();

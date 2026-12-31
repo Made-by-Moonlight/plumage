@@ -4565,13 +4565,14 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   PlumesDto dco_decode_plumes_dto(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 4)
-      throw Exception('unexpected arr length: expect 4 but see ${arr.length}');
+    if (arr.length != 5)
+      throw Exception('unexpected arr length: expect 5 but see ${arr.length}');
     return PlumesDto(
       paused: dco_decode_opt_String(arr[0]),
       plumes: dco_decode_list_plume_row_dto(arr[1]),
       here: dco_decode_bool(arr[2]),
       limit: dco_decode_opt_box_autoadd_u_32(arr[3]),
+      disk: dco_decode_opt_String(arr[4]),
     );
   }
 
@@ -7631,11 +7632,13 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_plumes = sse_decode_list_plume_row_dto(deserializer);
     var var_here = sse_decode_bool(deserializer);
     var var_limit = sse_decode_opt_box_autoadd_u_32(deserializer);
+    var var_disk = sse_decode_opt_String(deserializer);
     return PlumesDto(
       paused: var_paused,
       plumes: var_plumes,
       here: var_here,
       limit: var_limit,
+      disk: var_disk,
     );
   }
 
@@ -10321,6 +10324,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_list_plume_row_dto(self.plumes, serializer);
     sse_encode_bool(self.here, serializer);
     sse_encode_opt_box_autoadd_u_32(self.limit, serializer);
+    sse_encode_opt_String(self.disk, serializer);
   }
 
   @protected

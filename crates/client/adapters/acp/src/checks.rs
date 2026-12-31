@@ -22,6 +22,7 @@ use crate::lookup::ProgramsOnPath;
 
 const OWN_VARIABLES: &str = "PLUMAGE_";
 const KEPT_BYTES: usize = 1 << 20;
+const WITHOUT_ROOM: [&str; 2] = ["no space left on device", "disk quota exceeded"];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct CheckLimits {
@@ -57,6 +58,11 @@ fn cannot(source: impl std::error::Error + Send + Sync + 'static) -> RunCheckErr
     RunCheckError::CannotLaunch(Fault::new(source))
 }
 
+fn says_no_room(printed: &[u8]) -> bool {
+    let text = String::from_utf8_lossy(printed).to_lowercase();
+    WITHOUT_ROOM.iter().any(|phrase| text.contains(phrase))
+}
+
 fn end_of(status: ExitStatus) -> CheckEnd {
     match (status.code(), status.signal()) {
         (Some(code), _) => CheckEnd::Exited(code),
@@ -69,9 +75,13 @@ impl ShellChecks {
         Self { limits }
     }
 
-    fn look_for_space(&self, folder: &Path) -> Result<(), RunCheckError> {
+    fn space_left(folder: &Path) -> Result<u64, RunCheckError> {
         let disk = rustix::fs::statvfs(folder).map_err(cannot)?;
-        let left = disk.f_bavail.saturating_mul(disk.f_frsize);
+        Ok(disk.f_bavail.saturating_mul(disk.f_frsize))
+    }
+
+    fn look_for_space(&self, folder: &Path) -> Result<(), RunCheckError> {
+        let left = Self::space_left(folder)?;
         if left < self.limits.least_space {
             return Err(RunCheckError::NoSpace { left });
         }
@@ -144,9 +154,12 @@ impl CheckRunner for ShellChecks {
         if end != CheckEnd::Exited(0) {
             self.look_for_space(&order.folder)?;
         }
-        Ok(CheckOutcome {
-            end,
-            printed: printed.read().await,
-        })
+        let printed = printed.read().await;
+        if end != CheckEnd::Exited(0) && says_no_room(&printed) {
+            return Err(RunCheckError::NoSpace {
+                left: Self::space_left(&order.folder)?,
+            });
+        }
+        Ok(CheckOutcome { end, printed })
     }
 }
