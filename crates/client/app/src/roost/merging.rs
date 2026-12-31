@@ -169,7 +169,10 @@ impl<P: RoostPorts> Desk<P> {
         built: (&RepoSource, &CommitId),
     ) -> Result<(), Trouble> {
         match landing {
-            Landing::Merged(_) => {
+            Landing::Merged(landed) => {
+                if let Some(commit) = landed {
+                    self.watch_release(work, built.0, &commit);
+                }
                 self.merge_landed(work, built.0, built.1).await?;
                 self.close_pulls_after_a_merge().await?;
                 self.over(judged)
@@ -709,6 +712,16 @@ impl<P: RoostPorts> Desk<P> {
         source: &RepoSource,
         cards: &[Card],
     ) -> Result<(), Trouble> {
+        let landed = self
+            .ports
+            .forge()
+            .find(source, &BranchName::for_item(work))
+            .await
+            .map_err(opened)?
+            .and_then(|pull| pull.merge_commit);
+        if let Some(commit) = landed {
+            self.watch_release(work, source, &commit);
+        }
         let Some(verification) = passing_verification(work, cards) else {
             return self.merge_settled(work).await;
         };

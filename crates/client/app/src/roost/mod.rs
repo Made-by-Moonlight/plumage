@@ -13,6 +13,7 @@ mod ports;
 mod previewing;
 mod pulling;
 mod record;
+mod releasing;
 mod removal;
 mod resources;
 mod roster;

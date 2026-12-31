@@ -12,7 +12,8 @@ use plumage_kernel::{
 use super::*;
 
 const CHECK: &str = "just test";
-const GUARDED_RULES: &str = "[guarded]\npaths = [\n  \"tools/\",\n  \"Cargo.toml\",\n]\n";
+pub(super) const GUARDED_RULES: &str =
+    "[guarded]\npaths = [\n  \"tools/\",\n  \"Cargo.toml\",\n]\n";
 
 fn branch() -> BranchName {
     BranchName::for_item(&name("a"))

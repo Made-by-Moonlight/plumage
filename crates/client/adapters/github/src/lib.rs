@@ -11,7 +11,7 @@ use std::time::Duration;
 
 use plumage_client_app::{
     CiState, FailedCheck, Forge, HostLogin, HostUnfit, MergeError, MergeMethod,
-    OpenPullRequestError, PullRequest, PullState, ReadCiError, RepoSource, Toolchain,
+    OpenPullRequestError, PullRequest, PullState, ReadCiError, ReleaseRun, RepoSource, Toolchain,
 };
 use plumage_client_domain::{excerpt_of, is_semantic};
 use plumage_kernel::{BranchName, CommitId, Fault};
@@ -21,7 +21,8 @@ use crate::gh::{ApiErrorDetail, GhCli, GhFailure};
 use crate::remote::{GITHUB, Repository, SSH_HOST};
 use crate::wire::{
     Annotation, CheckRun, CheckRunsResponse, CombinedStatus, Count, JobDetail, MergeResponse,
-    PullRequestSummary, RepositoryInfo, aggregate_ci, decode_json, has_no_runner_annotation,
+    PullRequestSummary, RepositoryInfo, WorkflowRunsResponse, aggregate_ci, decode_json,
+    has_no_runner_annotation,
 };
 
 #[derive(Debug, Clone)]
@@ -690,6 +691,26 @@ impl Forge for GithubForge {
                 .map_err(|failure| map_ci_failure(failure, commit))?;
         }
         Ok(())
+    }
+
+    async fn release_at(
+        &self,
+        repo: &RepoSource,
+        commit: &CommitId,
+    ) -> Result<Option<ReleaseRun>, ReadCiError> {
+        let parsed = Repository::parse(&repo.remote).map_err(ci_unavailable)?;
+        let endpoint = format!(
+            "{}/actions/runs?head_sha={commit}&event=push&per_page=100",
+            parsed.api_prefix()
+        );
+        let stdout = self
+            .gh
+            .api(&parsed.host, &endpoint, ["-X", "GET", endpoint.as_str()])
+            .await
+            .map_err(|failure| map_ci_failure(failure, commit))?;
+        let found: WorkflowRunsResponse =
+            decode_json(&endpoint, &stdout).map_err(ci_unavailable)?;
+        Ok(found.release())
     }
 
     async fn merge(

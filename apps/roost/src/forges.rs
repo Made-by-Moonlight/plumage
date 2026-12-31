@@ -3,8 +3,8 @@ use std::sync::{Mutex, PoisonError};
 
 use plumage_client_app::{
     CiState, FailedCheck, Forge, HostLogin, HostUnfit, MergeError, MergeMethod,
-    OpenPullRequestError, PullRequest, PullState, ReadCiError, RemoteAddress, RepoSource,
-    Toolchain,
+    OpenPullRequestError, PullRequest, PullState, ReadCiError, ReleaseRun, RemoteAddress,
+    RepoSource, Toolchain,
 };
 use plumage_client_github::GithubForge;
 use plumage_client_gitlab::GitlabForge;
@@ -231,6 +231,17 @@ impl Forge for Forges {
         match self.kind_of(&repo.remote).await.map_err(no_reading)? {
             Kind::GitHub => self.github.failures_at(repo, commit).await,
             Kind::GitLab => self.gitlab.failures_at(repo, commit).await,
+        }
+    }
+
+    async fn release_at(
+        &self,
+        repo: &RepoSource,
+        commit: &CommitId,
+    ) -> Result<Option<ReleaseRun>, ReadCiError> {
+        match self.kind_of(&repo.remote).await.map_err(no_reading)? {
+            Kind::GitHub => self.github.release_at(repo, commit).await,
+            Kind::GitLab => self.gitlab.release_at(repo, commit).await,
         }
     }
 

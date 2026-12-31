@@ -61,6 +61,25 @@ pub struct FailedCheck {
     pub log_tail: Vec<String>,
 }
 
+/// How the release workflow's run on one commit of the default branch stands.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ReleaseState {
+    /// It has not finished, or has not started.
+    Running,
+    Passed,
+    /// It ended without a release, whatever the reason: a failed job, a time out, a cancel.
+    Failed,
+}
+
+/// The release workflow's run on one commit, as the forge says it is now. A run that is started
+/// again keeps its link and shows the state of its latest attempt.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ReleaseRun {
+    pub state: ReleaseState,
+    /// Where a person sees the run.
+    pub url: String,
+}
+
 /// A pull request could not be found or opened.
 #[derive(Debug, thiserror::Error)]
 pub enum OpenPullRequestError {
@@ -203,6 +222,15 @@ pub trait Forge: Send + Sync {
         repo: &RepoSource,
         commit: &CommitId,
     ) -> impl Future<Output = Result<(), ReadCiError>> + Send;
+
+    /// The run of the repo's release workflow on this commit of the default branch. `None` where
+    /// the repo has no release workflow, the forge has none, or no run of it has been seen on the
+    /// commit, which is not an error.
+    fn release_at(
+        &self,
+        repo: &RepoSource,
+        commit: &CommitId,
+    ) -> impl Future<Output = Result<Option<ReleaseRun>, ReadCiError>> + Send;
 
     /// Merges the pull request by `method`, with a merge commit only where the repo makes one of
     /// every merge. Only if the branch is still at `head`. Returns the commit the default branch is now at.

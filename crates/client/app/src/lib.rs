@@ -62,7 +62,7 @@ pub use feature_page::{FeaturePageActions, LoadFeatureError};
 pub use folds::{ThreadFolds, ThreadFoldsError};
 pub use forge::{
     CiState, FailedCheck, Forge, HostLogin, MergeError, MergeMethod, OpenPullRequestError,
-    PullRequest, PullState, ReadCiError,
+    PullRequest, PullState, ReadCiError, ReleaseRun, ReleaseState,
 };
 pub use harness::{
     ASKED_BY_VARIABLE, CommandAccess, DESIGNER_VARIABLE, EnvVar, HOME_VARIABLE, HarnessDefinition,

@@ -10,8 +10,8 @@ use plumage_client_app::{
 };
 use plumage_kernel::{
     AerieAct, AerieKind, AerieSwitches, Awaited, BuiltDifferently, ChatFiling, ChatImage,
-    ChatMessage, ChatProposal, Decision, DesignPreview, DesignVersion, DraftItem, Fault,
-    GateChange, GateRecord, Handled, IdeaHost, IdeaLevel, ItemName, KeptDesign, Line,
+    ChatMessage, ChatProposal, Decision, DecisionId, DesignPreview, DesignVersion, DraftItem,
+    Fault, GateChange, GateRecord, Handled, IdeaHost, IdeaLevel, ItemName, KeptDesign, Line,
     MOST_AERIE_ACTS, MergeGates, NamedWork, PlumeName, Previewed, Project, ProjectId, ProposalId,
     Prose, Recorded, ReplyHold, SentItem, Settlement, SignOff, Spec, SpecCause, SpecLine,
     SpecLineId, SpecWording, Suspension, Title, TrackerName, Work, WorkId, WorkIdeas, WorkRef,
@@ -319,6 +319,59 @@ impl FakeProjectApi {
         self.state()
             .item_projects
             .push((item.clone(), project.clone()));
+    }
+
+    pub fn item_sent_from(
+        &self,
+        project: &ProjectId,
+        work: &WorkId,
+        item: &ItemName,
+    ) -> Result<(), ProjectApiError> {
+        fn bad(error: impl std::error::Error + Send + Sync + 'static) -> ProjectApiError {
+            ProjectApiError::BadResponse(Fault::new(error))
+        }
+        let mut state = self.state();
+        state.item_projects.push((item.clone(), project.clone()));
+        if state.work_mut(project, work).is_err() {
+            state.work.push(Work {
+                id: work.clone(),
+                project: project.clone(),
+                label: Title::parse("A thread").map_err(bad)?,
+                state: WorkState::Open,
+                waiting: None,
+                archived: false,
+                awaited: None,
+            });
+        }
+        let mut ideas = state
+            .ideas
+            .iter()
+            .find(|(owner, ideas)| owner == project && &ideas.work == work)
+            .map_or_else(|| WorkIdeas::none(work), |(_, ideas)| ideas.clone());
+        let at = state.clock.now();
+        ideas.sent.push(SentItem {
+            draft: DraftItem {
+                name: item.clone(),
+                title: Title::parse("A sent item").map_err(bad)?,
+                decision: DecisionId::parse(&format!("{work}-d1")).map_err(bad)?,
+                tags: BTreeSet::new(),
+                outcome: "It is done.".parse().map_err(bad)?,
+                why: None,
+                repo: None,
+                checks: Vec::new(),
+                paths: Vec::new(),
+                out_of_scope: Vec::new(),
+                judge: Vec::new(),
+                reads: BTreeSet::new(),
+                needs: BTreeSet::new(),
+                issues: BTreeSet::new(),
+                priority: false,
+            },
+            by: PlumeName::parse("tawny").map_err(bad)?,
+            at,
+        });
+        state.keep_ideas(project, ideas);
+        Ok(())
     }
 
     pub fn start(&self, project: Project) {
