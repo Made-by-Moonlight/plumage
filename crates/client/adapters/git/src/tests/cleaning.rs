@@ -43,12 +43,15 @@ async fn trimming_stops_once_all_workspaces_fit_and_spares_busy_ones() {
         .await
         .unwrap();
     assert_eq!(spared.cleared, 0);
+    assert!(spared.in_progress > 0);
+    assert_eq!(spared.in_progress, spared.size);
     assert!(path.join("build/output").exists());
 
     let roomy = Workspaces::trim(&bench.workspaces, u64::MAX, &[])
         .await
         .unwrap();
     assert_eq!(roomy.cleared, 0);
+    assert_eq!(roomy.in_progress, 0);
     assert!(path.join("build/output").exists());
 
     let trimmed = Workspaces::trim(&bench.workspaces, 0, &[]).await.unwrap();
