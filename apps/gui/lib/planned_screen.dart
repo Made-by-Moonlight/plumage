@@ -326,8 +326,8 @@ class _PlannedViewState extends State<PlannedView> {
               spacing: 56,
               runSpacing: 28,
               parts: [
-                _Part(flex: 2, minWidth: 280, child: _alone(colors, shown)),
-                _Part(flex: 3, minWidth: 300, child: _ideas(colors, shown)),
+                _Part(flex: 1, minWidth: 280, child: _alone(colors, shown)),
+                _Part(flex: 2, minWidth: 300, child: _ideas(colors, shown)),
               ],
             ),
           ),
@@ -501,12 +501,17 @@ class _Split extends StatelessWidget {
           parts.fold<double>(0, (sum, part) => sum + part.minWidth) +
           spacing * (parts.length - 1);
       if (box.maxWidth >= needed) {
+        final free = box.maxWidth - needed;
+        final grow = parts.fold<int>(0, (sum, part) => sum + part.flex);
         return Row(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             for (final (index, part) in parts.indexed) ...[
               if (index > 0) SizedBox(width: spacing),
-              Expanded(flex: part.flex, child: part.child),
+              SizedBox(
+                width: part.minWidth + free * part.flex / grow,
+                child: part.child,
+              ),
             ],
           ],
         );
@@ -760,7 +765,7 @@ class _Chosen extends StatelessWidget {
         runSpacing: 20,
         parts: [
           _Part(
-            flex: 3,
+            flex: 2,
             minWidth: 340,
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
@@ -777,6 +782,7 @@ class _Chosen extends StatelessWidget {
                     style: TextStyle(
                       color: colors.text,
                       fontSize: 21,
+                      height: 1.25,
                       fontWeight: FontWeight.w600,
                     ),
                   ),
@@ -804,6 +810,7 @@ class _Chosen extends StatelessWidget {
                           aimWords(feature, aiming),
                           style: TextStyle(
                             color: aiming ? colors.text : colors.onAccent,
+                            fontSize: 13.333,
                             fontWeight: FontWeight.w600,
                           ),
                         ),
@@ -823,7 +830,7 @@ class _Chosen extends StatelessWidget {
             ),
           ),
           _Part(
-            flex: 2,
+            flex: 1,
             minWidth: 260,
             child: _Related(
               heading: feature.first.isEmpty
@@ -836,7 +843,7 @@ class _Chosen extends StatelessWidget {
             ),
           ),
           _Part(
-            flex: 2,
+            flex: 1,
             minWidth: 260,
             child: _Related(
               heading: feature.frees.isEmpty
