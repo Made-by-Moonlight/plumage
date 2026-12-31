@@ -63,6 +63,13 @@ pub trait Packages: Send + Sync {
     /// Installs the release and makes sure each of its programs runs, without starting any service.
     fn install(&self, release: &Release) -> impl Future<Output = Result<(), PackagesError>> + Send;
 
+    /// Removes the older versions of the packages and their downloads, keeping what is installed
+    /// now and what [`before`](Self::before) saw. Only called once the release runs.
+    fn clean_up(
+        &self,
+        before: &Self::Before,
+    ) -> impl Future<Output = Result<(), PackagesError>> + Send;
+
     /// Puts back exactly what [`before`](Self::before) saw, whatever the install got to.
     fn roll_back(
         &self,
@@ -175,6 +182,14 @@ pub enum InstallUpdateError {
         why: String,
         failure: String,
     },
+}
+
+/// A release that was installed and runs.
+#[derive(Debug)]
+pub struct Installed {
+    pub release: Release,
+    /// Why older versions could not be removed afterwards. The release stays installed.
+    pub clean_up: Option<PackagesError>,
 }
 
 /// What a person sees of updates, wherever they look.
@@ -294,7 +309,7 @@ where
     pub async fn install_in_turn(
         &self,
         release: &Release,
-    ) -> Option<Result<Release, InstallUpdateError>> {
+    ) -> Option<Result<Installed, InstallUpdateError>> {
         let roost = &self.machine.roost;
         drop(roost.set_intake_closed(true).await);
         while !self
@@ -310,9 +325,20 @@ where
         let is_on = self.notes.is_on().await.unwrap_or(false);
         let installed = if is_on {
             match self.look().await {
-                Ok(Some(newest)) => Some(self.install(&newest).await.map(|()| newest)),
+                Ok(Some(newest)) => {
+                    let release = newest.clone();
+                    Some(
+                        self.install(&newest)
+                            .await
+                            .map(|clean_up| Installed { release, clean_up }),
+                    )
+                }
                 Ok(None) => None,
-                Err(_) => Some(self.install(release).await.map(|()| release.clone())),
+                Err(_) => {
+                    let installed = self.install(release).await;
+                    let release = release.clone();
+                    Some(installed.map(|clean_up| Installed { release, clean_up }))
+                }
             }
         } else {
             None
@@ -324,8 +350,13 @@ where
 
     /// Stops Plumage, backs up its board, installs the release and starts Plumage again. If the
     /// release does not come up, what ran before comes back with the backup. The icon is left
-    /// running as it was; [`restart_icon`](Self::restart_icon) brings in its new version.
-    pub async fn install(&self, release: &Release) -> Result<(), InstallUpdateError> {
+    /// running as it was; [`restart_icon`](Self::restart_icon) brings in its new version. Once the
+    /// release came up, older versions are removed; if that fails the release stays installed and
+    /// the failure comes back in `Ok`.
+    pub async fn install(
+        &self,
+        release: &Release,
+    ) -> Result<Option<PackagesError>, InstallUpdateError> {
         let version = release.version.clone();
         let not_begun = |why: String| InstallUpdateError::NotBegun {
             version: version.clone(),
@@ -364,7 +395,7 @@ where
                 let at = self.clock.now();
                 let outcome = UpdateOutcome::Installed { version, at };
                 self.note(&outcome).await;
-                Ok(())
+                Ok(self.packages.clean_up(&before).await.err())
             }
             Some(why) => Err(self.roll_back(release, &before, backup.as_ref(), why).await),
         }
