@@ -5,7 +5,7 @@ use plumage_client_domain::age_label;
 use plumage_kernel::{ItemCost, PlumeName, PlumePresence, PlumeRole, UnixMillis};
 
 use crate::{
-    BoardActions, BoardApi, BoardView, Doing, ListPlumesError, PlumeStatus, RoostControl,
+    BoardActions, BoardApi, BoardView, DiskUse, Doing, ListPlumesError, PlumeStatus, RoostControl,
     RoostStatus,
 };
 
@@ -47,6 +47,8 @@ pub struct PlumesView {
     pub roost_here: bool,
     /// How many plumes of this machine may be at work at once; `None` if there is no limit.
     pub work_limit: Option<NonZeroU32>,
+    /// What the workspaces take and when they were cleaned last; `None` until the roost cleaned.
+    pub disk: Option<DiskUse>,
     pub now: UnixMillis,
 }
 
@@ -102,6 +104,7 @@ impl PlumesView {
             plumes: rows.into_values().collect(),
             roost_here: roost.is_some(),
             work_limit: roost.and_then(|status| status.work_limit),
+            disk: roost.and_then(|status| status.disk.clone()),
             now,
         }
     }

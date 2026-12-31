@@ -294,16 +294,6 @@ impl<P: RoostPorts> Desk<P> {
         own.ok_or_else(|| Trouble::Workspace(format!("{} names no repo", item.card.name)))
     }
 
-    /// Every plume of this roost, this one included.
-    pub(super) fn known_plumes(&self) -> Vec<PlumeRecord> {
-        let known = self.known.lock().unwrap_or_else(PoisonError::into_inner);
-        known
-            .plumes
-            .values()
-            .map(|ledger| ledger.record())
-            .collect()
-    }
-
     /// Renews the plume's claim, or takes it again if it lapsed and nobody else has the item.
     pub(super) async fn keep_hold(&self, item: &ItemName) -> Result<Hold, Trouble> {
         let plume = self.ledger.record().setup.plume;
@@ -592,10 +582,9 @@ impl<P: RoostPorts> Keeper<P> {
                 None => Ok(Rest::No),
             };
         }
-        if matches!(ledger.record().duty, Duty::Free) && ledger.status().doing.is_at_work() {
-            ledger.show(Doing::LookingForWork);
+        if let Some(wait) = self.sweep().await? {
+            return Ok(Rest::For(wait));
         }
-        self.sweep().await?;
         if let Some((verification, repo)) = self.settle_merge_waits().await? {
             self.take_up_merging(verification, repo)?;
             if matches!(ledger.record().duty, Duty::Merging { .. }) {

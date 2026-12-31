@@ -1,8 +1,12 @@
+use std::sync::{Mutex, PoisonError};
+use std::time::Duration;
+
 use super::keeper::{Desk, Keeper};
+use super::roster::Known;
 use super::trouble::Trouble;
 use crate::{
-    Duty, Place, ResourceLimit, RoostPorts, Toolchain, ToolchainVariable, Workspaces as _,
-    full_reason,
+    CleanError, Clock as _, DiskSpace, Doing, Duty, Place, ResourceLimit, RoostPorts, Toolchain,
+    ToolchainVariable, Workspaces as _, full_reason,
 };
 
 const CACHE_FOLDER: &str = "SCCACHE_DIR";
@@ -59,7 +63,19 @@ impl<P: RoostPorts> Keeper<P> {
     /// Once the plume holds no item, removes the build output its item left, and then the build
     /// output of the oldest workspaces while all of them take more than the limit. A failure is
     /// told to a person and tried again with the next item.
-    pub(super) async fn sweep(&mut self) -> Result<(), Trouble> {
+    ///
+    /// Returns how long to wait if the disk is too full to start anything.
+    pub(super) async fn sweep(&mut self) -> Result<Option<Duration>, Trouble> {
+        if matches!(self.ledger.record().duty, Duty::Free)
+            && self.ledger.status().doing.is_at_work()
+        {
+            self.ledger.show(Doing::LookingForWork);
+        }
+        self.clear_after_work().await?;
+        Ok(self.hold_for_room().await)
+    }
+
+    async fn clear_after_work(&mut self) -> Result<(), Trouble> {
         let record = self.ledger.record();
         if !matches!(record.duty, Duty::Free) {
             self.unswept = true;
@@ -81,15 +97,8 @@ impl<P: RoostPorts> Keeper<P> {
                 ));
             }
         }
-        let busy = self.busy_places();
-        let limit = self.ports.pace().disk.workspace_limit;
-        if let Err(error) = self.ports.workspaces().trim(limit, &busy).await {
-            failures.push(format!(
-                "old build output was not removed: {}",
-                full_reason(&error)
-            ));
-        }
-        self.unswept = !failures.is_empty();
+        let tidied = tidy(&*self.ports, &self.known, None).await;
+        self.unswept = !failures.is_empty() || tidied.is_err();
         self.ledger.change(|record| {
             for notice in failures {
                 if !record.notices.contains(&notice) {
@@ -100,19 +109,69 @@ impl<P: RoostPorts> Keeper<P> {
         Ok(())
     }
 
-    /// The workspaces of items that plumes are still working on, or that await their checks.
-    fn busy_places(&self) -> Vec<Place> {
-        let known = self.known_plumes();
-        known
-            .into_iter()
-            .filter_map(|other| {
-                let (_, repo) = other.duty.holding()?;
-                Some(Place {
-                    plume: other.setup.plume.clone(),
-                    repo: repo.clone(),
-                })
-            })
-            .collect()
+    /// Holds the plume back while less than a tenth of the disk is free even after everything that
+    /// can go has gone, and says why. Returns how long to wait before looking again.
+    pub(super) async fn hold_for_room(&mut self) -> Option<Duration> {
+        let disk = &self.ports.pace().disk;
+        let (part, limit) = (disk.least_free_part, disk.workspace_limit);
+        let Ok(space) = self.ports.workspaces().disk_space().await else {
+            return None;
+        };
+        let short = |space: DiskSpace| space.free.saturating_mul(part) < space.total;
+        if !short(space) {
+            self.known().short_of_room = None;
+            return None;
+        }
+        let tidied = tidy(&*self.ports, &self.known, Some(0)).await;
+        let space = match tidied {
+            Ok(()) => self.ports.workspaces().disk_space().await.unwrap_or(space),
+            Err(_) => space,
+        };
+        if !short(space) {
+            self.known().short_of_room = None;
+            return None;
+        }
+        let why = format!(
+            "less than a tenth of the disk is free ({} of {} bytes) and no build output is left to remove, so no new work starts; workspaces may take {limit} bytes",
+            space.free, space.total
+        );
+        let wait = self.ask.step();
+        self.known().short_of_room = Some(why.clone());
+        self.ledger.show(Doing::Held {
+            why,
+            until: self.ports.clock().now().plus(wait),
+        });
+        Some(wait)
+    }
+}
+
+/// Removes build output from the workspaces of plumes that hold no item, oldest first, while all
+/// of them take more than `limit` bytes, which is the roost's limit unless one is given. What a
+/// cleaning finds is kept for the roost's status and advice.
+pub(super) async fn tidy<P: RoostPorts>(
+    ports: &P,
+    known: &Mutex<Known<P>>,
+    limit: Option<u64>,
+) -> Result<(), CleanError> {
+    let busy = known
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .busy_places();
+    let allowed = ports.pace().disk.workspace_limit;
+    let trimmed = ports
+        .workspaces()
+        .trim(limit.unwrap_or(allowed), &busy)
+        .await;
+    let mut known = known.lock().unwrap_or_else(PoisonError::into_inner);
+    match trimmed {
+        Ok(trimmed) => {
+            known.cleaned(&trimmed, allowed, ports.clock().now());
+            Ok(())
+        }
+        Err(error) => {
+            known.could_not_clean(&full_reason(&error));
+            Err(error)
+        }
     }
 }
 
