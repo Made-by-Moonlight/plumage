@@ -4,7 +4,7 @@ use plumage_kernel::{
     ItemName, Line, Outcome, Prose, SmallDifference, Tag, Title, UnixMillis, WorkId,
 };
 
-use crate::{Brief, Item, ItemState, Links, Task};
+use crate::{Brief, Item, ItemState, Links, SCREEN_PIECE_TAG, Task};
 
 pub const FOLLOW_UP_TAG: &str = "small-differences";
 
@@ -30,7 +30,7 @@ pub fn small_differences_filed<'a>(
     board: impl IntoIterator<Item = &'a Item>,
     now: UnixMillis,
 ) -> Vec<Filed> {
-    if is_follow_up(work) {
+    if ends_the_chain(work) {
         return Vec::new();
     }
     let board: Vec<&Item> = board.into_iter().collect();
@@ -113,6 +113,14 @@ fn is_follow_up(item: &Item) -> bool {
     matches!(item.task, Task::Work) && item.tags.iter().any(|tag| tag.as_str() == FOLLOW_UP_TAG)
 }
 
+fn ends_the_chain(item: &Item) -> bool {
+    matches!(item.task, Task::Work)
+        && item
+            .tags
+            .iter()
+            .any(|tag| tag.as_str() == FOLLOW_UP_TAG || tag.as_str() == SCREEN_PIECE_TAG)
+}
+
 fn screens(small: &[SmallDifference]) -> Vec<&Line> {
     let mut screens: Vec<&Line> = Vec::new();
     for difference in small {
@@ -166,7 +174,7 @@ mod tests {
     };
 
     use super::{FOLLOW_UP_TAG, Filed, small_differences_filed};
-    use crate::{Brief, Completion, Item, ItemState, Links, Task};
+    use crate::{Brief, Completion, Item, ItemState, Links, SCREEN_PIECE_TAG, Task};
 
     fn work(name: &str) -> Item {
         Item::new(
@@ -310,6 +318,17 @@ mod tests {
                 &[small("Under way", "Other.")],
                 &[&built, &follow_up]
             ),
+            Vec::new()
+        );
+    }
+
+    #[test]
+    fn a_screen_difference_piece_makes_no_follow_up() {
+        let mut piece = work("screen-piece");
+        piece.tags = BTreeSet::from([Tag::parse(SCREEN_PIECE_TAG).unwrap()]);
+
+        assert_eq!(
+            filed(&piece, &[small("Under way", "First.")], &[&piece]),
             Vec::new()
         );
     }

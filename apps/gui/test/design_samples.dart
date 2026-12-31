@@ -47,7 +47,7 @@ class _Span {
   double to;
 }
 
-Map<String, Uint32List> _designActivities() {
+Map<String, List<List<_Span>>> _designSpansByProject() {
   var seed = 11;
   double next() {
     seed = (seed * 48271) % 2147483647;
@@ -169,11 +169,30 @@ Map<String, Uint32List> _designActivities() {
   }
   kept.add(_Span(_yours, 155, _activityNow));
   byProject['Ninox']![1] = kept;
-  return {
-    for (final entry in byProject.entries)
-      entry.key: _binned(entry.value.length, entry.value),
-  };
+  return byProject;
 }
+
+final _designSpans = _designSpansByProject();
+
+Map<String, Uint32List> _designActivities() => {
+  for (final entry in _designSpans.entries)
+    entry.key: _binned(entry.value.length, entry.value),
+};
+
+List<StretchDto> _designStretches(int index) => [
+  for (final span in _designSpans['Plumage']![index])
+    StretchDto(
+      kind: span.kind,
+      from: (span.from / _activityNow * 10000).round(),
+      to: (span.to / _activityNow * 10000).round(),
+    ),
+];
+
+Uint32List _planChanges(int index) => Uint32List.fromList([
+  for (final span in _designSpans['Plumage']![index])
+    if (span.kind == StepKindDto.fixed)
+      (span.from / _activityNow * 10000).round(),
+]);
 
 List<_Span> _spans(List<List<Object>> parts) => [
   for (final part in parts)
@@ -225,6 +244,7 @@ FeatureDto _moving(
   AttentionDto attention = AttentionDto.moving,
   int pieces = 1,
   int merged = 0,
+  int? plan,
 }) => FeatureDto(
   failedTries: 0,
   pieces: pieces,
@@ -235,8 +255,10 @@ FeatureDto _moving(
   attention: attention,
   waited: waited,
   gate: gate,
-  specChanges: Uint32List.fromList(changes),
-  stretches: _rounds(start, rounds: rounds),
+  specChanges: plan == null ? Uint32List.fromList(changes) : _planChanges(plan),
+  stretches: plan == null
+      ? _rounds(start, rounds: rounds)
+      : _designStretches(plan),
 );
 
 GateStopDto _at(int place, String title, String words, {bool you = false}) =>
@@ -256,15 +278,8 @@ final _plumageFeatures = [
         'button?',
     waited: '2 d',
     gate: _gateOf,
-    specChanges: Uint32List(0),
-    stretches: [
-      _stretch(_built, 4500, 5800),
-      _stretch(_checked, 5800, 6000),
-      _stretch(_quiet, 6000, 7600),
-      _stretch(_built, 7600, 8400),
-      _stretch(_checked, 8400, 8600),
-      _stretch(_yours, 8600, 10000),
-    ],
+    specChanges: _planChanges(0),
+    stretches: _designStretches(0),
   ),
   FeatureDto(
     pieces: 1,
@@ -279,18 +294,8 @@ final _plumageFeatures = [
     waited: '3 d',
     failedTries: 3,
     gate: _gateOf,
-    specChanges: Uint32List.fromList(const [2200, 3800, 5200]),
-    stretches: [
-      _stretch(_worked, 1800, 2000),
-      _stretch(_built, 2200, 3600),
-      _stretch(_checked, 3600, 3800),
-      _stretch(_quiet, 3800, 5000),
-      _stretch(_built, 5000, 6000),
-      _stretch(_fixed, 6000, 6800),
-      _stretch(_checked, 6800, 7000),
-      _stretch(_fixed, 7000, 7800),
-      _stretch(_yours, 7800, 10000),
-    ],
+    specChanges: _planChanges(1),
+    stretches: _designStretches(1),
   ),
   FeatureDto(
     pieces: 1,
@@ -308,24 +313,16 @@ final _plumageFeatures = [
       name: 'set-number-of-plumes',
       version: 2,
     ),
-    specChanges: Uint32List(0),
-    stretches: [
-      _stretch(_worked, 5800, 6000),
-      _stretch(_built, 6200, 7200),
-      _stretch(_checked, 7200, 7400),
-      _stretch(_built, 7800, 8600),
-      _stretch(_checked, 8600, 8800),
-      _stretch(_yours, 8800, 10000),
-    ],
+    specChanges: _planChanges(4),
+    stretches: _designStretches(4),
   ),
   _moving(
     'Designs drawn in the chat',
     priority: true,
-    start: 6200,
-    changes: const [7000, 8800],
     pieces: 8,
     merged: 3,
     gate: _at(3, 'Matches its spec', 'spec check'),
+    plan: 3,
   ),
   FeatureDto(
     failedTries: 0,
@@ -336,57 +333,43 @@ final _plumageFeatures = [
     waited: '3 d',
     pieces: 5,
     piecesMerged: 2,
-    specChanges: Uint32List(0),
-    stretches: [
-      _stretch(_worked, 5600, 5800),
-      _stretch(_built, 6000, 6600),
-      _stretch(_checked, 6600, 6800),
-      _stretch(_quiet, 6800, 8400),
-    ],
+    specChanges: _planChanges(9),
+    stretches: _designStretches(9),
   ),
   _moving(
     'Limits per harness',
-    start: 3000,
-    rounds: 5,
-    changes: const [3800, 5000],
     pieces: 8,
     merged: 7,
     gate: _at(2, 'Checks are green', 'checks running'),
+    plan: 14,
   ),
   _moving(
     'Tray on macOS',
-    start: 7000,
-    rounds: 2,
     pieces: 3,
     merged: 2,
     gate: _at(3, 'Matches its spec', 'spec check'),
+    plan: 16,
   ),
   _moving(
     'Prices per model',
-    start: 7600,
-    rounds: 2,
-    changes: const [8200],
     pieces: 5,
     merged: 3,
     attention: AttentionDto.waiting,
+    plan: 13,
   ),
   _moving(
     'Collapsible threads',
-    start: 5800,
-    rounds: 4,
-    changes: const [6900],
     pieces: 8,
     merged: 6,
     gate: _at(3, 'Matches its spec', 'spec check'),
+    plan: 6,
   ),
   _moving(
     'Idle tickets on the board',
-    start: 1000,
-    rounds: 7,
-    changes: const [3000, 5200, 8000],
     pieces: 13,
     merged: 10,
     attention: AttentionDto.waiting,
+    plan: 8,
   ),
   for (var one = 0; one < 13; one++)
     _moving('Plumage feature ${one + 1}', start: 4000 + one * 300),
