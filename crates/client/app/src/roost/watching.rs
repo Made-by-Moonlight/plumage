@@ -22,25 +22,29 @@ struct Try {
 /// Looks after the remotes plumes were refused by, whether or not any plume is idle: each one is
 /// tried again after a growing wait, and taken off the roost's list of cut-off remotes once it
 /// answers. Nothing else takes one off. It also looks at every repo of the roost, at the longest
-/// wait between tries, and keeps what is missing in each so that a repo that stopped being usable
-/// is said once in the roost's advice and gone from it when it is usable again. Run it beside the
-/// keepers.
+/// wait between tries, or on a growing wait from the first to that longest one while a remote
+/// cannot be reached at all. It keeps what is missing in each so that a repo that stopped being
+/// usable is said once in the roost's advice and gone from it when it is usable again. Run it
+/// beside the keepers.
 pub struct Watcher<P: RoostPorts> {
     ports: Arc<P>,
     known: Arc<Mutex<Known<P>>>,
     asks: Arc<Asks>,
     tries: Vec<Try>,
     next_look_at_repos: UnixMillis,
+    look_waits: Backoff,
 }
 
 impl<P: RoostPorts> Watcher<P> {
     pub(super) fn new(ports: Arc<P>, known: Arc<Mutex<Known<P>>>, asks: Arc<Asks>) -> Self {
+        let look_waits = Backoff::new(ports.pace().retry);
         Self {
             ports,
             known,
             asks,
             tries: Vec::new(),
             next_look_at_repos: UnixMillis::new(0),
+            look_waits,
         }
     }
 
@@ -81,25 +85,31 @@ impl<P: RoostPorts> Watcher<P> {
         if now < self.next_look_at_repos {
             return;
         }
-        self.next_look_at_repos = now.plus(self.ports.pace().retry.1);
         let repos = {
             let mut known = self.known.lock().unwrap_or_else(PoisonError::into_inner);
             let kept: Vec<RepoName> = known.repos.iter().map(|one| one.name.clone()).collect();
             known.unusable.retain(|name, _| kept.contains(name));
             known.repos.clone()
         };
+        let mut waiting_for_network = false;
         for repo in repos {
             let Ok(found) = missing_in(&*self.ports, &repo, None).await else {
                 continue;
             };
-            let lines: Vec<String> = found.iter().map(RepoProblem::line).collect();
+            waiting_for_network |= found.iter().any(RepoProblem::is_no_connection);
             let mut known = self.known.lock().unwrap_or_else(PoisonError::into_inner);
-            if lines.is_empty() {
+            if found.is_empty() {
                 known.unusable.remove(&repo.name);
             } else {
-                known.unusable.insert(repo.name.clone(), lines);
+                known.unusable.insert(repo.name.clone(), found);
             }
         }
+        self.next_look_at_repos = if waiting_for_network {
+            now.plus(self.look_waits.step())
+        } else {
+            self.look_waits.reset();
+            now.plus(self.ports.pace().retry.1)
+        };
     }
 
     fn follow_the_roost(&mut self, now: UnixMillis) {
