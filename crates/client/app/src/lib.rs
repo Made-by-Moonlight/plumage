@@ -124,8 +124,8 @@ pub use top_bar::{Choice, Entry, Face, Look, Next, Panel, TopBar, Window};
 pub use under_way::{LoadUnderWayError, UnderWayActions};
 pub use update::{
     Backup, BoardBackup, BoardBackupError, COMING_UP, FAILED_LOOKS_BEFORE_SAYING,
-    InstallUpdateError, LookForUpdateError, Packages, PackagesError, Release, UpdateNotes,
-    UpdateNotesError, UpdateOutcome, UpdateWatch, Updater, UpdatesView,
+    InstallUpdateError, Installed, LookForUpdateError, Packages, PackagesError, Release,
+    UpdateNotes, UpdateNotesError, UpdateOutcome, UpdateWatch, Updater, UpdatesView,
 };
 pub use watched::{
     Outcome, Presence, Pulse, SessionRead, WatchActions, WatchEntry, Watched, WatchedCommand,
