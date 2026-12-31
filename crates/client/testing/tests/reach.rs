@@ -168,6 +168,13 @@ mod reach {
                     ready(Ok(()))
                 }
 
+                fn clean_up(
+                    &self,
+                    _before: &(),
+                ) -> impl Future<Output = Result<(), PackagesError>> + Send {
+                    ready(Ok(()))
+                }
+
                 fn roll_back(
                     &self,
                     _before: &(),

@@ -69,6 +69,6 @@ pub use standing::{
 };
 pub use stored_data::StoredData;
 pub use under_way::{
-    Attention, BUCKETS, Feature, GateStop, Home, ProjectFeatures, SignOff, Stretch, Thread,
+    Attention, BUCKETS, Feature, GateStop, Home, Pieces, ProjectFeatures, SignOff, Stretch, Thread,
     UnderWay, family_names,
 };

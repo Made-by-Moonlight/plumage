@@ -88,13 +88,13 @@ pub use plumage_client_domain::{
     Found as BrainFound, Freshness as BrainFreshness, GateStop, GaveUp, Graph as BrainGraph,
     HeldBack, Home, How as BrainHow, IssueReading, IssueText, ItemDetail, Layout as BrainLayout,
     LineageGraph, LinkedIssue, Links, MOST_HOPS, MoneyError, Neighbour, Overlap, PLUME_PRESENT,
-    Pausing, Piece, PieceLog, PieceRow, PieceSaid, PieceSpan, PieceStep, PieceTick, Planned,
-    PlannedFeature, PlannedIdea, PlannedStanding, ProgressEntry, ProjectFeatures, QuestionNode,
-    QuestionsView, ROOST_SILENT, Related, RepoWanted, ReworkLink, Row as BrainRow, RunCost, Said,
-    Scope as BrainScope, Searchable, SessionRef, SharedDesign, ShownStatus, Split, StatusRow,
-    Taking, TimeShare, UnderWay, UnreadIssue, VerificationNode, Weight, WorkNode, WorkResult,
-    age_label, build_graph, date_label, dollars, find_lines, overlap, parse_dollars, price_dollars,
-    read_in_full_hint, span_label, tokens_label, total_text,
+    Pausing, Piece, PieceLog, PieceRow, PieceSaid, PieceSpan, PieceStep, PieceTick, Pieces,
+    Planned, PlannedFeature, PlannedIdea, PlannedStanding, ProgressEntry, ProjectFeatures,
+    QuestionNode, QuestionsView, ROOST_SILENT, Related, RepoWanted, ReworkLink, Row as BrainRow,
+    RunCost, Said, Scope as BrainScope, Searchable, SessionRef, SharedDesign, ShownStatus, Split,
+    StatusRow, Taking, TimeShare, UnderWay, UnreadIssue, VerificationNode, Weight, WorkNode,
+    WorkResult, age_label, build_graph, date_label, dollars, find_lines, overlap, parse_dollars,
+    price_dollars, read_in_full_hint, span_label, tokens_label, total_text,
 };
 pub use plumes::{PlumeActivity, PlumeRow, PlumesActions, PlumesView};
 pub use port::{
@@ -111,7 +111,7 @@ pub use reason::full_reason;
 pub use repo_check::{HostUnfit, InspectError, RepoProblem};
 pub use roost::{
     AdmitError, Admittance, AgentDoor, Awaited, ChosenIdentity, Clock, Conversation, DiskPlan,
-    Doing, Duty, Enforcement, GitIdentity, Heard, IdentityError, IdentitySource, Keeper,
+    DiskUse, Doing, Duty, Enforcement, GitIdentity, Heard, IdentityError, IdentitySource, Keeper,
     LoadRecordError, MachineSize, Moment, NO_IDENTITY, Offered, OfferedFolder, Pace, PlumeRecord,
     PlumeRecords, PlumeSetup, PlumeStatus, REMOTE_CUT_OFF, Removal, Removed, ResourceChoice,
     ResourceGovernor, ResourceLimit, Role, Roost, RoostControl, RoostControlError, RoostPorts,
@@ -124,9 +124,9 @@ pub use top_bar::{Choice, Entry, Face, Look, Next, Panel, TopBar, Window};
 pub use under_way::{LoadUnderWayError, UnderWayActions};
 pub use update::{
     Backup, BoardBackup, BoardBackupError, COMING_UP, FAILED_LOOKS_BEFORE_SAYING,
-    InstallUpdateError, LookForMissedError, LookForUpdateError, MissedRelease, NewestRelease,
-    NewestReleaseError, Packages, PackagesError, REACH_GRACE, REACH_LOOK, Release, Releases,
-    UpdateNotes, UpdateNotesError, UpdateOutcome, UpdateWatch, Updater, UpdatesView,
+    InstallUpdateError, Installed, LookForMissedError, LookForUpdateError, MissedRelease,
+    NewestRelease, NewestReleaseError, Packages, PackagesError, REACH_GRACE, REACH_LOOK, Release,
+    Releases, UpdateNotes, UpdateNotesError, UpdateOutcome, UpdateWatch, Updater, UpdatesView,
     look_for_missed, missed_release,
 };
 pub use watched::{
@@ -135,10 +135,10 @@ pub use watched::{
 };
 pub use workspace::{
     Changes, CheckoutError, CheckoutOrder, CleanError, DeleteBranchError, DesignOrder,
-    DiscardError, Freshness, Leftovers, Mergeability, MergeabilityError, Needed, Opening,
-    PICTURES_FOLDER, Picture, Place, PrepareError, Prepared, PublishError, Published, Reach,
-    ReachError, ReadOrder, Reading, ReadingOrder, RemoteAddress, ReplayError, ReplayOrder,
+    DiscardError, DiskSpace, Freshness, Leftovers, Mergeability, MergeabilityError, Needed,
+    Opening, PICTURES_FOLDER, Picture, Place, PrepareError, Prepared, PublishError, Published,
+    Reach, ReachError, ReadOrder, Reading, ReadingOrder, RemoteAddress, ReplayError, ReplayOrder,
     Replayed, RepoSource, ResumeError, Resumed, Review, ReviewError, ReviewOrder, SaveError, Saved,
-    SavedKind, SavedWork, SharedCopy, StartFrom, Submitted, Trimmed, UnsavedWork, WorkOrder,
-    Workspaces,
+    SavedKind, SavedWork, SharedCopy, StartFrom, Stranger, Submitted, Trimmed, UnsavedWork,
+    WorkOrder, Workspaces,
 };

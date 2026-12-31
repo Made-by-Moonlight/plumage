@@ -161,6 +161,7 @@ impl FakeRoostControl {
             work_limit: state.work_limit,
             resource_limit: state.resource_limit,
             enforcement: state.enforcement.clone(),
+            disk: None,
         })
     }
 

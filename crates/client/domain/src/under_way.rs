@@ -50,6 +50,14 @@ pub struct Feature {
     pub spec_changes: Vec<u32>,
     pub sign_off: Option<SignOff>,
     pub gate: Option<GateStop>,
+    pub pieces: Pieces,
+    pub failed_tries: u32,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Pieces {
+    pub total: usize,
+    pub merged: usize,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
@@ -140,6 +148,7 @@ impl UnderWay {
                 .or_default()
                 .push(card);
         }
+        let pieces = count_pieces(&families, &by_name);
         let mut grouped: BTreeMap<Option<&Home>, Vec<Feature>> = BTreeMap::new();
         let mut all_steps: BTreeMap<Option<&Home>, Vec<&[ItemStep]>> = BTreeMap::new();
         for (root, members) in &families {
@@ -155,10 +164,16 @@ impl UnderWay {
             let changed = Thread::of(card)
                 .and_then(|thread| rewrites.get(&thread))
                 .map_or(&[][..], Vec::as_slice);
-            grouped
-                .entry(home)
-                .or_default()
-                .push(feature(card, members, own, changed, unsigned, now));
+            let of_feature = Thread::of(card)
+                .and_then(|thread| pieces.get(&thread))
+                .copied()
+                .unwrap_or(Pieces {
+                    total: 1,
+                    merged: 0,
+                });
+            grouped.entry(home).or_default().push(feature(
+                card, members, own, changed, unsigned, now, of_feature,
+            ));
         }
         for home in homes.values() {
             grouped.entry(Some(home)).or_default();
@@ -225,6 +240,33 @@ impl UnderWay {
     }
 }
 
+fn count_pieces(
+    families: &BTreeMap<&ItemName, Vec<&Card>>,
+    by_name: &BTreeMap<&ItemName, &Card>,
+) -> BTreeMap<Thread, Pieces> {
+    let mut pieces: BTreeMap<Thread, Pieces> = BTreeMap::new();
+    for (root, members) in families {
+        let Some(card) = by_name.get(root) else {
+            continue;
+        };
+        let Some(thread) = Thread::of(card) else {
+            continue;
+        };
+        if card.kind != ItemKind::Work || card.withdrawn.is_some() {
+            continue;
+        }
+        let counted = pieces.entry(thread).or_insert(Pieces {
+            total: 0,
+            merged: 0,
+        });
+        counted.total += 1;
+        if !is_under_way(card, members) {
+            counted.merged += 1;
+        }
+    }
+    pieces
+}
+
 fn order(feature: &Feature) -> (u8, bool, UnixMillis, &ItemName) {
     let rank = match feature.attention {
         Attention::NeedsYou(_) => 0,
@@ -275,6 +317,7 @@ fn feature(
     rewrites: &[UnixMillis],
     unsigned: &BTreeMap<DesignWait, u32>,
     now: UnixMillis,
+    pieces: Pieces,
 ) -> Feature {
     let live: Vec<&&Card> = members
         .iter()
@@ -337,6 +380,15 @@ fn feature(
         spec_changes: spec_changes(rewrites, now),
         sign_off,
         gate,
+        pieces,
+        failed_tries: live
+            .iter()
+            .filter_map(|card| match card.state {
+                CardState::Claimed { failed_tries, .. } => Some(failed_tries),
+                CardState::Open | CardState::Waiting(_) | CardState::Done { .. } => None,
+            })
+            .max()
+            .unwrap_or(0),
     }
 }
 
@@ -422,8 +474,11 @@ fn activity(seen: &[&[ItemStep]], now: UnixMillis) -> Vec<[u32; 7]> {
                 step.started_at.get() <= middle
                     && step.ended_at.map_or(now.get(), UnixMillis::get) > middle
             });
-            let slot =
-                covering.and_then(|step| StepKind::ALL.iter().position(|kind| *kind == step.kind));
+            let kind = covering.map(|step| step.kind).or_else(|| {
+                let begun = steps.iter().map(|step| step.started_at.get()).min()?;
+                (begun <= middle).then_some(StepKind::Waiting)
+            });
+            let slot = kind.and_then(|kind| StepKind::ALL.iter().position(|one| *one == kind));
             if let Some(count) = slot.and_then(|slot| bucket.get_mut(slot)) {
                 *count += 1;
             }
@@ -1102,5 +1157,111 @@ mod tests {
         assert_eq!(order, ["Busy", "Plumage", "Quiet", "Finch"]);
         assert_eq!(shown.projects[2].features.len(), 0);
         assert!(shown.projects[3].is_suspended());
+    }
+
+    fn piece_of(card: Card, project: &str, decision: &str) -> Card {
+        let mut piece = in_project(card, project);
+        piece.decided_in = Some(plumage_kernel::DecisionId::parse(decision).unwrap());
+        piece
+    }
+
+    fn pieces_shown(cards: &[Card]) -> Vec<(String, usize, usize)> {
+        let homes = homes_of(&[("finch", "Finch")]);
+        let shown = UnderWay::of(
+            cards,
+            &[],
+            &homes,
+            &BTreeMap::new(),
+            &BTreeMap::new(),
+            &BTreeMap::new(),
+            UnixMillis::new(NOW),
+        );
+        shown.projects[0]
+            .features
+            .iter()
+            .map(|feature| {
+                (
+                    feature.name.to_string(),
+                    feature.pieces.merged,
+                    feature.pieces.total,
+                )
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_feature_counts_its_pieces_and_how_many_are_in() {
+        let shown = pieces_shown(&[
+            piece_of(done_at("one", HOUR), "finch", "plan-d1"),
+            piece_of(done_at("two", HOUR), "finch", "plan-d1"),
+            piece_of(claimed("three"), "finch", "plan-d1"),
+            piece_of(card("four", CardState::Open), "finch", "plan-d1"),
+        ]);
+        assert_eq!(
+            shown,
+            [("four".to_owned(), 2, 4), ("three".to_owned(), 2, 4)]
+        );
+    }
+
+    #[test]
+    fn pieces_of_another_work_or_withdrawn_ones_are_not_counted() {
+        let mut withdrawn = piece_of(card("gone", CardState::Open), "finch", "plan-d1");
+        withdrawn.withdrawn = Some(plumage_kernel::Withdrawal {
+            reason: plumage_kernel::Remark::parse("not wanted").unwrap(),
+            by: PlumeName::parse("wren").unwrap(),
+            at: UnixMillis::new(NOW),
+        });
+        let shown = pieces_shown(&[
+            piece_of(claimed("here"), "finch", "plan-d1"),
+            piece_of(done_at("other", HOUR), "finch", "other-d1"),
+            withdrawn,
+        ]);
+        assert_eq!(shown, [("here".to_owned(), 0, 1)]);
+    }
+
+    #[test]
+    fn a_feature_with_no_decision_is_one_piece() {
+        let shown = pieces_shown(&[in_project(claimed("alone"), "finch")]);
+        assert_eq!(shown, [("alone".to_owned(), 0, 1)]);
+    }
+
+    #[test]
+    fn a_feature_between_steps_is_counted_as_waiting_in_the_bars() {
+        let work = claimed("work");
+        let detail = detail_of(
+            &work,
+            vec![step(
+                StepKind::Built,
+                NOW - 100 * HOUR,
+                Some(NOW - 90 * HOUR),
+            )],
+        );
+        let shown = under_way(&[work], &[detail]);
+        let waiting = 1;
+        let activity = &shown.projects[0].activity;
+        let last = activity.last().unwrap();
+        assert_eq!(last[waiting], 1);
+        let before = activity.first().unwrap();
+        assert_eq!(before[waiting], 0);
+    }
+
+    #[test]
+    fn a_feature_says_how_many_times_its_work_failed() {
+        let mut tried = claimed("tried");
+        tried.state = CardState::Claimed {
+            plume: PlumeName::parse("wren").unwrap(),
+            renewed_at: UnixMillis::new(NOW),
+            paused: None,
+            failed_tries: 3,
+            craft: None,
+        };
+        let shown = under_way(&[tried, claimed("fresh")], &[]);
+        let counts: Vec<(String, u32)> = shown.projects[0]
+            .features
+            .iter()
+            .map(|feature| (feature.name.to_string(), feature.failed_tries))
+            .collect();
+        assert!(counts.contains(&("tried".to_owned(), 3)));
+        assert!(counts.contains(&("fresh".to_owned(), 0)));
     }
 }
