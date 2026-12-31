@@ -115,6 +115,24 @@ impl Mirror<'_> {
     }
 }
 
+const NO_CONNECTION: [&str; 11] = [
+    "Could not resolve host",
+    "Could not resolve hostname",
+    "Temporary failure in name resolution",
+    "Name or service not known",
+    "Failed to connect to",
+    "Couldn't connect to server",
+    "connect to host",
+    "Connection timed out",
+    "Operation timed out",
+    "Network is unreachable",
+    "No route to host",
+];
+
+fn no_connection(why: &str) -> bool {
+    NO_CONNECTION.iter().any(|sign| why.contains(sign))
+}
+
 pub async fn problems_of(
     mirror: &Mirror<'_>,
     programs: &Programs,
@@ -131,7 +149,11 @@ pub async fn problems_of(
             return Ok(problems);
         }
         Err(Trouble::Remote(why)) => {
-            problems.push(RepoProblem::CannotRead(why));
+            problems.push(if no_connection(&why) {
+                RepoProblem::NoConnection(why)
+            } else {
+                RepoProblem::CannotRead(why)
+            });
             return Ok(problems);
         }
         Err(other) => return Err(other),
@@ -159,7 +181,30 @@ pub async fn problems_of(
 
 #[cfg(test)]
 mod tests {
-    use super::same_remote;
+    use super::{no_connection, same_remote};
+
+    #[test]
+    fn a_remote_nothing_answers_is_told_apart_from_one_that_refuses_the_login() {
+        let unreachable = [
+            "fatal: unable to access 'the remote/': Could not resolve host: git.example.org",
+            "fatal: unable to access 'the remote/': Failed to connect to 127.0.0.1 port 9: Connection refused",
+            "ssh: Could not resolve hostname git.example.org: Name or service not known",
+            "ssh: connect to host git.example.org port 22: No route to host",
+            "fatal: unable to access 'the remote/': Network is unreachable",
+        ];
+        for why in unreachable {
+            assert!(no_connection(why), "{why}");
+        }
+        let refused = [
+            "fatal: could not read Username for 'https://git.example.org': terminal prompts disabled",
+            "remote: HTTP Basic: Access denied\nfatal: Authentication failed for 'the remote/'",
+            "git.example.org did not accept a login from this machine; run `gh auth login --hostname git.example.org`",
+            "remote: Repository not found.\nfatal: repository 'the remote/' not found",
+        ];
+        for why in refused {
+            assert!(!no_connection(why), "{why}");
+        }
+    }
 
     #[test]
     fn one_remote_is_recognised_however_it_is_written() {

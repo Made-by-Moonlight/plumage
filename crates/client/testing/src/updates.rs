@@ -4,9 +4,10 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use plumage_client_app::{
-    Backup, BoardBackup, BoardBackupError, Packages, PackagesError, Program, Release, UpdateNotes,
-    UpdateNotesError, UpdateOutcome,
+    Backup, BoardBackup, BoardBackupError, NewestRelease, NewestReleaseError, Packages,
+    PackagesError, Program, Release, Releases, UpdateNotes, UpdateNotesError, UpdateOutcome,
 };
+use plumage_kernel::UnixMillis;
 
 use crate::FakeServices;
 
@@ -17,6 +18,7 @@ struct Installed {
     breaks: Vec<Program>,
     refusals: VecDeque<PackagesError>,
     orders: Vec<String>,
+    clean_up_refusal: Option<PackagesError>,
     migrates: Option<FakeBoardBackup>,
 }
 
@@ -35,6 +37,7 @@ impl FakePackages {
                 breaks: Vec::new(),
                 refusals: VecDeque::new(),
                 orders: Vec::new(),
+                clean_up_refusal: None,
                 migrates: None,
             })),
             services: services.clone(),
@@ -59,6 +62,10 @@ impl FakePackages {
 
     pub fn refuse_next(&self, error: PackagesError) {
         self.lock().refusals.push_back(error);
+    }
+
+    pub fn refuse_clean_up(&self, error: PackagesError) {
+        self.lock().clean_up_refusal = Some(error);
     }
 
     pub fn version(&self) -> String {
@@ -100,6 +107,16 @@ impl Packages for FakePackages {
         )
     }
 
+    fn offered(&self) -> impl Future<Output = Result<Option<String>, PackagesError>> {
+        let state = self.lock();
+        let offered = state
+            .offered
+            .clone()
+            .unwrap_or_else(|| state.version.clone());
+        drop(state);
+        ready(Ok(Some(offered)))
+    }
+
     fn before(&self) -> impl Future<Output = Result<String, PackagesError>> {
         ready(Ok(self.version()))
     }
@@ -116,12 +133,64 @@ impl Packages for FakePackages {
         ready(installed)
     }
 
+    fn clean_up(&self, before: &String) -> impl Future<Output = Result<(), PackagesError>> {
+        let installed = self.version();
+        let ordered = self.order(format!("clean up, keeping {installed} and {before}"));
+        let refusal = self.lock().clean_up_refusal.take();
+        ready(refusal.map_or(ordered, Err))
+    }
+
     fn roll_back(&self, before: &String) -> impl Future<Output = Result<(), PackagesError>> {
         let rolled = self.order(format!("roll back to {before}"));
         if rolled.is_ok() {
             self.put(before, false);
         }
         ready(rolled)
+    }
+}
+
+#[derive(Debug, Default)]
+struct Releasing {
+    newest: Option<NewestRelease>,
+    down: bool,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct FakeReleases(Arc<Mutex<Releasing>>);
+
+impl FakeReleases {
+    fn lock(&self) -> MutexGuard<'_, Releasing> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    pub fn publish(&self, version: &str, at: UnixMillis) {
+        self.lock().newest = Some(NewestRelease {
+            version: version.to_owned(),
+            at,
+        });
+    }
+
+    pub fn unreachable(&self) {
+        self.lock().down = true;
+    }
+
+    pub fn reachable(&self) {
+        self.lock().down = false;
+    }
+}
+
+impl Releases for FakeReleases {
+    fn newest(&self) -> impl Future<Output = Result<Option<NewestRelease>, NewestReleaseError>> {
+        let state = self.lock();
+        let answer = if state.down {
+            Err(NewestReleaseError::Unavailable(
+                "GitHub can't be reached".to_owned(),
+            ))
+        } else {
+            Ok(state.newest.clone())
+        };
+        drop(state);
+        ready(answer)
     }
 }
 

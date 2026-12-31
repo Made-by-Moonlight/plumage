@@ -2,28 +2,30 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use plumage_client_app::{
-    BoardApi, Choice, Clock, Next, Panel, RoostControl, ServiceManager, TopBar,
+    BoardApi, Choice, Clock, Next, Panel, ProjectApi, RoostControl, ServiceManager, TopBar,
 };
+use plumage_kernel::QuestionId;
 use tokio::sync::mpsc::UnboundedReceiver;
 use tokio::task::JoinSet;
 use tokio::time::sleep;
 
-use crate::open::Surroundings;
+use crate::open::{Opener, Surroundings};
 
 const BETWEEN_LOOKS_AT_THE_ROOST: Duration = Duration::from_secs(2);
 const BETWEEN_LOOKS_AT_THE_SERVER: Duration = Duration::from_secs(15);
 
-struct Screen<R, B, C, M, S> {
-    bar: TopBar<R, B, C, M>,
+struct Screen<R, B, P, C, M, S> {
+    bar: TopBar<R, B, P, C, M>,
     surroundings: Surroundings,
     show: S,
     shown: Mutex<Option<Panel>>,
 }
 
-impl<R, B, C, M, S> Screen<R, B, C, M, S>
+impl<R, B, P, C, M, S> Screen<R, B, P, C, M, S>
 where
     R: RoostControl,
     B: BoardApi,
+    P: ProjectApi,
     C: Clock,
     M: ServiceManager,
     S: Fn(Panel),
@@ -77,15 +79,12 @@ where
         Next::Stay
     }
 
-    async fn open(&self, on_questions: bool) -> Next {
-        let opener = self.surroundings.opener();
-        let opener = opener.map(|opener| {
-            if on_questions {
-                opener.on_questions()
-            } else {
-                opener
-            }
-        });
+    async fn open_question(&self, id: &QuestionId) -> Next {
+        self.open(|opener| opener.on_question(id)).await
+    }
+
+    async fn open(&self, narrow: impl FnOnce(Opener) -> Opener) -> Next {
+        let opener = self.surroundings.opener().map(narrow);
         if let Some(opener) = opener
             && let Err(error) = opener.open().await
         {
@@ -103,14 +102,15 @@ fn log(news: Option<String>) {
     }
 }
 
-pub async fn keep<R, B, C, M>(
-    bar: TopBar<R, B, C, M>,
+pub async fn keep<R, B, P, C, M>(
+    bar: TopBar<R, B, P, C, M>,
     surroundings: Surroundings,
     mut choices: UnboundedReceiver<Choice>,
     show: impl Fn(Panel) + Send + Sync + 'static,
 ) where
     R: RoostControl + 'static,
     B: BoardApi + 'static,
+    P: ProjectApi + 'static,
     C: Clock + 'static,
     M: ServiceManager + 'static,
 {
@@ -148,11 +148,15 @@ pub async fn keep<R, B, C, M>(
                 }
                 Ok(Next::Open) => {
                     let here = Arc::clone(&screen);
-                    doing.spawn(async move { here.open(false).await });
+                    doing.spawn(async move { here.open(|opener| opener).await });
                 }
                 Ok(Next::OpenQuestions) => {
                     let here = Arc::clone(&screen);
-                    doing.spawn(async move { here.open(true).await });
+                    doing.spawn(async move { here.open(Opener::on_questions).await });
+                }
+                Ok(Next::OpenQuestion(id)) => {
+                    let here = Arc::clone(&screen);
+                    doing.spawn(async move { here.open_question(&id).await });
                 }
                 Ok(Next::OpenPull(address)) => {
                     let here = Arc::clone(&screen);
@@ -174,7 +178,9 @@ mod tests {
     use plumage_client_app::{
         Choice, Doing, LocalServices, Look, PlumeStatus, Program, ServiceError, TopBar,
     };
-    use plumage_client_testing::{FakeBoardApi, FakeRoostControl, FakeServices};
+    use plumage_client_testing::{
+        FakeBoardApi, FakeClock, FakeProjectApi, FakeRoostControl, FakeServices,
+    };
     use tokio::sync::mpsc;
     use tokio::time::timeout;
 
@@ -194,6 +200,7 @@ mod tests {
             notices: Vec::new(),
         }]);
         let board = FakeBoardApi::default();
+        let projects = FakeProjectApi::new(&FakeClock::default(), Duration::from_secs(60));
         let manager = FakeServices::running(&roost, &board);
         let services = LocalServices {
             manager: manager.clone(),
@@ -202,6 +209,7 @@ mod tests {
         let bar = TopBar::new(
             roost.clone(),
             board,
+            projects,
             SystemClock,
             "the server".to_owned(),
             Some(services),

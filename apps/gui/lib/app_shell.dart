@@ -47,6 +47,7 @@ class AppShell extends StatefulWidget {
     required this.brainDesk,
     required this.offer,
     this.opensOnQuestions = false,
+    this.opensOnQuestion,
     this.brainRefresh,
     this.projectRefresh,
     this.updatesDesk,
@@ -79,6 +80,7 @@ class AppShell extends StatefulWidget {
   final BrainDesk brainDesk;
   final StartOffer offer;
   final bool opensOnQuestions;
+  final String? opensOnQuestion;
   final Duration? brainRefresh;
   final Duration? projectRefresh;
   final UpdatesDesk? updatesDesk;
@@ -116,7 +118,7 @@ class _AppShellState extends State<AppShell> {
     if (widget.opensOnQuestions) {
       section = Section.design;
       awaitsQuestions = widget.questions == null;
-      showOldestQuestion();
+      showWantedQuestion();
     }
     if (widget.updatesDesk != null) {
       unawaited(lookForRestart());
@@ -151,7 +153,7 @@ class _AppShellState extends State<AppShell> {
     noticeArrivals();
     if (awaitsQuestions && widget.questions != null) {
       awaitsQuestions = false;
-      showOldestQuestion();
+      showWantedQuestion();
     }
   }
 
@@ -178,6 +180,18 @@ class _AppShellState extends State<AppShell> {
     openedWork = null;
     if (id != null) {
       openings++;
+    }
+  }
+
+  void showWantedQuestion() {
+    final questions = widget.questions;
+    final wanted = widget.opensOnQuestion;
+    if (questions != null &&
+        wanted != null &&
+        waitingQuestionIds(questions).contains(wanted)) {
+      showQuestion(wanted);
+    } else {
+      showOldestQuestion();
     }
   }
 

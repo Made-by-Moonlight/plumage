@@ -40,6 +40,17 @@ void main() {
     );
   });
 
+  test('opens on the one question it is started for', () {
+    expect(questionIn([]), isNull);
+    expect(
+      questionIn([
+        '--server=http://127.0.0.1:1',
+        '--design-question=greeting-q1',
+      ]),
+      'greeting-q1',
+    );
+  });
+
   test('explains every failure', () {
     for (final failure in BoardFailure.values) {
       expect(failureMessage(failure), isNotEmpty);
