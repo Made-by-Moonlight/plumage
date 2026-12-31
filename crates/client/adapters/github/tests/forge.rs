@@ -816,6 +816,41 @@ mod forge {
     }
 
     #[tokio::test]
+    async fn failures_at_gives_the_first_error_of_the_step_though_clean_up_follows_it() {
+        let runs = r#"[{"total_count":1,"check_runs":[{"name":"build","status":"completed","conclusion":"failure","details_url":"https://github.com/plumage-dev/plumage/actions/runs/900/job/55"}]}]"#;
+        let job = r#"{"steps":[{"name":"cargo test","conclusion":"failure"}]}"#;
+        let mut lines = vec![
+            "2026-12-24T04:24:56.0000000Z running 3 tests".to_owned(),
+            "2026-12-24T04:24:57.0000000Z \u{1b}[31mtest a failed\u{1b}[0m".to_owned(),
+            "2026-12-24T04:24:58.0000000Z ##[error]Process completed with exit code 101."
+                .to_owned(),
+        ];
+        lines.extend((0..100).map(|n| format!("2026-12-24T04:24:59.0000000Z cleanup {n}")));
+        let gh = FakeGh::replaying(&[
+            RecordedReply::ok(runs),
+            RecordedReply::ok(job),
+            RecordedReply::ok(&lines.join("\n")),
+        ]);
+
+        let failures = gh.forge.failures_at(&repo(), &commit("a")).await.unwrap();
+
+        assert_eq!(
+            failures[0].first_error,
+            [
+                "running 3 tests",
+                "test a failed",
+                "##[error]Process completed with exit code 101."
+            ]
+        );
+        assert_eq!(failures[0].step.as_deref(), Some("cargo test"));
+        assert_eq!(
+            failures[0].log_tail.last().map(String::as_str),
+            Some("cleanup 99")
+        );
+        assert!(failures[0].log_tail.len() <= 57);
+    }
+
+    #[tokio::test]
     async fn failures_at_keeps_the_job_and_step_when_its_log_cannot_be_read() {
         let runs = r#"[{"total_count":1,"check_runs":[{"name":"build","status":"completed","conclusion":"cancelled","details_url":"https://github.com/plumage-dev/plumage/actions/runs/900/job/55"}]}]"#;
         let job = r#"{"steps":[{"name":"cargo test","conclusion":"failure"}]}"#;

@@ -1,10 +1,22 @@
-const LOG_LINES: usize = 60;
+use plumage_client_domain::{LogExcerpt, excerpt_of};
+
 const STAMP: &str = "0000-00-00T00:00:00.000000Z 00O ";
 
 pub fn tail(trace: &str) -> Vec<String> {
-    let lines: Vec<String> = trace.split('\n').filter_map(cleaned).collect();
-    let skipped = lines.len().saturating_sub(LOG_LINES);
-    lines.into_iter().skip(skipped).collect()
+    excerpt_of(&lines(trace), |_line| false).end
+}
+
+pub fn excerpt(trace: &str) -> LogExcerpt {
+    excerpt_of(&lines(trace), is_error)
+}
+
+fn lines(trace: &str) -> Vec<String> {
+    trace.split('\n').filter_map(cleaned).collect()
+}
+
+fn is_error(line: &str) -> bool {
+    let lower = line.to_ascii_lowercase();
+    lower.starts_with("error") || lower.contains("error:") || lower.contains("fatal:")
 }
 
 fn cleaned(raw: &str) -> Option<String> {

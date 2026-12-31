@@ -12,7 +12,7 @@ use plumage_client_app::{
     CiState, FailedCheck, Forge, HostLogin, HostUnfit, MergeError, MergeMethod,
     OpenPullRequestError, PullRequest, PullState, ReadCiError, RepoSource, Toolchain,
 };
-use plumage_client_domain::is_semantic;
+use plumage_client_domain::{LogExcerpt, is_semantic};
 use plumage_kernel::{BranchName, CommitId, Fault};
 use serde::de::DeserializeOwned;
 
@@ -372,14 +372,15 @@ impl GitlabForge {
             for job in jobs.into_iter().filter(|job| !job.allow_failure) {
                 let trace = format!("{owner}/jobs/{}/trace", job.id);
                 let log = match self.glab.api(&project.host, "GET", &trace, NOTHING).await {
-                    Ok(log) => trace::tail(&String::from_utf8_lossy(&log)),
-                    Err(GlabFailure::Api { .. }) => Vec::new(),
+                    Ok(log) => trace::excerpt(&String::from_utf8_lossy(&log)),
+                    Err(GlabFailure::Api { .. }) => LogExcerpt::default(),
                     Err(failure) => return Err(failure),
                 };
                 failures.push(FailedCheck {
                     job: job.name,
                     step: None,
-                    log_tail: log,
+                    first_error: log.around_error,
+                    log_tail: log.end,
                 });
             }
             let bridges = format!("{owner}/pipelines/{id}/bridges");
@@ -393,6 +394,7 @@ impl GitlabForge {
                     None => failures.push(FailedCheck {
                         job: bridge.name,
                         step: None,
+                        first_error: Vec::new(),
                         log_tail: Vec::new(),
                     }),
                 }
@@ -416,6 +418,7 @@ impl GitlabForge {
             return Ok(vec![FailedCheck {
                 job: "the pipeline's configuration".to_owned(),
                 step: None,
+                first_error: Vec::new(),
                 log_tail: trace::tail(&errors),
             }]);
         }
@@ -427,6 +430,7 @@ impl GitlabForge {
             .map(|status| FailedCheck {
                 job: status.name,
                 step: None,
+                first_error: Vec::new(),
                 log_tail: status.description.into_iter().collect(),
             })
             .collect();
@@ -434,6 +438,7 @@ impl GitlabForge {
             Ok(vec![FailedCheck {
                 job: format!("pipeline {}", failed.web_url),
                 step: None,
+                first_error: Vec::new(),
                 log_tail: Vec::new(),
             }])
         } else {

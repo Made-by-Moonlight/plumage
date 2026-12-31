@@ -143,6 +143,8 @@ pub struct Keeper<P: RoostPorts> {
     pub(super) awaiting: Option<(CommitId, Vec<CheckRun>)>,
     /// What the next session of the plume has to hear about its pull request.
     pub(super) pull_news: Option<String>,
+    /// The failed jobs and log lines of the last pull request sent back for failed checks.
+    pub(super) last_failure: Option<String>,
     /// When a plume that gave back too many items tries another. A restart starts the wait anew.
     next_trial: Option<UnixMillis>,
 }
@@ -397,6 +399,7 @@ impl<P: RoostPorts> Keeper<P> {
             unswept: true,
             awaiting: None,
             pull_news: None,
+            last_failure: None,
             next_trial: None,
         }
     }
