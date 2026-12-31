@@ -394,6 +394,8 @@ void main() {
     );
 
     expect(find.text('3 working now'), findsOneWidget);
+    final link = tester.widget<Text>(find.text('3 working now'));
+    expect(link.style?.decoration, TextDecoration.underline);
     await tester.tap(find.text('3 working now'));
     await tester.pump();
     expect(find.text('Plumes'), findsWidgets);

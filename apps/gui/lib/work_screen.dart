@@ -419,7 +419,10 @@ class WorkTabs extends StatelessWidget {
               tapTargetSize: MaterialTapTargetSize.shrinkWrap,
             ),
             onPressed: onWorking,
-            child: Text('$working working now'),
+            child: Text(
+              '$working working now',
+              style: const TextStyle(decoration: TextDecoration.underline),
+            ),
           ),
           const SizedBox(width: 4),
         ],
