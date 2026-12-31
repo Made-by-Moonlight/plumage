@@ -77,7 +77,7 @@ enum StartError {
     Bar(macos::BarError),
 }
 
-type Bar = TopBar<RoostSocket, GrpcBoardApi, SystemClock, SystemdUnits>;
+type Bar = TopBar<RoostSocket, GrpcBoardApi, GrpcBoardApi, SystemClock, SystemdUnits>;
 
 struct Ready {
     bar: Bar,
@@ -147,6 +147,7 @@ fn start(args: Args) -> Result<(), StartError> {
     let homebrew = Homebrew::of_running_program();
     let bar = TopBar::new(
         roost,
+        board.clone(),
         board.clone(),
         SystemClock,
         server,
