@@ -4,7 +4,7 @@
 
 Plumage is a swarm orchestrator, a sibling to [ninox](https://github.com/Made-by-Moonlight/ninox). Agents, called plumes, share one board of work and verification items; every verification starts from nothing in a new session, and nothing pushes or merges it yet.
 
-**Agents are not sandboxed.** They can reach whatever your account can, so only give them work you trust. The server trusts whatever name a plume gives, so keep it on your own machine.
+**Agents and checks run sandboxed.** The roost starts each session and check under bubblewrap on Linux or Seatbelt on macOS. Without one it still starts, says why in its log and in `plumage plumes`, and runs no agent or check until one is installed. They can read and write their workspace and the build cache, and can run the tools on your `PATH`, such as those from mise. On Linux, Flutter's own folder takes their writes and throws them away, which needs bubblewrap 0.11 or newer, and each session gets its own empty copy of its harness's folders holding only the login, so it cannot change your settings, hooks, skills, plugins or MCP servers, nor read your sessions; a login it renews is written back to yours. On macOS a session can still write to its harness's folders. Your other files, such as SSH keys and cloud credentials, are out of reach. The network is open. The server trusts whatever name a plume gives, so keep it on your own machine.
 
 ## How it works
 
@@ -32,6 +32,8 @@ On macOS, `brew install --cask made-by-moonlight/tap/plumage-app` is the app. Gi
 | Codex | `brew install made-by-moonlight/tap/plumage-codex` | `"$(brew --prefix)/opt/plumage-codex/libexec/login"` |
 | OpenCode (untested) | `brew install opencode` | `opencode auth login` |
 | Antigravity | `brew install --cask antigravity-cli` | `agy login` |
+
+On Linux a sandboxed session finds its login in its own copy of the harness's folders, and a login it renews goes back to where it came from. Claude's is `~/.claude/.credentials.json` (in `$CLAUDE_CONFIG_DIR` if set), Codex's `~/.codex/auth.json` (in `$CODEX_HOME` if set; one Codex keeps in the keyring is not carried in), OpenCode's `~/.local/share/opencode/auth.json`; `ANTHROPIC_API_KEY` and `OPENAI_API_KEY` pass through. Antigravity keeps its login in the desktop's keyring, under service `gemini` and user `antigravity`: the roost reads that one entry and hands it in as `~/.gemini/antigravity-cli/antigravity-oauth-token`, with `AGY_CLI_FORCE_FILE_TOKEN_STORAGE=1` so that `agy` reads it there. Without a keyring, `agy` keeps that file itself, and it is copied like the others. A session never reaches the keyring or the session bus.
 
 On Linux, "Quit Plumage" in the top bar stops everything; "Start Plumage" in the launcher brings it back. The [tap](https://github.com/Made-by-Moonlight/homebrew-tap#plumage) covers launchers, logins without a browser, your `PATH`, upgrades and uninstalling.
 

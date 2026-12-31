@@ -12,5 +12,5 @@ pub use door::{Door, OpenDoorError};
 pub use folder::{PrivateFolder, PrivateSocket};
 pub use relay::{Relay, RelayError};
 
-const SOCKET_VARIABLE: &str = "PLUMAGE_RELAY_SOCKET";
+use plumage_client_app::RELAY_SOCKET_VARIABLE as SOCKET_VARIABLE;
 const TOKEN_VARIABLE: &str = "PLUMAGE_RELAY_TOKEN";

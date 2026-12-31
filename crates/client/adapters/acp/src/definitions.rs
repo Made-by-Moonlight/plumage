@@ -1,6 +1,8 @@
 use std::collections::BTreeMap;
 
-use plumage_client_app::{EnvVar, HarnessDefinition, InstructionChannel, McpToolMark};
+use plumage_client_app::{
+    EnvVar, HarnessDefinition, InstructionChannel, KeyringEntry, KeyringLogin, McpToolMark,
+};
 use serde::Deserialize;
 
 const SHIPPED: &str = include_str!("../harnesses.toml");
@@ -30,6 +32,13 @@ struct Definition {
     install: String,
     login: String,
     #[serde(default)]
+    own_files: Vec<String>,
+    #[serde(default)]
+    login_files: Vec<String>,
+    #[serde(default)]
+    login_env: Vec<String>,
+    login_keyring: Option<KeyringFile>,
+    #[serde(default)]
     build_env: BTreeMap<String, String>,
     #[serde(default)]
     env: BTreeMap<String, String>,
@@ -41,6 +50,15 @@ enum Channel {
     SystemPrompt,
     MetaExtension { vendor: String },
     FirstPrompt,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct KeyringFile {
+    service: String,
+    username: String,
+    file: String,
+    file_switch: String,
 }
 
 #[derive(Deserialize)]
@@ -74,6 +92,17 @@ impl From<Definition> for HarnessDefinition {
             bundle: definition.bundle,
             install: definition.install,
             login: definition.login,
+            own_files: definition.own_files,
+            login_files: definition.login_files,
+            login_env: definition.login_env,
+            login_keyring: definition.login_keyring.map(|login| KeyringLogin {
+                entry: KeyringEntry {
+                    service: login.service,
+                    username: login.username,
+                },
+                file: login.file,
+                file_switch: login.file_switch,
+            }),
             build_env: variables(definition.build_env),
             env: variables(definition.env),
         }

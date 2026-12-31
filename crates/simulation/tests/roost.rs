@@ -9,8 +9,8 @@ mod roost {
     use plumage_client_api::GrpcBoardApi;
     use plumage_client_app::{
         BoardApi, Doing, Draft, GitIdentity, IdentitySource, NO_IDENTITY, PlumeSetup, PlumeStatus,
-        ProjectApi, RemoteAddress, Removed, RepoSource, Role, RoostControl, RoostStatus,
-        UnsavedWork,
+        ProjectApi, RemoteAddress, Removed, RepoSource, Role, RoostControl, RoostStatus, Toolchain,
+        ToolchainVariable, UnsavedWork,
     };
     use plumage_client_control::RoostSocket;
     use plumage_client_domain::{Brief, CardState, ItemDetail, Links};
@@ -78,6 +78,28 @@ mod roost {
             assert!(started.elapsed() < PATIENCE, "still waiting until {what}");
             tokio::time::sleep(Duration::from_millis(50)).await;
         }
+    }
+
+    fn outside_pid(inside: &str, belonging_to: &str) -> Option<String> {
+        let mentions = |process: &Path, file: &str| {
+            std::fs::read(process.join(file))
+                .is_ok_and(|bytes| String::from_utf8_lossy(&bytes).contains(belonging_to))
+        };
+        std::fs::read_dir("/proc")
+            .unwrap()
+            .flatten()
+            .map(|entry| entry.path())
+            .filter(|process| {
+                let status = std::fs::read_to_string(process.join("status")).unwrap_or_default();
+                let numbers: Vec<&str> = status
+                    .lines()
+                    .find_map(|line| line.strip_prefix("NSpid:"))
+                    .map(|line| line.split_whitespace().collect())
+                    .unwrap_or_default();
+                numbers.len() > 1 && numbers.last() == Some(&inside)
+            })
+            .find(|process| mentions(process, "cmdline") || mentions(process, "environ"))
+            .and_then(|process| Some(process.file_name()?.to_str()?.to_owned()))
     }
 
     struct RoostProcess(Child);
@@ -168,7 +190,7 @@ mod roost {
             git(&author, &["add", "."]);
             git(&author, &["commit", "-qm", "Start"]);
             git(&author, &["push", "-q", "../remote", "main"]);
-            std::fs::create_dir(at.join("pids")).unwrap();
+            std::fs::create_dir_all(at.join("data/cache/pids")).unwrap();
             std::fs::create_dir(at.join("home")).unwrap();
             match global_identity {
                 Some(text) => {
@@ -235,7 +257,7 @@ mod roost {
             command
                 .arg("roost")
                 .arg(&self.url)
-                .args([at.join("data"), at.join("pids")])
+                .args([at.join("data"), at.join("data/cache/pids")])
                 .env("HOME", at.join("home"))
                 .env("XDG_CONFIG_HOME", at.join("home/.config"))
                 .env("GIT_CONFIG_GLOBAL", self.global_config())
@@ -267,7 +289,7 @@ mod roost {
 
         async fn spawn_tagged(&self, plume: PlumeName, harness: &str, tags: &[&str]) {
             let remote = self.home.path().join("remote");
-            std::fs::write(self.home.path().join("data/behaviour"), harness).unwrap();
+            std::fs::write(self.home.path().join("data/cache/behaviour"), harness).unwrap();
             let setup = PlumeSetup {
                 effort: None,
                 plume,
@@ -285,7 +307,9 @@ mod roost {
         }
 
         fn pid_of(&self, who: &str) -> Option<String> {
-            std::fs::read_to_string(self.home.path().join("pids").join(who)).ok()
+            let pids = self.home.path().join("data/cache/pids");
+            let inside = std::fs::read_to_string(pids.join(who)).ok()?;
+            outside_pid(inside.trim(), pids.to_str().unwrap())
         }
 
         fn left_running(&self) -> Vec<String> {
@@ -331,7 +355,7 @@ mod roost {
         }
 
         fn log(&self, file: &str) -> String {
-            std::fs::read_to_string(self.home.path().join("pids").join(file)).unwrap()
+            std::fs::read_to_string(self.home.path().join("data/cache/pids").join(file)).unwrap()
         }
 
         fn begun(&self) -> Vec<String> {
@@ -405,8 +429,11 @@ mod roost {
 
         roost.signal("-KILL");
         roost.wait();
-        assert!(world.left_running().iter().any(|pid| is_running(pid)));
         let left = world.left_running();
+        assert!(
+            left.iter().all(|pid| !is_running(pid)),
+            "{left:?} outlived the roost"
+        );
 
         let roost = world.start().await;
         for pid in &left {
@@ -480,7 +507,7 @@ mod roost {
     #[tokio::test(flavor = "multi_thread")]
     async fn resuming_continues_the_session_of_a_harness_that_can() {
         let world = World::with_item().await;
-        std::fs::write(world.home.path().join("pids/can-resume"), "").unwrap();
+        std::fs::write(world.home.path().join("data/cache/pids/can-resume"), "").unwrap();
         let _roost = world.start().await;
         world.spawn_plume().await;
         world.until_everything_is_recorded().await;
@@ -556,7 +583,7 @@ mod roost {
     #[tokio::test(flavor = "multi_thread")]
     async fn one_plume_takes_work_from_built_to_checked_verified_reworked_and_passed() {
         let world = World::with(PauseLimit::default(), &[ANSWERS, "touch made-by-a-check"]).await;
-        std::fs::write(world.home.path().join("pids/can-resume"), "").unwrap();
+        std::fs::write(world.home.path().join("data/cache/pids/can-resume"), "").unwrap();
         let roost = world.start().await;
         world.spawn(tawny(), "careful").await;
 
@@ -607,7 +634,7 @@ mod roost {
         let check = "echo $$ > \"$CHECK_PIDS/check\"; trap '' TERM; \
                      test -e \"$CHECK_PIDS/go\" || while :; do sleep 1; done";
         let world = World::with(PauseLimit::default(), &[check]).await;
-        let pids = world.home.path().join("pids");
+        let pids = world.home.path().join("data/cache/pids");
         let running = async || {
             until("the check runs", async || {
                 let is_checking = world
@@ -627,17 +654,14 @@ mod roost {
                             }
                         )
                     });
-                is_checking
-                    && world
-                        .pid_of("check")
-                        .is_some_and(|pid| pid.ends_with('\n') && is_running(pid.trim()))
+                is_checking && world.pid_of("check").is_some_and(|pid| is_running(&pid))
             })
             .await;
-            world.pid_of("check").unwrap().trim().to_owned()
+            world.pid_of("check").unwrap()
         };
         let start = async || {
             let mut command = world.command();
-            let roost = RoostProcess(command.env("CHECK_PIDS", &pids).spawn().unwrap());
+            let roost = RoostProcess(command.spawn().unwrap());
             until("the roost answers", async || {
                 world.socket.status().await.is_ok()
             })
@@ -646,11 +670,15 @@ mod roost {
         };
 
         let roost = start().await;
+        let pids_variable = format!("CHECK_PIDS={}", pids.display());
+        let person = ToolchainVariable::parse(&pids_variable).unwrap();
+        let toolchain = Toolchain::default().with_variables([person]);
+        world.socket.set_toolchain(&toolchain).await.unwrap();
         world.spawn(tawny(), "careful").await;
         let first = running().await;
         roost.signal("-KILL");
         roost.wait();
-        assert!(is_running(&first));
+        assert!(!is_running(&first), "the check outlived the roost");
 
         let _roost = start().await;
         assert!(!is_running(&first), "the check outlived the restart");
@@ -847,7 +875,7 @@ mod roost {
         let status = world.socket.status().await.unwrap();
         assert_eq!(builder(&status, &tawny()).identity, None);
         assert_eq!(world.item().await.card.state, CardState::Open);
-        assert!(!world.home.path().join("pids/begun").exists());
+        assert!(!world.home.path().join("data/cache/pids/begun").exists());
         assert_eq!(std::fs::read_to_string(world.global_config()).unwrap(), "");
         assert!(!world.home_config().exists());
 
@@ -1008,7 +1036,7 @@ mod roost {
         let world = World::with_item().await;
         let roost = world.start().await;
         let at = world.home.path();
-        std::fs::write(at.join("data/behaviour"), "designer").unwrap();
+        std::fs::write(at.join("data/cache/behaviour"), "designer").unwrap();
         let repo = RepoSource {
             name: "greeter".parse().unwrap(),
             remote: RemoteAddress::new(at.join("remote").to_str().unwrap()),
@@ -1029,7 +1057,11 @@ mod roost {
             .unwrap();
 
         until("the designer answered", async || {
-            world.pid_of("designer-repos").is_some()
+            world
+                .home
+                .path()
+                .join("data/cache/pids/designer-repos")
+                .is_file()
         })
         .await;
         let detail = world.item().await;

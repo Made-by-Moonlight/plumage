@@ -194,7 +194,11 @@ names = [
   ".opencode/",
   "opencode.json",
   ".antigravity/",
-  ".gemini/",
+  ".gemini/settings",
+  ".gemini/config",
+  ".gemini/antigravity-cli/settings",
+  ".gemini/antigravity-cli/hooks",
+  ".gemini/antigravity-cli/mcp_config",
 ]
 fix = "Plumage must work with any harness, so it uses only the Agent Client Protocol. Go through the Harnesses port in crates/client/app, or describe the difference as data in crates/client/adapters/acp/harnesses.toml."
 

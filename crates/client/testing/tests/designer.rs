@@ -333,6 +333,7 @@ mod designer {
             folder: "/opt/plumage/bin".into(),
             server: "http://127.0.0.1:7457".to_owned(),
             home: "/var/roost".into(),
+            socket: "/var/roost/run/ask.sock".into(),
         };
         ports.command = Some(command.clone());
         said(&ports, "store");

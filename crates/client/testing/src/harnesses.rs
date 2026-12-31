@@ -229,6 +229,7 @@ impl FakeHarnesses {
                 build_output: Vec::new(),
                 harness_login: Vec::new(),
                 tools: launch.toolchain.folders().to_vec(),
+                changing_tools: Vec::new(),
             };
             sandbox
                 .confine(&policy)

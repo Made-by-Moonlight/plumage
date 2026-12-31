@@ -5,7 +5,7 @@ use std::time::Duration;
 
 use plumage_backend_domain::{ClaimLimits, DefaultChecks, Lease, PauseLimit};
 use plumage_backend_testing::{FixedClock, InMemoryItemStore};
-use plumage_client_acp::{AcpHarnesses, shipped_definitions};
+use plumage_client_acp::{AcpHarnesses, Confinement, Limits as SessionLimits, shipped_definitions};
 use plumage_client_api::GrpcBoardApi;
 use plumage_client_app::{
     Admittance, AgentDoor, AgentSession, BoardApi, Draft, GitIdentity, HarnessSession, Harnesses,
@@ -14,6 +14,7 @@ use plumage_client_app::{
 use plumage_client_domain::{Brief, Links};
 use plumage_client_git::{GitWorkspaces, Identity, Limits};
 use plumage_client_mcp::Door;
+use plumage_client_testing::FakeSandbox;
 use plumage_kernel::{Fault, Title, UnixMillis};
 use tonic::transport::server::TcpIncoming;
 
@@ -140,10 +141,13 @@ async fn run(name: &str, relay: &str, home: &Path, model: Option<String>) -> Res
         },
         command: None,
     };
-    let running = AcpHarnesses::default()
-        .start(&launch, Arc::new(()))
-        .await
-        .map_err(fault)?;
+    let running = AcpHarnesses::new(
+        SessionLimits::default(),
+        Confinement::new(Arc::new(FakeSandbox::new()), "/nonexistent"),
+    )
+    .start(&launch, Arc::new(()))
+    .await
+    .map_err(fault)?;
     let turn = async {
         let prompt = "Call the `whoami` tool of the plumage MCP server and do what it says.";
         println!(
