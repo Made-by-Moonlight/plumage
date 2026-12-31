@@ -5964,6 +5964,8 @@ impl SseDecode for crate::api::under_way::ProjectFeaturesDto {
         let mut var_waiting = <u32>::sse_decode(deserializer);
         let mut var_activity = <Vec<u32>>::sse_decode(deserializer);
         let mut var_suspendedAt = <Option<i64>>::sse_decode(deserializer);
+        let mut var_planned = <Option<u32>>::sse_decode(deserializer);
+        let mut var_lastFinished = <Option<i64>>::sse_decode(deserializer);
         return crate::api::under_way::ProjectFeaturesDto {
             id: var_id,
             title: var_title,
@@ -5975,6 +5977,8 @@ impl SseDecode for crate::api::under_way::ProjectFeaturesDto {
             waiting: var_waiting,
             activity: var_activity,
             suspended_at: var_suspendedAt,
+            planned: var_planned,
+            last_finished: var_lastFinished,
         };
     }
 }
@@ -8851,6 +8855,8 @@ impl flutter_rust_bridge::IntoDart for crate::api::under_way::ProjectFeaturesDto
             self.waiting.into_into_dart().into_dart(),
             self.activity.into_into_dart().into_dart(),
             self.suspended_at.into_into_dart().into_dart(),
+            self.planned.into_into_dart().into_dart(),
+            self.last_finished.into_into_dart().into_dart(),
         ]
         .into_dart()
     }
@@ -11719,6 +11725,8 @@ impl SseEncode for crate::api::under_way::ProjectFeaturesDto {
         <u32>::sse_encode(self.waiting, serializer);
         <Vec<u32>>::sse_encode(self.activity, serializer);
         <Option<i64>>::sse_encode(self.suspended_at, serializer);
+        <Option<u32>>::sse_encode(self.planned, serializer);
+        <Option<i64>>::sse_encode(self.last_finished, serializer);
     }
 }
 

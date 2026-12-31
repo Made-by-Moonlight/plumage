@@ -392,6 +392,29 @@ mod board {
         ) -> Result<bool, ItemStoreError> {
             self.store.record_aerie_act(project, act).await
         }
+        async fn aerie_limit(&self, project: &ProjectId) -> Result<u32, ItemStoreError> {
+            self.store.aerie_limit(project).await
+        }
+        async fn set_aerie_limit(
+            &self,
+            project: &ProjectId,
+            wakes_a_day: u32,
+        ) -> Result<(), ItemStoreError> {
+            self.store.set_aerie_limit(project, wakes_a_day).await
+        }
+        async fn aerie_wakes(
+            &self,
+            project: &ProjectId,
+        ) -> Result<Vec<plumage_kernel::AerieWake>, ItemStoreError> {
+            self.store.aerie_wakes(project).await
+        }
+        async fn keep_aerie_wake(
+            &self,
+            project: &ProjectId,
+            wake: &plumage_kernel::AerieWake,
+        ) -> Result<bool, ItemStoreError> {
+            self.store.keep_aerie_wake(project, wake).await
+        }
         async fn aerie_acts(
             &self,
             project: &ProjectId,

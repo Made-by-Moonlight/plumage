@@ -61,6 +61,22 @@ where
         next
     }
 
+    async fn open_pull(&self, address: &str) -> Next {
+        let Some(opener) = self.surroundings.browser(address) else {
+            let why = "there is no browser opener, xdg-open or open, to show the pull request";
+            eprintln!("plumage-tray: {why}");
+            self.bar.could_not_open(why);
+            self.refresh();
+            return Next::Stay;
+        };
+        if let Err(error) = opener.open().await {
+            eprintln!("plumage-tray: {error}");
+            self.bar.could_not_open(&error.to_string());
+            self.refresh();
+        }
+        Next::Stay
+    }
+
     async fn open(&self, on_questions: bool) -> Next {
         let opener = self.surroundings.opener();
         let opener = opener.map(|opener| {
@@ -137,6 +153,10 @@ pub async fn keep<R, B, C, M>(
                 Ok(Next::OpenQuestions) => {
                     let here = Arc::clone(&screen);
                     doing.spawn(async move { here.open(true).await });
+                }
+                Ok(Next::OpenPull(address)) => {
+                    let here = Arc::clone(&screen);
+                    doing.spawn(async move { here.open_pull(&address).await });
                 }
                 Err(error) => {
                     eprintln!("plumage-tray: a task failed: {error}");

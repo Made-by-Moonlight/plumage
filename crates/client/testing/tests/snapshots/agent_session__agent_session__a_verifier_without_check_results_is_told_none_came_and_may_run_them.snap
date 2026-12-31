@@ -6,7 +6,7 @@ You are tawny, a verifier. This session has one item: verify-a, which checks a, 
 
 Folder: <folder>
 Commit: <commit>
-The files are exactly that commit. They were put there just now, after you started, so read them again. Nothing you change there is kept.
+The files are exactly that commit. They were put there just now, after you started, so read them again. Nothing you change there is kept. Put any copy you need under $TMPDIR, which Plumage removes when the session ends, and never build in a second copy of the repo in /tmp.
 
 Before you explore code or a repo you do not know, `recall` what the brain holds about it.
 

@@ -33,8 +33,8 @@ thread_local! {
     static SHOWN: RefCell<Option<Shown>> = const { RefCell::new(None) };
 }
 
-fn id_of(choice: Choice) -> &'static str {
-    match choice {
+fn id_of(choice: Choice) -> String {
+    let fixed = match choice {
         Choice::Pause => "pause",
         Choice::Resume => "resume",
         Choice::Open => "open",
@@ -42,7 +42,11 @@ fn id_of(choice: Choice) -> &'static str {
         Choice::Leave => "leave",
         Choice::Retry => "retry",
         Choice::OpenQuestions => "open-questions",
-    }
+        Choice::MorePulls => "more-pulls",
+        Choice::OpenPull(place) => return format!("pull-{place}"),
+        Choice::OpenQuestion(place) => return format!("question-{place}"),
+    };
+    fixed.to_owned()
 }
 
 fn choice_of(id: &str) -> Option<Choice> {
@@ -54,7 +58,18 @@ fn choice_of(id: &str) -> Option<Choice> {
         Choice::Leave,
         Choice::Retry,
         Choice::OpenQuestions,
+        Choice::MorePulls,
     ];
+    if let Some(place) = id.strip_prefix("pull-")
+        && let Ok(place) = place.parse()
+    {
+        return Some(Choice::OpenPull(place));
+    }
+    if let Some(place) = id.strip_prefix("question-")
+        && let Ok(place) = place.parse()
+    {
+        return Some(Choice::OpenQuestion(place));
+    }
     all.into_iter().find(|choice| id_of(*choice) == id)
 }
 
@@ -72,7 +87,7 @@ fn item(entry: &Entry) -> Option<MenuItem> {
             enabled,
         } => {
             let id = id_of(*choice);
-            Some(MenuItem::with_id(id, label(words), *enabled, None))
+            Some(MenuItem::with_id(id.as_str(), label(words), *enabled, None))
         }
     }
 }
@@ -101,13 +116,13 @@ fn picture(icons: &Icons, panel: &Panel) -> Result<Icon, BarError> {
 }
 
 fn count(panel: &Panel) -> Option<String> {
-    (panel.at_work > 0).then(|| panel.at_work.to_string())
+    panel.face().number()
 }
 
 fn has_the_same_shape(before: &[Entry], now: &[Entry]) -> bool {
     let shape = |entry: &Entry| match entry {
-        Entry::Line => "line",
-        Entry::Text(_) => "text",
+        Entry::Line => "line".to_owned(),
+        Entry::Text(_) => "text".to_owned(),
         Entry::Choice { choice, .. } => id_of(*choice),
     };
     before.iter().map(shape).eq(now.iter().map(shape))
@@ -217,8 +232,12 @@ mod tests {
             Choice::Leave,
             Choice::Retry,
             Choice::OpenQuestions,
+            Choice::MorePulls,
+            Choice::OpenPull(0),
+            Choice::OpenPull(4),
+            Choice::OpenQuestion(3),
         ] {
-            assert_eq!(choice_of(id_of(choice)), Some(choice));
+            assert_eq!(choice_of(&id_of(choice)), Some(choice));
         }
         assert_eq!(choice_of("other"), None);
     }
