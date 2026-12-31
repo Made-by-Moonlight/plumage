@@ -45,7 +45,7 @@ pub use detail::{
     RunCost, SharedDesign, ShownStatus, Split, StatusRow, Taking, WorkResult,
 };
 pub use feature_page::{
-    EventAnswer, EventChoice, EventKind, FeatureEvent, FeatureLine, FeaturePage,
+    EventAnswer, EventChoice, EventKind, FeatureEvent, FeatureLine, FeaturePage, LeftOut,
 };
 pub use found::{MOST_FOUND_LINES, Said, Searchable, find_lines, read_in_full_hint};
 pub use guarded::Guarded;

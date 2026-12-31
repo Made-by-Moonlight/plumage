@@ -648,7 +648,7 @@ fn bar_words(step: &ItemStep, runs: &[&RunCost], end: UnixMillis) -> String {
     )
 }
 
-fn ticks_between(began: UnixMillis, end: UnixMillis, now: UnixMillis) -> Vec<PieceTick> {
+pub(crate) fn ticks_between(began: UnixMillis, end: UnixMillis, now: UnixMillis) -> Vec<PieceTick> {
     let span = (end.get() - began.get()).max(1);
     let place = |at: i64| {
         u32::try_from(((at - began.get()) * 10_000 / span).clamp(0, 10_000)).unwrap_or(10_000)

@@ -9,6 +9,7 @@ import 'package:plumage_gui/feature_page.dart';
 import 'package:plumage_gui/work_screen.dart';
 
 import 'pictures.dart';
+import 'design_samples.dart';
 import 'samples.dart';
 
 int closed = 0;
@@ -107,6 +108,19 @@ void main() {
     }
   });
 
+  testWidgets(
+    'left out rows say which mark decided them, and days are marked',
+    (tester) async {
+      await shown(tester, designFeaturePage());
+
+      expect(find.text('decided in 3'), findsOneWidget);
+      expect(find.text('decided in 4'), findsOneWidget);
+      expect(find.text('Sat'), findsOneWidget);
+      expect(find.text('waiting for you'), findsNothing);
+      expect(find.text('added by 3, widened by 4'), findsOneWidget);
+    },
+  );
+
   testWidgets('the question beside a line shows who answered it', (
     tester,
   ) async {
@@ -114,7 +128,8 @@ void main() {
 
     expect(find.textContaining('claude, an agent, for tawny'), findsOneWidget);
     expect(find.textContaining('not the person'), findsOneWidget);
-    expect(find.text('Require both (chosen)'), findsOneWidget);
+    expect(find.text('Require both'), findsOneWidget);
+    expect(find.textContaining('(chosen)'), findsNothing);
   });
 
   testWidgets('choosing a line opens its cause, and the reverse', (
@@ -163,6 +178,7 @@ void main() {
         events: const [],
         lines: const [],
         leftOut: const [],
+        days: const [],
         hasSpec: false,
       ),
     );
@@ -227,7 +243,7 @@ void main() {
       changedBy: 4,
       causedBy: Uint32List.fromList([3, 4]),
     );
-    expect(originWords(both, SpecView.changed), 'added by 3, changed by 4');
+    expect(originWords(both, SpecView.changed), 'added by 3, widened by 4');
     expect(causeOf(both, SpecView.changed), 4);
   });
 
@@ -238,7 +254,7 @@ void main() {
 
     final timeline = tester.getSize(find.byType(FeatureTimeline));
     expect(timeline.width, greaterThan(1200));
-    expect(find.text('waiting'), findsWidgets);
+    expect(find.text('waiting'), findsNothing);
     expect(find.byType(Tooltip), findsWidgets);
   });
 
