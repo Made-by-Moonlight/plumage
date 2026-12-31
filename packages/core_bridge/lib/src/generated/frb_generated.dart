@@ -4639,8 +4639,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   ProjectFeaturesDto dco_decode_project_features_dto(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 10)
-      throw Exception('unexpected arr length: expect 10 but see ${arr.length}');
+    if (arr.length != 12)
+      throw Exception('unexpected arr length: expect 12 but see ${arr.length}');
     return ProjectFeaturesDto(
       id: dco_decode_opt_String(arr[0]),
       title: dco_decode_opt_String(arr[1]),
@@ -4652,6 +4652,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       waiting: dco_decode_u_32(arr[7]),
       activity: dco_decode_list_prim_u_32_strict(arr[8]),
       suspendedAt: dco_decode_opt_box_autoadd_i_64(arr[9]),
+      planned: dco_decode_opt_box_autoadd_u_32(arr[10]),
+      lastFinished: dco_decode_opt_box_autoadd_i_64(arr[11]),
     );
   }
 
@@ -7707,6 +7709,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_waiting = sse_decode_u_32(deserializer);
     var var_activity = sse_decode_list_prim_u_32_strict(deserializer);
     var var_suspendedAt = sse_decode_opt_box_autoadd_i_64(deserializer);
+    var var_planned = sse_decode_opt_box_autoadd_u_32(deserializer);
+    var var_lastFinished = sse_decode_opt_box_autoadd_i_64(deserializer);
     return ProjectFeaturesDto(
       id: var_id,
       title: var_title,
@@ -7718,6 +7722,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       waiting: var_waiting,
       activity: var_activity,
       suspendedAt: var_suspendedAt,
+      planned: var_planned,
+      lastFinished: var_lastFinished,
     );
   }
 
@@ -10363,6 +10369,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_u_32(self.waiting, serializer);
     sse_encode_list_prim_u_32_strict(self.activity, serializer);
     sse_encode_opt_box_autoadd_i_64(self.suspendedAt, serializer);
+    sse_encode_opt_box_autoadd_u_32(self.planned, serializer);
+    sse_encode_opt_box_autoadd_i_64(self.lastFinished, serializer);
   }
 
   @protected
