@@ -56,7 +56,7 @@ pub struct Known<P> {
     pub cut_off: Vec<RemoteAddress>,
     /// What the watcher found missing in a repo when it last looked, for each repo that cannot be
     /// used as it is.
-    pub unusable: BTreeMap<RepoName, Vec<String>>,
+    pub unusable: BTreeMap<RepoName, Vec<RepoProblem>>,
     /// The work at the head of each repo's line, while the forge is asked to merge it.
     pub landing: BTreeMap<RepoName, ItemName>,
     /// Handed in items that are merged before they are verified, and whose checks are green.
@@ -148,10 +148,15 @@ impl<P: RoostPorts> Known<P> {
     /// What a person should know about the machine itself, one line each.
     fn advice(&self) -> Vec<String> {
         let cut_off = (!self.cut_off.is_empty()).then(|| REMOTE_CUT_OFF.to_owned());
-        let unusable = self
-            .unusable
-            .iter()
-            .map(|(repo, lines)| format!("work in {repo} will get stuck: {}", lines.join("; ")));
+        let unusable = self.unusable.iter().map(|(repo, problems)| {
+            let lines: Vec<String> = problems.iter().map(RepoProblem::line).collect();
+            let verb = if problems.iter().all(RepoProblem::is_no_connection) {
+                "waits"
+            } else {
+                "will get stuck"
+            };
+            format!("work in {repo} {verb}: {}", lines.join("; "))
+        });
         cut_off
             .into_iter()
             .chain(unusable)

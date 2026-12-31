@@ -37,7 +37,7 @@ pub use roost_control::FakeRoostControl;
 pub use roost_ports::{FakeRoostPorts, LEASE};
 pub use sandbox::FakeSandbox;
 pub use services::FakeServices;
-pub use updates::{FakeBoardBackup, FakePackages, FakeUpdateNotes};
+pub use updates::{FakeBoardBackup, FakePackages, FakeReleases, FakeUpdateNotes};
 pub use workspaces::FakeWorkspaces;
 
 #[derive(Debug, thiserror::Error)]

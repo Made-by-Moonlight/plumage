@@ -2,9 +2,11 @@ use std::time::Duration;
 
 use plumage_client_api::GrpcBoardApi;
 use plumage_client_app::{
-    Clock, LocalServices, Machine, RoostControl, UpdateWatch, Updater, full_reason,
+    Clock, LocalServices, Machine, REACH_LOOK, RoostControl, UpdateWatch, Updater, full_reason,
+    look_for_missed,
 };
 use plumage_client_control::RoostSocket;
+use plumage_client_github::GithubReleases;
 use plumage_client_homebrew::{BoardFolder, Homebrew};
 use plumage_client_records::UpdateFile;
 use plumage_client_systemd::SystemdUnits;
@@ -14,11 +16,23 @@ use crate::clock::SystemClock;
 const FIRST_LOOK: Duration = Duration::from_mins(2);
 const BETWEEN_LOOKS: Duration = Duration::from_hours(1);
 
+type UpdaterOf<'a> = Updater<
+    'a,
+    RoostSocket,
+    GrpcBoardApi,
+    SystemdUnits,
+    Homebrew,
+    BoardFolder,
+    UpdateFile,
+    SystemClock,
+>;
+
 pub struct Updates {
     pub roost: RoostSocket,
     pub board: GrpcBoardApi,
     pub services: LocalServices<SystemdUnits>,
     pub homebrew: Homebrew,
+    pub releases: GithubReleases,
     pub notes: UpdateFile,
     pub watch: UpdateWatch,
 }
@@ -48,23 +62,48 @@ impl Updates {
         drop(updater.machine.roost.set_intake_closed(false).await);
         drop(updater.machine.roost.set_design_closed(false).await);
         clock.sleep(FIRST_LOOK).await;
+        let mut until_look = Duration::ZERO;
         loop {
-            match updater.look().await {
-                Ok(Some(release)) => {
-                    self.watch.looked(true);
-                    eprintln!(
-                        "plumage-tray: Plumage {} is out; it is installed once no session or check runs",
-                        release.version
-                    );
-                    self.install(&updater, &release).await;
-                }
-                Ok(None) => self.watch.looked(true),
-                Err(error) => {
-                    self.watch.looked(false);
-                    eprintln!("plumage-tray: {}", full_reason(&error));
+            if until_look.is_zero() {
+                self.look(&updater).await;
+                until_look = BETWEEN_LOOKS;
+            }
+            self.check_reach(&clock).await;
+            clock.sleep(REACH_LOOK).await;
+            until_look = until_look.saturating_sub(REACH_LOOK);
+        }
+    }
+
+    async fn look(&self, updater: &UpdaterOf<'_>) {
+        match updater.look().await {
+            Ok(Some(release)) => {
+                self.watch.looked(true);
+                eprintln!(
+                    "plumage-tray: Plumage {} is out; it is installed once no session or check runs",
+                    release.version
+                );
+                self.install(updater, &release).await;
+            }
+            Ok(None) => self.watch.looked(true),
+            Err(error) => {
+                self.watch.looked(false);
+                eprintln!("plumage-tray: {}", full_reason(&error));
+            }
+        }
+    }
+
+    async fn check_reach(&self, clock: &SystemClock) {
+        match look_for_missed(&self.homebrew, &self.releases, clock).await {
+            Ok(missed) => {
+                let said = self.watch.reached(missed.clone());
+                if said && let Some(missed) = missed {
+                    eprintln!("plumage-tray: {}", missed.words());
                 }
             }
-            clock.sleep(BETWEEN_LOOKS).await;
+            Err(error) => {
+                self.watch.unknown();
+                eprintln!("plumage-tray: {}", full_reason(&error));
+            }
         }
     }
 
