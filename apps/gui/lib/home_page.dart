@@ -25,10 +25,12 @@ class HomePage extends StatefulWidget {
     super.key,
     required this.server,
     this.opensOnQuestions = false,
+    this.opensOnQuestion,
   });
 
   final String server;
   final bool opensOnQuestions;
+  final String? opensOnQuestion;
 
   @override
   State<HomePage> createState() => _HomePageState();
@@ -303,6 +305,7 @@ class _HomePageState extends State<HomePage> {
         onStart: () => unawaited(startPlumage()),
       ),
       opensOnQuestions: widget.opensOnQuestions,
+      opensOnQuestion: widget.opensOnQuestion,
     );
   }
 }

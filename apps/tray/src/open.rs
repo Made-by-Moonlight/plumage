@@ -4,6 +4,7 @@ use std::path::PathBuf;
 use std::process::ExitStatus;
 
 use plumage_client_app::Window;
+use plumage_kernel::QuestionId;
 use tokio::process::Command;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -116,6 +117,7 @@ impl Surroundings {
 }
 
 const ON_QUESTIONS: &str = "--design-questions";
+const ON_QUESTION: &str = "--design-question=";
 
 impl Opener {
     pub fn on_questions(self) -> Self {
@@ -123,6 +125,17 @@ impl Opener {
             Window::App => {
                 let mut args = self.args;
                 args.push(ON_QUESTIONS.into());
+                Self { args, ..self }
+            }
+            Window::Terminal => self,
+        }
+    }
+
+    pub fn on_question(self, id: &QuestionId) -> Self {
+        match self.window {
+            Window::App => {
+                let mut args = self.args;
+                args.push(format!("{ON_QUESTION}{id}").into());
                 Self { args, ..self }
             }
             Window::Terminal => self,
@@ -156,6 +169,7 @@ mod tests {
     use std::path::Path;
 
     use plumage_client_app::Window;
+    use plumage_kernel::QuestionId;
 
     use super::{OpenError, Opener, Surroundings};
 
@@ -210,7 +224,10 @@ mod tests {
         assert_eq!(words(&opener, folder), outside);
 
         let on_questions = format!("{outside} --design-questions");
-        assert_eq!(words(&opener.on_questions(), folder), on_questions);
+        assert_eq!(words(&opener.clone().on_questions(), folder), on_questions);
+        let asked: QuestionId = "token-rotation-q1".parse().unwrap();
+        let on_one = format!("{outside} --design-question=token-rotation-q1");
+        assert_eq!(words(&opener.on_question(&asked), folder), on_one);
 
         install("open");
         create_dir_all(folder.join("Applications/Plumage.app")).unwrap();

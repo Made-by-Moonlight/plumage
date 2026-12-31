@@ -2,12 +2,12 @@ use std::collections::BTreeMap;
 use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
-use plumage_kernel::{ItemName, ProjectId, Title, UnixMillis};
+use plumage_kernel::{ItemName, ProjectId, QuestionId, Title, UnixMillis};
 
 use crate::{
     BoardActions, BoardApi, Clock, Doing, LoadBoardError, LocalServices, Machine, PlumeStatus,
-    QuitPlumageError, RoostControl, RoostControlError, RoostStatus, ServiceManager, UpdateWatch,
-    age_label, full_reason, plumes_words,
+    ProjectApi, QuitPlumageError, RoostControl, RoostControlError, RoostStatus, ServiceManager,
+    UpdateWatch, age_label, full_reason, plumes_words,
 };
 
 const LONGEST_LINE: usize = 72;
@@ -45,8 +45,8 @@ pub enum Choice {
     /// place in the list as last shown, so a click that comes after the list changed may open
     /// another.
     OpenPull(usize),
-    /// Opens the app on the question that waited longest, from the row of the question with this
-    /// place in the menu's list of them.
+    /// Opens the app on the question in the row with this place in the menu's list of them, as last
+    /// shown. A question the board gave no id for opens the one that waited longest.
     OpenQuestion(usize),
     /// Asks the board's server again, now.
     Retry,
@@ -124,6 +124,8 @@ pub enum Next {
     Open,
     /// Open the app on the question that waited longest.
     OpenQuestions,
+    /// Open the app on the question with this id.
+    OpenQuestion(QuestionId),
     /// Open this address in the browser.
     OpenPull(String),
     Leave,
@@ -171,6 +173,8 @@ struct Pull {
 struct Asked {
     title: Title,
     project: Option<ProjectId>,
+    id: Option<QuestionId>,
+    since: Option<UnixMillis>,
 }
 
 #[derive(Debug, Default)]
@@ -179,6 +183,7 @@ struct Seen {
     server: Option<Result<(), ServerTrouble>>,
     questions: Vec<Asked>,
     pulls: Vec<Pull>,
+    project_titles: BTreeMap<ProjectId, Title>,
     titles: BTreeMap<ItemName, Title>,
     window: Option<Window>,
     busy: Option<Busy>,
@@ -192,9 +197,10 @@ struct Seen {
 /// Plumage in the desktop's top bar. It asks the roost and the board's server separately, so it
 /// goes on working while either of them is away.
 #[derive(Debug)]
-pub struct TopBar<R, B, C, S> {
+pub struct TopBar<R, B, P, C, S> {
     roost: R,
     board: B,
+    projects: P,
     clock: C,
     server: String,
     services: Option<LocalServices<S>>,
@@ -203,13 +209,16 @@ pub struct TopBar<R, B, C, S> {
     seen: Mutex<Seen>,
 }
 
-impl<R: RoostControl, B: BoardApi, C: Clock, S: ServiceManager> TopBar<R, B, C, S> {
+impl<R: RoostControl, B: BoardApi, P: ProjectApi, C: Clock, S: ServiceManager>
+    TopBar<R, B, P, C, S>
+{
     /// `server` is how the board's server is named in the menu. Without `services` nothing tells
     /// which programs are Plumage's own, so only the icon can go. The menu names `version` as the
     /// one running, so that a person sees an update arrive.
     pub fn new(
         roost: R,
         board: B,
+        projects: P,
         clock: C,
         server: String,
         services: Option<LocalServices<S>>,
@@ -218,6 +227,7 @@ impl<R: RoostControl, B: BoardApi, C: Clock, S: ServiceManager> TopBar<R, B, C, 
         Self {
             roost,
             board,
+            projects,
             clock,
             server,
             services,
@@ -274,41 +284,53 @@ impl<R: RoostControl, B: BoardApi, C: Clock, S: ServiceManager> TopBar<R, B, C, 
     pub async fn ask_server(&self) -> Option<String> {
         let (now, news) = match (BoardActions { api: &self.board }).load().await {
             Ok(board) => {
-                let mut seen = self.seen();
-                seen.questions = board
-                    .waiting
-                    .cards
-                    .iter()
-                    .filter(|card| card.merge_wait.is_none())
-                    .map(|card| Asked {
-                        title: card.title.clone(),
-                        project: card.project.clone(),
-                    })
-                    .collect();
-                seen.pulls = board
-                    .waiting
-                    .cards
-                    .iter()
-                    .filter_map(|card| {
-                        let wait = card.merge_wait.as_ref()?;
-                        Some(Pull {
+                {
+                    let mut seen = self.seen();
+                    seen.questions = board
+                        .waiting
+                        .cards
+                        .iter()
+                        .filter(|card| card.merge_wait.is_none())
+                        .map(|card| Asked {
                             title: card.title.clone(),
                             project: card.project.clone(),
-                            number: pull_number(wait.pull_request.as_str()),
-                            why: short_why(wait.why.as_str()),
-                            address: is_web_address(wait.pull_request.as_str())
-                                .then(|| wait.pull_request.as_str().to_owned()),
+                            id: card.question().map(|question| question.id.clone()),
+                            since: card.question().map(|question| question.opening.at),
                         })
-                    })
-                    .collect();
-                let everything = board
-                    .waiting
-                    .cards
-                    .iter()
-                    .chain(board.columns.iter().flat_map(|column| &column.cards));
-                seen.titles = everything
-                    .map(|card| (card.name.clone(), card.title.clone()))
-                    .collect();
+                        .collect();
+                    seen.pulls = board
+                        .waiting
+                        .cards
+                        .iter()
+                        .filter_map(|card| {
+                            let wait = card.merge_wait.as_ref()?;
+                            Some(Pull {
+                                title: card.title.clone(),
+                                project: card.project.clone(),
+                                number: pull_number(wait.pull_request.as_str()),
+                                why: short_why(wait.why.as_str()),
+                                address: is_web_address(wait.pull_request.as_str())
+                                    .then(|| wait.pull_request.as_str().to_owned()),
+                            })
+                        })
+                        .collect();
+                    let everything = board
+                        .waiting
+                        .cards
+                        .iter()
+                        .chain(board.columns.iter().flat_map(|column| &column.cards));
+                    seen.titles = everything
+                        .map(|card| (card.name.clone(), card.title.clone()))
+                        .collect();
+                }
+                let named = self.projects.list_projects(true).await;
+                if let Ok(listed) = named {
+                    self.seen().project_titles = listed
+                        .projects
+                        .into_iter()
+                        .map(|open| (open.project.id, open.project.title))
+                        .collect();
+                }
                 (Ok(()), "the board's server answers".to_owned())
             }
             Err(error) => {
@@ -367,8 +389,13 @@ impl<R: RoostControl, B: BoardApi, C: Clock, S: ServiceManager> TopBar<R, B, C, 
     pub async fn carry_out(&self, choice: Choice) -> Next {
         let done = match choice {
             Choice::Open => return Next::Open,
-            Choice::OpenQuestions | Choice::MorePulls | Choice::OpenQuestion(_) => {
-                return Next::OpenQuestions;
+            Choice::OpenQuestions | Choice::MorePulls => return Next::OpenQuestions,
+            Choice::OpenQuestion(place) => {
+                let asked = self.seen().questions.get(place).cloned();
+                return match asked.and_then(|asked| asked.id) {
+                    Some(id) => Next::OpenQuestion(id),
+                    None => Next::OpenQuestions,
+                };
             }
             Choice::OpenPull(place) => {
                 let pull = self.seen().pulls.get(place).cloned();
@@ -548,7 +575,7 @@ impl<R: RoostControl, B: BoardApi, C: Clock, S: ServiceManager> TopBar<R, B, C, 
                     ));
                 }
                 lines.extend(pull_rows(seen));
-                lines.extend(question_rows(seen));
+                lines.extend(question_rows(seen, self.clock.now()));
             }
         }
         lines
@@ -639,8 +666,12 @@ fn keeps_its_work(roost: &RoostStatus) -> Option<String> {
     })
 }
 
-fn project_words(project: Option<&ProjectId>) -> Option<String> {
-    project.map(|project| project.as_str().to_owned())
+fn project_words(seen: &Seen, project: Option<&ProjectId>) -> Option<String> {
+    let project = project?;
+    Some(seen.project_titles.get(project).map_or_else(
+        || project.as_str().to_owned(),
+        |title| title.as_str().to_owned(),
+    ))
 }
 
 fn short_title(title: &Title) -> String {
@@ -680,25 +711,36 @@ fn is_web_address(address: &str) -> bool {
     address.starts_with("https://") || address.starts_with("http://")
 }
 
-fn pull_label(pull: &Pull) -> String {
-    let place = [project_words(pull.project.as_ref()), pull.number.clone()]
-        .into_iter()
-        .flatten()
-        .collect::<Vec<_>>()
-        .join(" ");
+fn pull_label(pull: &Pull, seen: &Seen) -> String {
+    let place = [
+        project_words(seen, pull.project.as_ref()),
+        pull.number.clone(),
+    ]
+    .into_iter()
+    .flatten()
+    .collect::<Vec<_>>()
+    .join(" ");
     let aside = if place.is_empty() {
         pull.why.clone()
     } else {
         format!("{place}, {}", pull.why)
     };
-    format!("{}: {aside}", short_title(&pull.title))
+    format!("{}\n{aside}", short_title(&pull.title))
 }
 
-fn question_label(asked: &Asked) -> String {
-    match project_words(asked.project.as_ref()) {
-        Some(project) => format!("{}: {project}", short_title(&asked.title)),
-        None => short_title(&asked.title),
+fn question_label(asked: &Asked, seen: &Seen, now: UnixMillis) -> String {
+    let since = asked
+        .since
+        .map(|since| format!("asked {} ago", age_label(now, since)));
+    let aside = [project_words(seen, asked.project.as_ref()), since]
+        .into_iter()
+        .flatten()
+        .collect::<Vec<_>>()
+        .join(", ");
+    if aside.is_empty() {
+        return short_title(&asked.title);
     }
+    format!("{}\n{aside}", short_title(&asked.title))
 }
 
 fn more_words(listed: usize, all: usize) -> Option<String> {
@@ -718,7 +760,7 @@ fn pull_rows(seen: &Seen) -> Vec<Entry> {
     let listed = seen.pulls.iter().take(ROWS_PER_HEADING).enumerate();
     rows.extend(listed.map(|(place, pull)| Entry::Choice {
         choice: Choice::OpenPull(place),
-        label: pull_label(pull),
+        label: pull_label(pull, seen),
         enabled: enabled && pull.address.is_some(),
     }));
     if let Some(label) = more_words(ROWS_PER_HEADING, seen.pulls.len()) {
@@ -727,7 +769,7 @@ fn pull_rows(seen: &Seen) -> Vec<Entry> {
     rows
 }
 
-fn question_rows(seen: &Seen) -> Vec<Entry> {
+fn question_rows(seen: &Seen, now: UnixMillis) -> Vec<Entry> {
     if seen.questions.is_empty() {
         return Vec::new();
     }
@@ -735,7 +777,11 @@ fn question_rows(seen: &Seen) -> Vec<Entry> {
     let mut rows = vec![text(&heading)];
     let listed = seen.questions.iter().take(ROWS_PER_HEADING).enumerate();
     rows.extend(listed.map(|(place, asked)| {
-        row_in_the_app(seen, Choice::OpenQuestion(place), question_label(asked))
+        row_in_the_app(
+            seen,
+            Choice::OpenQuestion(place),
+            question_label(asked, seen, now),
+        )
     }));
     if let Some(label) = more_words(ROWS_PER_HEADING, seen.questions.len()) {
         rows.push(row_in_the_app(seen, Choice::OpenQuestions, label));
