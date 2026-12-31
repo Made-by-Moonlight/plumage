@@ -36,6 +36,7 @@ struct State {
     gates: Vec<(ProjectId, MergeGates)>,
     gate_changes: Vec<(ProjectId, GateRecord)>,
     aerie_off: Vec<(ProjectId, AerieKind)>,
+    aerie_limits: Vec<(ProjectId, u32)>,
     aerie_acts: Vec<(ProjectId, AerieAct)>,
     item_projects: Vec<(ItemName, ProjectId)>,
     waits: Vec<WorkWait>,
@@ -297,6 +298,7 @@ impl FakeProjectApi {
             gates: Vec::new(),
             gate_changes: Vec::new(),
             aerie_off: Vec::new(),
+            aerie_limits: Vec::new(),
             aerie_acts: Vec::new(),
             item_projects: Vec::new(),
             waits: Vec::new(),
@@ -1571,6 +1573,25 @@ impl ProjectApi for FakeProjectApi {
                 state.aerie_off.push((project.clone(), kind));
             }
             Ok(Self::aerie_switches(&state, project))
+        });
+        std::future::ready(done)
+    }
+
+    fn set_aerie_limit(
+        &self,
+        project: &ProjectId,
+        wakes_a_day: u32,
+        by: &PlumeName,
+    ) -> impl Future<Output = Result<u32, ProjectApiError>> + Send {
+        let mut state = self.state();
+        let known = state.project(project).map(|_| ());
+        let done = known.and_then(|()| {
+            if by.is_acting_for() {
+                return Err(ProjectApiError::NotAPerson { by: by.clone() });
+            }
+            state.aerie_limits.retain(|(of, _)| of != project);
+            state.aerie_limits.push((project.clone(), wakes_a_day));
+            Ok(wakes_a_day)
         });
         std::future::ready(done)
     }

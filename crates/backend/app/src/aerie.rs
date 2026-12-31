@@ -109,6 +109,54 @@ impl<S: AerieStore + ChatStore + PresenceStore> SetAerieAllowed<'_, S> {
 }
 
 #[derive(Debug, thiserror::Error)]
+pub enum SetAerieLimitError {
+    #[error("there is no project with this id")]
+    UnknownProject,
+    #[error("{by} is a plume or the designer; only a person decides how often Aerie is woken")]
+    NotAPerson { by: PlumeName },
+    #[error("the limit is unavailable")]
+    Unavailable(#[source] Fault),
+}
+
+/// Sets how many sessions of Aerie a project allows in a day. Only a person does: a plume, or the
+/// designer acting for one, is refused, so Aerie cannot raise its own limit.
+pub struct SetAerieLimit<'a, S> {
+    pub store: &'a S,
+}
+
+impl<S: AerieStore + ChatStore + PresenceStore> SetAerieLimit<'_, S> {
+    pub async fn run(
+        &self,
+        project: &ProjectId,
+        wakes_a_day: u32,
+        by: &PlumeName,
+    ) -> Result<u32, SetAerieLimitError> {
+        let plumes = self
+            .store
+            .plumes()
+            .await
+            .map_err(|error| SetAerieLimitError::Unavailable(unavailable(error)))?;
+        if by.is_acting_for() || plumes.iter().any(|known| &known.plume == by) {
+            return Err(SetAerieLimitError::NotAPerson { by: by.clone() });
+        }
+        if !known(self.store, project)
+            .await
+            .map_err(SetAerieLimitError::Unavailable)?
+        {
+            return Err(SetAerieLimitError::UnknownProject);
+        }
+        self.store
+            .set_aerie_limit(project, wakes_a_day)
+            .await
+            .map_err(|error| SetAerieLimitError::Unavailable(unavailable(error)))?;
+        self.store
+            .aerie_limit(project)
+            .await
+            .map_err(|error| SetAerieLimitError::Unavailable(unavailable(error)))
+    }
+}
+
+#[derive(Debug, thiserror::Error)]
 pub enum RecordAerieActError {
     #[error("there is no project with this id")]
     UnknownProject,

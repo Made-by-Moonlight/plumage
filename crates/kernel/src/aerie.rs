@@ -1,4 +1,16 @@
+use std::time::Duration;
+
 use crate::{Line, UnixMillis};
+
+/// The sessions Aerie is woken for in a day in a project that never set its own limit.
+pub const DEFAULT_WAKES_A_DAY: u32 = 10;
+
+/// Who the message that wakes Aerie is from, so that nobody takes it for a person's and a session
+/// knows it was woken by a rule.
+pub const AERIE_WAKER: &str = "aerie";
+
+/// How long a day of Aerie's sessions counts back.
+pub const WAKE_DAY: Duration = Duration::from_hours(24);
 
 /// The most acts of Aerie a read gives: the newest ones.
 pub const MOST_AERIE_ACTS: usize = 50;
@@ -54,6 +66,17 @@ pub struct AerieAct {
     pub woken_by: Line,
     pub did: Line,
     pub why: Line,
+}
+
+/// Something that needed Aerie's attention, and was either settled by a rule or handed to a
+/// session of Aerie. Its key names the event, so the same event never wakes Aerie twice.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AerieWake {
+    pub key: String,
+    pub at: UnixMillis,
+    /// Whether it woke a session of Aerie, which counts against the day's limit, and not only
+    /// something a rule settled.
+    pub session: bool,
 }
 
 /// The kinds of thing a person turned off for a project. A project that never turned one off

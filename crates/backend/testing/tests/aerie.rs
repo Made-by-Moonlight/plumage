@@ -5,7 +5,7 @@ mod aerie {
     use futures_executor::block_on;
     use plumage_backend_app::{
         AerieLook, PresenceStore, ReadAerie, ReadAerieError, RecordAerieAct, RecordAerieActError,
-        SetAerieAllowed, SetAerieAllowedError,
+        SetAerieAllowed, SetAerieAllowedError, SetAerieLimit, SetAerieLimitError,
     };
     use plumage_backend_testing::InMemoryItemStore;
     use plumage_kernel::{
@@ -152,6 +152,58 @@ mod aerie {
             ));
         }
         assert_eq!(read(&store, "careful").unwrap().switches.off(), []);
+    }
+
+    fn limit(
+        store: &InMemoryItemStore,
+        id: &str,
+        wakes_a_day: u32,
+        by: &str,
+    ) -> Result<u32, SetAerieLimitError> {
+        block_on(SetAerieLimit { store }.run(&project(id), wakes_a_day, &name(by)))
+    }
+
+    #[test]
+    fn a_person_sets_how_often_aerie_is_woken_for_one_project_and_a_plume_cannot() {
+        let store = stocked();
+        assert_eq!(limit(&store, "careful", 2, "sam").unwrap(), 2);
+        assert_eq!(limit(&store, "careful", 0, "sam").unwrap(), 0);
+        for by in ["kite", "wren-for-sam"] {
+            assert!(matches!(
+                limit(&store, "careful", 50, by),
+                Err(SetAerieLimitError::NotAPerson { .. })
+            ));
+        }
+        assert_eq!(
+            block_on(plumage_backend_app::AerieStore::aerie_limit(
+                &store,
+                &project("careful")
+            ))
+            .unwrap(),
+            0
+        );
+        assert_eq!(
+            block_on(plumage_backend_app::AerieStore::aerie_limit(
+                &store,
+                &project("easygoing")
+            ))
+            .unwrap(),
+            plumage_kernel::DEFAULT_WAKES_A_DAY
+        );
+    }
+
+    #[test]
+    fn a_limit_for_an_unknown_project_or_an_unavailable_store_is_refused() {
+        let store = stocked();
+        assert!(matches!(
+            limit(&store, "nowhere", 1, "sam"),
+            Err(SetAerieLimitError::UnknownProject)
+        ));
+        store.set_unavailable(true);
+        assert!(matches!(
+            limit(&store, "careful", 1, "sam"),
+            Err(SetAerieLimitError::Unavailable(_))
+        ));
     }
 
     #[test]

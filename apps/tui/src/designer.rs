@@ -100,9 +100,9 @@ impl Designer {
                 },
                 ProjectCommand::Aerie(aerie) => match aerie {
                     AerieCommand::Show { .. } => Ok(()),
-                    AerieCommand::Stop { .. } | AerieCommand::Allow { .. } => {
-                        Err(Refusal::NotItsWork)
-                    }
+                    AerieCommand::Stop { .. }
+                    | AerieCommand::Allow { .. }
+                    | AerieCommand::Limit { .. } => Err(Refusal::NotItsWork),
                 },
                 ProjectCommand::Gates(gates) => match gates {
                     GatesCommand::Add { person, .. }
@@ -365,6 +365,7 @@ mod tests {
         for args in [
             vec!["aerie", "stop", "shop", "answer-questions"],
             vec!["aerie", "allow", "shop", "answer-questions"],
+            vec!["aerie", "limit", "shop", "3"],
         ] {
             let mut change = command(&args);
             assert_eq!(
