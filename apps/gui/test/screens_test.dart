@@ -21,6 +21,18 @@ void main() {
     await tester.pumpAndSettle();
   });
 
+  screen('UnderWayQuiet', const Size(1440, 1140), (tester, colors) async {
+    await tester.pumpWidget(
+      app(
+        underWay: underWayQuiet,
+        workView: WorkView.underWay,
+        today: DateTime(2026, 12, 28),
+        colors: colors,
+      ),
+    );
+    await tester.pumpAndSettle();
+  });
+
   screen('Planned', const Size(1440, 1421), (tester, colors) async {
     await tester.pumpWidget(
       app(
