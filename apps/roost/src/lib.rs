@@ -59,8 +59,6 @@ pub enum RunError {
     },
     #[error("could not use the workspaces folder")]
     Workspaces(#[source] io::Error),
-    #[error("there is no home folder to find the harnesses' logins in; set HOME")]
-    NoUserHome,
     #[error(
         "agents and checks cannot be confined on this machine, and they do not run without it; on Linux install bubblewrap and allow user namespaces"
     )]
@@ -90,6 +88,10 @@ fn confinement(home: &Path, user_home: &Path) -> Result<Confinement, RunError> {
         .with_tools(TOOL_FOLDERS.map(|folder| user_home.join(folder)));
     confinement.check(home).map_err(RunError::Unconfined)?;
     Ok(confinement)
+}
+
+fn account_home(from_environment: Option<PathBuf>, roost_home: &Path) -> PathBuf {
+    from_environment.unwrap_or_else(|| roost_home.to_path_buf())
 }
 
 fn shared_cache(mut pace: Pace, home: &Path) -> Pace {
@@ -148,7 +150,7 @@ pub async fn run<F: Forge + 'static, G: ResourceGovernor + 'static>(
         Limits::default(),
     )
     .map_err(RunError::Workspaces)?;
-    let user_home = variable("HOME").ok_or(RunError::NoUserHome)?;
+    let user_home = account_home(variable("HOME"), &home);
     let confinement = confinement(&home, &user_home)?;
     let programs = Programs::new(packages);
     let surroundings = Surroundings {
@@ -203,4 +205,21 @@ pub async fn run<F: Forge + 'static, G: ResourceGovernor + 'static>(
     eprintln!("plumage-roost: stopping; claims and workspaces stay as they are");
     running.stop().await;
     Ok(())
+}
+
+#[cfg(test)]
+mod account_home_tests {
+    use std::path::{Path, PathBuf};
+
+    use super::account_home;
+
+    #[test]
+    fn a_roost_without_a_home_variable_still_starts_and_uses_its_own_folder() {
+        let own = Path::new("/roost/home");
+        assert_eq!(account_home(None, own), own);
+        assert_eq!(
+            account_home(Some(PathBuf::from("/home/me")), own),
+            Path::new("/home/me")
+        );
+    }
 }
