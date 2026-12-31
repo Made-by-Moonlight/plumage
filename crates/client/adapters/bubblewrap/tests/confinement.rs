@@ -234,6 +234,29 @@ mod confinement {
     }
 
     #[test]
+    fn programs_the_system_chose_through_its_alternatives_run() {
+        let bubblewrap = available();
+        let workspace = tempfile::tempdir().expect("workspace");
+        let alternatives = tempfile::tempdir_in(workspace.path()).expect("alternatives");
+        let chosen = Path::new("/etc/alternatives");
+        let script = format!(
+            "test ! -d {chosen} || ls {chosen} > {listed}/inside",
+            chosen = chosen.display(),
+            listed = alternatives.path().display(),
+        );
+
+        assert!(shell(&bubblewrap, &policy(workspace.path()), &script));
+        if chosen.is_dir() {
+            let host = std::process::Command::new("ls")
+                .arg(chosen)
+                .output()
+                .expect("ls");
+            let inside = fs::read(alternatives.path().join("inside")).expect("inside");
+            assert_eq!(inside, host.stdout);
+        }
+    }
+
+    #[test]
     fn relative_paths_are_a_limit_not_applied() {
         let bubblewrap = available();
         let mut policy = policy(Path::new("/tmp"));

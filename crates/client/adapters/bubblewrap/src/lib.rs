@@ -7,8 +7,9 @@ use plumage_client_app::{Limit, Sandbox, SandboxError, SandboxPolicy, Wrapped};
 const SYSTEM_FOLDERS: [&str; 5] = ["/usr", "/bin", "/sbin", "/lib", "/lib64"];
 const PACKAGED: &str = "bubblewrap/bin";
 const SYSTEM_PROGRAM_FOLDERS: [&str; 3] = ["/usr/bin", "/bin", "/usr/local/bin"];
-const SYSTEM_FILES: [&str; 5] = [
+const SYSTEM_FILES: [&str; 6] = [
     "/etc/ld.so.cache",
+    "/etc/alternatives",
     "/etc/resolv.conf",
     "/etc/hosts",
     "/etc/ssl",
