@@ -90,7 +90,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           repository: Made-by-Moonlight/homebrew-tap
-          ref: 6820b9e89d90308153d573c86cf7a6cc1c9c0d60
+          ref: ce0e2b624872f2b01417bb0747ab1380a9669b91
           path: target/tap
           persist-credentials: false
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
