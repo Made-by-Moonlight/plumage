@@ -264,7 +264,7 @@ mod top_bar {
                 "Plumage",
                 "Connected to plumage.test:7777",
                 "Pull requests that need your approval (2)",
-                "[Sign in again without losing work: plumage #212, changes guarded files]",
+                "[Sign in again without losing work: plumage #212, changes protected files]",
                 "[Drop the old session table: harbour !48, deletes or converts stored data]",
             ]
         );
@@ -385,6 +385,15 @@ mod top_bar {
         assert_eq!(scene.choose(Choice::Pause), Next::Stay);
         let panel = scene.looked();
         assert_eq!((panel.look, panel.waiting), (Look::Paused, 1));
+    }
+
+    #[test]
+    fn the_unreachable_mark_stays_while_plumes_are_paused() {
+        let scene = scene(vec![plume("barn", Doing::Idle, &[])]);
+        assert_eq!(scene.choose(Choice::Pause), Next::Stay);
+        assert_eq!(scene.looked().look, Look::Paused);
+        scene.board.go_offline(true);
+        assert_eq!(scene.looked().look, Look::Unreachable);
     }
 
     #[test]
