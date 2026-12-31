@@ -88,13 +88,13 @@ pub use plumage_client_domain::{
     Found as BrainFound, Freshness as BrainFreshness, GateStop, GaveUp, Graph as BrainGraph,
     HeldBack, Home, How as BrainHow, IssueReading, IssueText, ItemDetail, Layout as BrainLayout,
     LineageGraph, LinkedIssue, Links, MOST_HOPS, MoneyError, Neighbour, Overlap, PLUME_PRESENT,
-    Pausing, Piece, PieceLog, PieceRow, PieceSaid, PieceSpan, PieceStep, PieceTick, Planned,
-    PlannedFeature, PlannedIdea, PlannedStanding, ProgressEntry, ProjectFeatures, QuestionNode,
-    QuestionsView, ROOST_SILENT, Related, RepoWanted, ReworkLink, Row as BrainRow, RunCost, Said,
-    Scope as BrainScope, Searchable, SessionRef, SharedDesign, ShownStatus, Split, StatusRow,
-    Taking, TimeShare, UnderWay, UnreadIssue, VerificationNode, Weight, WorkNode, WorkResult,
-    age_label, build_graph, date_label, dollars, find_lines, overlap, parse_dollars, price_dollars,
-    read_in_full_hint, span_label, tokens_label, total_text,
+    Pausing, Piece, PieceLog, PieceRow, PieceSaid, PieceSpan, PieceStep, PieceTick, Pieces,
+    Planned, PlannedFeature, PlannedIdea, PlannedStanding, ProgressEntry, ProjectFeatures,
+    QuestionNode, QuestionsView, ROOST_SILENT, Related, RepoWanted, ReworkLink, Row as BrainRow,
+    RunCost, Said, Scope as BrainScope, Searchable, SessionRef, SharedDesign, ShownStatus, Split,
+    StatusRow, Taking, TimeShare, UnderWay, UnreadIssue, VerificationNode, Weight, WorkNode,
+    WorkResult, age_label, build_graph, date_label, dollars, find_lines, overlap, parse_dollars,
+    price_dollars, read_in_full_hint, span_label, tokens_label, total_text,
 };
 pub use plumes::{PlumeActivity, PlumeRow, PlumesActions, PlumesView};
 pub use port::{
@@ -124,8 +124,8 @@ pub use top_bar::{Choice, Entry, Face, Look, Next, Panel, TopBar, Window};
 pub use under_way::{LoadUnderWayError, UnderWayActions};
 pub use update::{
     Backup, BoardBackup, BoardBackupError, COMING_UP, FAILED_LOOKS_BEFORE_SAYING,
-    InstallUpdateError, LookForUpdateError, Packages, PackagesError, Release, UpdateNotes,
-    UpdateNotesError, UpdateOutcome, UpdateWatch, Updater, UpdatesView,
+    InstallUpdateError, Installed, LookForUpdateError, Packages, PackagesError, Release,
+    UpdateNotes, UpdateNotesError, UpdateOutcome, UpdateWatch, Updater, UpdatesView,
 };
 pub use watched::{
     Outcome, Presence, Pulse, SessionRead, WatchActions, WatchEntry, Watched, WatchedCommand,

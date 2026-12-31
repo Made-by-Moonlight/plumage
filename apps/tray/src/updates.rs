@@ -86,10 +86,16 @@ impl Updates {
             return;
         };
         match installed {
-            Ok(release) => {
+            Ok(installed) => {
+                if let Some(error) = &installed.clean_up {
+                    eprintln!(
+                        "plumage-tray: older versions were not removed: {}",
+                        full_reason(error)
+                    );
+                }
                 let words = format!(
                     "Plumage {} is installed and running. Its board was backed up first.",
-                    release.version
+                    installed.release.version
                 );
                 tell("Plumage was updated", &words).await;
                 if !updater.restart_icon().await {
