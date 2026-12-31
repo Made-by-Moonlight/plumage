@@ -1032,7 +1032,7 @@ mod roost {
         let world = World::with_item().await;
         let roost = world.start().await;
         let at = world.home.path();
-        std::fs::write(at.join("data/behaviour"), "designer").unwrap();
+        std::fs::write(at.join("data/cache/behaviour"), "designer").unwrap();
         let repo = RepoSource {
             name: "greeter".parse().unwrap(),
             remote: RemoteAddress::new(at.join("remote").to_str().unwrap()),
@@ -1053,7 +1053,11 @@ mod roost {
             .unwrap();
 
         until("the designer answered", async || {
-            world.pid_of("designer-repos").is_some()
+            world
+                .home
+                .path()
+                .join("data/cache/pids/designer-repos")
+                .is_file()
         })
         .await;
         let detail = world.item().await;
