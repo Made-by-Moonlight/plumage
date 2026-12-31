@@ -99,6 +99,7 @@ mod sessions {
                 own_files: Vec::new(),
                 login_files: Vec::new(),
                 login_env: Vec::new(),
+                login_keyring: None,
                 build_env: Vec::new(),
                 env: Vec::new(),
             },

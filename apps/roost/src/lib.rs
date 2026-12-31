@@ -20,6 +20,7 @@ use plumage_client_browser::Browsers;
 use plumage_client_bubblewrap::Bubblewrap;
 use plumage_client_control::{SOCKET, run_folder, serve};
 use plumage_client_git::{GitWorkspaces, Identity, Limits};
+use plumage_client_keyring::SecretService;
 use plumage_client_mcp::{Door, OpenDoorError, PrivateFolder};
 use plumage_client_records::RecordFiles;
 use plumage_client_seatbelt::Seatbelt;
@@ -111,7 +112,8 @@ fn confinement(
     let shape = |sandbox| {
         let confinement = Confinement::new(sandbox, user_home)
             .with_build_output([cache.clone()])
-            .with_caches(&cache);
+            .with_caches(&cache)
+            .with_keyring(Arc::new(SecretService::on_the_session_bus()));
         with_persons_tools(confinement, user_home)
     };
     let (confinement, unconfined) = confined_or_refusing(sandbox(packages), home, shape);

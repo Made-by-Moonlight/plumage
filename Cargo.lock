@@ -2912,6 +2912,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "plumage-client-keyring"
+version = "0.0.0"
+dependencies = [
+ "plumage-client-app",
+ "tempfile",
+ "tokio",
+ "zbus",
+]
+
+[[package]]
 name = "plumage-client-mcp"
 version = "0.0.0"
 dependencies = [
@@ -3019,6 +3029,7 @@ dependencies = [
  "plumage-client-git",
  "plumage-client-github",
  "plumage-client-gitlab",
+ "plumage-client-keyring",
  "plumage-client-mcp",
  "plumage-client-records",
  "plumage-client-seatbelt",

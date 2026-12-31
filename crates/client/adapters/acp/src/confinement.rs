@@ -7,12 +7,12 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use plumage_client_app::{
-    CommandAccess, Limit, McpServer, OwnCopy, RELAY_SOCKET_VARIABLE, Sandbox, SandboxError,
-    SandboxPolicy, Toolchain,
+    CommandAccess, Keyring, KeyringError, KeyringLogin, Limit, McpServer, OwnCopy,
+    RELAY_SOCKET_VARIABLE, Sandbox, SandboxError, SandboxPolicy, Toolchain,
 };
 use tokio::process::Command;
 
-use crate::logins::Logins;
+use crate::logins::{Logins, PersonsLogin};
 use crate::lookup::is_program;
 
 const COMPILER_CACHE: &str = "SCCACHE_DIR";
@@ -60,6 +60,7 @@ const MISE_CARGO_HOME: &str = "MISE_CARGO_HOME";
 const PERSONS_CARGO: &str = ".cargo";
 const CARGO_PROGRAMS: &str = "bin";
 const OWN_COPIES: &str = "own";
+const SWITCHED_ON: &str = "1";
 const HOMEBREW_MARKS: [&str; 2] = ["Cellar", "opt"];
 const HOMEBREW_PROGRAMS: [&str; 10] = [
     "bin",
@@ -118,6 +119,7 @@ pub struct Confinement {
     tools: Vec<PathBuf>,
     changing_tools: Vec<PathBuf>,
     caches: Option<PathBuf>,
+    keyring: Option<Arc<dyn Keyring>>,
     environment: Environment,
 }
 
@@ -137,6 +139,7 @@ pub struct Launch<'a> {
     pub own_files: &'a [String],
     pub login_files: &'a [String],
     pub login_env: &'a [String],
+    pub login_keyring: Option<&'a KeyringLogin>,
     pub mcp_servers: &'a [McpServer],
     pub command: Option<&'a CommandAccess>,
     pub program: &'a Path,
@@ -236,6 +239,7 @@ impl Confinement {
             tools: Vec::new(),
             changing_tools: Vec::new(),
             caches: None,
+            keyring: None,
             environment: Environment(vars_os().collect()),
         }
     }
@@ -261,6 +265,12 @@ impl Confinement {
     #[must_use]
     pub fn with_caches(mut self, folder: impl Into<PathBuf>) -> Self {
         self.caches = Some(folder.into());
+        self
+    }
+
+    #[must_use]
+    pub fn with_keyring(mut self, keyring: Arc<dyn Keyring>) -> Self {
+        self.keyring = Some(keyring);
         self
     }
 
@@ -409,22 +419,51 @@ impl Confinement {
         }
     }
 
-    fn kept_logins(&self, launch: &Launch<'_>, scratch: &Path) -> Vec<(PathBuf, PathBuf)> {
+    fn persons_login(&self, login: &KeyringLogin) -> PersonsLogin {
+        let in_a_file = PersonsLogin::File(self.home.join(&login.file));
+        let Some(keyring) = &self.keyring else {
+            return in_a_file;
+        };
+        match keyring.secret(&login.entry) {
+            Err(KeyringError::NoKeyring { .. }) => in_a_file,
+            Ok(_)
+            | Err(
+                KeyringError::NoEntry(_) | KeyringError::Locked(_) | KeyringError::Refused { .. },
+            ) => PersonsLogin::Keyring {
+                keyring: Arc::clone(keyring),
+                entry: login.entry.clone(),
+            },
+        }
+    }
+
+    fn kept_logins(&self, launch: &Launch<'_>, scratch: &Path) -> Vec<(PersonsLogin, PathBuf)> {
         let inside = |folder: &Path, name: &Path| {
             if name.as_os_str().is_empty() {
                 return folder.to_path_buf();
             }
             folder.join(name)
         };
-        self.own_copies(launch, scratch)
-            .into_iter()
+        let copies = self.own_copies(launch, scratch);
+        let mut kept: Vec<(PersonsLogin, PathBuf)> = copies
+            .iter()
             .flat_map(|(copy, login)| {
-                login
-                    .into_iter()
-                    .map(|name| (inside(&copy.person, &name), inside(&copy.copy, &name)))
-                    .collect::<Vec<_>>()
+                login.iter().map(|name| {
+                    let person = PersonsLogin::File(inside(&copy.person, name));
+                    (person, inside(&copy.copy, name))
+                })
             })
-            .collect()
+            .collect();
+        if let Some(login) = launch.login_keyring {
+            let file = self.home.join(&login.file);
+            let copy = copies.iter().find_map(|(copy, _)| {
+                let Ok(name) = file.strip_prefix(&copy.person) else {
+                    return None;
+                };
+                (!name.as_os_str().is_empty()).then(|| copy.copy.join(name))
+            });
+            kept.extend(copy.map(|copy| (self.persons_login(login), copy)));
+        }
+        kept
     }
 
     fn cargo_cache(&self) -> Option<(PathBuf, PathBuf)> {
@@ -461,7 +500,14 @@ impl Confinement {
         if !self.sandbox.puts_copies_in_place() {
             return Ok(Logins::default());
         }
-        Logins::prepare(&policy.harness_login, &self.kept_logins(launch, scratch))
+        Logins::prepare(&policy.harness_login, self.kept_logins(launch, scratch))
+    }
+
+    fn file_switch<'a>(&self, launch: &Launch<'a>) -> Option<(&'a str, &'static str)> {
+        let login = launch.login_keyring?;
+        self.sandbox
+            .puts_copies_in_place()
+            .then_some((login.file_switch.as_str(), SWITCHED_ON))
     }
 
     pub fn command(&self, launch: &Launch<'_>, scratch: &Path) -> Result<Prepared, SandboxError> {
@@ -490,7 +536,8 @@ impl Confinement {
             .envs(
                 self.cargo_cache()
                     .map(|(cache, _)| (MISE_CARGO_HOME, cache)),
-            );
+            )
+            .envs(self.file_switch(launch));
         Ok(Prepared { command, logins })
     }
 
@@ -502,6 +549,7 @@ impl Confinement {
             own_files: &[],
             login_files: &[],
             login_env: &[],
+            login_keyring: None,
             mcp_servers: &[],
             command: None,
             program: Path::new("/usr/bin/env"),

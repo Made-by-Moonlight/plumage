@@ -94,6 +94,7 @@ impl Harness {
             own_files: &launch.harness.own_files,
             login_files: &launch.harness.login_files,
             login_env: &launch.harness.login_env,
+            login_keyring: launch.harness.login_keyring.as_ref(),
             mcp_servers: &launch.mcp_servers,
             command: launch.command.as_ref(),
             program,

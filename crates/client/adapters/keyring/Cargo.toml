@@ -1,0 +1,20 @@
+[package]
+name = "plumage-client-keyring"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+plumage-client-app.workspace = true
+tokio = { workspace = true, features = ["rt"] }
+zbus = { version = "6.6.0", default-features = false, features = ["tokio"] }
+
+[dev-dependencies]
+tempfile.workspace = true
+tokio = { workspace = true, features = ["rt", "macros", "net", "sync"] }
+zbus = { version = "6.6.0", default-features = false, features = ["tokio", "p2p", "service"] }
+
+[lints]
+workspace = true

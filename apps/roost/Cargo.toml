@@ -16,6 +16,7 @@ plumage-client-control.workspace = true
 plumage-client-git.workspace = true
 plumage-client-github.workspace = true
 plumage-client-gitlab.workspace = true
+plumage-client-keyring.workspace = true
 plumage-client-mcp.workspace = true
 plumage-client-records.workspace = true
 plumage-client-seatbelt.workspace = true

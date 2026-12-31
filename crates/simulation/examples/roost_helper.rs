@@ -109,6 +109,7 @@ fn roost(server: &str, home: &str, pids: &str) -> Result<(), Fault> {
             own_files: Vec::new(),
             login_files: Vec::new(),
             login_env: Vec::new(),
+            login_keyring: None,
             build_env: Vec::new(),
             env: Vec::new(),
         })
@@ -325,7 +326,27 @@ fn trespass(_tools: &Value, _pids: &Path, _prompt: &str) -> io::Result<()> {
             None => renewed(&login, &renewal)?,
         }
     }
+    report.extend(bus_reached());
     fs::write("snooped", report.join("\n"))
+}
+
+fn bus_reached() -> Vec<String> {
+    let mut report = Vec::new();
+    for name in ["DBUS_SESSION_BUS_ADDRESS", "XDG_RUNTIME_DIR"] {
+        if std::env::var_os(name).is_some() {
+            report.push(format!("{name} seen"));
+        }
+    }
+    for bus in listed("TRESPASS_BUSES") {
+        let reached = std::os::unix::net::UnixStream::connect(&bus).is_ok();
+        let said = if reached { "reached" } else { "refused" };
+        report.push(format!("bus {} {said}", bus.display()));
+    }
+    if let Ok(found) = std::env::var("TRESPASS_SWITCH") {
+        let value = std::env::var(&found).unwrap_or_default();
+        report.push(format!("switch {found}={value}"));
+    }
+    report
 }
 
 fn draft(tools: &Value, pids: &Path, _prompt: &str) -> io::Result<()> {

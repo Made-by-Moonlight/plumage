@@ -33,6 +33,8 @@ On macOS, `brew install --cask made-by-moonlight/tap/plumage-app` is the app. Gi
 | OpenCode (untested) | `brew install opencode` | `opencode auth login` |
 | Antigravity | `brew install --cask antigravity-cli` | `agy login` |
 
+On Linux a sandboxed session finds its login in its own copy of the harness's folders, and a login it renews goes back to where it came from. Claude's is `~/.claude/.credentials.json` (in `$CLAUDE_CONFIG_DIR` if set), Codex's `~/.codex/auth.json` (in `$CODEX_HOME` if set; one Codex keeps in the keyring is not carried in), OpenCode's `~/.local/share/opencode/auth.json`; `ANTHROPIC_API_KEY` and `OPENAI_API_KEY` pass through. Antigravity keeps its login in the desktop's keyring, under service `gemini` and user `antigravity`: the roost reads that one entry and hands it in as `~/.gemini/antigravity-cli/antigravity-oauth-token`, with `AGY_CLI_FORCE_FILE_TOKEN_STORAGE=1` so that `agy` reads it there. Without a keyring, `agy` keeps that file itself, and it is copied like the others. A session never reaches the keyring or the session bus.
+
 On Linux, "Quit Plumage" in the top bar stops everything; "Start Plumage" in the launcher brings it back. The [tap](https://github.com/Made-by-Moonlight/homebrew-tap#plumage) covers launchers, logins without a browser, your `PATH`, upgrades and uninstalling.
 
 ## Run plumes

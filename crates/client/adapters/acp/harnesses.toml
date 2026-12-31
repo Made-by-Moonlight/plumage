@@ -57,3 +57,4 @@ tested = true
 install = "brew install --cask antigravity-cli"
 login = "agy login"
 own_files = [".gemini", ".config/Antigravity", ".antigravity"]
+login_keyring = { service = "gemini", username = "antigravity", file = ".gemini/antigravity-cli/antigravity-oauth-token", file_switch = "AGY_CLI_FORCE_FILE_TOKEN_STORAGE" }

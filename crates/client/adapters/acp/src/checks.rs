@@ -126,6 +126,7 @@ impl CheckRunner for ShellChecks {
             own_files: &[],
             login_files: &[],
             login_env: &[],
+            login_keyring: None,
             mcp_servers: &[],
             command: None,
             program: Path::new("sh"),

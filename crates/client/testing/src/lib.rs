@@ -9,6 +9,7 @@ pub mod forge_contract;
 mod governor;
 pub mod harness_contract;
 mod harnesses;
+mod keyring;
 mod pictures;
 mod project_api;
 mod records;
@@ -30,6 +31,7 @@ pub use governor::FakeGovernor;
 pub use harnesses::{
     FakeAgent, FakeEnding, FakeHarnesses, FakeSession, FakeStep, FakeTurn, login_needed,
 };
+pub use keyring::FakeKeyring;
 pub use pictures::{FakePictures, PNG};
 pub use project_api::FakeProjectApi;
 pub use records::{FakeRecords, Kill, Killed};

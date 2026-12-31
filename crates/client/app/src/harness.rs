@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use plumage_kernel::{Fault, PlumeName, TokenUsage, UnixMillis};
 
-use crate::{GitIdentity, SandboxError, SaveRecordError, Toolchain};
+use crate::{GitIdentity, KeyringLogin, SandboxError, SaveRecordError, Toolchain};
 
 /// Everything Plumage knows about one agent harness. Adding a harness means adding one of these,
 /// not code.
@@ -42,6 +42,9 @@ pub struct HarnessDefinition {
     /// program needs; a value that is a folder or file is copied like an own file, with the login
     /// files of the same names inside it.
     pub login_env: Vec<String>,
+    /// A login the harness keeps in the desktop's keyring, which a sandboxed session gets as a
+    /// file in its copy of the [own files](Self::own_files).
+    pub login_keyring: Option<KeyringLogin>,
     /// Environment variables for a session that builds, so that it can commit and merge in its
     /// workspace. Sessions that judge or design do not get them.
     pub build_env: Vec<EnvVar>,

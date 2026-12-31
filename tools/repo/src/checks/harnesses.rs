@@ -91,6 +91,16 @@ mod tests {
     }
 
     #[test]
+    fn allows_where_a_login_is_kept_but_not_the_settings_beside_it() {
+        let file = "crates/client/adapters/acp/harnesses.toml";
+        let login = "login_files = [\".claude/.credentials.json\"]\nfile = \".gemini/antigravity-cli/antigravity-oauth-token\"\n";
+        assert_eq!(violations(&rules(), file, login), Vec::new());
+        let settings = "write(\"~/.gemini/antigravity-cli/settings.json\");\nwrite(\"~/.gemini/config/hooks.json\");\n";
+        let found = violations(&rules(), "crates/client/app/src/x.rs", settings);
+        assert_eq!(found.len(), 2);
+    }
+
+    #[test]
     fn covers_crates_and_apps_only() {
         assert!(covers(&rules(), "crates/kernel/src/lib.rs"));
         assert!(covers(&rules(), "apps/gui/lib/main.dart"));

@@ -1,34 +1,97 @@
 use std::collections::BTreeSet;
 use std::ffi::{OsStr, OsString};
+use std::fmt;
 use std::fs::{DirBuilder, File};
 use std::io::{self, Read, Write};
 use std::os::fd::OwnedFd;
 use std::os::unix::fs::DirBuilderExt;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
-use plumage_client_app::OwnCopy;
+use plumage_client_app::{Keyring, KeyringEntry, KeyringError, OwnCopy};
 use rustix::fs::{AtFlags, CWD, FileType, Mode, OFlags, fstat, openat, renameat, unlinkat};
 use rustix::io::Errno;
 
 const LARGEST_LOGIN: u64 = 1024 * 1024;
 const TRIES_FOR_A_FRESH_NAME: u32 = 64;
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Person {
+    File(PathBuf),
+    Keyring(KeyringEntry),
+}
+
+impl fmt::Display for Person {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::File(path) => write!(formatter, "the login at {}", path.display()),
+            Self::Keyring(entry) => write!(formatter, "{entry}"),
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum NotKept {
     #[error(
-        "a session put something other than a plain file at {copy}, so the login at {person} was left as it was"
+        "a session put something other than a plain file at {copy}, so {person} was left as it was"
     )]
-    NotAFile { copy: PathBuf, person: PathBuf },
-    #[error(
-        "a session's {copy} is larger than any login, so the login at {person} was left as it was"
-    )]
-    TooLarge { copy: PathBuf, person: PathBuf },
+    NotAFile { copy: PathBuf, person: Person },
+    #[error("a session's {copy} is larger than any login, so {person} was left as it was")]
+    TooLarge { copy: PathBuf, person: Person },
     #[error(
         "a session's {copy} does not hold a login of the kind {person} held, so it was not written there"
     )]
-    OtherKind { copy: PathBuf, person: PathBuf },
+    OtherKind { copy: PathBuf, person: Person },
     #[error("a session's renewed login could not be written to {person}: {reason}")]
-    NotWritten { person: PathBuf, reason: String },
+    NotWritten { person: Person, reason: String },
+}
+
+#[derive(Debug, thiserror::Error)]
+enum Unwritten {
+    #[error(transparent)]
+    File(io::Error),
+    #[error(transparent)]
+    Keyring(KeyringError),
+}
+
+#[derive(Debug, Clone)]
+pub enum PersonsLogin {
+    File(PathBuf),
+    Keyring {
+        keyring: Arc<dyn Keyring>,
+        entry: KeyringEntry,
+    },
+}
+
+impl PersonsLogin {
+    fn shown(&self) -> Person {
+        match self {
+            Self::File(path) => Person::File(path.clone()),
+            Self::Keyring { entry, .. } => Person::Keyring(entry.clone()),
+        }
+    }
+
+    fn read(&self) -> Found {
+        match self {
+            Self::File(path) => read_person(path),
+            Self::Keyring { keyring, entry } => match keyring.secret(entry) {
+                Ok(secret) if u64::try_from(secret.len()).unwrap_or(u64::MAX) > LARGEST_LOGIN => {
+                    Found::TooLarge
+                }
+                Ok(secret) => Found::Content(secret),
+                Err(_) => Found::Nothing,
+            },
+        }
+    }
+
+    fn write(&self, content: &[u8]) -> Result<(), Unwritten> {
+        match self {
+            Self::File(path) => write_person(path, content).map_err(Unwritten::File),
+            Self::Keyring { keyring, entry } => {
+                keyring.replace(entry, content).map_err(Unwritten::Keyring)
+            }
+        }
+    }
 }
 
 #[derive(Debug)]
@@ -38,12 +101,21 @@ struct Copy {
     shown: PathBuf,
 }
 
-#[derive(Debug)]
 struct Kept {
-    person: PathBuf,
+    person: PersonsLogin,
     copy: Copy,
     last: Option<Vec<u8>>,
     told: Option<(NotKept, Vec<u8>)>,
+}
+
+impl fmt::Debug for Kept {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("Kept")
+            .field("person", &self.person.shown())
+            .field("copy", &self.copy.shown)
+            .finish_non_exhaustive()
+    }
 }
 
 #[derive(Debug, Default)]
@@ -219,7 +291,7 @@ enum Looked {
 impl Kept {
     fn look(&self, found: Found) -> Looked {
         let copy = self.copy.shown.clone();
-        let person = self.person.clone();
+        let person = self.person.shown();
         match found {
             Found::Nothing => Looked::Unchanged,
             Found::Content(content) if self.last.as_deref() == Some(content.as_slice()) => {
@@ -228,11 +300,11 @@ impl Kept {
             Found::Content(content) if !same_kind(self.last.as_deref(), &content) => {
                 Looked::Refused(NotKept::OtherKind { copy, person })
             }
-            Found::Content(content) => match write_person(&self.person, &content) {
+            Found::Content(content) => match self.person.write(&content) {
                 Ok(()) => Looked::WrittenBack(content),
-                Err(error) => Looked::Failed(NotKept::NotWritten {
+                Err(unwritten) => Looked::Failed(NotKept::NotWritten {
                     person,
-                    reason: error.to_string(),
+                    reason: unwritten.to_string(),
                 }),
             },
             Found::NotAFile => Looked::Refused(NotKept::NotAFile { copy, person }),
@@ -255,7 +327,7 @@ impl Kept {
             Looked::Refused(refused) => Some((refused, seen)),
             Looked::Unchanged => None,
         };
-        if let Found::Content(content) = read_person(&self.person)
+        if let Found::Content(content) = self.person.read()
             && self.last.as_deref() != Some(content.as_slice())
             && replace_in(&self.copy.folder, &self.copy.name, &content).is_ok()
         {
@@ -275,7 +347,7 @@ impl Kept {
 }
 
 impl Logins {
-    pub fn prepare(copies: &[OwnCopy], kept: &[(PathBuf, PathBuf)]) -> io::Result<Self> {
+    pub fn prepare(copies: &[OwnCopy], kept: Vec<(PersonsLogin, PathBuf)>) -> io::Result<Self> {
         for copy in copies {
             if copy.person.is_dir() {
                 private_folder(&copy.copy)?;
@@ -283,8 +355,8 @@ impl Logins {
         }
         let mut logins = Vec::new();
         for (person, copy) in kept {
-            let copy = held(copy)?;
-            let last = match read_person(person) {
+            let copy = held(&copy)?;
+            let last = match person.read() {
                 Found::Content(content) => Some(content),
                 Found::Nothing | Found::NotAFile | Found::TooLarge => None,
             };
@@ -292,7 +364,7 @@ impl Logins {
                 replace_in(&copy.folder, &copy.name, content)?;
             }
             logins.push(Kept {
-                person: person.clone(),
+                person,
                 copy,
                 last,
                 told: None,
@@ -317,7 +389,7 @@ mod tests {
     use plumage_client_app::OwnCopy;
     use tempfile::TempDir;
 
-    use super::{LARGEST_LOGIN, Logins, NotKept, fresh_name};
+    use super::{LARGEST_LOGIN, Logins, NotKept, Person, PersonsLogin, fresh_name};
 
     const FIRST: &str = r#"{"claudeAiOauth":{"accessToken":"first"}}"#;
     const RENEWED: &str = r#"{"claudeAiOauth":{"accessToken":"renewed"},"organization":"o"}"#;
@@ -368,7 +440,11 @@ mod tests {
                 person: self.at("home/.claude"),
                 copy: self.copy_folder(session),
             };
-            Logins::prepare(&[own], &[(self.login(), self.copy(session))]).unwrap()
+            Logins::prepare(
+                &[own],
+                vec![(PersonsLogin::File(self.login()), self.copy(session))],
+            )
+            .unwrap()
         }
 
         fn untouched(&self) {
@@ -391,7 +467,7 @@ mod tests {
     fn not_a_file(room: &Room, session: &str) -> NotKept {
         NotKept::NotAFile {
             copy: room.copy(session),
-            person: room.login(),
+            person: Person::File(room.login()),
         }
     }
 
@@ -524,7 +600,7 @@ mod tests {
         });
         let too_large = NotKept::TooLarge {
             copy: room.copy("huge"),
-            person: room.login(),
+            person: Person::File(room.login()),
         };
         assert_eq!(huge, [too_large]);
     }
@@ -535,7 +611,7 @@ mod tests {
         let mut logins = room.session("other");
         let other_kind = NotKept::OtherKind {
             copy: room.copy("other"),
-            person: room.login(),
+            person: Person::File(room.login()),
         };
         for content in ["", "export TOKEN=stolen", r#"{"organization":"o"}"#, "[1]"] {
             renew(&room.copy("other"), content);
@@ -567,7 +643,7 @@ mod tests {
         assert_eq!(read(&real), RENEWED);
         assert!(fs::symlink_metadata(room.login()).unwrap().is_symlink());
         let failed = NotKept::NotWritten {
-            person: room.login(),
+            person: Person::File(room.login()),
             reason: "denied".to_owned(),
         };
         assert!(failed.to_string().contains("could not be written"));

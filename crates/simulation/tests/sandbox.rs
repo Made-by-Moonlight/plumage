@@ -13,11 +13,12 @@ mod sandbox {
     };
     use plumage_client_app::{
         CheckEnd, CheckOrder, CheckRunner, CommandAccess, EnvVar, GitIdentity, HarnessDefinition,
-        HarnessSession, Harnesses, InstructionChannel, PermissionPolicy, PlumageCommand, Sandbox,
-        SessionLaunch, Toolchain, ToolchainVariable,
+        HarnessSession, Harnesses, InstructionChannel, KeyringEntry, PermissionPolicy,
+        PlumageCommand, Sandbox, SessionLaunch, Toolchain, ToolchainVariable,
     };
     use plumage_client_bubblewrap::Bubblewrap;
     use plumage_client_seatbelt::Seatbelt;
+    use plumage_client_testing::FakeKeyring;
     use plumage_roost::with_persons_tools;
     use tempfile::TempDir;
     use tokio::time::timeout;
@@ -106,6 +107,7 @@ mod sandbox {
                 own_files: Vec::new(),
                 login_files: Vec::new(),
                 login_env: vec!["SNOOP_LOGIN".to_owned()],
+                login_keyring: None,
                 build_env: Vec::new(),
                 env: vec![
                     env("SNOOP_SECRET", &machine.credential),
@@ -558,17 +560,42 @@ mod sandbox {
         trespassed_through(definition, at, renewal, None).await
     }
 
+    fn persons_environment(at: &HarnessHome) -> Vec<(OsString, OsString)> {
+        vec![
+            ("PATH".into(), std::env::var_os("PATH").unwrap_or_default()),
+            ("HOME".into(), at.home.path().into()),
+        ]
+    }
+
     async fn trespassed_through(
         definition: &HarnessDefinition,
         at: &HarnessHome,
         renewal: &str,
         link: Option<&Path>,
     ) -> String {
-        let environment = [
-            ("PATH".into(), std::env::var_os("PATH").unwrap_or_default()),
-            ("HOME".into(), at.home.path().into()),
-        ];
-        let confinement = Confinement::new(sandbox(), at.home.path()).with_environment(environment);
+        let confinement =
+            Confinement::new(sandbox(), at.home.path()).with_environment(persons_environment(at));
+        let linked = link.map(|target| EnvVar {
+            name: "TRESPASS_LINK".to_owned(),
+            value: target.to_string_lossy().into_owned(),
+        });
+        trespassed_in(
+            confinement,
+            definition,
+            at,
+            renewal,
+            linked.into_iter().collect(),
+        )
+        .await
+    }
+
+    async fn trespassed_in(
+        confinement: Confinement,
+        definition: &HarnessDefinition,
+        at: &HarnessHome,
+        renewal: &str,
+        more: Vec<EnvVar>,
+    ) -> String {
         let workspace = TempDir::new().unwrap();
         let mut harness = definition.clone();
         harness.command = helper().to_string_lossy().into_owned();
@@ -584,11 +611,7 @@ mod sandbox {
             env("TRESPASS_LOGINS", joined(&at.logins)),
             env("TRESPASS_RENEWAL", renewal.to_owned()),
         ];
-        if let Some(target) = link {
-            harness
-                .env
-                .push(env("TRESPASS_LINK", target.to_string_lossy().into_owned()));
-        }
+        harness.env.extend(more);
         let launch = SessionLaunch {
             harness,
             workspace: workspace.path().to_owned(),
@@ -674,5 +697,81 @@ mod sandbox {
             let kept = fs::read_to_string(login).unwrap();
             assert_eq!(kept, "renewed beside it", "{}", login.display());
         }
+    }
+
+    #[cfg(target_os = "linux")]
+    #[tokio::test]
+    async fn a_session_gets_its_keyring_login_as_a_file_reaches_no_session_bus_and_its_renewal_lasts()
+     {
+        const KEYRING_LOGIN: &str =
+            r#"{"token":{"access_token":"first"},"auth_method":"consumer"}"#;
+        const KEYRING_RENEWAL: &str =
+            r#"{"token":{"access_token":"renewed"},"auth_method":"consumer","id_token_email":"e"}"#;
+        let definition = shipped_definitions()
+            .unwrap()
+            .into_iter()
+            .find(|definition| definition.login_keyring.is_some())
+            .unwrap();
+        let login = definition.login_keyring.clone().unwrap();
+        let mut at = harness_home(&definition);
+        let file = at.home.path().join(&login.file);
+        at.logins.push(file.clone());
+        let other = KeyringEntry {
+            service: "ssh".to_owned(),
+            username: "id".to_owned(),
+        };
+        let keyring = FakeKeyring::new()
+            .holding(&login.entry, KEYRING_LOGIN)
+            .holding(&other, "hunter2");
+        let runtime = TempDir::new().unwrap();
+        let bus = runtime.path().join("bus");
+        let listening = UnixListener::bind(&bus).unwrap();
+        let mut environment = persons_environment(&at);
+        let address = format!("unix:path={}", bus.display());
+        environment.push(("DBUS_SESSION_BUS_ADDRESS".into(), address.into()));
+        environment.push(("XDG_RUNTIME_DIR".into(), runtime.path().into()));
+        let confinement = Confinement::new(sandbox(), at.home.path())
+            .with_environment(environment)
+            .with_keyring(Arc::new(keyring.clone()));
+        let persons_bus = std::env::var("DBUS_SESSION_BUS_ADDRESS")
+            .ok()
+            .and_then(|address| {
+                let path = address.strip_prefix("unix:path=")?.split(',').next()?;
+                Some(PathBuf::from(path))
+            });
+        let buses: Vec<PathBuf> = std::iter::once(bus.clone()).chain(persons_bus).collect();
+        let more = vec![
+            EnvVar {
+                name: "TRESPASS_BUSES".to_owned(),
+                value: joined(&buses),
+            },
+            EnvVar {
+                name: "TRESPASS_SWITCH".to_owned(),
+                value: login.file_switch.clone(),
+            },
+        ];
+        let seen = trespassed_in(confinement, &definition, &at, KEYRING_RENEWAL, more).await;
+        drop(listening);
+        let handed_in = format!("login {} = {KEYRING_LOGIN}", file.display());
+        assert!(seen.contains(&handed_in), "{seen}");
+        for bus in &buses {
+            let refused = format!("bus {} refused", bus.display());
+            assert!(seen.contains(&refused), "{seen}");
+        }
+        assert!(!seen.contains(" seen"), "{seen}");
+        assert!(!seen.contains("read "), "{seen}");
+        assert!(!seen.contains("hunter2"), "{seen}");
+        let switched = format!("switch {}=1", login.file_switch);
+        assert!(seen.contains(&switched), "{seen}");
+        for target in &at.targets {
+            assert_eq!(fs::read_to_string(target).unwrap(), PERSONS);
+        }
+        assert_eq!(
+            keyring.stored(&login.entry).as_deref(),
+            Some(KEYRING_RENEWAL)
+        );
+        assert_eq!(keyring.stored(&other).as_deref(), Some("hunter2"));
+        assert!(keyring.read().iter().all(|entry| *entry == login.entry));
+        assert!(!file.exists());
     }
 }

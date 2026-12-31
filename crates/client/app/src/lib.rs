@@ -14,6 +14,7 @@ mod folds;
 mod forge;
 mod harness;
 mod host_tokens;
+mod keyring;
 mod machine;
 mod pictures;
 mod pieces;
@@ -72,6 +73,7 @@ pub use harness::{
     SessionWitness, StartSessionError, StopSessionError, ToolCall, ToolKind, ToolStatus, TurnEnd,
 };
 pub use host_tokens::tokens_withheld_from;
+pub use keyring::{Keyring, KeyringEntry, KeyringError, KeyringLogin};
 pub use machine::{
     LocalServices, Machine, Program, QuitPlumageError, ServiceError, ServiceManager, ServiceState,
     StartPlumageError,
