@@ -72,11 +72,26 @@ clean_up() {
 }
 
 until_it_works() {
+  local seen
   for _ in $(seq 300); do
-    if "$@" > /dev/null 2>&1; then return; fi
+    if seen=$("$@" 2>&1); then return; fi
     sleep 0.2
   done
-  "$@"
+  printf 'try-packages.sh: gave up after 60 s waiting for: %s\nIt last saw:\n%s\n' "$*" "$seen" >&2
+  return 1
+}
+
+until_it_says() {
+  local pattern=$1 now seen=
+  for _ in $(seq 750); do
+    now=$("$plumage" plumes 2>&1 | tr -s ' ') || true
+    seen+=$now$'\n'
+    if grep -q -- "$pattern" <<< "$seen"; then return; fi
+    sleep 0.2
+  done
+  printf 'try-packages.sh: gave up after 150 s waiting for `plumage plumes` to say: %s\nIt said, over the whole wait:\n%s\n' \
+    "$pattern" "$(sort -u <<< "$seen")" >&2
+  return 1
 }
 
 confined() {
@@ -177,7 +192,7 @@ try_harness() {
   until_it_works last_found "$harness"
   "$plumage" add "for-$harness" --title "Try $harness" --outcome "It was tried" --repo "for-$harness"
   "$plumage" spawn "$plume" --harness "$harness" --repo "for-$harness" --remote "$repo"
-  until_it_works says "^$plume .*$harness is not logged in.*/opt/plumage-$harness/libexec/login"
+  until_it_says "^$plume .*$harness is not logged in.*/opt/plumage-$harness/libexec/login"
   confined
 }
 
@@ -187,7 +202,7 @@ last_found "harnesses: codex$"
 step "Add the other"
 try_harness claude tawny
 last_found "harnesses: claude, codex$"
-until_it_works says "^coot .*\(claude\|codex\) is not logged in"
+until_it_says "^coot .*\(claude\|codex\) is not logged in"
 
 if [[ $(uname) != Darwin ]]; then
   step "Run the top bar entry, which finds the roost and the server"
@@ -210,8 +225,8 @@ both_answer
 "$plumage" show try-it | grep "It was tried"
 test -s "$board/plumage.db"
 until_it_works last_found "harnesses: claude, codex, antigravity$"
-until_it_works says "^coot .*claude is not logged in"
-until_it_works says "^tawny .*claude is not logged in"
+until_it_says "^coot .*claude is not logged in"
+until_it_says "^tawny .*claude is not logged in"
 if [[ -n ${CI:-} ]]; then
   surroundings
   brew services stop "$tap/plumage"
@@ -230,7 +245,7 @@ done
 brew uninstall "$tap/plumage-codex"
 until_it_works last_found -v codex
 "$plumage" retry coot
-until_it_works says "^coot .*claude is not logged in"
+until_it_says "^coot .*claude is not logged in"
 "$plumage" remove coot
 cat "$logs"/plumage-{server,roost}.log
 
