@@ -20,8 +20,11 @@ ButtonStyle linkStyle(BuildContext context, PlumageColors colors) =>
       minimumSize: const Size(0, 44),
       padding: EdgeInsets.zero,
       foregroundColor: colors.accent,
-      textStyle: Theme.of(context).textTheme.labelLarge
-          ?.copyWith(fontSize: 13, fontWeight: FontWeight.w400),
+      textStyle: Theme.of(context).textTheme.labelLarge?.copyWith(
+        fontSize: 13,
+        fontWeight: FontWeight.w400,
+        decoration: TextDecoration.underline,
+      ),
       alignment: Alignment.centerLeft,
     );
 

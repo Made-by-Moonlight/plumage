@@ -277,6 +277,13 @@ class FeatureBody extends StatelessWidget {
 
 typedef Crumb = ({String label, VoidCallback? onTap});
 
+TextStyle linkText(PlumageColors colors) => TextStyle(
+  color: colors.accent,
+  fontSize: 13.5,
+  decoration: TextDecoration.underline,
+  decorationColor: colors.accent,
+);
+
 class Breadcrumb extends StatelessWidget {
   const Breadcrumb({
     super.key,
@@ -308,10 +315,7 @@ class Breadcrumb extends StatelessWidget {
             child: Container(
               constraints: const BoxConstraints(minHeight: 44),
               alignment: Alignment.center,
-              child: Text(
-                'All work',
-                style: TextStyle(color: colors.accent, fontSize: 13.5),
-              ),
+              child: Text('All work', style: linkText(colors)),
             ),
           ),
         ),
@@ -340,10 +344,7 @@ class Breadcrumb extends StatelessWidget {
                 child: Container(
                   constraints: const BoxConstraints(minHeight: 44),
                   alignment: Alignment.center,
-                  child: Text(
-                    crumb.label,
-                    style: TextStyle(color: colors.accent, fontSize: 13.5),
-                  ),
+                  child: Text(crumb.label, style: linkText(colors)),
                 ),
               ),
             )
