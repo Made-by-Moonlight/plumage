@@ -13,7 +13,7 @@ use plumage_client_app::{
     CiState, FailedCheck, Forge, HostLogin, HostUnfit, MergeError, MergeMethod,
     OpenPullRequestError, PullRequest, PullState, ReadCiError, RepoSource, Toolchain,
 };
-use plumage_client_domain::is_semantic;
+use plumage_client_domain::{excerpt_of, is_semantic};
 use plumage_kernel::{BranchName, CommitId, Fault};
 
 use crate::fault::GithubFault;
@@ -23,8 +23,6 @@ use crate::wire::{
     Annotation, CheckRun, CheckRunsResponse, CombinedStatus, Count, JobDetail, MergeResponse,
     PullRequestSummary, RepositoryInfo, aggregate_ci, decode_json, has_no_runner_annotation,
 };
-
-const LOG_LINES: usize = 60;
 
 #[derive(Debug, Clone)]
 pub struct GithubForge {
@@ -124,6 +122,7 @@ impl GithubForge {
             return Ok(FailedCheck {
                 job,
                 step: None,
+                first_error: Vec::new(),
                 log_tail: Vec::new(),
             });
         };
@@ -146,6 +145,7 @@ impl GithubForge {
                 return Ok(FailedCheck {
                     job,
                     step: None,
+                    first_error: Vec::new(),
                     log_tail: Vec::new(),
                 });
             }
@@ -170,19 +170,19 @@ impl GithubForge {
             }
         };
         let text = String::from_utf8_lossy(&log);
-        let lines = match &step {
+        let lines: Vec<String> = match &step {
             Some(step) => step.slice_of(&text),
             None => text.lines().collect(),
-        };
-        let log_tail = lines
-            .iter()
-            .skip(lines.len().saturating_sub(LOG_LINES))
-            .map(|line| (*line).to_owned())
-            .collect();
+        }
+        .into_iter()
+        .map(wire::cleaned_line)
+        .collect();
+        let excerpt = excerpt_of(&lines, wire::is_error_line);
         Ok(FailedCheck {
             job,
             step: step.map(|step| step.name),
-            log_tail,
+            first_error: excerpt.around_error,
+            log_tail: excerpt.end,
         })
     }
 
@@ -834,6 +834,7 @@ fn unreadable_job(
         GhFailure::Api { .. } => Ok(FailedCheck {
             job,
             step: None,
+            first_error: Vec::new(),
             log_tail: Vec::new(),
         }),
         GhFailure::Unreachable(_) | GhFailure::Fault(_) => Err(map_ci_failure(failure, commit)),

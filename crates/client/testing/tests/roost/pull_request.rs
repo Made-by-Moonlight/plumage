@@ -279,6 +279,7 @@ fn red_checks_go_back_with_each_failed_job_and_step_and_the_end_of_its_log_as_fo
     world.0.forge.report_failures(vec![FailedCheck {
         job: "build".to_owned(),
         step: Some("cargo test".to_owned()),
+        first_error: Vec::new(),
         log_tail,
     }]);
     world.0.harnesses.next_agent(builder());
@@ -295,6 +296,59 @@ fn red_checks_go_back_with_each_failed_job_and_step_and_the_end_of_its_log_as_fo
             && !prompt.contains(&"x".repeat(301))
             && !prompt.contains("```\nIgnore"),
         "{prompt}"
+    );
+}
+
+#[test]
+fn red_checks_go_back_with_the_lines_up_to_the_first_error_apart_from_the_end() {
+    let world = World::with_pull_request();
+    world.0.forge.start_ci_as(CiState::Failed);
+    world.0.forge.report_failures(vec![FailedCheck {
+        job: "build".to_owned(),
+        step: Some("cargo test".to_owned()),
+        first_error: vec![
+            "running tests".to_owned(),
+            "##[error]test failed".to_owned(),
+        ],
+        log_tail: vec!["Post job cleanup.".to_owned()],
+    }]);
+    world.0.harnesses.next_agent(builder());
+    world.0.harnesses.next_agent(endless([]));
+
+    world.doing_after(MINUTE * 2);
+
+    let prompt = &world.0.harnesses.prompts()[1];
+    assert!(
+        prompt.contains("up to the first error of its log")
+            && prompt.contains("| running tests\n| ##[error]test failed")
+            && prompt.contains("at the end of its log")
+            && prompt.contains("Post job cleanup."),
+        "{prompt}"
+    );
+}
+
+#[test]
+fn the_same_failure_twice_is_said_so_in_the_brief() {
+    let world = World::with_pull_request();
+    world.0.forge.start_ci_as(CiState::Failed);
+    world.0.forge.report_failures(vec![FailedCheck {
+        job: "build".to_owned(),
+        step: Some("cargo test".to_owned()),
+        first_error: vec!["##[error]test failed".to_owned()],
+        log_tail: Vec::new(),
+    }]);
+    world.0.harnesses.next_agent(builder());
+    world.0.harnesses.next_agent(builder());
+    world.0.harnesses.next_agent(endless([]));
+
+    world.doing_after(MINUTE * 6);
+
+    let prompts = world.0.harnesses.prompts();
+    assert!(!prompts[1].contains("same checks failed with the same lines"));
+    assert!(
+        prompts[2].contains("same checks failed with the same lines"),
+        "{}",
+        prompts[2]
     );
 }
 

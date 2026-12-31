@@ -1021,6 +1021,7 @@ fn failed_job() -> FailedCheck {
     FailedCheck {
         job: "rust".to_owned(),
         step: Some("just test".to_owned()),
+        first_error: Vec::new(),
         log_tail: vec!["assertion failed: left == right".to_owned()],
     }
 }

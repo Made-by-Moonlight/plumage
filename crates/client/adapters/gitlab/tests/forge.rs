@@ -847,7 +847,12 @@ mod forge {
             .map(|failure| {
                 (
                     failure.job.as_str(),
-                    failure.log_tail.iter().map(String::as_str).collect(),
+                    failure
+                        .first_error
+                        .iter()
+                        .chain(&failure.log_tail)
+                        .map(String::as_str)
+                        .collect(),
                 )
             })
             .collect();
@@ -858,6 +863,34 @@ mod forge {
                 ("other project", vec![]),
                 ("lint", vec![]),
             ]
+        );
+    }
+
+    #[tokio::test]
+    async fn an_error_followed_by_more_clean_up_than_fits_is_still_given() {
+        let cleanup = ["clean up"; 100].join("\n");
+        let trace = format!("compiling\nerror: tests failed\n{cleanup} last\n");
+        let mut routes = with_pipelines(&[pipeline(7, BRANCH, HEAD, "failed")]);
+        routes.extend([
+            on("GET pipelines/7/jobs", r#"[{"id":70,"name":"unit"}]"#),
+            on("GET jobs/70/trace", trace),
+            on("GET pipelines/7/bridges", "[]"),
+        ]);
+        let fake = FakeGlab::answering(routes);
+
+        let failures = fake
+            .forge
+            .failures_at(&repo(), &commit(HEAD))
+            .await
+            .unwrap();
+
+        assert_eq!(
+            failures[0].first_error,
+            ["compiling", "error: tests failed"]
+        );
+        assert_eq!(
+            failures[0].log_tail.last().map(String::as_str),
+            Some("clean up last")
         );
     }
 

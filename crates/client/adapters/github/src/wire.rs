@@ -204,6 +204,47 @@ impl JobStep {
     }
 }
 
+const ERROR_MARKER: &str = "##[error]";
+const STAMP_SHAPE: &[u8] = b"0000-00-00T00:00:00";
+
+pub fn is_error_line(line: &str) -> bool {
+    line.starts_with(ERROR_MARKER)
+}
+
+pub fn cleaned_line(raw: &str) -> String {
+    let line = without_stamp(raw);
+    let mut kept = String::new();
+    let mut letters = line.chars().peekable();
+    while let Some(letter) = letters.next() {
+        if letter == '\u{1b}' && letters.next_if_eq(&'[').is_some() {
+            for part in letters.by_ref() {
+                if ('@'..='~').contains(&part) {
+                    break;
+                }
+            }
+        } else {
+            kept.push(letter);
+        }
+    }
+    kept.trim_end_matches('\r').to_owned()
+}
+
+fn without_stamp(line: &str) -> &str {
+    let bytes = line.as_bytes();
+    let stamped = bytes.len() > STAMP_SHAPE.len()
+        && bytes
+            .iter()
+            .zip(STAMP_SHAPE)
+            .all(|(is, shape)| match shape {
+                b'0' => is.is_ascii_digit(),
+                shape => is == shape,
+            });
+    match line.split_once(' ') {
+        Some((_, rest)) if stamped => rest,
+        Some(_) | None => line,
+    }
+}
+
 fn before_cleanup(log: &str) -> Vec<&str> {
     log.lines()
         .enumerate()

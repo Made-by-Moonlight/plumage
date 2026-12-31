@@ -53,7 +53,11 @@ pub struct FailedCheck {
     pub job: String,
     /// The step that failed, where the forge says which.
     pub step: Option<String>,
-    /// The last lines of the log, as the forge printed them. Empty where it keeps no log.
+    /// The lines up to and including the first error, with some before it, where the log marks
+    /// errors. Empty where it does not, or keeps no log.
+    pub first_error: Vec<String>,
+    /// The end of the log, as the forge printed it, without what `first_error` holds. Empty where
+    /// it keeps no log.
     pub log_tail: Vec<String>,
 }
 
