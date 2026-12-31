@@ -1640,6 +1640,10 @@ fn append_brief_guidance(text: &mut String, assignment: &Assignment, explaining:
     }
 }
 
+const SORTING: &str = "Sort what you find on a screen into faults, small visual differences and nothing at all. Leave out, and do not list anywhere, what a person would not notice when using the screen: an offset or a size within 8 px, and sample data in a picture that differs from the design's. A difference is small only if it is more than that, yet nothing is missing, unreadable, misleading, out of reach by keyboard or cut off: a shade, a gap, a size beyond 8 px. Give each small one in `small_differences`, with its `screen`, and do not fail the work for it: work with only small differences passes, and they are gathered in a follow-up item for the screen. Anything else is a fault. If you fail the work for a fault, still list its small differences, so that the next builder puts them right too.";
+
+const COMMIT_WORDING: &str = "Word it as this repo words its commits. A change that only moves things on a screen by a few pixels is committed as `refactor`, so that it does not release a version by itself.";
+
 fn build_steps(
     assignment: &Assignment,
     branch: &str,
@@ -1721,7 +1725,7 @@ fn build_steps(
          not allowed to write to `.git`, leave the files of the work as they are and give `submit` \
          a `commit`, the subject line for them: Plumage commits every file that is changed or new \
          when you submit. Without `commit`, a submit with such files is refused. Word it \
-         as this repo words its commits. Do not push, merge or open a pull request.\n\
+         {COMMIT_WORDING} Do not push, merge or open a pull request.\n\
          5. {WRITE_BRAIN}\n\
          6. Call `submit` and say what is now true. Give `points`: for each numbered point under \
          `The verifier will judge`, how it is met and the test that shows it, or why there is \
@@ -1870,14 +1874,7 @@ fn review_steps(
          goes in `other_fault`. Set `verdict` to `pass` only if the outcome is true, no check \
          failed, every point passed and you give no `other_fault`, and to `fail` otherwise: a \
          submit that leaves a point out, or whose verdict is not the one the results make, is \
-         refused. If the item lists no points, leave `results` out. Sort what you find on a \
-         screen into faults and small visual differences. A difference is small only if nothing \
-         is missing, unreadable, misleading, out of reach by keyboard or cut off: a shade, a \
-         gap, a size. Give each small one in `small_differences`, with its `screen`, and do not \
-         fail the work for it: work with only small differences passes, and they are gathered \
-         in a follow-up item for the screen. Anything else is a fault. If you fail the work for \
-         a fault, still list its small differences, so that the next builder puts them right \
-         too. In `summary`, say in a few lines how you judged. Then \
+         refused. If the item lists no points, leave `results` out. {SORTING} In `summary`, say in a few lines how you judged. Then \
          end your turn.\n\n\
          {work} was built from {sources}. Judge whether its own outcome is true, and read the rest \
          as context for that. Never fail the work for something listed under `Out of scope`, or \
@@ -2139,5 +2136,23 @@ pub(super) fn leftovers_note(leftovers: &Leftovers, plume: &PlumeName) -> Option
             commit: work.map(|work| work.commit.clone()),
         }),
         Err(_too_long) => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{COMMIT_WORDING, SORTING};
+
+    #[test]
+    fn a_few_pixel_move_is_committed_as_refactor() {
+        assert!(COMMIT_WORDING.contains("`refactor`"));
+        assert!(COMMIT_WORDING.contains("moves things on a screen by a few pixels"));
+    }
+
+    #[test]
+    fn offsets_and_sizes_within_8_px_and_sample_data_are_left_out() {
+        assert!(SORTING.contains("Leave out"));
+        assert!(SORTING.contains("an offset or a size within 8 px"));
+        assert!(SORTING.contains("sample data in a picture that differs from the design's"));
     }
 }
