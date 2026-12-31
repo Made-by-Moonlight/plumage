@@ -160,6 +160,10 @@ impl FakeReleases {
     pub fn unreachable(&self) {
         self.lock().down = true;
     }
+
+    pub fn reachable(&self) {
+        self.lock().down = false;
+    }
 }
 
 impl Releases for FakeReleases {

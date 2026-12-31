@@ -185,6 +185,33 @@ mod reach {
     }
 
     #[test]
+    fn a_release_already_said_is_not_said_again_after_github_blips() {
+        block_on(async {
+            let (packages, _services) = packages_at("0.8.2");
+            let releases = releases_with("0.9.0");
+            let watch = UpdateWatch::default();
+            let later = after(REACH_GRACE);
+            let first = look_for_missed(&packages, &releases, &later).await.unwrap();
+            assert!(watch.reached(first));
+
+            releases.unreachable();
+            let blip = look_for_missed(&packages, &releases, &later).await;
+            assert!(blip.is_err());
+            watch.unknown();
+            assert_eq!(
+                watch.line(),
+                None,
+                "an unknown look is not a missed release"
+            );
+
+            releases.reachable();
+            let back = look_for_missed(&packages, &releases, &later).await.unwrap();
+            assert!(!watch.reached(back), "the same version is not said twice");
+            assert!(watch.line().is_some(), "the menu shows it again");
+        });
+    }
+
+    #[test]
     fn only_a_newer_dotted_version_out_for_the_grace_is_missed() {
         let release = NewestRelease {
             version: "0.9.0".to_owned(),

@@ -80,7 +80,7 @@ impl Updates {
                 }
             }
             Err(error) => {
-                self.watch.reached(None);
+                self.watch.unknown();
                 eprintln!("plumage-tray: {}", full_reason(&error));
             }
         }

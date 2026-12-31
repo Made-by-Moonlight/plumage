@@ -171,6 +171,12 @@ impl UpdateWatch {
         said
     }
 
+    /// A look that could not tell whether a release is missed. Clears what the menu shows, but
+    /// keeps which version was already said, so a later look that finds it again does not say it.
+    pub fn unknown(&self) {
+        self.reach().missed = None;
+    }
+
     /// One plain line once a release is missed, or once looks keep failing, with what to do.
     pub fn line(&self) -> Option<String> {
         if let Some(missed) = self.reach().missed.as_ref() {
