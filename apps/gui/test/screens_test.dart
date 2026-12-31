@@ -15,6 +15,7 @@ void main() {
         underWay: underWayDesign,
         workView: WorkView.underWay,
         today: DateTime(2026, 12, 28),
+        designSignOffs: 1,
         colors: colors,
       ),
     );
@@ -38,6 +39,7 @@ void main() {
       app(
         underWay: underWayDesign,
         boardDesk: FakeBoardDesk(planned: designPlanned()),
+        designSignOffs: 1,
         colors: colors,
       ),
     );

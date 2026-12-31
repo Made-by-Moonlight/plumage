@@ -396,6 +396,9 @@ impl<'a> Backlog<'a> {
             let ItemState::Claimed(claim) = item.state_at(self.now) else {
                 continue;
             };
+            if !claim.keeps_from_other_work() {
+                continue;
+            }
             let paused = matches!(claim.term, Term::Paused { .. });
             let needed = self.repos_needed(item).into_iter().flatten();
             let known = presence

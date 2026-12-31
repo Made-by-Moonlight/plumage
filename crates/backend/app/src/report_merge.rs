@@ -1,5 +1,5 @@
 use plumage_backend_domain::{ItemState, Task};
-use plumage_kernel::{Fault, ItemName, MergeWait};
+use plumage_kernel::{Fault, ItemName, Line, MergeWait};
 
 use crate::following::{follow, merged};
 use crate::small_differences::file_on_merge;
@@ -32,6 +32,21 @@ impl<S: ItemStore + UsageStore + ChatStore, C: Clock> ReportMerge<'_, S, C> {
         name: &ItemName,
         wait: Option<MergeWait>,
     ) -> Result<(), ReportMergeError> {
+        self.report(name, wait, &[]).await
+    }
+
+    /// Says that the work reached the default branch, and which kept pictures it changed. The
+    /// first report of pictures for the work stands, so saying it again changes nothing.
+    pub async fn landed(&self, name: &ItemName, pictures: &[Line]) -> Result<(), ReportMergeError> {
+        self.report(name, None, pictures).await
+    }
+
+    async fn report(
+        &self,
+        name: &ItemName,
+        wait: Option<MergeWait>,
+        pictures: &[Line],
+    ) -> Result<(), ReportMergeError> {
         let unavailable = |error| match error {
             ItemStoreError::Unavailable(fault) => ReportMergeError::Unavailable(fault),
         };
@@ -50,6 +65,16 @@ impl<S: ItemStore + UsageStore + ChatStore, C: Clock> ReportMerge<'_, S, C> {
                 None => stored.item.merge_settled(),
             };
             let now = self.clock.now();
+            let counts = wait.is_none()
+                && stored.item.withdrawn.is_none()
+                && matches!(stored.item.task, Task::Work)
+                && matches!(stored.item.state, ItemState::Done(_));
+            if counts && !pictures.is_empty() {
+                self.store
+                    .keep_pictures(name, now, pictures)
+                    .await
+                    .map_err(unavailable)?;
+            }
             if changed == stored.item {
                 let landed = wait.is_none()
                     && stored.item.withdrawn.is_none()

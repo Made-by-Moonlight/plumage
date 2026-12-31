@@ -124,26 +124,15 @@ class RailLink extends StatelessWidget {
               ),
               if (waiting > 0)
                 Positioned(
-                  top: 4,
-                  right: 8,
+                  top: 8,
+                  right: 12,
                   child: Container(
                     key: Key('${section.name}-wait'),
-                    constraints: const BoxConstraints(minWidth: 18),
-                    height: 18,
-                    padding: const EdgeInsets.symmetric(horizontal: 4),
-                    alignment: Alignment.center,
+                    width: 8,
+                    height: 8,
                     decoration: BoxDecoration(
                       color: colors.attention,
-                      borderRadius: BorderRadius.circular(9),
-                      border: Border.all(color: colors.panel, width: 2),
-                    ),
-                    child: Text(
-                      waiting > 99 ? '99+' : '$waiting',
-                      style: TextStyle(
-                        color: colors.panel,
-                        fontSize: 10,
-                        fontWeight: FontWeight.w700,
-                      ),
+                      shape: BoxShape.circle,
                     ),
                   ),
                 ),

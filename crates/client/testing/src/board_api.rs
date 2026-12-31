@@ -17,7 +17,7 @@ use plumage_client_domain::{
 use plumage_kernel::{
     AnswerText, BrainEntry, BrainField, BrainFreshness, BrainOverlap, CheckCommand, CommitId,
     Decision, DesignVersion, DesignWait, EntryDraft, EntryName, Fault, FieldChange, ItemEdit,
-    ItemField, ItemKind, ItemName, KeptDesign, MergeWait, Opening, PlumeName, PlumePresence,
+    ItemField, ItemKind, ItemName, KeptDesign, Line, MergeWait, Opening, PlumeName, PlumePresence,
     PlumeRole, Prose, Question, QuestionId, Remark, RepoName, ReworkReason, Settled, Stage, Step,
     Suspension, UnixMillis, Verdict, VerifyAgainReason, Withdrawal, WorkId,
 };
@@ -101,6 +101,7 @@ struct State {
     submitters: HashMap<ItemName, PlumeName>,
     reports: usize,
     merged_commits: HashMap<ItemName, CommitId>,
+    landed: HashMap<ItemName, Vec<Line>>,
     lost_replies: usize,
     lost_questions: usize,
     given_up: Vec<(ItemName, PlumeName)>,
@@ -370,6 +371,10 @@ impl FakeBoardApi {
 
     pub fn reports(&self) -> usize {
         self.state().reports
+    }
+
+    pub fn landed_pictures(&self, item: &ItemName) -> Vec<Line> {
+        self.state().landed.get(item).cloned().unwrap_or_default()
     }
 
     pub fn merged_commit(&self, item: &ItemName) -> Option<CommitId> {
@@ -1701,10 +1706,17 @@ impl BoardApi for FakeBoardApi {
         &self,
         work: &ItemName,
         wait: Option<&MergeWait>,
+        pictures: &[Line],
     ) -> Result<(), BoardApiError> {
         self.answering().await;
         let mut state = self.state();
         state.called("report_merge")?;
+        if wait.is_none() && !pictures.is_empty() {
+            state
+                .landed
+                .entry(work.clone())
+                .or_insert_with(|| pictures.to_vec());
+        }
         if wait.is_some()
             && let Some(at) = state
                 .removed

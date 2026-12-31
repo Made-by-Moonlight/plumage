@@ -29,19 +29,183 @@ List<StretchDto> _rounds(int start, {int rounds = 3, int round = 1500}) {
   return stretches.where((one) => one.to <= 10000).toList();
 }
 
-Uint32List designActivity(int from, int busiest) {
+const _projectSizes = {
+  'Plumage': 23,
+  'Ninox': 18,
+  'Murmur': 11,
+  'Website': 6,
+  'Homebrew tap': 4,
+};
+
+const _activityNow = 168.0;
+
+class _Span {
+  _Span(this.kind, this.from, this.to);
+
+  final StepKindDto kind;
+  final double from;
+  double to;
+}
+
+Map<String, Uint32List> _designActivities() {
+  var seed = 11;
+  double next() {
+    seed = (seed * 48271) % 2147483647;
+    return seed / 2147483647;
+  }
+
+  final byProject = <String, List<List<_Span>>>{};
+  _projectSizes.forEach((project, size) {
+    final features = <List<_Span>>[];
+    for (var one = 0; one < size; one++) {
+      var at = (math.pow(next(), 1.5) * 130).toDouble();
+      final spans = <_Span>[];
+      void add(StepKindDto kind, double length) {
+        final end = math.min(_activityNow, at + length);
+        if (end > at) {
+          spans.add(_Span(kind, at, end));
+        }
+        at = end;
+      }
+
+      add(_worked, 1 + next() * 5);
+      var done = 0;
+      final stalls = next() < 0.22;
+      while (at < _activityNow - 0.1 && !(stalls && done > 1 && at < 140)) {
+        add(_quiet, 1 + next() * 9);
+        add(_built, 2 + next() * 6);
+        add(_checked, 1 + next() * 2);
+        if (next() < 0.3) {
+          add(StepKindDto.fixed, 1 + next() * 4);
+          add(_checked, 1 + next() * 2);
+        }
+        if (at < _activityNow) {
+          done++;
+          spans.add(_Span(StepKindDto.merged, at, at + 0.9));
+          at += 0.9;
+        }
+      }
+      if (at < _activityNow) {
+        add(_quiet, 200);
+      }
+      next();
+      features.add(spans);
+    }
+    byProject[project] = features;
+  });
+  byProject['Plumage']![0] = _forced(120, [
+    [_worked, 52, 56],
+    [_quiet, 56, 61],
+    [_built, 61, 68],
+    [_checked, 68, 71],
+    [StepKindDto.merged, 71, 72],
+    [_quiet, 72, 80],
+    [_built, 80, 89],
+    [_checked, 89, 92],
+    [StepKindDto.merged, 92, 93],
+    [_quiet, 93, 112],
+    [_checked, 112, 120],
+  ]);
+  byProject['Plumage']![1] = _forced(127, [
+    [_worked, 20, 23],
+    [_quiet, 23, 30],
+    [_built, 30, 41],
+    [_checked, 41, 44],
+    [StepKindDto.merged, 44, 45],
+    [_built, 47, 60],
+    [_checked, 60, 63],
+    [StepKindDto.merged, 63, 64],
+    [_quiet, 64, 78],
+    [_built, 78, 88],
+    [_checked, 88, 90],
+    [StepKindDto.fixed, 90, 98],
+    [_checked, 98, 101],
+    [StepKindDto.merged, 101, 102],
+    [_checked, 104, 107],
+    [StepKindDto.fixed, 107, 114],
+    [_checked, 114, 117],
+    [StepKindDto.fixed, 117, 124],
+    [_checked, 124, 127],
+  ]);
+  byProject['Plumage']![4] = _forced(148, [
+    [_worked, 78, 81],
+    [_quiet, 81, 86],
+    [_built, 86, 95],
+    [_checked, 95, 97],
+    [StepKindDto.merged, 97, 98],
+    [_quiet, 98, 109],
+    [_built, 109, 118],
+    [_checked, 118, 120],
+    [StepKindDto.merged, 120, 121],
+    [_quiet, 121, 134],
+    [_built, 134, 144],
+    [_checked, 144, 148],
+  ]);
+  byProject['Plumage']![3] = _spans([
+    [_worked, 91, 95],
+    [_quiet, 95, 97],
+    [_built, 97, 105],
+    [_checked, 105, 107],
+    [StepKindDto.merged, 107, 108],
+    [_quiet, 108, 116],
+    [_built, 116, 123],
+    [_checked, 123, 125],
+    [StepKindDto.fixed, 125, 129],
+    [_checked, 129, 131],
+    [StepKindDto.merged, 131, 132],
+    [_quiet, 132, 144],
+    [_built, 144, 152],
+    [_checked, 152, 154],
+    [StepKindDto.merged, 154, 155],
+    [_quiet, 155, 160],
+    [_built, 160, 165],
+    [_checked, 165, 168],
+  ]);
+  final splitPanes = byProject['Ninox']![1];
+  final kept = splitPanes.where((one) => one.to <= 155).toList();
+  final last = kept.isEmpty ? 0.0 : kept.last.to;
+  if (last < 155) {
+    kept.add(_Span(_quiet, last, 155));
+  }
+  kept.add(_Span(_yours, 155, _activityNow));
+  byProject['Ninox']![1] = kept;
+  return {
+    for (final entry in byProject.entries)
+      entry.key: _binned(entry.value.length, entry.value),
+  };
+}
+
+List<_Span> _spans(List<List<Object>> parts) => [
+  for (final part in parts)
+    _Span(
+      part[0] as StepKindDto,
+      (part[1] as int).toDouble(),
+      (part[2] as int).toDouble(),
+    ),
+];
+
+List<_Span> _forced(int from, List<List<Object>> before) => [
+  ..._spans(before),
+  _Span(_yours, from.toDouble(), _activityNow),
+];
+
+Uint32List _binned(int features, List<List<_Span>> all) {
   final activity = Uint32List(activityBuckets * 7);
-  for (var bucket = from; bucket < activityBuckets; bucket++) {
-    final across = (bucket - from) / (activityBuckets - from);
-    final height = 1 + (math.sqrt(across) * busiest).round();
-    activity[bucket * 7 + StepKindDto.built.index] = height * 3 ~/ 10 + 1;
-    activity[bucket * 7 + StepKindDto.checked.index] = height * 2 ~/ 10;
-    activity[bucket * 7 + StepKindDto.fixed.index] = height ~/ 10;
-    activity[bucket * 7 + StepKindDto.merged.index] = height ~/ 10;
-    activity[bucket * 7 + StepKindDto.waiting.index] = height * 3 ~/ 10;
+  for (var bucket = 0; bucket < activityBuckets; bucket++) {
+    final at = bucket * 2 + 1;
+    for (final spans in all) {
+      for (final span in spans) {
+        if (span.from <= at && span.to > at) {
+          activity[bucket * 7 + span.kind.index] += 1;
+          break;
+        }
+      }
+    }
   }
   return activity;
 }
+
+final _designActivity = _designActivities();
 
 const _gateOf = GateStopDto(
   place: 3,
@@ -253,8 +417,6 @@ ProjectFeaturesDto _closed(
   int features,
   AttentionDto attention,
   int count,
-  int busiest,
-  int from,
 ) {
   final rows = [
     for (var one = 0; one < features; one++)
@@ -273,7 +435,7 @@ ProjectFeaturesDto _closed(
     aerie: null,
     needingYou: attention == AttentionDto.needsYou ? count : 0,
     waiting: attention == AttentionDto.waiting ? count : 0,
-    activity: designActivity(from, busiest),
+    activity: _designActivity[title]!,
     suspendedAt: null,
   );
 }
@@ -289,13 +451,13 @@ final underWayDesign = UnderWayDto(
       aerie: null,
       needingYou: 3,
       waiting: 1,
-      activity: designActivity(4, 22),
+      activity: _designActivity['Plumage']!,
       suspendedAt: null,
     ),
-    _closed('Ninox', 18, AttentionDto.needsYou, 1, 17, 4),
-    _closed('Murmur', 11, AttentionDto.waiting, 9, 10, 2),
-    _closed('Website', 6, AttentionDto.waiting, 3, 5, 2),
-    _closed('Homebrew tap', 4, AttentionDto.waiting, 1, 3, 24),
+    _closed('Ninox', 18, AttentionDto.needsYou, 1),
+    _closed('Murmur', 11, AttentionDto.waiting, 9),
+    _closed('Website', 6, AttentionDto.waiting, 3),
+    _closed('Homebrew tap', 4, AttentionDto.waiting, 1),
   ],
   features: 62,
   needingYou: 4,

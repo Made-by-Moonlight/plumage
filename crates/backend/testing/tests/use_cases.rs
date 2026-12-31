@@ -472,6 +472,29 @@ mod board {
             block_on(merge.run(&name(raw), wait))
         }
 
+        fn report_landed(&self, raw: &str, pictures: &[&str]) -> Result<(), ReportMergeError> {
+            let merge = ReportMerge {
+                store: &self.store,
+                clock: &self.clock,
+            };
+            let lines: Vec<Line> = pictures
+                .iter()
+                .map(|path| Line::parse(path).unwrap())
+                .collect();
+            block_on(merge.landed(&name(raw), &lines))
+        }
+
+        fn landed_pictures(&self) -> Vec<(String, Vec<String>)> {
+            block_on(self.store.landed_pictures(UnixMillis::new(0)))
+                .unwrap()
+                .into_iter()
+                .map(|one| {
+                    let paths = one.pictures.iter().map(ToString::to_string).collect();
+                    (one.item.to_string(), paths)
+                })
+                .collect()
+        }
+
         fn allow(&self, raw: &str) -> Result<Item, AllowItemError> {
             let allow = AllowItem {
                 store: &self.store,
@@ -1442,6 +1465,37 @@ mod board {
     }
 
     #[test]
+    fn the_pictures_merged_work_changed_are_kept_once_with_it() {
+        let world = World::new();
+        world.add("x", Task::Work).unwrap();
+        world.build("x", "tawny");
+        world.report_landed("x", &["pictures/a.png"]).unwrap();
+        world.report_landed("x", &["pictures/b.png"]).unwrap();
+        assert_eq!(
+            world.landed_pictures(),
+            vec![("x".to_owned(), vec!["pictures/a.png".to_owned()])]
+        );
+        assert_eq!(world.get("x").unwrap().merge_wait, None);
+    }
+
+    #[test]
+    fn pictures_of_work_not_done_waiting_or_withdrawn_are_not_kept() {
+        let world = World::new();
+        world.add("open", Task::Work).unwrap();
+        world.report_landed("open", &["pictures/a.png"]).unwrap();
+        world.add("waits", Task::Work).unwrap();
+        world.build("waits", "tawny");
+        world.report_merge("waits", Some(merge_wait())).unwrap();
+        world.report_merge("waits", None).unwrap();
+        world.report_landed("waits", &[]).unwrap();
+        assert_eq!(world.landed_pictures(), Vec::new());
+        assert!(matches!(
+            world.report_landed("nobody", &["pictures/a.png"]),
+            Err(ReportMergeError::NotFound)
+        ));
+    }
+
+    #[test]
     fn done_work_waits_for_a_person_to_merge_it_until_it_is_merged() {
         let world = World::new();
         world.add("x", Task::Work).unwrap();
@@ -1883,6 +1937,123 @@ mod board {
             store: &world.store,
             clock: &world.clock,
         };
+        let view = block_on(get.run(&name("waiting"))).unwrap();
+        assert_eq!(view.repo_gap, Some(RepoGap::Busy { paused: true }));
+    }
+
+    #[test]
+    fn work_only_waiting_for_checks_never_says_plumage_is_paused() {
+        let world = World::new();
+        world.add_here("served", Task::Work);
+        world.add_here("waiting", Task::Work);
+        assert_eq!(
+            assign_with_repos(&world, "wren", &["plumage"]).as_deref(),
+            Some("served")
+        );
+        world
+            .act("served", "wren", ClaimAction::AwaitChecks)
+            .unwrap();
+        let list = ListBoard {
+            store: &world.store,
+            clock: &world.clock,
+        };
+        let board = block_on(list.run()).unwrap();
+        assert_eq!(board.repo_gaps.get(&name("waiting")), None);
+        let get = GetItem {
+            store: &world.store,
+            clock: &world.clock,
+        };
+        let view = block_on(get.run(&name("waiting"))).unwrap();
+        assert_eq!(view.repo_gap, None);
+    }
+
+    #[test]
+    fn a_free_plume_that_asked_lately_gives_no_reason_after_its_work_is_given_up() {
+        let world = World::new();
+        world.add_here("served", Task::Work);
+        world.add_here("waiting", Task::Work);
+        assert_eq!(
+            assign_with_repos(&world, "wren", &["plumage"]).as_deref(),
+            Some("served")
+        );
+        world
+            .act(
+                "served",
+                "wren",
+                ClaimAction::Release(ReleaseReason::GaveUp),
+            )
+            .unwrap();
+        let list = ListBoard {
+            store: &world.store,
+            clock: &world.clock,
+        };
+        let board = block_on(list.run()).unwrap();
+        assert_eq!(board.repo_gaps.get(&name("waiting")), None);
+        let get = GetItem {
+            store: &world.store,
+            clock: &world.clock,
+        };
+        let view = block_on(get.run(&name("waiting"))).unwrap();
+        assert_eq!(view.repo_gap, None);
+    }
+
+    #[test]
+    fn a_free_plume_that_asked_lately_gives_no_reason_when_its_other_work_waits_for_checks() {
+        let world = World::new();
+        world.add_here("served", Task::Work);
+        world.add_here("waiting", Task::Work);
+        assert_eq!(
+            assign_with_repos(&world, "wren", &["plumage"]).as_deref(),
+            Some("served")
+        );
+        world
+            .act("served", "wren", ClaimAction::AwaitChecks)
+            .unwrap();
+        let list = ListBoard {
+            store: &world.store,
+            clock: &world.clock,
+        };
+        let board = block_on(list.run()).unwrap();
+        assert_eq!(board.repo_gaps.get(&name("waiting")), None);
+        let get = GetItem {
+            store: &world.store,
+            clock: &world.clock,
+        };
+        let view = block_on(get.run(&name("waiting"))).unwrap();
+        assert_eq!(view.repo_gap, None);
+    }
+
+    #[test]
+    fn work_waiting_for_checks_beside_really_paused_work_still_says_plumage_is_paused() {
+        let world = World::new();
+        world.add_here("served", Task::Work);
+        world.add_here("held", Task::Work);
+        let checking = assign_with_repos(&world, "wren", &["plumage"]).unwrap();
+        let pausing = assign_with_repos(&world, "lark", &["plumage"]).unwrap();
+        assert_ne!(checking, pausing);
+        world.add_here("waiting", Task::Work);
+        world
+            .act(&checking, "wren", ClaimAction::AwaitChecks)
+            .unwrap();
+        let list = ListBoard {
+            store: &world.store,
+            clock: &world.clock,
+        };
+        let get = GetItem {
+            store: &world.store,
+            clock: &world.clock,
+        };
+        let board = block_on(list.run()).unwrap();
+        assert_eq!(
+            board.repo_gaps.get(&name("waiting")),
+            Some(&RepoGap::Busy { paused: false })
+        );
+        world.act(&pausing, "lark", ClaimAction::Pause).unwrap();
+        let board = block_on(list.run()).unwrap();
+        assert_eq!(
+            board.repo_gaps.get(&name("waiting")),
+            Some(&RepoGap::Busy { paused: true })
+        );
         let view = block_on(get.run(&name("waiting"))).unwrap();
         assert_eq!(view.repo_gap, Some(RepoGap::Busy { paused: true }));
     }

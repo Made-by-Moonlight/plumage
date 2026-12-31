@@ -1,8 +1,8 @@
 use std::future::Future;
 
 use plumage_backend_domain::{
-    DesignUsage, Item, MarkedStep, ModelPrice, Noted, ProgressEntry, Question, SeenIdea,
-    SessionUsage, StatusReport, WorkResult,
+    DesignUsage, Item, LandedPictures, MarkedStep, ModelPrice, Noted, ProgressEntry, Question,
+    SeenIdea, SessionUsage, StatusReport, WorkResult,
 };
 use plumage_kernel::ItemEdit;
 use plumage_kernel::{
@@ -792,6 +792,21 @@ pub trait UsageStore: Send + Sync {
         &self,
         item: &ItemName,
     ) -> impl Future<Output = Result<Vec<MarkedStep>, ItemStoreError>> + Send;
+
+    /// Keeps the kept pictures the work changed, as of `at`, unless pictures of it were kept
+    /// before: the first report stands, so saying it again changes nothing.
+    fn keep_pictures(
+        &self,
+        item: &ItemName,
+        at: UnixMillis,
+        pictures: &[Line],
+    ) -> impl Future<Output = Result<(), ItemStoreError>> + Send;
+
+    /// The pictures kept for each item at or after `since`, oldest first.
+    fn landed_pictures(
+        &self,
+        since: UnixMillis,
+    ) -> impl Future<Output = Result<Vec<LandedPictures>, ItemStoreError>> + Send;
 
     /// The price of every model, ordered by model.
     fn prices(&self) -> impl Future<Output = Result<Vec<ModelPrice>, ItemStoreError>> + Send;

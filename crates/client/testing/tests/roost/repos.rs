@@ -344,6 +344,56 @@ fn a_repo_that_cannot_be_looked_at_for_now_is_left_as_it_was() {
 }
 
 #[test]
+fn a_remote_nothing_answers_is_looked_at_again_within_a_minute_and_unsaid_once_it_answers() {
+    let world = World::new();
+    world
+        .0
+        .workspaces
+        .finds_in_repos(vec![RepoProblem::NoConnection(
+            "Could not resolve host".to_owned(),
+        )]);
+    let network_back = |index: usize| {
+        if index == 1 {
+            world.0.workspaces.finds_in_repos(Vec::new());
+        }
+    };
+
+    let seen = world.advice_after(&[SECOND * 20, MINUTE], network_back);
+
+    assert_eq!(seen[0].len(), 1, "{:?}", seen[0]);
+    assert!(
+        seen[0][0].contains("there is no connection to the remote's host"),
+        "{:?}",
+        seen[0]
+    );
+    assert!(!seen[0][0].contains("log in"), "{:?}", seen[0]);
+    assert!(!seen[0][0].contains("will get stuck"), "{:?}", seen[0]);
+    assert_eq!(seen[1], Vec::<String>::new());
+}
+
+#[test]
+fn a_refused_login_still_gets_the_advice_to_log_in() {
+    let world = World::new();
+    world
+        .0
+        .workspaces
+        .finds_in_repos(vec![RepoProblem::CannotRead(
+            "did not accept a login".to_owned(),
+        )]);
+
+    let seen = world.advice_after(&[MINUTE], |_| {});
+
+    assert_eq!(seen[0].len(), 1, "{:?}", seen[0]);
+    assert!(
+        seen[0][0].contains("the remote cannot be read")
+            && seen[0][0].contains("log in to its host, or fix the address")
+            && seen[0][0].contains("will get stuck"),
+        "{:?}",
+        seen[0]
+    );
+}
+
+#[test]
 fn advice_about_a_repo_goes_when_the_repo_is_removed_or_given_another_remote() {
     let world = World::with_design();
     world
