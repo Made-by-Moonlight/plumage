@@ -9,7 +9,7 @@ use plumage_kernel::{
     AerieKind, BuiltDifferently, ChatMessage, ChatProposal, Gate, GateChange, GateKind, Given,
     IdeaHost, Line, NamedWork, PlumeName, Preview, Project, ProjectId, ProposalId, Prose, SentItem,
     Settlement, Spec, SpecCause, SpecLine, SpecLineId, Title, Told, TrackerName, UnixMillis,
-    WHOLE_TEAM, WorkId, WorkIdeas, WorkRef, WorkState, WorkWait, WorkWaits,
+    WorkId, WorkIdeas, WorkRef, WorkState, WorkWait, WorkWaits,
 };
 
 use crate::commands::{named, print, say};
