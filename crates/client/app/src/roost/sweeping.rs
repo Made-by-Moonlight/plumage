@@ -69,6 +69,7 @@ impl<P: RoostPorts> Keeper<P> {
             return Ok(());
         }
         let mut failures = Vec::new();
+        let mut left_alone = Vec::new();
         for repo in self.repos() {
             let place = Place {
                 plume: record.setup.plume.clone(),
@@ -83,13 +84,29 @@ impl<P: RoostPorts> Keeper<P> {
         }
         let busy = self.busy_places();
         let limit = self.ports.pace().disk.workspace_limit;
-        if let Err(error) = self.ports.workspaces().trim(limit, &busy).await {
-            failures.push(format!(
+        match self.ports.workspaces().trim(limit, &busy).await {
+            Ok(trimmed) => {
+                if trimmed.failed > 0 {
+                    failures.push(format!(
+                        "{} workspaces could not be cleaned",
+                        trimmed.failed
+                    ));
+                }
+                for stranger in trimmed.strangers {
+                    left_alone.push(format!(
+                        "{} is not Plumage's and was left alone, it takes {} bytes",
+                        stranger.path.display(),
+                        stranger.size
+                    ));
+                }
+            }
+            Err(error) => failures.push(format!(
                 "old build output was not removed: {}",
                 full_reason(&error)
-            ));
+            )),
         }
         self.unswept = !failures.is_empty();
+        failures.extend(left_alone);
         self.ledger.change(|record| {
             for notice in failures {
                 if !record.notices.contains(&notice) {

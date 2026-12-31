@@ -137,6 +137,6 @@ pub use workspace::{
     PICTURES_FOLDER, Picture, Place, PrepareError, Prepared, PublishError, Published, Reach,
     ReachError, ReadOrder, Reading, ReadingOrder, RemoteAddress, ReplayError, ReplayOrder,
     Replayed, RepoSource, ResumeError, Resumed, Review, ReviewError, ReviewOrder, SaveError, Saved,
-    SavedKind, SavedWork, SharedCopy, StartFrom, Submitted, Trimmed, UnsavedWork, WorkOrder,
-    Workspaces,
+    SavedKind, SavedWork, SharedCopy, StartFrom, Stranger, Submitted, Trimmed, UnsavedWork,
+    WorkOrder, Workspaces,
 };

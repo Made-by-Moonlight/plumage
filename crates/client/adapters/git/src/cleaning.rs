@@ -1,15 +1,17 @@
+use std::io::ErrorKind;
 use std::os::unix::fs::MetadataExt;
 use std::path::{Component, Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
-use plumage_client_app::{Place, Trimmed};
+use plumage_client_app::{Place, Stranger, Trimmed};
 
 use crate::command::Call;
 use crate::disk::{self, Lock};
 use crate::snapshot::paths;
 use crate::trouble::{Broken, Trouble, at};
-use crate::{GitWorkspaces, RECORD, TREE};
+use crate::{CHECKS, GitWorkspaces, KEPT, READS, RECORD, SCRATCH, TREE};
 
+const LOCK_PATIENCE: Duration = Duration::from_secs(2);
 const BLOCK: u64 = 512;
 const SHARED: &str = ".git/lfs/objects";
 
@@ -17,6 +19,7 @@ struct Used {
     folder: PathBuf,
     size: u64,
     touched_at: SystemTime,
+    strangers: Vec<Stranger>,
 }
 
 impl GitWorkspaces {
@@ -26,6 +29,8 @@ impl GitWorkspaces {
         }
         let desk = self.desk(&place.plume, &place.repo).await?;
         self.remove_ignored(&desk.lock, &desk.tree).await?;
+        let checks = desk.lock.folder().join(CHECKS);
+        self.remove_ignored(&desk.lock, &checks).await?;
         self.tidy(&desk).await
     }
 
@@ -39,25 +44,38 @@ impl GitWorkspaces {
             .await
             .map_err(|stopped| Trouble::Broken(Broken::Unexpected(stopped.to_string())))??;
         let mut size: u64 = all.iter().map(|used| used.size).sum();
+        let strangers = all.iter().flat_map(|used| used.strangers.clone()).collect();
         all.sort_by_key(|used| used.touched_at);
+        all.retain(|used| !held.contains(&used.folder));
         let mut cleared = 0;
-        for used in all {
-            if size <= limit {
-                break;
+        let mut failed = 0;
+        for name in [CHECKS, TREE] {
+            for used in &all {
+                if size <= limit {
+                    break;
+                }
+                let Ok(lock) = Lock::take(&used.folder, "lock", LOCK_PATIENCE).await else {
+                    continue;
+                };
+                let folder = used.folder.join(name);
+                let before = size_of(&folder).unwrap_or(0);
+                if self.remove_ignored(&lock, &folder).await.is_err() {
+                    failed += 1;
+                    continue;
+                }
+                let after = size_of(&folder).unwrap_or(before);
+                size = size.saturating_sub(before).saturating_add(after);
+                if after < before {
+                    cleared += 1;
+                }
             }
-            if held.contains(&used.folder) {
-                continue;
-            }
-            let Ok(lock) = Lock::take(&used.folder, "lock", Duration::ZERO).await else {
-                continue;
-            };
-            let tree = used.folder.join(TREE);
-            self.remove_ignored(&lock, &tree).await?;
-            let after = size_of(&tree)?;
-            size = size.saturating_sub(used.size).saturating_add(after);
-            cleared += 1;
         }
-        Ok(Trimmed { cleared, size })
+        Ok(Trimmed {
+            cleared,
+            size,
+            failed,
+            strangers,
+        })
     }
 
     async fn remove_ignored(&self, lock: &Lock, tree: &Path) -> Result<(), Trouble> {
@@ -102,34 +120,79 @@ fn used_in(plumes: &Path) -> Result<Vec<Used>, Trouble> {
     let mut found = Vec::new();
     for plume in disk::entries(plumes)? {
         for repo in disk::entries(&plume.path())? {
-            let folder = repo.path();
-            let tree = folder.join(TREE);
-            if !disk::is_folder(&tree)? {
-                continue;
+            if let Ok(Some(used)) = used_by(&repo.path()) {
+                found.push(used);
             }
-            let record = folder.join(RECORD);
-            let stamp = if disk::exists(&record)? {
-                &record
-            } else {
-                &tree
-            };
-            let touched = at(stamp, std::fs::symlink_metadata(stamp))?;
-            found.push(Used {
-                size: size_of(&folder)?,
-                touched_at: at(stamp, touched.modified())?,
-                folder,
-            });
         }
     }
     Ok(found)
 }
 
+fn used_by(folder: &Path) -> Result<Option<Used>, Trouble> {
+    let tree = folder.join(TREE);
+    if !disk::is_folder(&tree)? {
+        return Ok(None);
+    }
+    let record = folder.join(RECORD);
+    let stamp = if disk::exists(&record)? {
+        &record
+    } else {
+        &tree
+    };
+    let touched = at(stamp, std::fs::symlink_metadata(stamp))?;
+    let mut strangers = Vec::new();
+    for entry in disk::entries(folder)? {
+        if !is_ours(&entry.file_name().to_string_lossy()) {
+            let path = entry.path();
+            strangers.push(Stranger {
+                size: size_of(&path)?,
+                path,
+            });
+        }
+    }
+    Ok(Some(Used {
+        size: size_of(folder)?,
+        touched_at: at(stamp, touched.modified())?,
+        folder: folder.to_owned(),
+        strangers,
+    }))
+}
+
+fn is_ours(name: &str) -> bool {
+    const OWN: [&str; 9] = [
+        TREE,
+        CHECKS,
+        RECORD,
+        "record.new",
+        "lock",
+        KEPT,
+        READS,
+        "tree.index",
+        "checks.index",
+    ];
+    OWN.contains(&name) || name.starts_with(SCRATCH)
+}
+
 fn size_of(path: &Path) -> Result<u64, Trouble> {
-    let meta = at(path, std::fs::symlink_metadata(path))?;
+    let meta = match std::fs::symlink_metadata(path) {
+        Err(error) if error.kind() == ErrorKind::NotFound => return Ok(0),
+        found => at(path, found)?,
+    };
     let mut size = meta.blocks().saturating_mul(BLOCK);
     if meta.is_dir() && !path.ends_with(SHARED) {
-        for entry in disk::entries(path)? {
-            size = size.saturating_add(size_of(&entry.path())?);
+        let listing = match std::fs::read_dir(path) {
+            Err(error)
+                if matches!(error.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory) =>
+            {
+                return Ok(size);
+            }
+            found => at(path, found)?,
+        };
+        for entry in listing {
+            match entry {
+                Err(error) if error.kind() == ErrorKind::NotFound => {}
+                found => size = size.saturating_add(size_of(&at(path, found)?.path())?),
+            }
         }
     }
     Ok(size)

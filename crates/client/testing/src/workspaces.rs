@@ -1500,6 +1500,8 @@ impl Workspaces for FakeWorkspaces {
             Ok(Trimmed {
                 cleared: 0,
                 size: 0,
+                failed: 0,
+                strangers: Vec::new(),
             }),
             Err,
         );
