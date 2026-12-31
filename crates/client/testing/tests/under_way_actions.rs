@@ -96,6 +96,62 @@ mod under_way_actions {
     }
 
     #[test]
+    fn a_project_with_nothing_under_way_says_what_is_planned_and_when_work_last_finished() {
+        use plumage_client_app::{IdeaView, ProjectApi};
+        use plumage_client_domain::CardState;
+        use plumage_kernel::{IdeaHost, IdeaLevel, PlumeName, Told, TrackerName};
+
+        let mut screen = Screen::new();
+        let finch: ProjectId = "finch".parse().unwrap();
+        screen.projects = screen.projects.with_project(Project {
+            id: finch.clone(),
+            title: Title::parse("Finch").unwrap(),
+            created_at: NOW,
+            suspended: None,
+        });
+        screen.add_in("tokens", Some(&finch));
+        let finished_at = UnixMillis::new(NOW.get() - 3_600_000);
+        screen
+            .board
+            .change_card(&ItemName::parse("tokens").unwrap(), |card| {
+                card.state = CardState::Done {
+                    plume: PlumeName::parse("wren").unwrap(),
+                    at: finished_at,
+                    verdict: None,
+                    craft: None,
+                };
+            });
+        block_on(screen.projects.connect_ideas(
+            &PlumeName::parse("tawny").unwrap(),
+            &finch,
+            IdeaHost::GitHub,
+            &TrackerName::parse("made").unwrap(),
+            &TrackerName::parse("finch").unwrap(),
+            &[TrackerName::parse("slievr").unwrap()],
+        ))
+        .unwrap();
+        let idea = |number: u64, held: bool| IdeaView {
+            number,
+            level: IdeaLevel::WorkItOut,
+            title: format!("Idea {number}"),
+            held,
+            work: None,
+            told: Told::Nothing,
+            blocked_by: Vec::new(),
+            url: format!("https://github.com/made/finch/issues/{number}"),
+        };
+        screen.projects.add_idea(&finch, idea(1, false));
+        screen.projects.add_idea(&finch, idea(2, true));
+
+        let shown = block_on(screen.actions().load()).unwrap();
+        assert_eq!(shown.projects.len(), 1);
+        let row = &shown.projects[0];
+        assert_eq!(row.features.len(), 0);
+        assert_eq!(row.last_finished, Some(finished_at));
+        assert_eq!(row.planned, Some(1));
+    }
+
+    #[test]
     fn a_failing_board_fails_the_load() {
         let screen = Screen::new();
         screen

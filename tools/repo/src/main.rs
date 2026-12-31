@@ -24,12 +24,13 @@ const CHECKS: &[(&str, Check)] = &[
     ("errors", checks::errors::run),
     ("harnesses", checks::harnesses::run),
     ("dart", checks::dart::run),
+    ("migrations", |repo| Ok(checks::migrations::run(repo))),
     ("apps", checks::apps::run),
     ("markdown", checks::markdown::run),
     ("commits", semantic::check),
 ];
 
-const USAGE: &str = "usage: repo check [rules|boundaries|manifests|comments|errors|harnesses|dart|apps|markdown|commits]\n       repo guarded-diff <base-ref>\n       repo next-version\n       repo title <pull request title>\n       repo new adapter <backend|client> <name>";
+const USAGE: &str = "usage: repo check [rules|boundaries|manifests|comments|errors|harnesses|dart|migrations|apps|markdown|commits]\n       repo guarded-diff <base-ref>\n       repo next-version\n       repo title <pull request title>\n       repo new adapter <backend|client> <name>";
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
