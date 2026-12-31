@@ -14,6 +14,7 @@ pub struct Surroundings {
     pub relay: PathBuf,
     pub variable: fn(&str) -> Option<PathBuf>,
     pub workspaces: PathBuf,
+    pub unconfined: Option<String>,
 }
 
 pub fn variable(name: &str) -> Option<PathBuf> {
@@ -42,6 +43,7 @@ impl Surroundings {
     }
 
     pub fn explain(&self, mut status: RoostStatus) -> RoostStatus {
+        status.advice.extend(self.unconfined.iter().cloned());
         let nothing_found = !self
             .definitions
             .iter()
@@ -150,6 +152,7 @@ mod tests {
             relay: std::env::current_exe().unwrap(),
             variable: |_| None,
             workspaces: "/workspaces".into(),
+            unconfined: None,
         }
     }
 
@@ -227,6 +230,16 @@ mod tests {
             ..status()
         };
         assert_eq!(surroundings.explain(set.clone()), set);
+    }
+
+    #[test]
+    fn the_roost_says_why_no_agent_runs_when_it_cannot_confine_them() {
+        let home = tempfile::tempdir().unwrap();
+        install_codex(home.path());
+        let mut surroundings = surroundings(home.path());
+        let why = "agents and checks cannot be confined on this machine".to_owned();
+        surroundings.unconfined = Some(why.clone());
+        assert_eq!(surroundings.explain(status()).advice, [why]);
     }
 
     #[test]

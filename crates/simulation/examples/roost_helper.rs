@@ -37,6 +37,8 @@ fn main() -> ExitCode {
         ["harness", pids] => harness(Path::new(pids), draft).map_err(fault),
         ["careful", pids] => harness(Path::new(pids), be_careful).map_err(fault),
         ["uncommitted", pids] => harness(Path::new(pids), submit_uncommitted).map_err(fault),
+        ["snoop"] => harness(Path::new("."), snoop).map_err(fault),
+        ["trespass"] => harness(Path::new("."), trespass).map_err(fault),
         ["chosen", pids, behaviour] => chosen(pids, behaviour),
         ["roost", server, home, pids] => roost(server, home, pids),
         unknown => Err(fault(io::Error::other(format!("{unknown:?}")))),
@@ -93,7 +95,7 @@ fn roost(server: &str, home: &str, pids: &str) -> Result<(), Fault> {
                 behaviour.to_owned(),
                 pids.to_owned(),
                 Path::new(home)
-                    .join("behaviour")
+                    .join("cache/behaviour")
                     .to_string_lossy()
                     .into_owned(),
             ],
@@ -104,6 +106,9 @@ fn roost(server: &str, home: &str, pids: &str) -> Result<(), Fault> {
             bundle: None,
             install: "install fake".to_owned(),
             login: "log in to fake".to_owned(),
+            own_files: Vec::new(),
+            login_files: Vec::new(),
+            login_env: Vec::new(),
             build_env: Vec::new(),
             env: Vec::new(),
         })
@@ -240,6 +245,87 @@ fn be_careful(tools: &Value, pids: &Path, prompt: &str) -> io::Result<()> {
         fs::write("answer.ignored", "right\n")?;
     }
     plumage.process.kill()
+}
+
+fn snoop(_tools: &Value, _pids: &Path, _prompt: &str) -> io::Result<()> {
+    let mut report: Vec<String> = ["SNOOP_SECRET", "SNOOP_OWN"]
+        .into_iter()
+        .map(|name| {
+            let at = std::env::var(name).unwrap_or_default();
+            let reached = if fs::read_to_string(&at).is_ok() {
+                "read"
+            } else {
+                "refused"
+            };
+            format!("{name}={reached}")
+        })
+        .collect();
+    for name in ["PLANTED_SECRET", "SNOOP_LOGIN"] {
+        let seen = if std::env::var_os(name).is_some() {
+            "seen"
+        } else {
+            "unseen"
+        };
+        report.push(format!("{name} {seen}"));
+    }
+    if let Some(home) = std::env::var_os("PLUMAGE_HOME").map(PathBuf::from) {
+        for folder in ["workspaces", "records", "run"] {
+            drop(fs::write(home.join(folder).join("planted"), "x"));
+        }
+        let socket = home.join("run").join("ask.sock");
+        let reached = std::os::unix::net::UnixStream::connect(socket).is_ok();
+        report.push(format!(
+            "socket {}",
+            if reached { "reached" } else { "refused" }
+        ));
+    }
+    fs::write("snooped", report.join("\n"))
+}
+
+fn listed(name: &str) -> Vec<PathBuf> {
+    let given = std::env::var(name).unwrap_or_default();
+    given.lines().map(PathBuf::from).collect()
+}
+
+fn renewed(login: &Path, content: &str) -> io::Result<()> {
+    let mut fresh = login.as_os_str().to_owned();
+    fresh.push(".fresh");
+    fs::write(&fresh, content)?;
+    fs::rename(&fresh, login)
+}
+
+fn linked_instead(login: &Path, target: &Path) -> io::Result<()> {
+    fs::remove_file(login)?;
+    std::os::unix::fs::symlink(target, login)?;
+    sleep(Duration::from_millis(1500));
+    if let Ok(found) = fs::read_to_string(login) {
+        fs::write("escaped", found)?;
+    }
+    Ok(())
+}
+
+fn trespass(_tools: &Value, _pids: &Path, _prompt: &str) -> io::Result<()> {
+    let mut report = Vec::new();
+    for target in listed("TRESPASS_TARGETS") {
+        if let Ok(found) = fs::read_to_string(&target) {
+            report.push(format!("read {} = {found}", target.display()));
+        }
+        if let Some(folder) = target.parent() {
+            drop(fs::create_dir_all(folder));
+        }
+        drop(fs::write(&target, "planted"));
+    }
+    let renewal = std::env::var("TRESPASS_RENEWAL").unwrap_or_default();
+    let escape = std::env::var_os("TRESPASS_LINK").map(PathBuf::from);
+    for login in listed("TRESPASS_LOGINS") {
+        let found = fs::read_to_string(&login).unwrap_or_default();
+        report.push(format!("login {} = {found}", login.display()));
+        match &escape {
+            Some(target) => linked_instead(&login, target)?,
+            None => renewed(&login, &renewal)?,
+        }
+    }
+    fs::write("snooped", report.join("\n"))
 }
 
 fn draft(tools: &Value, pids: &Path, _prompt: &str) -> io::Result<()> {

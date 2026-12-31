@@ -68,8 +68,8 @@ pub use harness::{
     ASKED_BY_VARIABLE, CommandAccess, DESIGNER_VARIABLE, EnvVar, HOME_VARIABLE, HarnessDefinition,
     HarnessEvent, HarnessMissing, HarnessSession, Harnesses, InstructionChannel, KnownProcess,
     LoginNeeded, McpServer, McpToolMark, PermissionPolicy, PlumageCommand, PromptError,
-    SERVER_VARIABLE, SessionId, SessionLaunch, SessionMarker, SessionTrace, SessionWitness,
-    StartSessionError, StopSessionError, ToolCall, ToolKind, ToolStatus, TurnEnd,
+    RELAY_SOCKET_VARIABLE, SERVER_VARIABLE, SessionId, SessionLaunch, SessionMarker, SessionTrace,
+    SessionWitness, StartSessionError, StopSessionError, ToolCall, ToolKind, ToolStatus, TurnEnd,
 };
 pub use host_tokens::tokens_withheld_from;
 pub use machine::{
@@ -119,7 +119,7 @@ pub use roost::{
     ToolchainError, ToolchainVariable, Transcript, Waiting, WaitingWork, Watcher, chat_notice,
     plumes_words, shim_folders, waiting_work,
 };
-pub use sandbox::{Limit, Sandbox, SandboxError, SandboxPolicy};
+pub use sandbox::{Limit, OwnCopy, Sandbox, SandboxError, SandboxPolicy, Wrapped};
 pub use top_bar::{Choice, Entry, Face, Look, Next, Panel, TopBar, Window};
 pub use under_way::{LoadUnderWayError, UnderWayActions};
 pub use update::{
