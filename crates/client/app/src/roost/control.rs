@@ -340,14 +340,23 @@ pub struct PlumeStatus {
 }
 
 impl DiskUse {
-    /// What the workspaces take, of what they may, and when build output was last removed.
+    /// What the workspaces take, of what they may, and when build output was last removed. Says
+    /// so too when the work in progress alone takes more than they may, which cleaning cannot fix.
     pub fn words(&self, now: UnixMillis) -> String {
         let cleaned = match self.cleaned_at {
             Some(at) => format!("build output last removed {} ago", age_label(now, at)),
             None => "no build output removed yet".to_owned(),
         };
+        let held = if self.in_progress > self.limit {
+            format!(
+                "; work in progress alone takes {}, more than they may, so cleaning cannot bring them under it",
+                sized(self.in_progress)
+            )
+        } else {
+            String::new()
+        };
         format!(
-            "workspaces take {} of the {} they may; {cleaned}",
+            "workspaces take {} of the {} they may; {cleaned}{held}",
             sized(self.used),
             sized(self.limit)
         )
@@ -438,6 +447,8 @@ pub struct RoostStatus {
 pub struct DiskUse {
     /// Bytes the workspaces take after the last cleaning.
     pub used: u64,
+    /// Bytes the workspaces of plumes holding work take, which cleaning does not remove.
+    pub in_progress: u64,
     /// Bytes they may take together.
     pub limit: u64,
     /// When build output was last removed, if it ever was.

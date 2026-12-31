@@ -1528,6 +1528,7 @@ impl Workspaces for FakeWorkspaces {
         let next = world.trimmed.pop_front().unwrap_or(Trimmed {
             cleared: 0,
             size: 0,
+            in_progress: 0,
             failed: Vec::new(),
             strangers: Vec::new(),
         });
