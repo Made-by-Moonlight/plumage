@@ -2,27 +2,33 @@ mod forges;
 mod ports;
 mod running;
 mod surroundings;
+mod unconfined;
 
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use plumage_client_acp::{AcpHarnesses, Programs, ShellChecks};
+use plumage_client_acp::{
+    AcpHarnesses, CheckLimits, Confinement, Limits as SessionLimits, Programs, ShellChecks,
+};
 use plumage_client_api::{BadServerUrl, GrpcBoardApi};
 use plumage_client_app::{
     Forge, HarnessDefinition, LoadRecordError, Pace, PlumageCommand, ResourceGovernor, Roost,
-    full_reason,
+    Sandbox, SandboxError, full_reason,
 };
 use plumage_client_browser::Browsers;
+use plumage_client_bubblewrap::Bubblewrap;
 use plumage_client_control::{SOCKET, run_folder, serve};
 use plumage_client_git::{GitWorkspaces, Identity, Limits};
 use plumage_client_mcp::{Door, OpenDoorError, PrivateFolder};
 use plumage_client_records::RecordFiles;
+use plumage_client_seatbelt::Seatbelt;
 
 pub use forges::Forges;
 use ports::{Outside, SystemClock};
 use running::Running;
 use surroundings::{Surroundings, ssh_agent, variable};
+use unconfined::confined_or_refusing;
 
 fn applications_folders() -> Vec<PathBuf> {
     let mut folders = vec![PathBuf::from("/Applications")];
@@ -59,6 +65,66 @@ pub enum RunError {
     Records(#[source] LoadRecordError),
 }
 
+const TOOL_FOLDERS: [&str; 8] = [
+    ".rustup",
+    ".local/share/mise",
+    ".config/mise",
+    ".nvm",
+    ".volta",
+    ".pyenv",
+    ".bun",
+    ".local/share/pnpm",
+];
+
+const CHANGING_TOOL_FOLDERS: [&str; 5] = [
+    ".local/share/mise/installs/flutter",
+    ".asdf/installs/flutter",
+    ".fvm",
+    "flutter",
+    "development/flutter",
+];
+
+fn sandbox(packages: Option<&Path>) -> Result<Arc<dyn Sandbox>, SandboxError> {
+    if cfg!(target_os = "macos") {
+        return Ok(Arc::new(Seatbelt::found()?));
+    }
+    let path = std::env::var_os("PATH");
+    let bubblewrap = Bubblewrap::found_in(path.as_deref(), packages)?;
+    if let Some(shortfall) = bubblewrap.shortfall() {
+        eprintln!("plumage-roost: {shortfall}");
+    }
+    Ok(Arc::new(bubblewrap))
+}
+
+pub fn with_persons_tools(confinement: Confinement, user_home: &Path) -> Confinement {
+    confinement
+        .with_tools(TOOL_FOLDERS.map(|folder| user_home.join(folder)))
+        .with_changing_tools(CHANGING_TOOL_FOLDERS.map(|folder| user_home.join(folder)))
+}
+
+fn confinement(
+    home: &Path,
+    user_home: &Path,
+    packages: Option<&Path>,
+) -> (Confinement, Option<String>) {
+    let cache = home.join("cache");
+    let shape = |sandbox| {
+        let confinement = Confinement::new(sandbox, user_home)
+            .with_build_output([cache.clone()])
+            .with_caches(&cache);
+        with_persons_tools(confinement, user_home)
+    };
+    let (confinement, unconfined) = confined_or_refusing(sandbox(packages), home, shape);
+    if let Some(why) = &unconfined {
+        eprintln!("plumage-roost: {why}");
+    }
+    (confinement, unconfined)
+}
+
+fn account_home(from_environment: Option<PathBuf>, roost_home: &Path) -> PathBuf {
+    from_environment.unwrap_or_else(|| roost_home.to_path_buf())
+}
+
 fn shared_cache(mut pace: Pace, home: &Path) -> Pace {
     let programs = std::env::var_os("PATH").unwrap_or_default();
     let installed = std::env::split_paths(&programs).any(|folder| folder.join("sccache").is_file());
@@ -91,6 +157,7 @@ pub async fn run<F: Forge + 'static, G: ResourceGovernor + 'static>(
             folder: folder.to_owned(),
             server: server.clone(),
             home: home.clone(),
+            socket: run_folder(&home).join(SOCKET),
         });
     if command.is_none() {
         eprintln!("plumage-roost: designers cannot run plumage: it is not beside this program");
@@ -115,6 +182,8 @@ pub async fn run<F: Forge + 'static, G: ResourceGovernor + 'static>(
         Limits::default(),
     )
     .map_err(RunError::Workspaces)?;
+    let user_home = account_home(variable("HOME"), &home);
+    let (confinement, unconfined) = confinement(&home, &user_home, packages.as_deref());
     let programs = Programs::new(packages);
     let surroundings = Surroundings {
         programs: programs.clone(),
@@ -122,6 +191,7 @@ pub async fn run<F: Forge + 'static, G: ResourceGovernor + 'static>(
         relay: relay.clone(),
         variable,
         workspaces: home.join("workspaces"),
+        unconfined,
     };
     eprintln!("plumage-roost: {}", ssh_agent());
     let look = pace.look;
@@ -129,8 +199,9 @@ pub async fn run<F: Forge + 'static, G: ResourceGovernor + 'static>(
     let outside = Outside {
         board,
         workspaces,
-        harnesses: AcpHarnesses::default().with_programs(programs),
-        checks: ShellChecks::default(),
+        harnesses: AcpHarnesses::new(SessionLimits::default(), confinement.clone())
+            .with_programs(programs),
+        checks: ShellChecks::new(CheckLimits::default(), confinement),
         forge,
         pictures: Browsers::new(
             home.join("browser"),
@@ -167,4 +238,21 @@ pub async fn run<F: Forge + 'static, G: ResourceGovernor + 'static>(
     eprintln!("plumage-roost: stopping; claims and workspaces stay as they are");
     running.stop().await;
     Ok(())
+}
+
+#[cfg(test)]
+mod account_home_tests {
+    use std::path::{Path, PathBuf};
+
+    use super::account_home;
+
+    #[test]
+    fn a_roost_without_a_home_variable_still_starts_and_uses_its_own_folder() {
+        let own = Path::new("/roost/home");
+        assert_eq!(account_home(None, own), own);
+        assert_eq!(
+            account_home(Some(PathBuf::from("/home/me")), own),
+            Path::new("/home/me")
+        );
+    }
 }

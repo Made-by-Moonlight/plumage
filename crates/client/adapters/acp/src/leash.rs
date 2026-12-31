@@ -7,8 +7,8 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use plumage_client_app::{
-    ASKED_BY_VARIABLE, CommandAccess, GitIdentity, KnownProcess, SaveRecordError, SessionMarker,
-    SessionWitness, StopSessionError, Toolchain,
+    ASKED_BY_VARIABLE, CommandAccess, GitIdentity, KnownProcess, SandboxError, SaveRecordError,
+    SessionMarker, SessionWitness, StopSessionError, Toolchain,
 };
 use plumage_kernel::Fault;
 use tokio::io::{AsyncRead, AsyncReadExt};
@@ -16,6 +16,8 @@ use tokio::process::{Child, Command};
 use tokio::sync::Notify;
 use tokio::time::{interval, timeout};
 
+use crate::confinement::{Confinement, Launch, Prepared};
+use crate::logins::Logins;
 use crate::process::{Marker, ProcessTree, Survivors};
 
 const PATH: &str = "PATH";
@@ -141,17 +143,24 @@ impl Drop for Scratch {
 #[derive(Debug)]
 pub struct Leash {
     tree: Arc<ProcessTree>,
+    logins: Arc<Mutex<Logins>>,
     _scratch: Scratch,
+}
+
+fn keep_logins(logins: &Mutex<Logins>) {
+    logins.lock().unwrap_or_else(PoisonError::into_inner).keep();
 }
 
 impl Drop for Leash {
     fn drop(&mut self) {
         drop(self.tree.kill());
+        keep_logins(&self.logins);
     }
 }
 
 pub enum LaunchError {
     Cannot(Fault),
+    Confined(SandboxError),
     NotRecorded(SaveRecordError),
 }
 
@@ -161,18 +170,29 @@ pub struct IncompleteChild;
 
 pub struct Lookout {
     tree: Arc<ProcessTree>,
+    logins: Arc<Mutex<Logins>>,
     witness: Arc<dyn SessionWitness>,
     written: BTreeSet<KnownProcess>,
 }
 
 impl Leash {
     pub fn launch(
-        command: &mut Command,
+        confinement: &Confinement,
+        launch: &Launch<'_>,
+        configure: impl FnOnce(&mut Command),
         witness: Arc<dyn SessionWitness>,
     ) -> Result<(Self, Child, Lookout), LaunchError> {
         let marker = Marker::unique();
         let scratch = Scratch::create(marker.recorded())
             .map_err(|error| LaunchError::Cannot(Fault::new(error)))?;
+        let Prepared {
+            mut command,
+            logins,
+        } = confinement
+            .command(launch, &scratch.0)
+            .map_err(LaunchError::Confined)?;
+        let logins = Arc::new(Mutex::new(logins));
+        configure(&mut command);
         command.env(TEMP, &scratch.0);
         witness
             .starting(marker.recorded())
@@ -188,6 +208,7 @@ impl Leash {
             .ok_or_else(|| LaunchError::Cannot(Fault::new(IncompleteChild)))?;
         let leash = Self {
             tree: Arc::new(ProcessTree::new(root, marker)),
+            logins: Arc::clone(&logins),
             _scratch: scratch,
         };
         leash
@@ -200,6 +221,7 @@ impl Leash {
             .map_err(LaunchError::NotRecorded)?;
         let lookout = Lookout {
             tree: Arc::clone(&leash.tree),
+            logins,
             witness,
             written,
         };
@@ -220,6 +242,7 @@ impl Lookout {
     pub async fn keep_looking(self) -> Option<SaveRecordError> {
         let Self {
             tree,
+            logins,
             witness,
             mut written,
         } = self;
@@ -227,8 +250,10 @@ impl Lookout {
         loop {
             ticks.tick().await;
             let (tree, witness) = (Arc::clone(&tree), Arc::clone(&witness));
+            let logins = Arc::clone(&logins);
             let before = std::mem::take(&mut written);
             let looked = tokio::task::spawn_blocking(move || {
+                keep_logins(&logins);
                 drop(tree.look_without_marks());
                 let known = tree.known();
                 if known != before
@@ -375,6 +400,7 @@ mod identity_tests {
                 folder: PathBuf::from("/opt/plumage/bin"),
                 server: "http://127.0.0.1:9".to_owned(),
                 home: PathBuf::from("/var/roost"),
+                socket: PathBuf::from("/var/roost/run/ask.sock"),
             },
             designer: "kite".parse().unwrap(),
             asked_by: Some("tawny".parse().unwrap()),

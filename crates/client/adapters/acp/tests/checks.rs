@@ -7,12 +7,13 @@ mod checks {
     use std::sync::{Arc, Mutex};
     use std::time::{Duration, Instant};
 
-    use plumage_client_acp::{AcpHarnesses, CheckLimits, Limits, ShellChecks};
+    use plumage_client_acp::{AcpHarnesses, CheckLimits, Confinement, Limits, ShellChecks};
     use plumage_client_app::{
         CheckEnd, CheckOrder, CheckOutcome, CheckRunner, Harnesses, KnownProcess, RunCheckError,
-        SaveRecordError, SessionMarker, SessionTrace, SessionWitness, Toolchain, ToolchainVariable,
+        SandboxError, SaveRecordError, SessionMarker, SessionTrace, SessionWitness, Toolchain,
+        ToolchainVariable,
     };
-    use plumage_client_testing::check_contract;
+    use plumage_client_testing::{FakeSandbox, check_contract};
     use tempfile::TempDir;
     use tokio::time::timeout;
 
@@ -22,6 +23,41 @@ mod checks {
         before_kill: Duration::from_millis(200),
         least_space: 0,
     };
+
+    fn unconfined() -> Confinement {
+        Confinement::new(Arc::new(FakeSandbox::new()), "/nonexistent")
+    }
+
+    #[tokio::test]
+    async fn a_check_starts_inside_the_policy_of_its_folder() {
+        let folder = TempDir::new().unwrap();
+        let sandbox = FakeSandbox::new();
+        let checks = ShellChecks::new(LIMITS, Confinement::new(Arc::new(sandbox.clone()), "/home"));
+        let order = order("true", folder.path(), SOON);
+        checks.run(&order, Arc::new(())).await.unwrap();
+        let policies = sandbox.wrapped();
+        assert_eq!(policies.len(), 1);
+        assert_eq!(policies[0].workspace, folder.path());
+        assert_eq!(
+            policies[0].harness_login,
+            Vec::<plumage_client_app::OwnCopy>::new()
+        );
+    }
+
+    #[tokio::test]
+    async fn a_check_does_not_start_when_the_sandbox_cannot_confine_it() {
+        let folder = TempDir::new().unwrap();
+        let sandbox = FakeSandbox::new();
+        sandbox.fail_next_wrap(SandboxError::Unsupported);
+        let checks = ShellChecks::new(LIMITS, Confinement::new(Arc::new(sandbox), "/home"));
+        let order = order("touch ran", folder.path(), SOON);
+        let refused = checks.run(&order, Arc::new(())).await;
+        assert!(matches!(
+            refused,
+            Err(RunCheckError::LimitNotApplied(SandboxError::Unsupported))
+        ));
+        assert!(!folder.path().join("ran").exists());
+    }
 
     fn order(command: &str, folder: &Path, limit: Duration) -> CheckOrder {
         CheckOrder {
@@ -34,7 +70,7 @@ mod checks {
 
     async fn run(command: &str, folder: &Path, limit: Duration) -> CheckOutcome {
         let order = order(command, folder, limit);
-        let checks = ShellChecks::new(LIMITS);
+        let checks = ShellChecks::new(LIMITS, unconfined());
         let ran = timeout(SOON, checks.run(&order, Arc::new(()))).await;
         ran.unwrap().unwrap()
     }
@@ -73,7 +109,7 @@ mod checks {
 
         let probe = ToolchainVariable::parse("TOOLCHAIN_PROBE=set by the roost").unwrap();
         let toolchain = Toolchain::new([tools]).unwrap().with_variables([probe]);
-        let checks = ShellChecks::new(LIMITS);
+        let checks = ShellChecks::new(LIMITS, unconfined());
         let with_toolchain = |command| CheckOrder {
             toolchain: toolchain.clone(),
             ..order(command, &folder, SOON)
@@ -93,7 +129,12 @@ mod checks {
     #[tokio::test]
     async fn keeps_the_contract() {
         let folder = TempDir::new().unwrap();
-        let kept = check_contract::run(&ShellChecks::new(LIMITS), folder.path(), SHORT).await;
+        let kept = check_contract::run(
+            &ShellChecks::new(LIMITS, unconfined()),
+            folder.path(),
+            SHORT,
+        )
+        .await;
         assert_eq!(kept, Ok(()));
     }
 
@@ -154,7 +195,7 @@ mod checks {
             folder.path(),
             SOON,
         );
-        let checks = ShellChecks::new(LIMITS);
+        let checks = ShellChecks::new(LIMITS, unconfined());
         tokio::select! {
             ran = checks.run(&order, Arc::new(())) => panic!("{ran:?}"),
             () = until_written(&pid) => {}
@@ -188,7 +229,7 @@ mod checks {
         let pid = folder.path().join("pid");
         let order = order("echo $$ > pid; sleep 600", folder.path(), SOON * 2);
         let notebook = Arc::new(Notebook::default());
-        let checks = ShellChecks::new(LIMITS);
+        let checks = ShellChecks::new(LIMITS, unconfined());
         let elsewhere = async {
             until_written(&pid).await;
             let trace = notebook.0.lock().unwrap().clone().unwrap();
@@ -196,7 +237,10 @@ mod checks {
                 before_kill: LIMITS.before_kill,
                 ..Limits::default()
             };
-            AcpHarnesses::new(limits).end_traced(&trace).await.unwrap();
+            AcpHarnesses::new(limits, unconfined())
+                .end_traced(&trace)
+                .await
+                .unwrap();
             assert!(!is_running(&pid));
         };
         let witness = Arc::<Notebook>::clone(&notebook);
@@ -208,10 +252,13 @@ mod checks {
     #[tokio::test]
     async fn a_full_disk_is_not_a_failed_check() {
         let folder = TempDir::new().unwrap();
-        let checks = ShellChecks::new(CheckLimits {
-            least_space: u64::MAX,
-            ..LIMITS
-        });
+        let checks = ShellChecks::new(
+            CheckLimits {
+                least_space: u64::MAX,
+                ..LIMITS
+            },
+            unconfined(),
+        );
         let order = order("touch ran", folder.path(), SOON);
         let refused = checks.run(&order, Arc::new(())).await;
         assert!(matches!(refused, Err(RunCheckError::NoSpace { left }) if left > 0));
@@ -221,7 +268,7 @@ mod checks {
     #[tokio::test]
     async fn a_check_that_ran_out_of_space_did_not_fail_the_work() {
         let folder = TempDir::new().unwrap();
-        let checks = ShellChecks::new(LIMITS);
+        let checks = ShellChecks::new(LIMITS, unconfined());
         for says in ["No space left on device", "Disk quota exceeded"] {
             let order = order(&format!("echo '{says}' >&2; exit 1"), folder.path(), SOON);
             let ran = checks.run(&order, Arc::new(())).await;
@@ -236,7 +283,7 @@ mod checks {
     }
 
     #[test]
-    fn a_check_sees_none_of_plumages_own_variables() {
+    fn a_check_sees_only_the_variables_it_needs_and_those_the_person_set() {
         let test = std::env::current_exe().unwrap();
         let asked = Command::new(test)
             .args([
@@ -246,20 +293,37 @@ mod checks {
                 "--nocapture",
             ])
             .env("PLUMAGE_TOKEN", "s3cret")
-            .env("ORDINARY", "kept")
+            .env("PLANTED_SECRET", "hunter2")
+            .env("LANG", "C.UTF-8")
             .output()
             .unwrap();
         assert!(asked.status.success(), "{asked:?}");
         let printed = String::from_utf8(asked.stdout).unwrap();
-        assert!(printed.contains("ORDINARY=kept"), "{printed}");
-        assert!(!printed.contains("s3cret") && !printed.contains("PLUMAGE_TOKEN"));
+        for kept in ["LANG=C.UTF-8", "PERSON_SET=by the person", "PATH="] {
+            assert!(
+                printed.lines().any(|line| line.starts_with(kept)),
+                "{printed}"
+            );
+        }
+        for planted in ["s3cret", "PLUMAGE_TOKEN", "hunter2", "PLANTED_SECRET"] {
+            assert!(!printed.contains(planted), "{printed}");
+        }
     }
 
     #[tokio::test]
-    #[ignore = "run by a_check_sees_none_of_plumages_own_variables"]
+    #[ignore = "run by a_check_sees_only_the_variables_it_needs_and_those_the_person_set"]
     async fn prints_its_variables() {
         let folder = TempDir::new().unwrap();
-        let outcome = run("env", folder.path(), SOON).await;
+        let person = ToolchainVariable::parse("PERSON_SET=by the person").unwrap();
+        let order = CheckOrder {
+            toolchain: Toolchain::default().with_variables([person]),
+            ..order("env", folder.path(), SOON)
+        };
+        let checks = ShellChecks::new(LIMITS, unconfined());
+        let outcome = timeout(SOON, checks.run(&order, Arc::new(())))
+            .await
+            .unwrap()
+            .unwrap();
         println!("{}", String::from_utf8_lossy(&outcome.printed));
     }
 }
