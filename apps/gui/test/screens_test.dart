@@ -51,6 +51,7 @@ void main() {
       app(
         underWay: underWayDesign,
         workView: WorkView.underWay,
+        boardDesk: FakeBoardDesk(featurePage: designFeaturePage()),
         colors: colors,
       ),
     );

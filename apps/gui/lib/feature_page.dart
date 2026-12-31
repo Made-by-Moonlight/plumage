@@ -407,6 +407,12 @@ class FeatureTimeline extends StatelessWidget {
     final colors = PlumageTheme.of(context);
     final waited = page.waited;
     final ended = page.ended;
+    final waitingFrom =
+        page.stretches
+            .where((stretch) => stretch.kind == StepKindDto.waitingForPerson)
+            .map((stretch) => stretch.from)
+            .firstOrNull ??
+        0;
     final present = [
       for (final kind in StepKindDto.values)
         if (page.stretches.any((stretch) => stretch.kind == kind)) kind,
@@ -492,7 +498,7 @@ class FeatureTimeline extends StatelessWidget {
                     ),
                     if (waited != null)
                       Positioned(
-                        left: width * 0.4,
+                        left: waitingFrom / wholeWeek * width,
                         top: 70,
                         child: Text(
                           waited,
@@ -712,7 +718,12 @@ class SpecLineRow extends StatelessWidget {
         onTap: onTap,
         focusColor: colors.accent.withValues(alpha: 0.25),
         child: Container(
-          padding: const EdgeInsets.all(12),
+          padding: EdgeInsets.fromLTRB(
+            line.agreedAtStart ? 12 : 36,
+            12,
+            12,
+            12,
+          ),
           decoration: BoxDecoration(
             color: isSelected && view != SpecView.first
                 ? colors.raised

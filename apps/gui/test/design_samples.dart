@@ -906,6 +906,207 @@ const pieceDesign = PieceDto(
   ],
 );
 
+FeaturePageDto designFeaturePage() => FeaturePageDto(
+  name: 'idle-tickets',
+  title: 'Idle tickets on the board',
+  project: 'Plumage',
+  what:
+      'The board lists only work that is really open, and every ticket nobody '
+      'can take says why.',
+  why:
+      'Half of the 17 open tickets were withdrawn, and one had sat for 4 days '
+      'with no reason given. You asked: "There are a few plumage tickets in '
+      'the board but not being worked on, why is that?"',
+  stretches: const [
+    StretchDto(kind: StepKindDto.built, from: 0, to: 549),
+    StretchDto(kind: StepKindDto.waiting, from: 549, to: 3502),
+    StretchDto(kind: StepKindDto.built, from: 3502, to: 3673),
+    StretchDto(kind: StepKindDto.checked, from: 3673, to: 3708),
+    StretchDto(kind: StepKindDto.waiting, from: 3708, to: 5081),
+    StretchDto(kind: StepKindDto.fixed, from: 5081, to: 5218),
+    StretchDto(kind: StepKindDto.checked, from: 5218, to: 5235),
+    StretchDto(kind: StepKindDto.waitingForPerson, from: 5235, to: 9440),
+    StretchDto(kind: StepKindDto.checked, from: 9440, to: 9458),
+    StretchDto(kind: StepKindDto.waitingForPerson, from: 9458, to: 9499),
+    StretchDto(kind: StepKindDto.waiting, from: 9499, to: 9852),
+    StretchDto(kind: StepKindDto.fixed, from: 9852, to: 9979),
+    StretchDto(kind: StepKindDto.checked, from: 9979, to: 10000),
+  ],
+  began: 'Fri 11:47',
+  waited: '12 h waiting for an answer',
+  ended: 'passed Sat 16:55',
+  events: [
+    const FeatureEventDto(
+      number: 1,
+      kind: EventKindDto.agreed,
+      place: 0,
+      title: 'You asked, and it was agreed',
+      when: 'Fri 11:47, in the chat',
+      body:
+          'Three things were promised: withdrawn work leaves the open list, '
+          'work that waits on something withdrawn says so, and every ticket '
+          'nobody can take gives a reason.',
+      choices: [],
+      did: 'First version of the spec',
+    ),
+    const FeatureEventDto(
+      number: 2,
+      kind: EventKindDto.failedCheck,
+      place: 3708,
+      title: 'The first check sent it back',
+      when: 'Fri 22:31, found by kite',
+      body:
+          'A ticket waiting on work that was built but not yet checked still '
+          'showed a tick, as if it could start. The spec had not mentioned '
+          'that case.',
+      choices: [],
+      did: 'Added one line',
+    ),
+    const FeatureEventDto(
+      number: 3,
+      kind: EventKindDto.question,
+      place: 5235,
+      title:
+          'Should tickets with no repo, or a repo no machine serves, give a '
+          'reason too?',
+      when: 'Sat 03:02, asked by wren while checking',
+      body:
+          'The goal named only withdrawn work, but the points to check said '
+          'every ticket. These two cases still showed nothing on the board.',
+      choices: [
+        EventChoiceDto(
+          text: 'Pass it as it is, and track the repo reasons separately',
+          chosen: false,
+        ),
+        EventChoiceDto(text: 'Require both repo reasons now', chosen: true),
+        EventChoiceDto(
+          text: 'Also show withdrawn work in the live terminal',
+          chosen: false,
+        ),
+      ],
+      answer: EventAnswerDto(
+        by: 'Answered by claude, 12 h later',
+        text:
+            'Require both. A ticket with no repo, and one whose repo nobody '
+            'serves, must say so on the board itself. The live terminal is '
+            'not needed.',
+        byAgent: false,
+      ),
+      did: 'Added two lines, left one thing out',
+    ),
+    const FeatureEventDto(
+      number: 4,
+      kind: EventKindDto.question,
+      place: 9499,
+      title: 'What should the next try do differently?',
+      when: 'Sat 15:19, asked after the second failed check',
+      body:
+          'Two tries had failed, so nobody would start a third without '
+          'something new to go on.',
+      choices: [],
+      answer: EventAnswerDto(
+        by: 'Answered by claude, 8 min later',
+        text:
+            'Keep what passed. Give the no-repo reason on the ticket page '
+            'too, and say "being reworked" when work has been sent back. '
+            'Leave out checks that were added early.',
+        byAgent: false,
+      ),
+      did: 'Changed two lines, left one thing out',
+    ),
+    const FeatureEventDto(
+      number: 5,
+      kind: EventKindDto.merged,
+      place: 10000,
+      title: 'The third check passed',
+      when: 'Sat 16:55, checked by wren',
+      body:
+          'The third try did what both answers asked for. The check did not '
+          'mention that one line was built differently.',
+      choices: [],
+      did: 'No change to the spec',
+    ),
+  ],
+  lines: [
+    FeatureLineDto(
+      first:
+          'Withdrawn work is not listed as open. You can still see it when '
+          'you ask for it.',
+      now:
+          'Withdrawn work is not listed as open. You can still see it when '
+          'you ask for it.',
+      agreedAtStart: true,
+      causedBy: Uint32List.fromList([1]),
+    ),
+    FeatureLineDto(
+      first:
+          'Work that waits on something withdrawn says so, and asks you what '
+          'to do.',
+      now:
+          'Work that waits on something withdrawn says so, and asks you what '
+          'to do.',
+      flag:
+          'Built differently: it shows a line on the ticket but does not ask '
+          'you a question. Nobody was asked about this.',
+      agreedAtStart: true,
+      causedBy: Uint32List.fromList([1]),
+    ),
+    FeatureLineDto(
+      first:
+          'Every open ticket that no plume can take shows its reason, in the '
+          'app and the terminal.',
+      now:
+          'Every open ticket that no plume can take shows its reason, in the '
+          'app and the terminal.',
+      agreedAtStart: true,
+      causedBy: Uint32List.fromList([1]),
+    ),
+    FeatureLineDto(
+      first:
+          'Waiting on work that is built but not checked: "built, not '
+          'verified yet".',
+      now:
+          'Waiting on work that is built but not checked: "built, not '
+          'verified yet".',
+      agreedAtStart: false,
+      addedBy: 2,
+      causedBy: Uint32List.fromList([2]),
+    ),
+    FeatureLineDto(
+      first: 'Waiting on work that was sent back: "built, not verified yet".',
+      now: 'Waiting on work that was sent back: "being reworked".',
+      was: 'Waiting on work that was sent back: "built, not verified yet".',
+      agreedAtStart: false,
+      changedBy: 4,
+      causedBy: Uint32List.fromList([4]),
+    ),
+    FeatureLineDto(
+      first:
+          'No repo: "Names no repo, so no plume can take it", on the board '
+          'and on the ticket page.',
+      now:
+          'No repo: "Names no repo, so no plume can take it", on the board '
+          'and on the ticket page.',
+      agreedAtStart: false,
+      addedBy: 3,
+      changedBy: 4,
+      causedBy: Uint32List.fromList([3, 4]),
+    ),
+    FeatureLineDto(
+      first: 'A repo that no machine is serving: the reason names that repo.',
+      now: 'A repo that no machine is serving: the reason names that repo.',
+      agreedAtStart: false,
+      addedBy: 3,
+      causedBy: Uint32List.fromList([3]),
+    ),
+  ],
+  leftOut: const [
+    'Showing withdrawn work in the live terminal',
+    'Checks that were added before their work was finished',
+  ],
+  hasSpec: true,
+);
+
 FakeBoardDesk designPiecesDesk() =>
     FakeBoardDesk(pieceList: featurePiecesDesign, onePiece: pieceDesign);
 typedef _Idea = (String, String, String, String);
