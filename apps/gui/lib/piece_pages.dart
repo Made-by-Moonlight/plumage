@@ -165,6 +165,7 @@ class PiecesBody extends StatelessWidget {
               color: colors.text,
               fontSize: 28,
               fontWeight: FontWeight.w600,
+              height: 1.2,
             ),
           ),
         ),
@@ -179,7 +180,7 @@ class PiecesBody extends StatelessWidget {
       builder: (context, box) {
         final wide = box.maxWidth >= 900;
         return ListView(
-          padding: const EdgeInsets.fromLTRB(28, 22, 28, 28),
+          padding: const EdgeInsets.fromLTRB(28, 7, 28, 28),
           children: [
             Breadcrumb(
               project: pieces.project ?? otherWork,
@@ -191,7 +192,7 @@ class PiecesBody extends StatelessWidget {
                 child: const Text('Back to the feature'),
               ),
             ),
-            const SizedBox(height: 0),
+            const SizedBox(height: 7),
             if (wide)
               Row(
                 crossAxisAlignment: CrossAxisAlignment.end,
