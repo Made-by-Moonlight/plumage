@@ -280,7 +280,7 @@ mod checks {
     }
 
     #[test]
-    fn a_check_sees_none_of_plumages_own_variables() {
+    fn a_check_sees_only_the_variables_it_needs_and_those_the_person_set() {
         let test = std::env::current_exe().unwrap();
         let asked = Command::new(test)
             .args([
@@ -290,20 +290,37 @@ mod checks {
                 "--nocapture",
             ])
             .env("PLUMAGE_TOKEN", "s3cret")
-            .env("ORDINARY", "kept")
+            .env("PLANTED_SECRET", "hunter2")
+            .env("LANG", "C.UTF-8")
             .output()
             .unwrap();
         assert!(asked.status.success(), "{asked:?}");
         let printed = String::from_utf8(asked.stdout).unwrap();
-        assert!(printed.contains("ORDINARY=kept"), "{printed}");
-        assert!(!printed.contains("s3cret") && !printed.contains("PLUMAGE_TOKEN"));
+        for kept in ["LANG=C.UTF-8", "PERSON_SET=by the person", "PATH="] {
+            assert!(
+                printed.lines().any(|line| line.starts_with(kept)),
+                "{printed}"
+            );
+        }
+        for planted in ["s3cret", "PLUMAGE_TOKEN", "hunter2", "PLANTED_SECRET"] {
+            assert!(!printed.contains(planted), "{printed}");
+        }
     }
 
     #[tokio::test]
-    #[ignore = "run by a_check_sees_none_of_plumages_own_variables"]
+    #[ignore = "run by a_check_sees_only_the_variables_it_needs_and_those_the_person_set"]
     async fn prints_its_variables() {
         let folder = TempDir::new().unwrap();
-        let outcome = run("env", folder.path(), SOON).await;
+        let person = ToolchainVariable::parse("PERSON_SET=by the person").unwrap();
+        let order = CheckOrder {
+            toolchain: Toolchain::default().with_variables([person]),
+            ..order("env", folder.path(), SOON)
+        };
+        let checks = ShellChecks::new(LIMITS, unconfined());
+        let outcome = timeout(SOON, checks.run(&order, Arc::new(())))
+            .await
+            .unwrap()
+            .unwrap();
         println!("{}", String::from_utf8_lossy(&outcome.printed));
     }
 }

@@ -5,6 +5,7 @@ use std::process::Command;
 use plumage_client_app::{Limit, Sandbox, SandboxError, SandboxPolicy, Wrapped};
 
 const SYSTEM_FOLDERS: [&str; 5] = ["/usr", "/bin", "/sbin", "/lib", "/lib64"];
+const PACKAGED: &str = "bubblewrap/bin";
 const SYSTEM_PROGRAM_FOLDERS: [&str; 3] = ["/usr/bin", "/bin", "/usr/local/bin"];
 const SYSTEM_FILES: [&str; 5] = [
     "/etc/ld.so.cache",
@@ -27,13 +28,18 @@ impl Bubblewrap {
     }
 
     pub fn found() -> Result<Self, SandboxError> {
-        Self::found_in(std::env::var_os("PATH").as_deref())
+        Self::found_in(std::env::var_os("PATH").as_deref(), None)
     }
 
-    pub fn found_in(path: Option<&std::ffi::OsStr>) -> Result<Self, SandboxError> {
+    pub fn found_in(
+        path: Option<&std::ffi::OsStr>,
+        packages: Option<&Path>,
+    ) -> Result<Self, SandboxError> {
         let searched = path.map(std::env::split_paths).into_iter().flatten();
+        let from_homebrew = packages.map(|folder| folder.join(PACKAGED));
         let system = SYSTEM_PROGRAM_FOLDERS.into_iter().map(PathBuf::from);
         searched
+            .chain(from_homebrew)
             .chain(system)
             .map(|folder| folder.join("bwrap"))
             .find(|candidate| candidate.is_file())

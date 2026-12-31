@@ -1,4 +1,5 @@
 #[cfg(test)]
+#[cfg(target_os = "linux")]
 mod confinement {
     use std::ffi::OsString;
     use std::fs;
@@ -7,18 +8,16 @@ mod confinement {
     use plumage_client_app::{Limit, Sandbox, SandboxError, SandboxPolicy};
     use plumage_client_bubblewrap::Bubblewrap;
 
-    struct Machine {
-        home: tempfile::TempDir,
-    }
+    const MISSING: &str = "these tests need bubblewrap: install the bubblewrap package, so that \
+                           bwrap is on the PATH, and allow unprivileged user namespaces";
 
-    fn available() -> Option<Bubblewrap> {
-        let bubblewrap = Bubblewrap::found().ok()?;
-        let machine = Machine {
-            home: tempfile::tempdir().ok()?,
-        };
-        let policy = policy(machine.home.path());
-        bubblewrap.confine(&policy).ok()?;
-        Some(bubblewrap)
+    fn available() -> Bubblewrap {
+        let bubblewrap = Bubblewrap::found().unwrap_or_else(|_| panic!("{MISSING}"));
+        let home = tempfile::tempdir().expect("home");
+        if let Err(error) = bubblewrap.confine(&policy(home.path())) {
+            panic!("{MISSING}; bubblewrap did not start: {error}");
+        }
+        bubblewrap
     }
 
     fn policy(workspace: &Path) -> SandboxPolicy {
@@ -42,9 +41,7 @@ mod confinement {
 
     #[test]
     fn cannot_read_credentials_outside_the_workspace() {
-        let Some(bubblewrap) = available() else {
-            return;
-        };
+        let bubblewrap = available();
         let outside = tempfile::tempdir_in(env!("CARGO_MANIFEST_DIR")).expect("outside");
         let secret = outside.path().join("credentials");
         fs::write(&secret, "token").expect("secret");
@@ -60,9 +57,7 @@ mod confinement {
 
     #[test]
     fn cannot_write_outside_the_workspace() {
-        let Some(bubblewrap) = available() else {
-            return;
-        };
+        let bubblewrap = available();
         let outside = tempfile::tempdir_in(env!("CARGO_MANIFEST_DIR")).expect("outside");
         let target = outside.path().join("escaped");
         let workspace = tempfile::tempdir().expect("workspace");
@@ -79,9 +74,7 @@ mod confinement {
 
     #[test]
     fn can_write_inside_the_workspace() {
-        let Some(bubblewrap) = available() else {
-            return;
-        };
+        let bubblewrap = available();
         let workspace = tempfile::tempdir().expect("workspace");
         let policy = policy(workspace.path());
 
@@ -92,9 +85,7 @@ mod confinement {
 
     #[test]
     fn can_write_build_output_and_read_login_and_tools() {
-        let Some(bubblewrap) = available() else {
-            return;
-        };
+        let bubblewrap = available();
         let workspace = tempfile::tempdir().expect("workspace");
         let output = tempfile::tempdir().expect("output");
         let login = tempfile::tempdir().expect("login");
@@ -119,9 +110,7 @@ mod confinement {
 
     #[test]
     fn system_folders_named_as_tools_are_already_there_even_when_they_are_links() {
-        let Some(bubblewrap) = available() else {
-            return;
-        };
+        let bubblewrap = available();
         let workspace = tempfile::tempdir().expect("workspace");
         let mut policy = policy(workspace.path());
         policy.tools = ["/bin", "/usr/bin", "/sbin", "/usr/sbin", "/lib"]
@@ -134,9 +123,7 @@ mod confinement {
 
     #[test]
     fn relative_paths_are_a_limit_not_applied() {
-        let Ok(bubblewrap) = Bubblewrap::found() else {
-            return;
-        };
+        let bubblewrap = available();
         let mut policy = policy(Path::new("/tmp"));
         policy.tools.push("relative".into());
 
@@ -157,15 +144,11 @@ mod confinement {
             .iter()
             .map(|folder| Path::new(folder).join("bwrap"))
             .find(|candidate| candidate.is_file());
-        let Some(system) = system else {
-            let nothing = Bubblewrap::found_in(Some(OsString::new().as_os_str()));
-            assert!(matches!(nothing, Err(SandboxError::Unsupported)));
-            return;
-        };
+        let system = system.unwrap_or_else(|| panic!("{MISSING}"));
         let empty = tempfile::tempdir().expect("folder");
-        let found = Bubblewrap::found_in(Some(empty.path().as_os_str())).expect("found");
+        let found = Bubblewrap::found_in(Some(empty.path().as_os_str()), None).expect("found");
         assert_eq!(found, Bubblewrap::at(system));
-        assert_eq!(Bubblewrap::found_in(None).expect("found"), found);
+        assert_eq!(Bubblewrap::found_in(None, None).expect("found"), found);
     }
 
     #[test]
@@ -173,7 +156,18 @@ mod confinement {
         let folder = tempfile::tempdir().expect("folder");
         let own = folder.path().join("bwrap");
         fs::write(&own, "").expect("write");
-        let found = Bubblewrap::found_in(Some(folder.path().as_os_str())).expect("found");
+        let found = Bubblewrap::found_in(Some(folder.path().as_os_str()), None).expect("found");
         assert_eq!(found, Bubblewrap::at(own));
+    }
+
+    #[test]
+    fn the_bubblewrap_that_homebrew_installed_is_found_when_the_path_lacks_it() {
+        let empty = tempfile::tempdir().expect("folder");
+        let packages = tempfile::tempdir().expect("packages");
+        let brewed = packages.path().join("bubblewrap/bin/bwrap");
+        fs::create_dir_all(brewed.parent().expect("folder")).expect("folder");
+        fs::write(&brewed, "").expect("write");
+        let found = Bubblewrap::found_in(Some(empty.path().as_os_str()), Some(packages.path()));
+        assert_eq!(found.expect("found"), Bubblewrap::at(brewed));
     }
 }

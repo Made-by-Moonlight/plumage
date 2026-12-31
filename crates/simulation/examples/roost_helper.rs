@@ -106,6 +106,7 @@ fn roost(server: &str, home: &str, pids: &str) -> Result<(), Fault> {
             install: "install fake".to_owned(),
             login: "log in to fake".to_owned(),
             login_files: Vec::new(),
+            login_env: Vec::new(),
             build_env: Vec::new(),
             env: Vec::new(),
         })
@@ -245,7 +246,7 @@ fn be_careful(tools: &Value, pids: &Path, prompt: &str) -> io::Result<()> {
 }
 
 fn snoop(_tools: &Value, _pids: &Path, _prompt: &str) -> io::Result<()> {
-    let report: Vec<String> = ["SNOOP_SECRET", "SNOOP_OWN"]
+    let mut report: Vec<String> = ["SNOOP_SECRET", "SNOOP_OWN"]
         .into_iter()
         .map(|name| {
             let at = std::env::var(name).unwrap_or_default();
@@ -257,6 +258,25 @@ fn snoop(_tools: &Value, _pids: &Path, _prompt: &str) -> io::Result<()> {
             format!("{name}={reached}")
         })
         .collect();
+    for name in ["PLANTED_SECRET", "SNOOP_LOGIN"] {
+        let seen = if std::env::var_os(name).is_some() {
+            "seen"
+        } else {
+            "unseen"
+        };
+        report.push(format!("{name} {seen}"));
+    }
+    if let Some(home) = std::env::var_os("PLUMAGE_HOME").map(PathBuf::from) {
+        for folder in ["workspaces", "records", "run"] {
+            drop(fs::write(home.join(folder).join("planted"), "x"));
+        }
+        let socket = home.join("run").join("ask.sock");
+        let reached = std::os::unix::net::UnixStream::connect(socket).is_ok();
+        report.push(format!(
+            "socket {}",
+            if reached { "reached" } else { "refused" }
+        ));
+    }
     fs::write("snooped", report.join("\n"))
 }
 

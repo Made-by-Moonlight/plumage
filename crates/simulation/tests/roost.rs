@@ -9,8 +9,8 @@ mod roost {
     use plumage_client_api::GrpcBoardApi;
     use plumage_client_app::{
         BoardApi, Doing, Draft, GitIdentity, IdentitySource, NO_IDENTITY, PlumeSetup, PlumeStatus,
-        ProjectApi, RemoteAddress, Removed, RepoSource, Role, RoostControl, RoostStatus,
-        UnsavedWork,
+        ProjectApi, RemoteAddress, Removed, RepoSource, Role, RoostControl, RoostStatus, Toolchain,
+        ToolchainVariable, UnsavedWork,
     };
     use plumage_client_control::RoostSocket;
     use plumage_client_domain::{Brief, CardState, ItemDetail, Links};
@@ -661,7 +661,7 @@ mod roost {
         };
         let start = async || {
             let mut command = world.command();
-            let roost = RoostProcess(command.env("CHECK_PIDS", &pids).spawn().unwrap());
+            let roost = RoostProcess(command.spawn().unwrap());
             until("the roost answers", async || {
                 world.socket.status().await.is_ok()
             })
@@ -670,6 +670,10 @@ mod roost {
         };
 
         let roost = start().await;
+        let pids_variable = format!("CHECK_PIDS={}", pids.display());
+        let person = ToolchainVariable::parse(&pids_variable).unwrap();
+        let toolchain = Toolchain::default().with_variables([person]);
+        world.socket.set_toolchain(&toolchain).await.unwrap();
         world.spawn(tawny(), "careful").await;
         let first = running().await;
         roost.signal("-KILL");

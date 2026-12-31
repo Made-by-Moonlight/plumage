@@ -23,12 +23,36 @@ done
 
 step() { printf '\n== %s\n' "$*"; }
 
+service_said() {
+  local service log
+  for service in "$@"; do
+    case $service in
+      plumage) log="plumage-roost" ;;
+      *) log=$service ;;
+    esac
+    printf '\n== What %s said\n' "$service" >&2
+    brew services info "$tap/$service" >&2 || true
+    if [[ $(uname) == Darwin ]]; then
+      launchctl print "gui/$(id -u)/homebrew.mxcl.$service" >&2 || true
+    else
+      systemctl --user status --no-pager "*.$service.service" >&2 || true
+      journalctl --user --no-pager --lines 60 --unit "*.$service.service" >&2 || true
+    fi
+    tail -n 60 "$logs/$log.log" >&2 || true
+  done
+}
+
+both_answer() {
+  until_it_works "$plumage" board || { service_said plumage-server; return 1; }
+  until_it_works "$plumage" plumes || { service_said plumage-server plumage; return 1; }
+}
+
 clean_up() {
   local failed=$?
   set +e
   step "Clean up"
   needed=$(brew deps --union --installed "$tap/plumage-claude" "$tap/plumage-codex")
-  [[ $failed == 0 ]] || tail -n 40 "$logs"/plumage-{server,roost,tray}.log
+  [[ $failed == 0 ]] || service_said plumage-server plumage plumage-tray
   brew services stop "$tap/plumage"
   brew services stop "$tap/plumage-server"
   if [[ $(uname) == Darwin ]]; then
@@ -88,6 +112,13 @@ brew install --include-test "${together[@]}"
 brew test "${together[@]}"
 brew deps --formula "$tap/plumage" | grep -qx git-lfs || { echo "plumage does not name git-lfs as a dependency" >&2; exit 1; }
 git lfs version
+if [[ $(uname) == Linux ]]; then
+  brew deps --formula "$tap/plumage" | grep -qx bubblewrap || {
+    echo "plumage does not name bubblewrap as a dependency, and its roost does not start without it" >&2
+    exit 1
+  }
+  "$(brew --prefix)/opt/bubblewrap/bin/bwrap" --ro-bind / / --unshare-pid --die-with-parent -- /usr/bin/env true
+fi
 started=$(brew services list --json | jq -r '.[] | select((.name | startswith("plumage")) and .status != "none") | .name')
 [[ -z $started ]] || { echo "Installing started a service: $started" >&2; exit 1; }
 
@@ -102,8 +133,7 @@ surroundings
 plumage=$(brew --prefix)/bin/plumage
 brew services run "$tap/plumage-server"
 brew services run "$tap/plumage"
-until_it_works "$plumage" board
-until_it_works "$plumage" plumes
+both_answer
 says "no harness is installed"
 says "brew install made-by-moonlight/tap/plumage-claude"
 until_it_works last_found "no harness is installed"
@@ -169,8 +199,7 @@ printf '#!/bin/sh\nexit 1\n' > "$harnesses/node"
 chmod 755 "$harnesses/node"
 printf 'PATH=%s\n' "$harnesses:$PATH" >> "$settings/plumage.env"
 for service in plumage-server plumage; do brew services run "$tap/$service"; done
-until_it_works "$plumage" board
-until_it_works "$plumage" plumes
+both_answer
 "$plumage" show try-it | grep "It was tried"
 test -s "$board/plumage.db"
 until_it_works last_found "harnesses: claude, codex, antigravity$"

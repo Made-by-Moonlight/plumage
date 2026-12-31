@@ -32,6 +32,8 @@ struct Definition {
     #[serde(default)]
     login_files: Vec<String>,
     #[serde(default)]
+    login_env: Vec<String>,
+    #[serde(default)]
     build_env: BTreeMap<String, String>,
     #[serde(default)]
     env: BTreeMap<String, String>,
@@ -77,6 +79,7 @@ impl From<Definition> for HarnessDefinition {
             install: definition.install,
             login: definition.login,
             login_files: definition.login_files,
+            login_env: definition.login_env,
             build_env: variables(definition.build_env),
             env: variables(definition.env),
         }

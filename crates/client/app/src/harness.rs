@@ -31,6 +31,10 @@ pub struct HarnessDefinition {
     /// Files and folders under the home folder that the harness reads and writes to stay logged
     /// in. A sandboxed session can reach these and nothing else of the home folder.
     pub login_files: Vec<String>,
+    /// Variables of the roost's environment that tell the harness where its login is, or hold it.
+    /// A sandboxed session gets these and no other of the roost's variables besides the ones every
+    /// program needs; a value that is a folder or file is reachable like a login file.
+    pub login_env: Vec<String>,
     /// Environment variables for a session that builds, so that it can commit and merge in its
     /// workspace. Sessions that judge or design do not get them.
     pub build_env: Vec<EnvVar>,
@@ -204,6 +208,9 @@ pub struct PlumageCommand {
     pub folder: PathBuf,
     pub server: String,
     pub home: PathBuf,
+    /// The roost's own socket, which the command talks to. Of the roost's folder, a sandboxed
+    /// session can reach only this.
+    pub socket: PathBuf,
 }
 
 /// The variable that names the plume a `plumage` command acts as, in a designer's session.
@@ -214,6 +221,9 @@ pub const ASKED_BY_VARIABLE: &str = "PLUMAGE_ASKED_BY";
 pub const SERVER_VARIABLE: &str = "PLUMAGE_SERVER";
 /// The variable that names the roost's folder for the `plumage` command.
 pub const HOME_VARIABLE: &str = "PLUMAGE_HOME";
+/// The variable that tells the relay, Plumage's MCP server, which socket reaches its roost. A
+/// sandboxed session can write to that socket and to no other value of a server's variables.
+pub const RELAY_SOCKET_VARIABLE: &str = "PLUMAGE_RELAY_SOCKET";
 
 /// What a designer's session gets to run `plumage` as itself, for the person it answers.
 #[derive(Debug, Clone, PartialEq, Eq)]

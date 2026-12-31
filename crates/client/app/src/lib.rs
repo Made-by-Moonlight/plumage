@@ -68,8 +68,8 @@ pub use harness::{
     ASKED_BY_VARIABLE, CommandAccess, DESIGNER_VARIABLE, EnvVar, HOME_VARIABLE, HarnessDefinition,
     HarnessEvent, HarnessMissing, HarnessSession, Harnesses, InstructionChannel, KnownProcess,
     LoginNeeded, McpServer, McpToolMark, PermissionPolicy, PlumageCommand, PromptError,
-    SERVER_VARIABLE, SessionId, SessionLaunch, SessionMarker, SessionTrace, SessionWitness,
-    StartSessionError, StopSessionError, ToolCall, ToolKind, ToolStatus, TurnEnd,
+    RELAY_SOCKET_VARIABLE, SERVER_VARIABLE, SessionId, SessionLaunch, SessionMarker, SessionTrace,
+    SessionWitness, StartSessionError, StopSessionError, ToolCall, ToolKind, ToolStatus, TurnEnd,
 };
 pub use host_tokens::tokens_withheld_from;
 pub use machine::{

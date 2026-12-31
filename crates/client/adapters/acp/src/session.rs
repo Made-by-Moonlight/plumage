@@ -92,6 +92,7 @@ impl Harness {
             workspace: &launch.workspace,
             toolchain: &launch.toolchain,
             login_files: &launch.harness.login_files,
+            login_env: &launch.harness.login_env,
             mcp_servers: &launch.mcp_servers,
             command: launch.command.as_ref(),
             program,

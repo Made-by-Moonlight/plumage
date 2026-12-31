@@ -30,6 +30,7 @@ mod harnesses {
                 install: "install fake".to_owned(),
                 login: "log in to fake".to_owned(),
                 login_files: Vec::new(),
+                login_env: Vec::new(),
                 build_env: Vec::new(),
                 env: Vec::new(),
             },

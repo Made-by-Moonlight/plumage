@@ -77,14 +77,22 @@ const TOOL_FOLDERS: [&str; 7] = [
     ".local/share/pnpm",
 ];
 
-fn confinement(home: &Path, user_home: &Path) -> Result<Confinement, RunError> {
+fn confinement(
+    home: &Path,
+    user_home: &Path,
+    packages: Option<&Path>,
+) -> Result<Confinement, RunError> {
     let sandbox: Arc<dyn Sandbox> = if cfg!(target_os = "macos") {
         Arc::new(Seatbelt::found().map_err(RunError::Unconfined)?)
     } else {
-        Arc::new(Bubblewrap::found().map_err(RunError::Unconfined)?)
+        let path = std::env::var_os("PATH");
+        let found = Bubblewrap::found_in(path.as_deref(), packages);
+        Arc::new(found.map_err(RunError::Unconfined)?)
     };
+    let cache = home.join("cache");
     let confinement = Confinement::new(sandbox, user_home)
-        .with_build_output([home.join("cache")])
+        .with_build_output([cache.clone()])
+        .with_caches(cache)
         .with_tools(TOOL_FOLDERS.map(|folder| user_home.join(folder)));
     confinement.check(home).map_err(RunError::Unconfined)?;
     Ok(confinement)
@@ -126,6 +134,7 @@ pub async fn run<F: Forge + 'static, G: ResourceGovernor + 'static>(
             folder: folder.to_owned(),
             server: server.clone(),
             home: home.clone(),
+            socket: run_folder(&home).join(SOCKET),
         });
     if command.is_none() {
         eprintln!("plumage-roost: designers cannot run plumage: it is not beside this program");
@@ -151,7 +160,7 @@ pub async fn run<F: Forge + 'static, G: ResourceGovernor + 'static>(
     )
     .map_err(RunError::Workspaces)?;
     let user_home = account_home(variable("HOME"), &home);
-    let confinement = confinement(&home, &user_home)?;
+    let confinement = confinement(&home, &user_home, packages.as_deref())?;
     let programs = Programs::new(packages);
     let surroundings = Surroundings {
         programs: programs.clone(),

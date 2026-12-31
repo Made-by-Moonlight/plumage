@@ -1,4 +1,3 @@
-use std::env;
 use std::ffi::OsString;
 use std::io;
 use std::os::fd::OwnedFd;
@@ -22,7 +21,6 @@ use crate::confinement::{Confinement, Launch};
 use crate::leash::{LaunchError, Leash, Tail, with_toolchain};
 use crate::lookup::ProgramsOnPath;
 
-const OWN_VARIABLES: &str = "PLUMAGE_";
 const KEPT_BYTES: usize = 1 << 20;
 const WITHOUT_ROOM: [&str; 2] = ["no space left on device", "disk quota exceeded"];
 
@@ -103,11 +101,6 @@ fn configure(
 ) {
     command.stdin(Stdio::null()).stdout(printed).stderr(errors);
     with_toolchain(command, &order.toolchain);
-    for (name, _) in env::vars_os() {
-        if name.to_string_lossy().starts_with(OWN_VARIABLES) {
-            command.env_remove(name);
-        }
-    }
 }
 
 impl CheckRunner for ShellChecks {
@@ -131,6 +124,7 @@ impl CheckRunner for ShellChecks {
             workspace: &order.folder,
             toolchain: &order.toolchain,
             login_files: &[],
+            login_env: &[],
             mcp_servers: &[],
             command: None,
             program: Path::new("sh"),

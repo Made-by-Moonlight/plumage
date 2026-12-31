@@ -10,7 +10,7 @@ mod session;
 mod wire;
 
 pub use checks::{CheckLimits, ShellChecks};
-pub use confinement::Confinement;
+pub use confinement::{Confinement, Launch};
 pub use definitions::{BadDefinitions, parse_definitions, shipped_definitions};
 pub use lookup::Programs;
 pub use session::{AcpHarnesses, AcpSession, Limits};

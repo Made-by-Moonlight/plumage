@@ -9,6 +9,7 @@ bundle = "plumage-claude"
 install = "brew install made-by-moonlight/tap/plumage-claude"
 login = "claude auth login"
 login_files = [".claude", ".claude.json"]
+login_env = ["CLAUDE_CONFIG_DIR", "ANTHROPIC_API_KEY"]
 env = { CLAUDE_CODE_DISABLE_AUTO_MEMORY = "1" }
 
 [[harness]]
@@ -22,6 +23,7 @@ bundle = "plumage-codex"
 install = "brew install made-by-moonlight/tap/plumage-codex"
 login = "codex login"
 login_files = [".codex"]
+login_env = ["CODEX_HOME", "OPENAI_API_KEY"]
 build_env = { CODEX_CONFIG = '{"sandbox_workspace_write":{"writable_roots":[".git"]}}' }
 
 [[harness]]

@@ -11,7 +11,8 @@ mod sessions {
     use plumage_client_app::{
         EnvVar, GitIdentity, HarnessDefinition, HarnessEvent, HarnessSession, Harnesses,
         InstructionChannel, McpServer, McpToolMark, PermissionPolicy, PromptError, SandboxError,
-        SessionId, SessionLaunch, StartSessionError, ToolKind, Toolchain, TurnEnd, full_reason,
+        SessionId, SessionLaunch, StartSessionError, ToolKind, Toolchain, ToolchainVariable,
+        TurnEnd, full_reason,
     };
     use plumage_client_testing::FakeSandbox;
     use plumage_client_testing::harness_contract::{self, WAIT, WORK};
@@ -91,6 +92,7 @@ mod sessions {
                 install: "install fake".to_owned(),
                 login: "log in to fake".to_owned(),
                 login_files: Vec::new(),
+                login_env: Vec::new(),
                 build_env: Vec::new(),
                 env: Vec::new(),
             },
@@ -269,6 +271,47 @@ mod sessions {
                 "{environment}"
             );
         }
+    }
+
+    #[test]
+    fn a_session_sees_only_the_variables_it_needs_and_those_the_person_set() {
+        let workspace = TempDir::new().unwrap();
+        let test = std::env::current_exe().unwrap();
+        let asked = std::process::Command::new(test)
+            .args([
+                "--exact",
+                "sessions::writes_its_variables",
+                "--ignored",
+                "--nocapture",
+            ])
+            .env("WRITE_VARIABLES_IN", workspace.path())
+            .env("PLANTED_SECRET", "hunter2")
+            .env("FAKE_LOGIN", "logged in")
+            .env("LANG", "C.UTF-8")
+            .output()
+            .unwrap();
+        assert!(asked.status.success(), "{asked:?}");
+        let written = read_to_string(workspace.path().join("environment")).unwrap();
+        let has = |line: &str| written.lines().any(|written| written == line);
+        for kept in ["LANG=C.UTF-8", "FAKE_LOGIN=logged in", "PERSON_SET=yes"] {
+            assert!(has(kept), "{kept}: {written}");
+        }
+        assert!(!written.contains("hunter2"), "{written}");
+        assert!(!written.contains("WRITE_VARIABLES_IN"), "{written}");
+    }
+
+    #[tokio::test]
+    #[ignore = "run by a_session_sees_only_the_variables_it_needs_and_those_the_person_set"]
+    async fn writes_its_variables() {
+        let folder = std::env::var_os("WRITE_VARIABLES_IN").unwrap();
+        let workspace = TempDir::new().unwrap();
+        let mut launch = launch(&workspace, &["environment"]);
+        launch.workspace = folder.into();
+        launch.harness.login_env = vec!["FAKE_LOGIN".to_owned()];
+        let person = ToolchainVariable::parse("PERSON_SET=yes").unwrap();
+        launch.toolchain = Toolchain::default().with_variables([person]);
+        let session = start(&launch).await.unwrap();
+        session.stop().await.unwrap();
     }
 
     #[tokio::test]

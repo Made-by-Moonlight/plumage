@@ -383,6 +383,7 @@ mod identity_tests {
                 folder: PathBuf::from("/opt/plumage/bin"),
                 server: "http://127.0.0.1:9".to_owned(),
                 home: PathBuf::from("/var/roost"),
+                socket: PathBuf::from("/var/roost/run/ask.sock"),
             },
             designer: "kite".parse().unwrap(),
             asked_by: Some("tawny".parse().unwrap()),

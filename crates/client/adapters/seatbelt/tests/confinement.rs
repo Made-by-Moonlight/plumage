@@ -1,4 +1,5 @@
 #[cfg(test)]
+#[cfg(target_os = "macos")]
 mod confinement {
     use std::ffi::OsString;
     use std::fs;
@@ -7,18 +8,15 @@ mod confinement {
     use plumage_client_app::{Limit, Sandbox, SandboxError, SandboxPolicy};
     use plumage_client_seatbelt::Seatbelt;
 
-    struct Machine {
-        home: tempfile::TempDir,
-    }
+    const MISSING: &str = "these tests need macOS's /usr/bin/sandbox-exec";
 
-    fn available() -> Option<Seatbelt> {
-        let seatbelt = Seatbelt::found().ok()?;
-        let machine = Machine {
-            home: tempfile::tempdir().ok()?,
-        };
-        let policy = policy(machine.home.path());
-        seatbelt.confine(&policy).ok()?;
-        Some(seatbelt)
+    fn available() -> Seatbelt {
+        let seatbelt = Seatbelt::found().unwrap_or_else(|_| panic!("{MISSING}"));
+        let home = tempfile::tempdir().expect("home");
+        if let Err(error) = seatbelt.confine(&policy(home.path())) {
+            panic!("{MISSING}, which did not start: {error}");
+        }
+        seatbelt
     }
 
     fn policy(workspace: &Path) -> SandboxPolicy {
@@ -42,9 +40,7 @@ mod confinement {
 
     #[test]
     fn cannot_read_credentials_outside_the_workspace() {
-        let Some(seatbelt) = available() else {
-            return;
-        };
+        let seatbelt = available();
         let outside = tempfile::tempdir_in(env!("CARGO_MANIFEST_DIR")).expect("outside");
         let secret = outside.path().join("credentials");
         fs::write(&secret, "token").expect("secret");
@@ -60,9 +56,7 @@ mod confinement {
 
     #[test]
     fn cannot_write_outside_the_workspace() {
-        let Some(seatbelt) = available() else {
-            return;
-        };
+        let seatbelt = available();
         let outside = tempfile::tempdir_in(env!("CARGO_MANIFEST_DIR")).expect("outside");
         let target = outside.path().join("escaped");
         let workspace = tempfile::tempdir().expect("workspace");
@@ -79,9 +73,7 @@ mod confinement {
 
     #[test]
     fn can_write_inside_the_workspace() {
-        let Some(seatbelt) = available() else {
-            return;
-        };
+        let seatbelt = available();
         let workspace = tempfile::tempdir().expect("workspace");
         let policy = policy(workspace.path());
 
@@ -92,9 +84,7 @@ mod confinement {
 
     #[test]
     fn can_write_build_output_and_read_login_and_tools() {
-        let Some(seatbelt) = available() else {
-            return;
-        };
+        let seatbelt = available();
         let workspace = tempfile::tempdir().expect("workspace");
         let output = tempfile::tempdir().expect("output");
         let login = tempfile::tempdir().expect("login");
@@ -119,9 +109,7 @@ mod confinement {
 
     #[test]
     fn relative_paths_are_a_limit_not_applied() {
-        let Ok(seatbelt) = Seatbelt::found() else {
-            return;
-        };
+        let seatbelt = available();
         let mut policy = policy(Path::new("/tmp"));
         policy.tools.push("relative".into());
 
