@@ -1,7 +1,7 @@
 use std::future::Future;
 use std::path::PathBuf;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use plumage_kernel::{Fault, UnixMillis};
@@ -15,11 +15,62 @@ use crate::{
 pub const COMING_UP: Duration = Duration::from_secs(90);
 const BETWEEN_LOOKS: Duration = Duration::from_secs(2);
 const BETWEEN_WAITS: Duration = Duration::from_secs(30);
+/// How long a release may take to reach Homebrew before it counts as missed.
+pub const REACH_GRACE: Duration = Duration::from_mins(30);
 
 /// A version of Plumage that was released, such as `0.9.0`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Release {
     pub version: String,
+}
+
+/// The newest release on GitHub, and when it was published.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NewestRelease {
+    pub version: String,
+    pub at: UnixMillis,
+}
+
+/// A release on GitHub for longer than [`REACH_GRACE`] that Homebrew does not offer yet.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MissedRelease {
+    pub version: String,
+    pub homebrew: String,
+}
+
+impl MissedRelease {
+    pub fn words(&self) -> String {
+        format!(
+            "Plumage {} is out, but Homebrew only has {}",
+            self.version, self.homebrew
+        )
+    }
+}
+
+/// Whether `published` is newer than `offered` and has been out for longer than [`REACH_GRACE`].
+/// Versions that do not read as dotted numbers are never missed.
+pub fn missed_release(
+    published: &NewestRelease,
+    offered: &str,
+    now: UnixMillis,
+) -> Option<MissedRelease> {
+    let behind = dotted(&published.version)? > dotted(offered)?;
+    let overdue = now >= published.at.plus(REACH_GRACE);
+    (behind && overdue).then(|| MissedRelease {
+        version: published.version.clone(),
+        homebrew: offered.to_owned(),
+    })
+}
+
+fn dotted(version: &str) -> Option<Vec<u64>> {
+    let mut numbers = Vec::new();
+    for part in version.split('.') {
+        match part.parse::<u64>() {
+            Ok(number) => numbers.push(number),
+            Err(_not_a_number) => return None,
+        }
+    }
+    Some(numbers)
 }
 
 /// What became of the last update this machine tried.
@@ -58,6 +109,10 @@ pub trait Packages: Send + Sync {
     /// The newest release this machine does not have yet, after asking where releases come from.
     fn newer(&self) -> impl Future<Output = Result<Option<Release>, PackagesError>> + Send;
 
+    /// The version that the package source offers now, without any revision, or `None` if this
+    /// machine has no Plumage packages.
+    fn offered(&self) -> impl Future<Output = Result<Option<String>, PackagesError>> + Send;
+
     fn before(&self) -> impl Future<Output = Result<Self::Before, PackagesError>> + Send;
 
     /// Installs the release and makes sure each of its programs runs, without starting any service.
@@ -73,11 +128,18 @@ pub trait Packages: Send + Sync {
 /// How many looks for a release in a row may fail before the menu says so.
 pub const FAILED_LOOKS_BEFORE_SAYING: u32 = 3;
 
-/// Counts the looks for a release that failed in a row, for the menu to show. Clones share one
-/// count.
+/// Counts the looks for a release that failed in a row, and what the last look for a missed
+/// release found, for the menu to show. Clones share one state.
 #[derive(Debug, Clone, Default)]
 pub struct UpdateWatch {
     failed: Arc<AtomicU32>,
+    reach: Arc<Mutex<Reach>>,
+}
+
+#[derive(Debug, Default)]
+struct Reach {
+    missed: Option<MissedRelease>,
+    said: Option<String>,
 }
 
 impl UpdateWatch {
@@ -90,11 +152,85 @@ impl UpdateWatch {
         }
     }
 
-    /// One plain line once looks keep failing, with what to do.
+    /// Records what the last look for a missed release found. Returns whether that is news to
+    /// say: once for each version that is missed, and again only after it stopped being missed.
+    pub fn reached(&self, missed: Option<MissedRelease>) -> bool {
+        let mut reach = self.reach();
+        let said = match &missed {
+            None => {
+                reach.said = None;
+                false
+            }
+            Some(found) if reach.said.as_deref() == Some(found.version.as_str()) => false,
+            Some(found) => {
+                reach.said = Some(found.version.clone());
+                true
+            }
+        };
+        reach.missed = missed;
+        said
+    }
+
+    /// One plain line once a release is missed, or once looks keep failing, with what to do.
     pub fn line(&self) -> Option<String> {
+        if let Some(missed) = self.reach().missed.as_ref() {
+            return Some(missed.words());
+        }
         (self.failed.load(Ordering::Relaxed) >= FAILED_LOOKS_BEFORE_SAYING)
             .then(|| "Updates keep failing: run `brew update` in a terminal to see why".to_owned())
     }
+
+    fn reach(&self) -> MutexGuard<'_, Reach> {
+        self.reach.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum NewestReleaseError {
+    #[error("GitHub could not say which release is newest: {0}")]
+    Unavailable(String),
+}
+
+/// Where the newest release is published.
+pub trait Releases: Send + Sync {
+    /// `None` if no release is published yet.
+    fn newest(
+        &self,
+    ) -> impl Future<Output = Result<Option<NewestRelease>, NewestReleaseError>> + Send;
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum LookForMissedError {
+    #[error(transparent)]
+    Newest(NewestReleaseError),
+    #[error("could not ask Homebrew which version it offers")]
+    Packages(#[source] PackagesError),
+}
+
+/// The release that GitHub has and Homebrew does not, if it has been out long enough. Not
+/// reaching GitHub is an error, never a missed release.
+pub async fn look_for_missed<P, L, C>(
+    packages: &P,
+    releases: &L,
+    clock: &C,
+) -> Result<Option<MissedRelease>, LookForMissedError>
+where
+    P: Packages,
+    L: Releases,
+    C: Clock,
+{
+    let Some(published) = releases
+        .newest()
+        .await
+        .map_err(LookForMissedError::Newest)?
+    else {
+        return Ok(None);
+    };
+    let offered = packages
+        .offered()
+        .await
+        .map_err(LookForMissedError::Packages)?;
+    Ok(offered.and_then(|offered| missed_release(&published, &offered, clock.now())))
 }
 
 #[derive(Debug, thiserror::Error)]

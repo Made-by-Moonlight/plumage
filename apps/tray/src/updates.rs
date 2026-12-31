@@ -2,9 +2,10 @@ use std::time::Duration;
 
 use plumage_client_api::GrpcBoardApi;
 use plumage_client_app::{
-    Clock, LocalServices, Machine, RoostControl, UpdateWatch, Updater, full_reason,
+    Clock, LocalServices, Machine, RoostControl, UpdateWatch, Updater, full_reason, look_for_missed,
 };
 use plumage_client_control::RoostSocket;
+use plumage_client_github::GithubReleases;
 use plumage_client_homebrew::{BoardFolder, Homebrew};
 use plumage_client_records::UpdateFile;
 use plumage_client_systemd::SystemdUnits;
@@ -19,6 +20,7 @@ pub struct Updates {
     pub board: GrpcBoardApi,
     pub services: LocalServices<SystemdUnits>,
     pub homebrew: Homebrew,
+    pub releases: GithubReleases,
     pub notes: UpdateFile,
     pub watch: UpdateWatch,
 }
@@ -64,7 +66,23 @@ impl Updates {
                     eprintln!("plumage-tray: {}", full_reason(&error));
                 }
             }
+            self.check_reach(&clock).await;
             clock.sleep(BETWEEN_LOOKS).await;
+        }
+    }
+
+    async fn check_reach(&self, clock: &SystemClock) {
+        match look_for_missed(&self.homebrew, &self.releases, clock).await {
+            Ok(missed) => {
+                let said = self.watch.reached(missed.clone());
+                if said && let Some(missed) = missed {
+                    eprintln!("plumage-tray: {}", missed.words());
+                }
+            }
+            Err(error) => {
+                self.watch.reached(None);
+                eprintln!("plumage-tray: {}", full_reason(&error));
+            }
         }
     }
 

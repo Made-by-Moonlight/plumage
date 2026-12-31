@@ -1,4 +1,5 @@
 mod board;
+mod offered;
 mod outdated;
 
 use std::ffi::{OsStr, OsString};
@@ -159,6 +160,15 @@ impl Homebrew {
             .map_err(unavailable)
     }
 
+    async fn update_taps(&self) -> Result<(), PackagesError> {
+        let updated = self.brew(["update", "--quiet"]).await?;
+        if updated.status.success() {
+            Ok(())
+        } else {
+            Err(refusal(&updated))
+        }
+    }
+
     async fn brew_for(&self, order: &[&str], package: &str) -> Result<(), PackagesError> {
         let output = self.brew(order.iter().chain([&package])).await?;
         if output.status.success() {
@@ -221,10 +231,7 @@ impl Packages for Homebrew {
     type Before = Kegs;
 
     async fn newer(&self) -> Result<Option<Release>, PackagesError> {
-        let updated = self.brew(["update", "--quiet"]).await?;
-        if !updated.status.success() {
-            return Err(refusal(&updated));
-        }
+        self.update_taps().await?;
         let installed = self.installed();
         if installed.is_empty() {
             return Ok(None);
@@ -233,6 +240,20 @@ impl Packages for Homebrew {
         let output = self.brew(order.iter().chain(&installed)).await?;
         match outdated::read(&output.stdout) {
             Ok(found) => Ok(outdated::release(&found)),
+            Err(_not_json) => Err(refusal(&output)),
+        }
+    }
+
+    async fn offered(&self) -> Result<Option<String>, PackagesError> {
+        self.update_taps().await?;
+        let installed = self.installed();
+        if installed.is_empty() {
+            return Ok(None);
+        }
+        let order = ["info", "--json=v2"];
+        let output = self.brew(order.iter().chain(&installed)).await?;
+        match offered::read(&output.stdout) {
+            Ok(info) => Ok(offered::version(&info)),
             Err(_not_json) => Err(refusal(&output)),
         }
     }
