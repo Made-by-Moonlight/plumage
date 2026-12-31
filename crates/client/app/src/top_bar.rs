@@ -2,7 +2,7 @@ use std::collections::BTreeMap;
 use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
-use plumage_kernel::{ItemName, Title, UnixMillis};
+use plumage_kernel::{ItemName, ProjectId, Title, UnixMillis};
 
 use crate::{
     BoardActions, BoardApi, Clock, Doing, LoadBoardError, LocalServices, Machine, PlumeStatus,
@@ -11,6 +11,9 @@ use crate::{
 };
 
 const LONGEST_LINE: usize = 72;
+const LONGEST_TITLE: usize = 40;
+const ROWS_PER_HEADING: usize = 5;
+const MOST_COUNTED: usize = 9;
 const TROUBLE_IS_SHOWN_FOR: Duration = Duration::from_mins(1);
 const NOT_QUITTING_IS_SHOWN_FOR: Duration = Duration::from_mins(10);
 
@@ -23,6 +26,8 @@ pub enum Look {
     Paused,
     /// There is no roost to ask, or it has not answered.
     NoRoost,
+    /// The board's server cannot be reached, so what waits for a person may be out of date.
+    Unreachable,
 }
 
 /// What a person can pick from the menu.
@@ -31,8 +36,18 @@ pub enum Choice {
     Pause,
     Resume,
     Open,
-    /// Opens the app on the question that waited longest.
+    /// Opens the app on the question that waited longest. Also the row that says how many more
+    /// questions there are than are listed.
     OpenQuestions,
+    /// Opens the app, from the row that says how many more pull requests wait than are listed.
+    MorePulls,
+    /// Opens the pull request in the row with this place in the menu's list of them. It is the
+    /// place in the list as last shown, so a click that comes after the list changed may open
+    /// another.
+    OpenPull(usize),
+    /// Opens the app on the question that waited longest, from the row of the question with this
+    /// place in the menu's list of them.
+    OpenQuestion(usize),
     /// Asks the board's server again, now.
     Retry,
     /// Stops all of Plumage on this machine. Plumes are paused or running as a person last left
@@ -64,19 +79,29 @@ pub enum Entry {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Face {
     pub look: Look,
-    pub at_work: usize,
-    /// A person has a question to answer.
-    pub is_asking: bool,
+    /// How many pull requests and questions wait for a person. Zero while the server cannot be
+    /// reached, because the number could be out of date.
+    pub waiting: usize,
+}
+
+impl Face {
+    /// The number the icon carries: `1` to `9`, `9+` above nine, nothing at zero.
+    pub fn number(&self) -> Option<String> {
+        match self.waiting {
+            0 => None,
+            1..=MOST_COUNTED => Some(self.waiting.to_string()),
+            _ => Some(format!("{MOST_COUNTED}+")),
+        }
+    }
 }
 
 /// Everything the top bar shows.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Panel {
     pub look: Look,
-    /// How many plumes have an item in hand right now.
-    pub at_work: usize,
-    /// How many questions wait for a person, as far as the server last said.
-    pub questions: usize,
+    /// How many pull requests and questions wait for a person, as far as the server last said;
+    /// zero while it cannot be reached.
+    pub waiting: usize,
     pub headline: String,
     pub menu: Vec<Entry>,
 }
@@ -85,8 +110,7 @@ impl Panel {
     pub fn face(&self) -> Face {
         Face {
             look: self.look,
-            at_work: self.at_work,
-            is_asking: self.questions > 0,
+            waiting: self.waiting,
         }
     }
 }
@@ -100,6 +124,8 @@ pub enum Next {
     Open,
     /// Open the app on the question that waited longest.
     OpenQuestions,
+    /// Open this address in the browser.
+    OpenPull(String),
     Leave,
 }
 
@@ -132,12 +158,27 @@ enum Busy {
     Resuming,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Pull {
+    title: Title,
+    project: Option<ProjectId>,
+    number: Option<String>,
+    why: String,
+    address: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Asked {
+    title: Title,
+    project: Option<ProjectId>,
+}
+
 #[derive(Debug, Default)]
 struct Seen {
     roost: Option<Result<RoostStatus, Absent>>,
     server: Option<Result<(), ServerTrouble>>,
-    waiting: Vec<Title>,
-    unmerged: Vec<Title>,
+    questions: Vec<Asked>,
+    pulls: Vec<Pull>,
     titles: BTreeMap<ItemName, Title>,
     window: Option<Window>,
     busy: Option<Busy>,
@@ -234,19 +275,31 @@ impl<R: RoostControl, B: BoardApi, C: Clock, S: ServiceManager> TopBar<R, B, C, 
         let (now, news) = match (BoardActions { api: &self.board }).load().await {
             Ok(board) => {
                 let mut seen = self.seen();
-                seen.waiting = board
+                seen.questions = board
                     .waiting
                     .cards
                     .iter()
                     .filter(|card| card.merge_wait.is_none())
-                    .map(|card| card.title.clone())
+                    .map(|card| Asked {
+                        title: card.title.clone(),
+                        project: card.project.clone(),
+                    })
                     .collect();
-                seen.unmerged = board
+                seen.pulls = board
                     .waiting
                     .cards
                     .iter()
-                    .filter(|card| card.merge_wait.is_some())
-                    .map(|card| card.title.clone())
+                    .filter_map(|card| {
+                        let wait = card.merge_wait.as_ref()?;
+                        Some(Pull {
+                            title: card.title.clone(),
+                            project: card.project.clone(),
+                            number: pull_number(wait.pull_request.as_str()),
+                            why: short_why(wait.why.as_str()),
+                            address: is_web_address(wait.pull_request.as_str())
+                                .then(|| wait.pull_request.as_str().to_owned()),
+                        })
+                    })
                     .collect();
                 let everything = board
                     .waiting
@@ -293,7 +346,13 @@ impl<R: RoostControl, B: BoardApi, C: Clock, S: ServiceManager> TopBar<R, B, C, 
                 seen.did_not_quit = None;
                 return true;
             }
-            Choice::Open | Choice::OpenQuestions | Choice::Retry | Choice::Leave => return true,
+            Choice::Open
+            | Choice::OpenQuestions
+            | Choice::MorePulls
+            | Choice::OpenPull(_)
+            | Choice::OpenQuestion(_)
+            | Choice::Retry
+            | Choice::Leave => return true,
         };
         if seen.busy.is_some() {
             return false;
@@ -308,7 +367,16 @@ impl<R: RoostControl, B: BoardApi, C: Clock, S: ServiceManager> TopBar<R, B, C, 
     pub async fn carry_out(&self, choice: Choice) -> Next {
         let done = match choice {
             Choice::Open => return Next::Open,
-            Choice::OpenQuestions => return Next::OpenQuestions,
+            Choice::OpenQuestions | Choice::MorePulls | Choice::OpenQuestion(_) => {
+                return Next::OpenQuestions;
+            }
+            Choice::OpenPull(place) => {
+                let pull = self.seen().pulls.get(place).cloned();
+                return match pull.and_then(|pull| pull.address) {
+                    Some(address) => Next::OpenPull(address),
+                    None => Next::Stay,
+                };
+            }
             Choice::Leave => return Next::Leave,
             Choice::Retry => {
                 self.ask_server().await;
@@ -369,7 +437,7 @@ impl<R: RoostControl, B: BoardApi, C: Clock, S: ServiceManager> TopBar<R, B, C, 
     pub fn panel(&self) -> Panel {
         let now = self.clock.now();
         let seen = self.seen();
-        let (look, at_work, mood) = overview(&seen);
+        let (look, mood) = overview(&seen);
         let mut headline = headline(mood, &seen, now);
         let mut menu = vec![Entry::Text(headline.clone())];
         let mut plume_count = 0;
@@ -442,8 +510,11 @@ impl<R: RoostControl, B: BoardApi, C: Clock, S: ServiceManager> TopBar<R, B, C, 
         menu.extend(choices(&seen, ways));
         Panel {
             look,
-            at_work,
-            questions: seen.waiting.len() + seen.unmerged.len(),
+            waiting: if seen.server == Some(Err(ServerTrouble::Unreachable)) {
+                0
+            } else {
+                seen.pulls.len() + seen.questions.len()
+            },
             headline,
             menu,
         }
@@ -476,19 +547,8 @@ impl<R: RoostControl, B: BoardApi, C: Clock, S: ServiceManager> TopBar<R, B, C, 
                         "Your plumes keep their claims and will pick up where they stopped.",
                     ));
                 }
-                if let Some(unmerged) = waiting_merges(&seen.unmerged) {
-                    lines.push(text(&unmerged));
-                }
-                if let Some(waiting) = waiting_questions(&seen.waiting) {
-                    lines.push(match seen.window {
-                        Some(Window::App) => Entry::Choice {
-                            choice: Choice::OpenQuestions,
-                            label: waiting,
-                            enabled: !seen.is_quitting,
-                        },
-                        Some(Window::Terminal) | None => text(&waiting),
-                    });
-                }
+                lines.extend(pull_rows(seen));
+                lines.extend(question_rows(seen));
             }
         }
         lines
@@ -509,31 +569,36 @@ enum Mood {
     NeedsYou,
 }
 
-fn overview(seen: &Seen) -> (Look, usize, Mood) {
+fn overview(seen: &Seen) -> (Look, Mood) {
     let roost = match &seen.roost {
-        None | Some(Err(_)) => return (Look::NoRoost, 0, Mood::Away),
+        None | Some(Err(_)) => return (Look::NoRoost, Mood::Away),
         Some(Ok(roost)) => roost,
     };
     if roost.paused.is_some() {
-        return (Look::Paused, 0, Mood::Paused);
+        return (Look::Paused, Mood::Paused);
     }
     let doing = || roost.plumes.iter().map(|plume| &plume.doing);
-    let at_work = doing().filter(|doing| doing.is_at_work()).count();
     let is_fine = roost.advice.is_empty() && !doing().any(Doing::is_in_trouble);
     let look = if is_fine { Look::Fine } else { Look::Problem };
-    let mood = if seen.server == Some(Err(ServerTrouble::Unreachable)) {
+    let is_unreachable = seen.server == Some(Err(ServerTrouble::Unreachable));
+    let look = if is_unreachable {
+        Look::Unreachable
+    } else {
+        look
+    };
+    let mood = if is_unreachable {
         Mood::Unreachable
     } else if roost.plumes.is_empty() {
         Mood::Empty
     } else {
         Mood::Busy
     };
-    let mood = if mood == Mood::Busy && !(seen.waiting.is_empty() && seen.unmerged.is_empty()) {
+    let mood = if mood == Mood::Busy && !(seen.questions.is_empty() && seen.pulls.is_empty()) {
         Mood::NeedsYou
     } else {
         mood
     };
-    (look, at_work, mood)
+    (look, mood)
 }
 
 fn headline(mood: Mood, seen: &Seen, now: UnixMillis) -> String {
@@ -571,29 +636,117 @@ fn keeps_its_work(roost: &RoostStatus) -> Option<String> {
     })
 }
 
-fn waiting_merges(unmerged: &[Title]) -> Option<String> {
-    let names: Vec<&str> = unmerged.iter().map(Title::as_str).collect();
-    match names.as_slice() {
-        [] => None,
-        [one] => Some(format!("Waiting for you to merge: {one}")),
-        [first, second] => Some(format!("Waiting for you to merge: {first}, {second}")),
-        [first, second, rest @ ..] => Some(format!(
-            "Waiting for you to merge: {first}, {second} and {} more",
-            rest.len()
-        )),
+fn project_words(project: Option<&ProjectId>) -> Option<String> {
+    project.map(|project| project.as_str().to_owned())
+}
+
+fn short_title(title: &Title) -> String {
+    let title = title.as_str();
+    if title.chars().count() <= LONGEST_TITLE {
+        return title.to_owned();
+    }
+    let start: String = title.chars().take(LONGEST_TITLE - 1).collect();
+    format!("{}…", start.trim_end())
+}
+
+fn pull_number(address: &str) -> Option<String> {
+    let path = address.split(['?', '#']).next().unwrap_or(address);
+    let mut parts = path.trim_end_matches('/').rsplit('/');
+    let number = parts
+        .next()
+        .filter(|last| last.chars().all(|c| c.is_ascii_digit()))?;
+    if number.is_empty() {
+        return None;
+    }
+    let sign = if parts.next() == Some("merge_requests") {
+        '!'
+    } else {
+        '#'
+    };
+    Some(format!("{sign}{number}"))
+}
+
+fn short_why(why: &str) -> String {
+    let why = why.split(':').next().unwrap_or(why).trim();
+    let why = why.strip_prefix("it ").unwrap_or(why);
+    why.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+fn is_web_address(address: &str) -> bool {
+    address.starts_with("https://") || address.starts_with("http://")
+}
+
+fn pull_label(pull: &Pull) -> String {
+    let place = [project_words(pull.project.as_ref()), pull.number.clone()]
+        .into_iter()
+        .flatten()
+        .collect::<Vec<_>>()
+        .join(" ");
+    let aside = if place.is_empty() {
+        pull.why.clone()
+    } else {
+        format!("{place}, {}", pull.why)
+    };
+    format!("{}: {aside}", short_title(&pull.title))
+}
+
+fn question_label(asked: &Asked) -> String {
+    match project_words(asked.project.as_ref()) {
+        Some(project) => format!("{}: {project}", short_title(&asked.title)),
+        None => short_title(&asked.title),
     }
 }
 
-fn waiting_questions(waiting: &[Title]) -> Option<String> {
-    let names: Vec<&str> = waiting.iter().map(Title::as_str).collect();
-    match names.as_slice() {
-        [] => None,
-        [one] => Some(format!("Waiting for your answer: {one}")),
-        [first, second] => Some(format!("Waiting for your answer: {first}, {second}")),
-        [first, second, rest @ ..] => Some(format!(
-            "Waiting for your answer: {first}, {second} and {} more",
-            rest.len()
-        )),
+fn more_words(listed: usize, all: usize) -> Option<String> {
+    (all > listed).then(|| format!("and {} more", all - listed))
+}
+
+fn pull_rows(seen: &Seen) -> Vec<Entry> {
+    if seen.pulls.is_empty() {
+        return Vec::new();
+    }
+    let heading = format!(
+        "Pull requests that need your approval ({})",
+        seen.pulls.len()
+    );
+    let mut rows = vec![text(&heading)];
+    let enabled = !seen.is_quitting;
+    let listed = seen.pulls.iter().take(ROWS_PER_HEADING).enumerate();
+    rows.extend(listed.map(|(place, pull)| Entry::Choice {
+        choice: Choice::OpenPull(place),
+        label: pull_label(pull),
+        enabled: enabled && pull.address.is_some(),
+    }));
+    if let Some(label) = more_words(ROWS_PER_HEADING, seen.pulls.len()) {
+        rows.push(row_in_the_app(seen, Choice::MorePulls, label));
+    }
+    rows
+}
+
+fn question_rows(seen: &Seen) -> Vec<Entry> {
+    if seen.questions.is_empty() {
+        return Vec::new();
+    }
+    let heading = format!("Questions ({})", seen.questions.len());
+    let mut rows = vec![text(&heading)];
+    let listed = seen.questions.iter().take(ROWS_PER_HEADING).enumerate();
+    rows.extend(listed.map(|(place, asked)| {
+        row_in_the_app(seen, Choice::OpenQuestion(place), question_label(asked))
+    }));
+    if let Some(label) = more_words(ROWS_PER_HEADING, seen.questions.len()) {
+        rows.push(row_in_the_app(seen, Choice::OpenQuestions, label));
+    }
+    rows
+}
+
+fn row_in_the_app(seen: &Seen, choice: Choice, label: String) -> Entry {
+    match seen.window {
+        Some(Window::App) => Entry::Choice {
+            choice,
+            label,
+            enabled: !seen.is_quitting,
+        },
+        Some(Window::Terminal) | None => text(&label),
     }
 }
 
@@ -636,7 +789,7 @@ fn plume_line(plume: &PlumeStatus, is_paused: bool, now: UnixMillis, seen: &Seen
         }
         Doing::Merging { work } => format!("{}: being merged", feature(work)),
         Doing::LookingForWork => "Looking for work".to_owned(),
-        Doing::Idle => idle_line(&seen.waiting),
+        Doing::Idle => idle_line(&seen.questions),
         Doing::WaitingForUpdate => "An update is waiting to be installed".to_owned(),
         Doing::WaitingForPlace { limit } => {
             format!("Waiting for a free place, {} at most", plumes_words(*limit))
@@ -654,7 +807,7 @@ fn plume_line(plume: &PlumeStatus, is_paused: bool, now: UnixMillis, seen: &Seen
     }
 }
 
-fn idle_line(waiting: &[Title]) -> String {
+fn idle_line(waiting: &[Asked]) -> String {
     if waiting.is_empty() {
         "Nothing is being built: no work is ready".to_owned()
     } else {
