@@ -249,6 +249,29 @@ final underWayDesign = UnderWayDto(
   workingNow: 3,
 );
 
+final underWayQuiet = UnderWayDto(
+  projects: [
+    ...underWayDesign.projects,
+    ProjectFeaturesDto(
+      id: 'ledger',
+      title: 'Ledger',
+      features: const [],
+      gates: standardGates,
+      addableGates: const [],
+      aerie: null,
+      needingYou: 0,
+      waiting: 0,
+      activity: emptyActivity(),
+      suspendedAt: null,
+      planned: 3,
+      lastFinished: DateTime(2026, 12, 24, 12).millisecondsSinceEpoch,
+    ),
+  ],
+  features: 62,
+  needingYou: 4,
+  workingNow: 3,
+);
+
 ChatMessageDto _said(
   String work,
   String by,

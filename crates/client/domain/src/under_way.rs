@@ -81,6 +81,8 @@ pub struct ProjectFeatures {
     pub aerie: Option<AerieView>,
     pub features: Vec<Feature>,
     pub activity: Vec<[u32; 7]>,
+    pub planned: Option<usize>,
+    pub last_finished: Option<UnixMillis>,
 }
 
 impl ProjectFeatures {
@@ -158,8 +160,19 @@ impl UnderWay {
                 .or_default()
                 .push(feature(card, members, own, changed, unsigned, now));
         }
-        for home in homes.values().filter(|home| home.suspended_at.is_some()) {
+        for home in homes.values() {
             grouped.entry(Some(home)).or_default();
+        }
+        let mut finished_at: BTreeMap<&ProjectId, UnixMillis> = BTreeMap::new();
+        for card in cards {
+            if let (Some(project), CardState::Done { at, .. }) = (&card.project, &card.state)
+                && card.kind == ItemKind::Work
+                && card.withdrawn.is_none()
+                && finished(card)
+            {
+                let latest = finished_at.entry(project).or_insert(*at);
+                *latest = (*latest).max(*at);
+            }
         }
         let mut projects: Vec<ProjectFeatures> = grouped
             .into_iter()
@@ -172,6 +185,8 @@ impl UnderWay {
                     home: home.cloned(),
                     features,
                     activity: activity(&seen, now),
+                    planned: None,
+                    last_finished: home.and_then(|home| finished_at.get(&home.id)).copied(),
                 }
             })
             .collect();
@@ -179,6 +194,7 @@ impl UnderWay {
             let rank = |project: &ProjectFeatures| {
                 (
                     project.is_suspended(),
+                    project.features.is_empty(),
                     project.home.is_none(),
                     std::cmp::Reverse(project.needing_you()),
                     project.home.as_ref().map(|home| home.title.clone()),
@@ -986,8 +1002,105 @@ mod tests {
             &BTreeMap::new(),
             UnixMillis::new(NOW),
         );
+        assert_eq!(shown.projects.len(), 2);
+        let finch = shown.projects.last().unwrap();
+        assert!(finch.is_suspended());
+        assert_eq!(finch.features.len(), 0);
+    }
+
+    fn homes_of(ids: &[(&str, &str)]) -> BTreeMap<ProjectId, Home> {
+        ids.iter()
+            .map(|(id, title)| {
+                let id = ProjectId::parse(id).unwrap();
+                (
+                    id.clone(),
+                    Home {
+                        id,
+                        title: (*title).to_owned(),
+                        suspended_at: None,
+                    },
+                )
+            })
+            .collect()
+    }
+
+    fn done_at(name: &str, at: i64) -> Card {
+        card(
+            name,
+            CardState::Done {
+                plume: PlumeName::parse("wren").unwrap(),
+                at: UnixMillis::new(at),
+                verdict: None,
+                craft: None,
+            },
+        )
+    }
+
+    #[test]
+    fn a_project_whose_work_is_all_done_is_listed_with_when_it_last_finished() {
+        let homes = homes_of(&[("finch", "Finch")]);
+        let shown = UnderWay::of(
+            &[
+                in_project(done_at("early", 10 * HOUR), "finch"),
+                in_project(done_at("late", 30 * HOUR), "finch"),
+            ],
+            &[],
+            &homes,
+            &BTreeMap::new(),
+            &BTreeMap::new(),
+            &BTreeMap::new(),
+            UnixMillis::new(NOW),
+        );
         assert_eq!(shown.projects.len(), 1);
-        assert!(shown.projects[0].is_suspended());
+        let finch = &shown.projects[0];
+        assert_eq!(finch.features.len(), 0);
+        assert!(!finch.is_suspended());
+        assert_eq!(finch.last_finished, Some(UnixMillis::new(30 * HOUR)));
+    }
+
+    #[test]
+    fn a_project_that_never_had_work_is_listed_with_nothing_finished() {
+        let shown = UnderWay::of(
+            &[],
+            &[],
+            &homes_of(&[("finch", "Finch")]),
+            &BTreeMap::new(),
+            &BTreeMap::new(),
+            &BTreeMap::new(),
+            UnixMillis::new(NOW),
+        );
+        assert_eq!(shown.projects.len(), 1);
         assert_eq!(shown.projects[0].features.len(), 0);
+        assert_eq!(shown.projects[0].last_finished, None);
+    }
+
+    #[test]
+    fn a_project_with_nothing_under_way_comes_after_busy_ones_and_before_suspended_ones() {
+        let mut homes = homes_with_finch_suspended();
+        homes.extend(homes_of(&[("quiet", "Quiet"), ("busy", "Busy")]));
+        let mut asking = in_project(claimed("asking"), "busy");
+        asking.needs_person = true;
+        let shown = UnderWay::of(
+            &[
+                in_project(done_at("old", 5 * HOUR), "quiet"),
+                asking,
+                in_project(claimed("song"), "finch"),
+            ],
+            &[],
+            &homes,
+            &BTreeMap::new(),
+            &BTreeMap::new(),
+            &BTreeMap::new(),
+            UnixMillis::new(NOW),
+        );
+        let order: Vec<&str> = shown
+            .projects
+            .iter()
+            .filter_map(|project| project.home.as_ref())
+            .map(|home| home.title.as_str())
+            .collect();
+        assert_eq!(order, ["Busy", "Plumage", "Quiet", "Finch"]);
+        assert_eq!(shown.projects[2].features.len(), 0);
+        assert!(shown.projects[3].is_suspended());
     }
 }
