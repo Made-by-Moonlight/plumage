@@ -26,7 +26,7 @@ mod step;
 mod suspension;
 mod taking;
 
-pub use aerie_wake::{Cause, Event, Settling, events, has_room, settling};
+pub use aerie_wake::{Cause, Event, SCREEN_PIECE_TAG, Settling, events, has_room, settling};
 pub use backlog::{
     Assignee, Backlog, GIVING_UP_LASTS, HELD_BACK_LASTS, MOST_VERIFICATIONS, Offer,
     REWORKS_WITHOUT_ASKING, Rank, RepoGap,
