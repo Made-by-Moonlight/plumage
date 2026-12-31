@@ -326,8 +326,8 @@ class _PlannedViewState extends State<PlannedView> {
               spacing: 56,
               runSpacing: 28,
               parts: [
-                _Part(flex: 1, minWidth: 280, child: _alone(colors, shown)),
-                _Part(flex: 2, minWidth: 300, child: _ideas(colors, shown)),
+                _Part(flex: 2, minWidth: 280, child: _alone(colors, shown)),
+                _Part(flex: 3, minWidth: 300, child: _ideas(colors, shown)),
               ],
             ),
           ),
@@ -760,7 +760,7 @@ class _Chosen extends StatelessWidget {
         runSpacing: 20,
         parts: [
           _Part(
-            flex: 2,
+            flex: 3,
             minWidth: 340,
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
@@ -823,7 +823,7 @@ class _Chosen extends StatelessWidget {
             ),
           ),
           _Part(
-            flex: 1,
+            flex: 2,
             minWidth: 260,
             child: _Related(
               heading: feature.first.isEmpty
@@ -836,7 +836,7 @@ class _Chosen extends StatelessWidget {
             ),
           ),
           _Part(
-            flex: 1,
+            flex: 2,
             minWidth: 260,
             child: _Related(
               heading: feature.frees.isEmpty
