@@ -4094,7 +4094,8 @@ impl SseDecode for crate::api::feature_page::FeaturePageDto {
             <Vec<crate::api::feature_page::FeatureEventDto>>::sse_decode(deserializer);
         let mut var_lines =
             <Vec<crate::api::feature_page::FeatureLineDto>>::sse_decode(deserializer);
-        let mut var_leftOut = <Vec<String>>::sse_decode(deserializer);
+        let mut var_leftOut = <Vec<crate::api::feature_page::LeftOutDto>>::sse_decode(deserializer);
+        let mut var_days = <Vec<crate::api::pieces::PieceTickDto>>::sse_decode(deserializer);
         let mut var_hasSpec = <bool>::sse_decode(deserializer);
         return crate::api::feature_page::FeaturePageDto {
             name: var_name,
@@ -4109,6 +4110,7 @@ impl SseDecode for crate::api::feature_page::FeaturePageDto {
             events: var_events,
             lines: var_lines,
             left_out: var_leftOut,
+            days: var_days,
             has_spec: var_hasSpec,
         };
     }
@@ -4442,6 +4444,18 @@ impl SseDecode for crate::api::project::LatestReplyDto {
             is_me: var_isMe,
             clock: var_clock,
             text: var_text,
+        };
+    }
+}
+
+impl SseDecode for crate::api::feature_page::LeftOutDto {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut var_text = <String>::sse_decode(deserializer);
+        let mut var_decidedIn = <Option<u32>>::sse_decode(deserializer);
+        return crate::api::feature_page::LeftOutDto {
+            text: var_text,
+            decided_in: var_decidedIn,
         };
     }
 }
@@ -4945,6 +4959,20 @@ impl SseDecode for Vec<crate::api::project::ImageDto> {
         let mut ans_ = Vec::with_capacity(len_ as usize);
         for idx_ in 0..len_ {
             ans_.push(<crate::api::project::ImageDto>::sse_decode(deserializer));
+        }
+        return ans_;
+    }
+}
+
+impl SseDecode for Vec<crate::api::feature_page::LeftOutDto> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut len_ = <i32>::sse_decode(deserializer);
+        let mut ans_ = Vec::with_capacity(len_ as usize);
+        for idx_ in 0..len_ {
+            ans_.push(<crate::api::feature_page::LeftOutDto>::sse_decode(
+                deserializer,
+            ));
         }
         return ans_;
     }
@@ -7767,6 +7795,7 @@ impl flutter_rust_bridge::IntoDart for crate::api::feature_page::FeaturePageDto 
             self.events.into_into_dart().into_dart(),
             self.lines.into_into_dart().into_dart(),
             self.left_out.into_into_dart().into_dart(),
+            self.days.into_into_dart().into_dart(),
             self.has_spec.into_into_dart().into_dart(),
         ]
         .into_dart()
@@ -8218,6 +8247,27 @@ impl flutter_rust_bridge::IntoIntoDart<crate::api::project::LatestReplyDto>
     for crate::api::project::LatestReplyDto
 {
     fn into_into_dart(self) -> crate::api::project::LatestReplyDto {
+        self
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::api::feature_page::LeftOutDto {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        [
+            self.text.into_into_dart().into_dart(),
+            self.decided_in.into_into_dart().into_dart(),
+        ]
+        .into_dart()
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive
+    for crate::api::feature_page::LeftOutDto
+{
+}
+impl flutter_rust_bridge::IntoIntoDart<crate::api::feature_page::LeftOutDto>
+    for crate::api::feature_page::LeftOutDto
+{
+    fn into_into_dart(self) -> crate::api::feature_page::LeftOutDto {
         self
     }
 }
@@ -10299,7 +10349,8 @@ impl SseEncode for crate::api::feature_page::FeaturePageDto {
         <Option<String>>::sse_encode(self.ended, serializer);
         <Vec<crate::api::feature_page::FeatureEventDto>>::sse_encode(self.events, serializer);
         <Vec<crate::api::feature_page::FeatureLineDto>>::sse_encode(self.lines, serializer);
-        <Vec<String>>::sse_encode(self.left_out, serializer);
+        <Vec<crate::api::feature_page::LeftOutDto>>::sse_encode(self.left_out, serializer);
+        <Vec<crate::api::pieces::PieceTickDto>>::sse_encode(self.days, serializer);
         <bool>::sse_encode(self.has_spec, serializer);
     }
 }
@@ -10566,6 +10617,14 @@ impl SseEncode for crate::api::project::LatestReplyDto {
         <bool>::sse_encode(self.is_me, serializer);
         <String>::sse_encode(self.clock, serializer);
         <String>::sse_encode(self.text, serializer);
+    }
+}
+
+impl SseEncode for crate::api::feature_page::LeftOutDto {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <String>::sse_encode(self.text, serializer);
+        <Option<u32>>::sse_encode(self.decided_in, serializer);
     }
 }
 
@@ -10944,6 +11003,16 @@ impl SseEncode for Vec<crate::api::project::ImageDto> {
         <i32>::sse_encode(self.len() as _, serializer);
         for item in self {
             <crate::api::project::ImageDto>::sse_encode(item, serializer);
+        }
+    }
+}
+
+impl SseEncode for Vec<crate::api::feature_page::LeftOutDto> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <i32>::sse_encode(self.len() as _, serializer);
+        for item in self {
+            <crate::api::feature_page::LeftOutDto>::sse_encode(item, serializer);
         }
     }
 }

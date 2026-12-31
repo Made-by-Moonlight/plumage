@@ -124,7 +124,7 @@ fn share_dto(share: &TimeShare) -> TimeShareDto {
     }
 }
 
-fn tick_dto(tick: &PieceTick) -> PieceTickDto {
+pub(crate) fn tick_dto(tick: &PieceTick) -> PieceTickDto {
     PieceTickDto {
         label: tick.label.clone(),
         place: tick.place,

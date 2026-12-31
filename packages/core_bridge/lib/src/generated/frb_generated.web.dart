@@ -333,6 +333,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   LatestReplyDto dco_decode_latest_reply_dto(dynamic raw);
 
   @protected
+  LeftOutDto dco_decode_left_out_dto(dynamic raw);
+
+  @protected
   LimitFailure dco_decode_limit_failure(dynamic raw);
 
   @protected
@@ -445,6 +448,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   List<ImageDto> dco_decode_list_image_dto(dynamic raw);
+
+  @protected
+  List<LeftOutDto> dco_decode_list_left_out_dto(dynamic raw);
 
   @protected
   List<LineageDecisionDto> dco_decode_list_lineage_decision_dto(dynamic raw);
@@ -1113,6 +1119,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   LatestReplyDto sse_decode_latest_reply_dto(SseDeserializer deserializer);
 
   @protected
+  LeftOutDto sse_decode_left_out_dto(SseDeserializer deserializer);
+
+  @protected
   LimitFailure sse_decode_limit_failure(SseDeserializer deserializer);
 
   @protected
@@ -1263,6 +1272,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   List<ImageDto> sse_decode_list_image_dto(SseDeserializer deserializer);
+
+  @protected
+  List<LeftOutDto> sse_decode_list_left_out_dto(SseDeserializer deserializer);
 
   @protected
   List<LineageDecisionDto> sse_decode_list_lineage_decision_dto(
@@ -2071,6 +2083,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_left_out_dto(LeftOutDto self, SseSerializer serializer);
+
+  @protected
   void sse_encode_limit_failure(LimitFailure self, SseSerializer serializer);
 
   @protected
@@ -2270,6 +2285,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_list_image_dto(List<ImageDto> self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_list_left_out_dto(
+    List<LeftOutDto> self,
+    SseSerializer serializer,
+  );
 
   @protected
   void sse_encode_list_lineage_decision_dto(

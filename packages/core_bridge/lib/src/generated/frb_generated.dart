@@ -3474,8 +3474,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   FeaturePageDto dco_decode_feature_page_dto(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 13)
-      throw Exception('unexpected arr length: expect 13 but see ${arr.length}');
+    if (arr.length != 14)
+      throw Exception('unexpected arr length: expect 14 but see ${arr.length}');
     return FeaturePageDto(
       name: dco_decode_String(arr[0]),
       title: dco_decode_String(arr[1]),
@@ -3488,8 +3488,9 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       ended: dco_decode_opt_String(arr[8]),
       events: dco_decode_list_feature_event_dto(arr[9]),
       lines: dco_decode_list_feature_line_dto(arr[10]),
-      leftOut: dco_decode_list_String(arr[11]),
-      hasSpec: dco_decode_bool(arr[12]),
+      leftOut: dco_decode_list_left_out_dto(arr[11]),
+      days: dco_decode_list_piece_tick_dto(arr[12]),
+      hasSpec: dco_decode_bool(arr[13]),
     );
   }
 
@@ -3738,6 +3739,18 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       isMe: dco_decode_bool(arr[1]),
       clock: dco_decode_String(arr[2]),
       text: dco_decode_String(arr[3]),
+    );
+  }
+
+  @protected
+  LeftOutDto dco_decode_left_out_dto(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 2)
+      throw Exception('unexpected arr length: expect 2 but see ${arr.length}');
+    return LeftOutDto(
+      text: dco_decode_String(arr[0]),
+      decidedIn: dco_decode_opt_box_autoadd_u_32(arr[1]),
     );
   }
 
@@ -4018,6 +4031,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   List<ImageDto> dco_decode_list_image_dto(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return (raw as List<dynamic>).map(dco_decode_image_dto).toList();
+  }
+
+  @protected
+  List<LeftOutDto> dco_decode_list_left_out_dto(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return (raw as List<dynamic>).map(dco_decode_left_out_dto).toList();
   }
 
   @protected
@@ -5932,7 +5951,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_ended = sse_decode_opt_String(deserializer);
     var var_events = sse_decode_list_feature_event_dto(deserializer);
     var var_lines = sse_decode_list_feature_line_dto(deserializer);
-    var var_leftOut = sse_decode_list_String(deserializer);
+    var var_leftOut = sse_decode_list_left_out_dto(deserializer);
+    var var_days = sse_decode_list_piece_tick_dto(deserializer);
     var var_hasSpec = sse_decode_bool(deserializer);
     return FeaturePageDto(
       name: var_name,
@@ -5947,6 +5967,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       events: var_events,
       lines: var_lines,
       leftOut: var_leftOut,
+      days: var_days,
       hasSpec: var_hasSpec,
     );
   }
@@ -6216,6 +6237,14 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       clock: var_clock,
       text: var_text,
     );
+  }
+
+  @protected
+  LeftOutDto sse_decode_left_out_dto(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_text = sse_decode_String(deserializer);
+    var var_decidedIn = sse_decode_opt_box_autoadd_u_32(deserializer);
+    return LeftOutDto(text: var_text, decidedIn: var_decidedIn);
   }
 
   @protected
@@ -6733,6 +6762,18 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var ans_ = <ImageDto>[];
     for (var idx_ = 0; idx_ < len_; ++idx_) {
       ans_.add(sse_decode_image_dto(deserializer));
+    }
+    return ans_;
+  }
+
+  @protected
+  List<LeftOutDto> sse_decode_list_left_out_dto(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    var len_ = sse_decode_i_32(deserializer);
+    var ans_ = <LeftOutDto>[];
+    for (var idx_ = 0; idx_ < len_; ++idx_) {
+      ans_.add(sse_decode_left_out_dto(deserializer));
     }
     return ans_;
   }
@@ -8886,7 +8927,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_opt_String(self.ended, serializer);
     sse_encode_list_feature_event_dto(self.events, serializer);
     sse_encode_list_feature_line_dto(self.lines, serializer);
-    sse_encode_list_String(self.leftOut, serializer);
+    sse_encode_list_left_out_dto(self.leftOut, serializer);
+    sse_encode_list_piece_tick_dto(self.days, serializer);
     sse_encode_bool(self.hasSpec, serializer);
   }
 
@@ -9088,6 +9130,13 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_bool(self.isMe, serializer);
     sse_encode_String(self.clock, serializer);
     sse_encode_String(self.text, serializer);
+  }
+
+  @protected
+  void sse_encode_left_out_dto(LeftOutDto self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_String(self.text, serializer);
+    sse_encode_opt_box_autoadd_u_32(self.decidedIn, serializer);
   }
 
   @protected
@@ -9521,6 +9570,18 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_i_32(self.length, serializer);
     for (final item in self) {
       sse_encode_image_dto(item, serializer);
+    }
+  }
+
+  @protected
+  void sse_encode_list_left_out_dto(
+    List<LeftOutDto> self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_i_32(self.length, serializer);
+    for (final item in self) {
+      sse_encode_left_out_dto(item, serializer);
     }
   }
 

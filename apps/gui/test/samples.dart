@@ -878,7 +878,8 @@ final sampleFeaturePage = FeaturePageDto(
       causedBy: Uint32List.fromList([1]),
     ),
   ],
-  leftOut: const ['The live terminal'],
+  leftOut: const [LeftOutDto(text: 'The live terminal', decidedIn: 2)],
+  days: const [],
   hasSpec: true,
 );
 

@@ -45,7 +45,7 @@ String originWords(FeatureLineDto line, SpecView view) {
   final changed = line.changedBy;
   return switch ((added, changed)) {
     (final int added?, final int changed?) =>
-      'added by $added, changed by $changed',
+      'added by $added, widened by $changed',
     (final int added?, null) => 'added by $added',
     (null, final int changed?) => 'changed by $changed',
     (null, null) => 'agreed at the start',
@@ -221,8 +221,19 @@ class FeatureBody extends StatelessWidget {
     return LayoutBuilder(
       builder: (context, box) {
         final wide = box.maxWidth >= 900;
+        final room = box.maxWidth - _pagePadding * 2 - _columnGap;
+        final specWidth =
+            _specBasis +
+            (room - _specBasis - _eventsBasis) *
+                _specGrow /
+                (_specGrow + _eventsGrow);
         return ListView(
-          padding: const EdgeInsets.fromLTRB(28, 22, 28, 32),
+          padding: const EdgeInsets.fromLTRB(
+            _pagePadding,
+            22,
+            _pagePadding,
+            32,
+          ),
           children: [
             Breadcrumb(
               project: page.project ?? otherWork,
@@ -258,9 +269,9 @@ class FeatureBody extends StatelessWidget {
               Row(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Expanded(flex: 3, child: spec),
-                  const SizedBox(width: 48),
-                  Expanded(flex: 2, child: events),
+                  SizedBox(width: specWidth, child: spec),
+                  const SizedBox(width: _columnGap),
+                  Expanded(child: events),
                 ],
               )
             else ...[
@@ -276,6 +287,13 @@ class FeatureBody extends StatelessWidget {
 }
 
 typedef Crumb = ({String label, VoidCallback? onTap});
+
+const _pagePadding = 28.0;
+const _columnGap = 48.0;
+const _specBasis = 520.0;
+const _eventsBasis = 400.0;
+const _specGrow = 3.0;
+const _eventsGrow = 2.0;
 
 TextStyle linkText(PlumageColors colors) => TextStyle(
   color: colors.accent,
@@ -413,10 +431,6 @@ class FeatureTimeline extends StatelessWidget {
             .map((stretch) => stretch.from)
             .firstOrNull ??
         0;
-    final present = [
-      for (final kind in StepKindDto.values)
-        if (page.stretches.any((stretch) => stretch.kind == kind)) kind,
-    ];
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -496,6 +510,18 @@ class FeatureTimeline extends StatelessWidget {
                         ),
                       ),
                     ),
+                    for (final day in page.days)
+                      Positioned(
+                        left: day.place / wholeWeek * width,
+                        top: 70,
+                        child: Text(
+                          day.label,
+                          style: TextStyle(
+                            color: colors.textMuted,
+                            fontSize: 12.5,
+                          ),
+                        ),
+                      ),
                     if (waited != null)
                       Positioned(
                         left: waitingFrom / wholeWeek * width,
@@ -522,31 +548,6 @@ class FeatureTimeline extends StatelessWidget {
               ),
             );
           },
-        ),
-        Wrap(
-          spacing: 18,
-          runSpacing: 6,
-          children: [
-            for (final kind in present)
-              Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Container(
-                    width: 18,
-                    height: kind == StepKindDto.waiting ? 3 : 10,
-                    decoration: BoxDecoration(
-                      color: stepColor(colors, kind),
-                      borderRadius: BorderRadius.circular(2),
-                    ),
-                  ),
-                  const SizedBox(width: 7),
-                  Text(
-                    stepWords(kind),
-                    style: TextStyle(color: colors.text2, fontSize: 13),
-                  ),
-                ],
-              ),
-          ],
         ),
       ],
     );
@@ -672,9 +673,24 @@ class SpecPanel extends StatelessWidget {
               decoration: BoxDecoration(
                 border: Border(top: BorderSide(color: colors.line)),
               ),
-              child: Text(
-                out,
-                style: TextStyle(color: colors.text2, fontSize: 15),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Expanded(
+                    child: Text(
+                      out.text,
+                      style: TextStyle(color: colors.text2, fontSize: 15),
+                    ),
+                  ),
+                  const SizedBox(width: 20),
+                  SizedBox(
+                    width: 150,
+                    child: Text(switch (out.decidedIn) {
+                      final int number => 'decided in $number',
+                      null => '',
+                    }, style: TextStyle(color: colors.textMuted, fontSize: 13)),
+                  ),
+                ],
               ),
             ),
         ],
@@ -988,7 +1004,7 @@ class ChoiceRow extends StatelessWidget {
           ),
           Expanded(
             child: Text(
-              choice.chosen ? '${choice.text} (chosen)' : choice.text,
+              choice.text,
               style: TextStyle(
                 color: choice.chosen ? colors.text : colors.textMuted,
               ),
