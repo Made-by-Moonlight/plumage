@@ -201,6 +201,13 @@ fix = "Plumage must work with any harness, so it uses only the Agent Client Prot
 [clippy]
 pure_template = "tools/clippy/pure.toml"
 
+[migrations]
+paths = [
+  "crates/backend/adapters/sqlite/migrations",
+  "crates/backend/adapters/postgres/migrations",
+]
+fix = "Take the next free number: rename your migration to one above the highest number in this folder, and give the same number to its twin in the other database's folder."
+
 [apps]
 required_recipes = ["check", "test", "run", "verify"]
 

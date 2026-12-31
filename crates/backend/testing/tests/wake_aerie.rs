@@ -9,7 +9,8 @@ mod wake_aerie {
         SuspendProject, WakeAerie, WakeAerieError, Woke,
     };
     use plumage_backend_domain::{
-        Asking, Brief, Completion, DefaultChecks, Item, ItemState, Lease, Links, Task, WorkResult,
+        Asking, Brief, Completion, DefaultChecks, Item, ItemState, Lease, Links, SCREEN_PIECE_TAG,
+        Task, WorkResult,
     };
     use plumage_backend_testing::{FixedClock, InMemoryItemStore};
     use plumage_kernel::{
@@ -455,5 +456,90 @@ mod wake_aerie {
         ask(&store, "rotate", AERIE_WAKER);
         assert_eq!(look(&store, &clock()), Woke::default());
         assert_eq!(threads(&store).len(), 0);
+    }
+
+    fn screen_work(store: &InMemoryItemStore, raw: &str) {
+        add(store, raw, &[], true);
+        change(store, raw, |found| {
+            found.brief.reads =
+                [RepoName::parse("made-by-moonlight/plumage-design").unwrap()].into();
+        });
+    }
+
+    fn check_of(store: &InMemoryItemStore, raw: &str, of: &str, at: i64, verdict: Verdict) {
+        add(store, raw, &[], true);
+        change(store, raw, |found| {
+            found.task = Task::Verify(item(of));
+            found.state = ItemState::Done(Completion {
+                by: plume("finch"),
+                at: UnixMillis::new(at),
+                verdict: Some(verdict),
+                craft: None,
+            });
+        });
+    }
+
+    #[test]
+    fn screen_work_that_passed_its_check_wakes_aerie_with_only_the_pictures_to_compare() {
+        let store = stocked();
+        screen_work(&store, "paint");
+        check_of(&store, "paint-check", "paint", 900, Verdict::Pass);
+        let clock = clock();
+        assert_eq!(
+            look(&store, &clock),
+            Woke {
+                sessions: 1,
+                settled: 0
+            }
+        );
+        let messages = said(&store);
+        assert_eq!(messages.len(), 1);
+        assert_eq!(messages[0].by.as_str(), AERIE_WAKER);
+        let text = messages[0].text.as_str();
+        assert!(text.contains("paint"));
+        assert!(text.contains("kept picture"));
+        assert!(text.contains("design's picture"));
+        assert!(text.contains("as one piece"));
+        assert!(text.contains("screen-differences"));
+        assert!(
+            !text.contains("No token lives longer than a day."),
+            "the outcome of the work is not given"
+        );
+        let kept = acts(&store);
+        assert_eq!(kept.len(), 1);
+        assert_eq!(kept[0].kind, AerieKind::PutFixesOnBoard);
+        assert_eq!(look(&store, &clock), Woke::default());
+        assert_eq!(said(&store).len(), 1, "the same check wakes it once");
+    }
+
+    #[test]
+    fn work_that_failed_or_reads_no_design_or_is_a_piece_of_aerie_wakes_nothing() {
+        let store = stocked();
+        screen_work(&store, "failed");
+        check_of(&store, "failed-check", "failed", 900, Verdict::Fail);
+        add(&store, "plain", &[], true);
+        check_of(&store, "plain-check", "plain", 900, Verdict::Pass);
+        screen_work(&store, "piece");
+        change(&store, "piece", |found| {
+            found.tags = [plumage_kernel::Tag::parse(SCREEN_PIECE_TAG).unwrap()].into();
+        });
+        check_of(&store, "piece-check", "piece", 900, Verdict::Pass);
+        assert_eq!(look(&store, &clock()), Woke::default());
+        assert_eq!(said(&store).len(), 0);
+    }
+
+    #[test]
+    fn a_check_passed_over_a_day_ago_wakes_nothing_and_a_turned_off_kind_stays_quiet() {
+        let store = stocked();
+        screen_work(&store, "old");
+        let day = 24 * 60 * 60 * 1000;
+        check_of(&store, "old-check", "old", 10, Verdict::Pass);
+        let late = FixedClock::at(UnixMillis::new(2 * day));
+        assert_eq!(look(&store, &late), Woke::default());
+        screen_work(&store, "new");
+        check_of(&store, "new-check", "new", 2 * day - 5, Verdict::Pass);
+        block_on(store.set_aerie_allowed(&project(), AerieKind::PutFixesOnBoard, false)).unwrap();
+        assert_eq!(look(&store, &late), Woke::default());
+        assert_eq!(said(&store).len(), 0);
     }
 }

@@ -123,6 +123,7 @@ impl<F: Forge + 'static, G: ResourceGovernor + 'static> Running<F, G> {
                 work_limit: _,
                 resource_limit: _,
                 enforcement: _,
+                disk: _,
             } = self.status_here();
             let harnesses_now = self.surroundings.harnesses(&toolchain);
             if harnesses != harnesses_now {
@@ -179,8 +180,10 @@ impl<F: Forge + 'static, G: ResourceGovernor + 'static> RoostControl for Running
         self.roost.check_repo(repo, near)
     }
 
-    fn remove_repo(&self, name: &RepoName) -> impl Future<Output = Result<(), RoostControlError>> {
-        ready(self.roost.remove_repo(name))
+    async fn remove_repo(&self, name: &RepoName) -> Result<(), RoostControlError> {
+        self.roost.remove_repo(name)?;
+        self.roost.forget_files_of(name).await;
+        Ok(())
     }
 
     fn set_repo_checks(

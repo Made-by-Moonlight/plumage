@@ -2,16 +2,19 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use plumage_kernel::{
     AERIE_WAKER, AerieKind, AerieWake, ItemName, PlumeName, ProjectId, QuestionId, UnixMillis,
-    WAKE_DAY,
+    Verdict, WAKE_DAY,
 };
 
-use crate::{Backlog, Item, ItemState, Stage};
+use crate::{Backlog, Item, ItemState, Stage, Task};
+
+pub const SCREEN_PIECE_TAG: &str = "screen-differences";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Cause {
     Asked { question: QuestionId },
     BehindWithdrawn { withdrawn: Vec<ItemName> },
     Faulted { latest: UnixMillis },
+    ScreensChecked { check: ItemName },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -26,6 +29,7 @@ impl Event {
         match &self.cause {
             Cause::Asked { .. } => AerieKind::AnswerQuestions,
             Cause::BehindWithdrawn { .. } | Cause::Faulted { .. } => AerieKind::GetStuckWorkGoing,
+            Cause::ScreensChecked { .. } => AerieKind::PutFixesOnBoard,
         }
     }
 
@@ -37,13 +41,16 @@ impl Event {
                 format!("behind:{}:{}", self.item, names.join(","))
             }
             Cause::Faulted { latest } => format!("fault:{}:{}", self.item, latest.get()),
+            Cause::ScreensChecked { check } => format!("screens:{check}"),
         }
     }
 
     pub fn retry_key(&self) -> Option<String> {
         match &self.cause {
             Cause::Faulted { .. } => Some(format!("retry:{}", self.item)),
-            Cause::Asked { .. } | Cause::BehindWithdrawn { .. } => None,
+            Cause::Asked { .. } | Cause::BehindWithdrawn { .. } | Cause::ScreensChecked { .. } => {
+                None
+            }
         }
     }
 
@@ -59,6 +66,7 @@ impl Event {
                 )
             }
             Cause::Faulted { .. } => format!("plumes gave {} up again and again", self.item),
+            Cause::ScreensChecked { .. } => format!("{} passed its check", self.item),
         }
     }
 }
@@ -84,6 +92,7 @@ pub fn events<'a>(
     items: impl IntoIterator<Item = &'a Item> + Clone,
     now: UnixMillis,
 ) -> Vec<Event> {
+    let all: Vec<&Item> = items.clone().into_iter().collect();
     let backlog = Backlog::new(items.clone(), now);
     let mut found: BTreeMap<&ItemName, Vec<Event>> = BTreeMap::new();
     for item in items {
@@ -130,7 +139,55 @@ pub fn events<'a>(
             raised(Cause::Faulted { latest: *latest });
         }
     }
-    found.into_values().flatten().collect()
+    let mut events: Vec<Event> = found.into_values().flatten().collect();
+    events.extend(screens_checked(&all, now));
+    events
+}
+
+fn screens_checked(items: &[&Item], now: UnixMillis) -> Vec<Event> {
+    let since = now.get() - i64::try_from(WAKE_DAY.as_millis()).unwrap_or(i64::MAX);
+    let mut latest: BTreeMap<&ItemName, (UnixMillis, &ItemName)> = BTreeMap::new();
+    for check in items {
+        let Task::Verify(work) = &check.task else {
+            continue;
+        };
+        let ItemState::Done(done) = &check.state else {
+            continue;
+        };
+        if done.verdict != Some(Verdict::Pass) || done.at.get() <= since {
+            continue;
+        }
+        let newer = latest.get(work).is_none_or(|(at, _)| done.at > *at);
+        if newer {
+            latest.insert(work, (done.at, &check.name));
+        }
+    }
+    let mut events = Vec::new();
+    for (work, (_, check)) in latest {
+        let Some(item) = items.iter().find(|one| &one.name == work) else {
+            continue;
+        };
+        let Some(project) = item.links.project.clone() else {
+            continue;
+        };
+        let is_piece = item.tags.iter().any(|tag| tag.as_str() == SCREEN_PIECE_TAG);
+        if !matches!(item.task, Task::Work)
+            || item.brief.reads.is_empty()
+            || is_piece
+            || item.withdrawn.is_some()
+            || item.suspended.is_some()
+        {
+            continue;
+        }
+        events.push(Event {
+            item: item.name.clone(),
+            project,
+            cause: Cause::ScreensChecked {
+                check: check.clone(),
+            },
+        });
+    }
+    events
 }
 
 pub fn has_room(kept: &[AerieWake], now: UnixMillis, limit: u32) -> bool {
@@ -180,6 +237,13 @@ mod tests {
         let later = event(Cause::Faulted {
             latest: UnixMillis::new(6),
         });
+        let screens = event(Cause::ScreensChecked {
+            check: ItemName::parse("rotate-check").unwrap(),
+        });
+        assert_eq!(screens.kind(), AerieKind::PutFixesOnBoard);
+        assert_eq!(screens.key(), "screens:rotate-check");
+        assert_eq!(screens.retry_key(), None);
+        assert!(screens.says().contains("passed its check"));
         assert_eq!(asked.kind(), AerieKind::AnswerQuestions);
         assert_eq!(behind.kind(), AerieKind::GetStuckWorkGoing);
         assert_eq!(first.kind(), AerieKind::GetStuckWorkGoing);

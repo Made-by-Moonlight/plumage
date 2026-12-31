@@ -719,6 +719,18 @@ mod agent_session {
     }
 
     #[test]
+    fn a_builder_is_told_to_keep_copies_under_tmpdir_and_not_in_tmp() {
+        let world = World::with_item("a");
+        let mut session = world.open("tawny");
+
+        let text = say(&mut session, AgentCall::Whoami).text;
+
+        let told = "Put any copy you need under $TMPDIR";
+        let never = "never build in a second copy of the repo in /tmp";
+        assert!(text.contains(told) && text.contains(never), "{text}");
+    }
+
+    #[test]
     fn a_builder_that_wrote_nothing_can_still_submit() {
         let world = World::with_item("a");
         let mut session = world.working("tawny");
