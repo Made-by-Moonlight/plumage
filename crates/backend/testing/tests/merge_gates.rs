@@ -10,8 +10,8 @@ mod merge_gates {
     use plumage_backend_domain::{Brief, Item, Links, Task};
     use plumage_backend_testing::{FixedClock, InMemoryItemStore};
     use plumage_kernel::{
-        CheckCommand, Gate, GateChange, GateError, GateKind, ItemName, Micros, Outcome, PlumeName,
-        PlumePresence, PlumeRole, Project, ProjectId, Title, UnixMillis,
+        Approval, CheckCommand, Gate, GateChange, GateError, GateKind, ItemName, Micros, Outcome,
+        PlumeName, PlumePresence, PlumeRole, Project, ProjectId, Title, UnixMillis,
     };
 
     fn project(raw: &str) -> ProjectId {
@@ -238,7 +238,7 @@ mod merge_gates {
                 &store,
                 "careful",
                 GateChange::Add {
-                    gate: Gate::YourApproval,
+                    gate: Gate::YourApproval(Approval::ProtectedFiles),
                     place: None
                 },
                 "sam"
@@ -319,6 +319,15 @@ mod merge_gates {
     }
 
     fn put_on_the_board(store: &InMemoryItemStore, raw: &str, of: Option<&str>) {
+        put_held_on_the_board(store, raw, of, false);
+    }
+
+    fn put_held_on_the_board(
+        store: &InMemoryItemStore,
+        raw: &str,
+        of: Option<&str>,
+        hold_for_approval: bool,
+    ) {
         let item = Item::new(
             ItemName::parse(raw).unwrap(),
             Title::parse("Rotate tokens").unwrap(),
@@ -326,6 +335,7 @@ mod merge_gates {
             BTreeSet::new(),
             Brief {
                 outcome: Some(Outcome::parse("Done.").unwrap()),
+                hold_for_approval,
                 ..Brief::default()
             },
             Links {
@@ -359,6 +369,115 @@ mod merge_gates {
         assert!(!gates_of(&store, "rotate").contains(&GateKind::YourApproval));
         assert_eq!(gates_of(&store, "loose"), GateKind::ALL);
         assert_eq!(gates_of(&store, "unheard-of"), GateKind::ALL);
+    }
+
+    fn approval_of(store: &InMemoryItemStore, raw: &str) -> Option<Approval> {
+        block_on(ItemMergeGates { store }.run(&ItemName::parse(raw).unwrap()))
+            .unwrap()
+            .gates()
+            .iter()
+            .find_map(|gate| match gate {
+                Gate::YourApproval(approval) => Some(*approval),
+                Gate::FitsOnMain
+                | Gate::ChecksAreGreen
+                | Gate::MatchesItsSpec
+                | Gate::DesignSignOff
+                | Gate::RunCommand(_)
+                | Gate::CostLimit(_) => None,
+            })
+    }
+
+    #[test]
+    fn your_approval_is_set_to_everything_kept_and_set_back_per_project() {
+        let store = stocked();
+        put_on_the_board(&store, "rotate", Some("careful"));
+        put_on_the_board(&store, "other", Some("easygoing"));
+        assert_eq!(
+            approval_of(&store, "rotate"),
+            Some(Approval::ProtectedFiles)
+        );
+        let set = change(
+            &store,
+            "careful",
+            GateChange::Set(Gate::YourApproval(Approval::Everything)),
+            "sam",
+        )
+        .unwrap();
+        assert_eq!(set.gates.gates()[4].text(), "your-approval:everything");
+        assert_eq!(
+            set.changes[0].what.as_str(),
+            "set Your approval (everything)"
+        );
+        assert_eq!(read(&store, "careful").unwrap().gates, set.gates);
+        assert_eq!(approval_of(&store, "rotate"), Some(Approval::Everything));
+        assert_eq!(approval_of(&store, "other"), Some(Approval::ProtectedFiles));
+        assert!(matches!(
+            change(
+                &store,
+                "careful",
+                GateChange::Set(Gate::YourApproval(Approval::Everything)),
+                "sam"
+            ),
+            Err(ChangeMergeGatesError::Refused(GateError::AlreadyThere(
+                GateKind::YourApproval
+            )))
+        ));
+        change(
+            &store,
+            "careful",
+            GateChange::Set(Gate::YourApproval(Approval::ProtectedFiles)),
+            "sam",
+        )
+        .unwrap();
+        assert_eq!(
+            approval_of(&store, "rotate"),
+            Some(Approval::ProtectedFiles)
+        );
+    }
+
+    #[test]
+    fn your_approval_can_be_added_back_holding_everything() {
+        let store = stocked();
+        change(
+            &store,
+            "careful",
+            GateChange::Remove(GateKind::YourApproval),
+            "sam",
+        )
+        .unwrap();
+        let added = change(
+            &store,
+            "careful",
+            GateChange::Add {
+                gate: Gate::YourApproval(Approval::Everything),
+                place: None,
+            },
+            "sam",
+        )
+        .unwrap();
+        assert_eq!(added.gates.gates()[4].label(), "Your approval (everything)");
+    }
+
+    #[test]
+    fn one_piece_held_for_approval_holds_everything_whatever_its_project_says() {
+        let store = stocked();
+        put_held_on_the_board(&store, "rotate", Some("careful"), true);
+        put_held_on_the_board(&store, "loose", None, true);
+        put_held_on_the_board(&store, "plain", Some("careful"), false);
+        change(
+            &store,
+            "careful",
+            GateChange::Remove(GateKind::YourApproval),
+            "sam",
+        )
+        .unwrap();
+        assert_eq!(approval_of(&store, "rotate"), Some(Approval::Everything));
+        assert_eq!(
+            gates_of(&store, "rotate").last(),
+            Some(&GateKind::YourApproval)
+        );
+        assert_eq!(approval_of(&store, "loose"), Some(Approval::Everything));
+        assert_eq!(approval_of(&store, "plain"), None);
     }
 
     #[test]

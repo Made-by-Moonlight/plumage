@@ -4230,6 +4230,8 @@ impl SseDecode for crate::api::under_way::GateDto {
         let mut var_canMoveEarlier = <bool>::sse_decode(deserializer);
         let mut var_canMoveLater = <bool>::sse_decode(deserializer);
         let mut var_canRemove = <bool>::sse_decode(deserializer);
+        let mut var_switch_ =
+            <Option<crate::api::under_way::GateSwitchDto>>::sse_decode(deserializer);
         return crate::api::under_way::GateDto {
             slug: var_slug,
             title: var_title,
@@ -4238,6 +4240,7 @@ impl SseDecode for crate::api::under_way::GateDto {
             can_move_earlier: var_canMoveEarlier,
             can_move_later: var_canMoveLater,
             can_remove: var_canRemove,
+            switch: var_switch_,
         };
     }
 }
@@ -4250,6 +4253,7 @@ impl SseDecode for crate::api::project::GateOperation {
             0 => crate::api::project::GateOperation::Add,
             1 => crate::api::project::GateOperation::Remove,
             2 => crate::api::project::GateOperation::Move,
+            3 => crate::api::project::GateOperation::Choose,
             _ => unreachable!("Invalid variant for GateOperation: {}", inner),
         };
     }
@@ -4267,6 +4271,18 @@ impl SseDecode for crate::api::under_way::GateStopDto {
             title: var_title,
             words: var_words,
             waits_for_you: var_waitsForYou,
+        };
+    }
+}
+
+impl SseDecode for crate::api::under_way::GateSwitchDto {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut var_gate = <String>::sse_decode(deserializer);
+        let mut var_words = <String>::sse_decode(deserializer);
+        return crate::api::under_way::GateSwitchDto {
+            gate: var_gate,
+            words: var_words,
         };
     }
 }
@@ -5531,6 +5547,19 @@ impl SseDecode for Option<crate::api::under_way::GateStopDto> {
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
         if (<bool>::sse_decode(deserializer)) {
             return Some(<crate::api::under_way::GateStopDto>::sse_decode(
+                deserializer,
+            ));
+        } else {
+            return None;
+        }
+    }
+}
+
+impl SseDecode for Option<crate::api::under_way::GateSwitchDto> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        if (<bool>::sse_decode(deserializer)) {
+            return Some(<crate::api::under_way::GateSwitchDto>::sse_decode(
                 deserializer,
             ));
         } else {
@@ -8132,6 +8161,7 @@ impl flutter_rust_bridge::IntoDart for crate::api::under_way::GateDto {
             self.can_move_earlier.into_into_dart().into_dart(),
             self.can_move_later.into_into_dart().into_dart(),
             self.can_remove.into_into_dart().into_dart(),
+            self.switch.into_into_dart().into_dart(),
         ]
         .into_dart()
     }
@@ -8154,6 +8184,7 @@ impl flutter_rust_bridge::IntoDart for crate::api::project::GateOperation {
             Self::Add => 0.into_dart(),
             Self::Remove => 1.into_dart(),
             Self::Move => 2.into_dart(),
+            Self::Choose => 3.into_dart(),
             _ => unreachable!(),
         }
     }
@@ -8189,6 +8220,27 @@ impl flutter_rust_bridge::IntoIntoDart<crate::api::under_way::GateStopDto>
     for crate::api::under_way::GateStopDto
 {
     fn into_into_dart(self) -> crate::api::under_way::GateStopDto {
+        self
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::api::under_way::GateSwitchDto {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        [
+            self.gate.into_into_dart().into_dart(),
+            self.words.into_into_dart().into_dart(),
+        ]
+        .into_dart()
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive
+    for crate::api::under_way::GateSwitchDto
+{
+}
+impl flutter_rust_bridge::IntoIntoDart<crate::api::under_way::GateSwitchDto>
+    for crate::api::under_way::GateSwitchDto
+{
+    fn into_into_dart(self) -> crate::api::under_way::GateSwitchDto {
         self
     }
 }
@@ -10782,6 +10834,7 @@ impl SseEncode for crate::api::under_way::GateDto {
         <bool>::sse_encode(self.can_move_earlier, serializer);
         <bool>::sse_encode(self.can_move_later, serializer);
         <bool>::sse_encode(self.can_remove, serializer);
+        <Option<crate::api::under_way::GateSwitchDto>>::sse_encode(self.switch, serializer);
     }
 }
 
@@ -10793,6 +10846,7 @@ impl SseEncode for crate::api::project::GateOperation {
                 crate::api::project::GateOperation::Add => 0,
                 crate::api::project::GateOperation::Remove => 1,
                 crate::api::project::GateOperation::Move => 2,
+                crate::api::project::GateOperation::Choose => 3,
                 _ => {
                     unimplemented!("");
                 }
@@ -10809,6 +10863,14 @@ impl SseEncode for crate::api::under_way::GateStopDto {
         <String>::sse_encode(self.title, serializer);
         <String>::sse_encode(self.words, serializer);
         <bool>::sse_encode(self.waits_for_you, serializer);
+    }
+}
+
+impl SseEncode for crate::api::under_way::GateSwitchDto {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <String>::sse_encode(self.gate, serializer);
+        <String>::sse_encode(self.words, serializer);
     }
 }
 
@@ -11799,6 +11861,16 @@ impl SseEncode for Option<crate::api::under_way::GateStopDto> {
         <bool>::sse_encode(self.is_some(), serializer);
         if let Some(value) = self {
             <crate::api::under_way::GateStopDto>::sse_encode(value, serializer);
+        }
+    }
+}
+
+impl SseEncode for Option<crate::api::under_way::GateSwitchDto> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <bool>::sse_encode(self.is_some(), serializer);
+        if let Some(value) = self {
+            <crate::api::under_way::GateSwitchDto>::sse_encode(value, serializer);
         }
     }
 }

@@ -183,9 +183,10 @@ class GatesEditor extends StatelessWidget {
                           ),
                         ),
                         SizedBox(
-                          width: 240,
-                          child: Row(
-                            mainAxisAlignment: MainAxisAlignment.end,
+                          width: 280,
+                          child: Wrap(
+                            alignment: WrapAlignment.end,
+                            crossAxisAlignment: WrapCrossAlignment.center,
                             children: [
                               if (!gate.canRemove)
                                 Text(
@@ -213,6 +214,16 @@ class GatesEditor extends StatelessWidget {
                                     GateOperation.move,
                                     gate.slug,
                                     index + 2,
+                                  ),
+                                ),
+                              if (gate.switch_ case final switched?)
+                                action(
+                                  switched.words,
+                                  '${switched.words} at ${gate.title}',
+                                  () => onChange(
+                                    GateOperation.choose,
+                                    switched.gate,
+                                    0,
                                   ),
                                 ),
                               if (gate.canRemove)

@@ -393,6 +393,10 @@ fn gate_change(operation: GateOperation, slug: &str, place: u32) -> Option<GateC
             },
             Err(_unusable) => return None,
         },
+        GateOperation::Choose => match Gate::parse(slug) {
+            Ok(gate) => GateChange::Set(gate),
+            Err(_unusable) => return None,
+        },
         GateOperation::Remove => GateChange::Remove(GateKind::from_slug(slug)?),
         GateOperation::Move => GateChange::Move {
             gate: GateKind::from_slug(slug)?,
@@ -406,6 +410,7 @@ pub enum GateOperation {
     Add,
     Remove,
     Move,
+    Choose,
 }
 
 impl BoardClient {
@@ -681,6 +686,7 @@ impl BoardClient {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use plumage_kernel::Approval;
 
     #[test]
     fn a_gate_change_needs_a_known_gate() {
@@ -688,7 +694,7 @@ mod tests {
         assert_eq!(
             gate_change(GateOperation::Add, "your-approval", 0),
             Some(GateChange::Add {
-                gate: Gate::YourApproval,
+                gate: Gate::YourApproval(Approval::ProtectedFiles),
                 place: None
             })
         );
@@ -699,5 +705,10 @@ mod tests {
                 place: 4
             })
         );
+        assert_eq!(
+            gate_change(GateOperation::Choose, "your-approval:everything", 0),
+            Some(GateChange::Set(Gate::YourApproval(Approval::Everything)))
+        );
+        assert!(gate_change(GateOperation::Choose, "your-approval:sometimes", 0).is_none());
     }
 }

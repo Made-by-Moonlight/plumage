@@ -33,6 +33,7 @@ pub fn field_column(field: ItemField) -> &'static str {
         ItemField::Repo => "repo",
         ItemField::Level => "level",
         ItemField::Priority => "priority",
+        ItemField::HoldForApproval => "hold_for_approval",
         ItemField::Project => "project",
     }
 }
@@ -49,6 +50,7 @@ fn field_of(row: &str, raw: &str) -> Result<ItemField, CorruptRow> {
         "repo" => Ok(ItemField::Repo),
         "level" => Ok(ItemField::Level),
         "priority" => Ok(ItemField::Priority),
+        "hold_for_approval" => Ok(ItemField::HoldForApproval),
         "project" => Ok(ItemField::Project),
         other => Err(CorruptRow::EditField {
             row: row.to_owned(),
@@ -69,6 +71,7 @@ impl<'a> EditColumns<'a> {
                     | ItemField::Repo
                     | ItemField::Level
                     | ItemField::Priority
+                    | ItemField::HoldForApproval
                     | ItemField::Project => change.was.concat(),
                     ItemField::Checks
                     | ItemField::Needs
@@ -92,6 +95,7 @@ fn was_of(field: ItemField, raw: String) -> Vec<String> {
         | ItemField::Repo
         | ItemField::Level
         | ItemField::Priority
+        | ItemField::HoldForApproval
         | ItemField::Project => vec![raw],
         ItemField::Checks
         | ItemField::Needs

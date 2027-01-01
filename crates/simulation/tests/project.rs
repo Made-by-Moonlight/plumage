@@ -1354,6 +1354,45 @@ mod project {
     }
 
     #[tokio::test]
+    async fn your_approval_is_set_to_everything_and_back_over_the_wire() {
+        use plumage_kernel::{Approval, Gate, GateChange};
+        let (_chat, api) = designer_chat().await;
+        let sam = PlumeName::parse("sam").unwrap();
+        let everything = Gate::parse("your-approval:everything").unwrap();
+        assert_eq!(everything, Gate::YourApproval(Approval::Everything));
+
+        let set = api
+            .change_merge_gates(&project(), GateChange::Set(everything.clone()), &sam)
+            .await
+            .unwrap();
+        assert_eq!(set.gates.gates().last(), Some(&everything));
+        assert_eq!(
+            set.changes[0].what.as_str(),
+            "set Your approval (everything)"
+        );
+        assert_eq!(api.merge_gates(&project()).await.unwrap(), set);
+
+        let back = api
+            .change_merge_gates(
+                &project(),
+                GateChange::Set(Gate::YourApproval(Approval::ProtectedFiles)),
+                &sam,
+            )
+            .await
+            .unwrap();
+        assert_eq!(back.gates.gates().last().unwrap().text(), "your-approval");
+        let same = api
+            .change_merge_gates(
+                &project(),
+                GateChange::Set(Gate::YourApproval(Approval::ProtectedFiles)),
+                &sam,
+            )
+            .await
+            .unwrap_err();
+        assert!(matches!(same, ProjectApiError::InvalidFields(_)));
+    }
+
+    #[tokio::test]
     async fn the_roost_reads_designs_and_uploads_a_picture_or_why_there_is_none() {
         let (mut chat, api) = designer_chat().await;
         wait_for_the_designer(&mut chat, &api).await;

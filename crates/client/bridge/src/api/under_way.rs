@@ -2,7 +2,7 @@ use plumage_client_app::{
     AerieView, Attention, Feature, LoadUnderWayError, ProjectFeatures, UnderWay, UnderWayActions,
     age_label,
 };
-use plumage_kernel::{GateKind, MergeGates, StepKind, UnixMillis};
+use plumage_kernel::{Approval, Gate, GateKind, MergeGates, StepKind, UnixMillis};
 
 use super::{BoardClient, runtime};
 
@@ -55,6 +55,12 @@ pub struct GateDto {
     pub can_move_earlier: bool,
     pub can_move_later: bool,
     pub can_remove: bool,
+    pub switch: Option<GateSwitchDto>,
+}
+
+pub struct GateSwitchDto {
+    pub gate: String,
+    pub words: String,
 }
 
 #[derive(Clone, Copy)]
@@ -162,9 +168,7 @@ fn gate_detail(kind: GateKind) -> &'static str {
             "Checked in a fresh session, and anything built differently was agreed"
         }
         GateKind::DesignSignOff => "Only if it adds or changes a screen",
-        GateKind::YourApproval => {
-            "Only if it deletes or converts stored data, or changes the rules plumes are held to"
-        }
+        GateKind::YourApproval => Approval::ProtectedFiles.holds(),
         GateKind::RunCommand => "A command the project gives succeeds",
         GateKind::CostLimit => "It cost less than the set amount, or a person approves",
     }
@@ -193,23 +197,54 @@ fn gate_who(kind: GateKind) -> GateWho {
     }
 }
 
+fn switch_dto(gate: &Gate) -> Option<GateSwitchDto> {
+    let Gate::YourApproval(approval) = gate else {
+        return None;
+    };
+    let other = approval.other();
+    Some(GateSwitchDto {
+        gate: Gate::YourApproval(other).text(),
+        words: match other {
+            Approval::Everything => "Hold everything".to_owned(),
+            Approval::ProtectedFiles => "Hold only protected files".to_owned(),
+        },
+    })
+}
+
+fn gate_words_of(gate: &Gate) -> &'static str {
+    match gate {
+        Gate::YourApproval(approval) => approval.holds(),
+        Gate::FitsOnMain
+        | Gate::ChecksAreGreen
+        | Gate::MatchesItsSpec
+        | Gate::DesignSignOff
+        | Gate::RunCommand(_)
+        | Gate::CostLimit(_) => gate_detail(gate.kind()),
+    }
+}
+
 fn gates_dto(gates: &MergeGates) -> Vec<GateDto> {
     let in_order = gates.in_order();
-    in_order
+    gates
+        .gates()
         .iter()
         .enumerate()
-        .map(|(index, kind)| GateDto {
-            slug: kind.slug().to_owned(),
-            title: kind.title().to_owned(),
-            detail: gate_detail(*kind).to_owned(),
-            who: gate_who(*kind),
-            can_move_earlier: !kind.fixed()
-                && index > 0
-                && in_order
-                    .get(index - 1)
-                    .is_some_and(|before| !before.fixed()),
-            can_move_later: !kind.fixed() && index + 1 < in_order.len(),
-            can_remove: !kind.fixed(),
+        .map(|(index, gate)| {
+            let kind = gate.kind();
+            GateDto {
+                slug: kind.slug().to_owned(),
+                title: gate.label(),
+                detail: gate_words_of(gate).to_owned(),
+                who: gate_who(kind),
+                can_move_earlier: !kind.fixed()
+                    && index > 0
+                    && in_order
+                        .get(index - 1)
+                        .is_some_and(|before| !before.fixed()),
+                can_move_later: !kind.fixed() && index + 1 < in_order.len(),
+                can_remove: !kind.fixed(),
+                switch: switch_dto(gate),
+            }
         })
         .collect()
 }
@@ -227,13 +262,17 @@ fn addable_dto(gates: &MergeGates) -> Vec<GateAddDto> {
 
 fn stop_dto(feature: &Feature, gates: Option<&MergeGates>) -> Option<GateStopDto> {
     let stop = feature.gate?;
-    let place = gates?
+    let gates = gates?;
+    let place = gates
         .in_order()
         .iter()
         .position(|kind| *kind == stop.kind)?;
     Some(GateStopDto {
         place: count(place + 1),
-        title: stop.kind.title().to_owned(),
+        title: gates
+            .gates()
+            .get(place)
+            .map_or_else(|| stop.kind.title().to_owned(), Gate::label),
         words: gate_words(stop.kind).to_owned(),
         waits_for_you: stop.waits_for_person,
     })
@@ -448,5 +487,25 @@ mod tests {
         assert_eq!(gate_words(GateKind::MatchesItsSpec), "spec check");
         assert_eq!(gate_words(GateKind::ChecksAreGreen), "checks running");
         assert_eq!(gate_words(GateKind::DesignSignOff), "design sign-off");
+    }
+
+    #[test]
+    fn your_approval_says_what_it_holds_and_offers_the_other_setting() {
+        let standard = gates_dto(&MergeGates::standard());
+        assert_eq!(standard[4].title, "Your approval (protected files)");
+        assert!(standard[4].detail.contains("nothing is held"));
+        let switch = standard[4].switch.as_ref().unwrap();
+        assert_eq!(switch.gate, "your-approval:everything");
+        assert_eq!(switch.words, "Hold everything");
+        assert!(standard[3].switch.is_none());
+        let everything = MergeGates::standard()
+            .changed(GateChange::Set(Gate::YourApproval(Approval::Everything)))
+            .unwrap();
+        let shown = gates_dto(&everything);
+        assert_eq!(shown[4].title, "Your approval (everything)");
+        assert_eq!(shown[4].slug, "your-approval");
+        let switch = shown[4].switch.as_ref().unwrap();
+        assert_eq!(switch.gate, "your-approval");
+        assert_eq!(switch.words, "Hold only protected files");
     }
 }

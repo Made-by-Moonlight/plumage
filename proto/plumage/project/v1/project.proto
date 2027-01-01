@@ -587,8 +587,9 @@ message ListMergeGatesRequest {
 
 message ListMergeGatesResponse {
   // In order, by slug: fits-on-main, checks-are-green, matches-its-spec, design-sign-off,
-  // your-approval. Gates a project added carry a setting after a colon: run-command:just test,
-  // cost-limit:5.00 (dollars).
+  // your-approval. Gates with a setting carry it after a colon: run-command:just test,
+  // cost-limit:5.00 (dollars), your-approval:everything. Your approval with no setting holds only
+  // work that changes protected files.
   repeated string gates = 1;
   // Oldest first.
   repeated GateChangeRecord changes = 2;
@@ -607,7 +608,7 @@ message ChangeMergeGatesRequest {
   }
   Operation operation = 3;
   // The slug of the gate to remove or move. For adding or setting, the gate with its setting,
-  // such as run-command:just test or cost-limit:5.00.
+  // such as run-command:just test, cost-limit:5.00 or your-approval:everything.
   string gate = 4;
   // Counted from 1. For adding, 0 puts the gate last. Moving needs one.
   uint32 place = 5;

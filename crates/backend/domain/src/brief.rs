@@ -17,6 +17,7 @@ pub struct Brief {
     pub judge: Vec<Line>,
     pub reads: BTreeSet<RepoName>,
     pub verify: VerifyWhen,
+    pub hold_for_approval: bool,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]

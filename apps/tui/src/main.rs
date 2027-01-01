@@ -149,6 +149,11 @@ struct AddArgs {
         help = "How hard the item is: light, standard or deep; standard if left out"
     )]
     level: Option<LevelArg>,
+    #[arg(
+        long,
+        help = "A person approves its pull request before it merges, whatever its project's gates say"
+    )]
+    hold_for_approval: bool,
 }
 
 #[derive(Debug, Clone, Copy, ValueEnum)]
@@ -657,7 +662,9 @@ enum GatesCommand {
     #[command(
         about = "Add a gate, at a place counted from 1 or last. The first three places are always \
                  fits-on-main, checks-are-green and matches-its-spec. Run a command and Cost \
-                 limit take a setting after a colon: run-command:just test, cost-limit:5.00."
+                 limit take a setting after a colon: run-command:just test, cost-limit:5.00. Your \
+                 approval holds only work that changes protected files by default, or all work \
+                 as your-approval:everything."
     )]
     Add {
         project: ProjectId,
@@ -669,7 +676,8 @@ enum GatesCommand {
     },
     #[command(
         about = "Change the setting of a gate the project has, where it is: the command of \
-                 run-command:COMMAND or the dollars of cost-limit:DOLLARS."
+                 run-command:COMMAND, the dollars of cost-limit:DOLLARS, or which work \
+                 your-approval:everything or your-approval:protected-files holds."
     )]
     Set {
         project: ProjectId,
@@ -1121,6 +1129,16 @@ struct EditArgs {
     priority: bool,
     #[arg(long, help = "Take it in its turn again, like other work")]
     no_priority: bool,
+    #[arg(
+        long,
+        value_name = "BOOL",
+        num_args = 0..=1,
+        default_missing_value = "true",
+        help = "A person approves its pull request before it merges, whatever its project's \
+                gates say: --hold-for-approval, or =false to let its project's gates alone \
+                decide again; it is taken whoever holds the item, and while it waits to merge"
+    )]
+    hold_for_approval: Option<bool>,
     #[arg(
         long,
         help = "If a plume holds it, give it back so it starts again as changed; without it, \

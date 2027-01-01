@@ -93,6 +93,7 @@ fn brief() -> Result<Brief, Breach> {
         verify: VerifyWhen::AfterMerge {
             reason: line("The install trial only runs on main")?,
         },
+        hold_for_approval: true,
     })
 }
 
@@ -1153,6 +1154,10 @@ fn edit(by: &str, at: i64, was: &[&str]) -> Result<ItemEdit, Breach> {
             FieldChange {
                 field: ItemField::Priority,
                 was: vec!["ordinary".to_owned()],
+            },
+            FieldChange {
+                field: ItemField::HoldForApproval,
+                was: vec!["not held".to_owned()],
             },
             FieldChange {
                 field: ItemField::Project,

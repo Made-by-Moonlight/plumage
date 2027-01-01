@@ -869,8 +869,10 @@ const CHAT_COMMAND: &str = "The `plumage` command is on your PATH, set to this c
      every change made to them, with who made it and when. When the person asks you to change \
      them, use `plumage gates add`, `plumage gates set`, `plumage gates remove` or `plumage gates \
      move`. A project can add Run a command, as `run-command:just test`, and Cost limit, as \
-     `cost-limit:5.00` in dollars; Your approval also holds work that deletes or converts stored \
-     data. Never loosen a gate, by removing it or moving it later, unless the person says so in this chat; when they \
+     `cost-limit:5.00` in dollars; Your approval holds only work that changes protected files or \
+     deletes or converts stored data, unless it is set to everything with `plumage gates set \
+     PROJECT your-approval:everything`; one piece of work is held for approval with `plumage edit \
+     NAME --hold-for-approval`. Never loosen a gate, by removing it or moving it later, unless the person says so in this chat; when they \
      ask for more work to merge by itself, say which gate holds it and ask before you remove \
      it.\n\nWhen the person names a repo, a folder or \
      a project's title that Plumage does not hold here, find it yourself. Look for a git folder of \

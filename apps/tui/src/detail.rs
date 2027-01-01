@@ -105,6 +105,7 @@ fn scope_text(card: &Card, brief: &plumage_client_app::Brief) -> String {
         [
             row("level", Some(&card.level)),
             row("priority", card.priority.then_some(&"yes")),
+            row("held", brief.hold_for_approval.then_some(&"for approval")),
             row("project", Some(&project)),
             row("repo", brief.repo.as_ref()),
             rows("reads", &brief.reads),
@@ -748,6 +749,7 @@ mod tests {
             verify: VerifyWhen::AfterMerge {
                 reason: "The install trial runs on main".parse().unwrap(),
             },
+            hold_for_approval: true,
         };
         item.card.project = Some("finch".parse().unwrap());
         item.links = Links {

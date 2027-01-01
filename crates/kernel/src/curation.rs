@@ -22,6 +22,7 @@ pub enum ItemField {
     Level,
     Priority,
     Project,
+    HoldForApproval,
 }
 
 /// One field a person changed, with what it held before.
