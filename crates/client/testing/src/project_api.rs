@@ -39,6 +39,7 @@ struct State {
     aerie_limits: Vec<(ProjectId, u32)>,
     aerie_acts: Vec<(ProjectId, AerieAct)>,
     item_projects: Vec<(ItemName, ProjectId)>,
+    held_for_approval: Vec<ItemName>,
     waits: Vec<WorkWait>,
     idea_sources: Vec<(ProjectId, IdeaSourceView)>,
     idea_views: Vec<(ProjectId, IdeaView)>,
@@ -301,6 +302,7 @@ impl FakeProjectApi {
             aerie_limits: Vec::new(),
             aerie_acts: Vec::new(),
             item_projects: Vec::new(),
+            held_for_approval: Vec::new(),
             waits: Vec::new(),
             idea_sources: Vec::new(),
             idea_views: Vec::new(),
@@ -313,6 +315,10 @@ impl FakeProjectApi {
 
     pub fn add_idea(&self, project: &ProjectId, idea: IdeaView) {
         self.state().idea_views.push((project.clone(), idea));
+    }
+
+    pub fn hold_for_approval(&self, item: &ItemName) {
+        self.state().held_for_approval.push(item.clone());
     }
 
     pub fn item_sent_by(&self, item: &ItemName, project: &ProjectId) {
@@ -1679,6 +1685,11 @@ impl ProjectApi for FakeProjectApi {
             .map_or_else(MergeGates::standard, |(_, project)| {
                 Self::gates_of(&state, project)
             });
+        let gates = if state.held_for_approval.contains(item) {
+            gates.holding_everything()
+        } else {
+            gates
+        };
         std::future::ready(Ok(gates))
     }
 }

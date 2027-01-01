@@ -124,6 +124,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   GateStopDto dco_decode_box_autoadd_gate_stop_dto(dynamic raw);
 
   @protected
+  GateSwitchDto dco_decode_box_autoadd_gate_switch_dto(dynamic raw);
+
+  @protected
   PlatformInt64 dco_decode_box_autoadd_i_64(dynamic raw);
 
   @protected
@@ -290,6 +293,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   GateStopDto dco_decode_gate_stop_dto(dynamic raw);
+
+  @protected
+  GateSwitchDto dco_decode_gate_switch_dto(dynamic raw);
 
   @protected
   GateWho dco_decode_gate_who(dynamic raw);
@@ -569,6 +575,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   GateStopDto? dco_decode_opt_box_autoadd_gate_stop_dto(dynamic raw);
+
+  @protected
+  GateSwitchDto? dco_decode_opt_box_autoadd_gate_switch_dto(dynamic raw);
 
   @protected
   PlatformInt64? dco_decode_opt_box_autoadd_i_64(dynamic raw);
@@ -894,6 +903,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  GateSwitchDto sse_decode_box_autoadd_gate_switch_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   PlatformInt64 sse_decode_box_autoadd_i_64(SseDeserializer deserializer);
 
   @protected
@@ -1076,6 +1090,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   GateStopDto sse_decode_gate_stop_dto(SseDeserializer deserializer);
+
+  @protected
+  GateSwitchDto sse_decode_gate_switch_dto(SseDeserializer deserializer);
 
   @protected
   GateWho sse_decode_gate_who(SseDeserializer deserializer);
@@ -1431,6 +1448,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   GateStopDto? sse_decode_opt_box_autoadd_gate_stop_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  GateSwitchDto? sse_decode_opt_box_autoadd_gate_switch_dto(
     SseDeserializer deserializer,
   );
 
@@ -1802,6 +1824,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_box_autoadd_gate_switch_dto(
+    GateSwitchDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_box_autoadd_i_64(
     PlatformInt64 self,
     SseSerializer serializer,
@@ -2034,6 +2062,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_gate_stop_dto(GateStopDto self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_gate_switch_dto(GateSwitchDto self, SseSerializer serializer);
 
   @protected
   void sse_encode_gate_who(GateWho self, SseSerializer serializer);
@@ -2509,6 +2540,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_opt_box_autoadd_gate_stop_dto(
     GateStopDto? self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_opt_box_autoadd_gate_switch_dto(
+    GateSwitchDto? self,
     SseSerializer serializer,
   );
 

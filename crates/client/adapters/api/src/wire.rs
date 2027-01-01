@@ -646,6 +646,7 @@ fn field(raw: i32) -> Result<ItemField, WireError> {
         Ok(pb::ItemField::Level) => Ok(ItemField::Level),
         Ok(pb::ItemField::Priority) => Ok(ItemField::Priority),
         Ok(pb::ItemField::Project) => Ok(ItemField::Project),
+        Ok(pb::ItemField::HoldForApproval) => Ok(ItemField::HoldForApproval),
         Ok(pb::ItemField::Unspecified) | Err(_) => Err(WireError::UnknownField(raw)),
     }
 }
@@ -724,6 +725,7 @@ pub fn edit_request(name: &ItemName, by: &PlumeName, changes: &ItemChanges) -> p
         repo: changes.repo.as_ref().map(ToString::to_string),
         give_back: changes.give_back,
         priority: changes.priority,
+        hold_for_approval: changes.hold_for_approval,
         project: changes.project.as_ref().map(ToString::to_string),
         level: changes
             .level
@@ -779,6 +781,7 @@ fn brief(brief: &pb::Brief) -> Result<Brief, WireError> {
         .map_or(VerifyWhen::BeforeMerge, |reason| VerifyWhen::AfterMerge {
             reason,
         }),
+        hold_for_approval: brief.hold_for_approval,
     })
 }
 
@@ -1299,6 +1302,7 @@ pub fn brief_request(brief: &Brief) -> pb::Brief {
         judge: all_sent(&brief.judge),
         reads: all_sent(&brief.reads),
         verify_after_merge: sent(brief.verify.reason()),
+        hold_for_approval: brief.hold_for_approval,
     }
 }
 

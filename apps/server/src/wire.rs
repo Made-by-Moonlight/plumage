@@ -243,6 +243,7 @@ fn field(field: ItemField) -> pb::ItemField {
         ItemField::Level => pb::ItemField::Level,
         ItemField::Priority => pb::ItemField::Priority,
         ItemField::Project => pb::ItemField::Project,
+        ItemField::HoldForApproval => pb::ItemField::HoldForApproval,
     }
 }
 
@@ -336,6 +337,7 @@ fn brief(brief: &Brief) -> pb::Brief {
         judge: texts(&brief.judge),
         reads: texts(&brief.reads),
         verify_after_merge: text(brief.verify.reason()),
+        hold_for_approval: brief.hold_for_approval,
     }
 }
 
@@ -967,6 +969,7 @@ impl Reader {
                 .map_or(VerifyWhen::BeforeMerge, |reason| VerifyWhen::AfterMerge {
                     reason,
                 }),
+            hold_for_approval: brief.hold_for_approval,
         }
     }
 
@@ -1028,6 +1031,7 @@ impl Reader {
                 .and_then(|raw| self.one("repo", RepoName::parse(raw))),
             level: self.one("level", edited_level(request.level)).flatten(),
             priority: request.priority,
+            hold_for_approval: request.hold_for_approval,
             project: request
                 .project
                 .as_deref()

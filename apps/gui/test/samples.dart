@@ -2697,6 +2697,7 @@ GateDto gateOf(
   bool earlier = false,
   bool later = false,
   bool removable = false,
+  GateSwitchDto? switched,
 }) => GateDto(
   slug: slug,
   title: title,
@@ -2705,6 +2706,7 @@ GateDto gateOf(
   canMoveEarlier: earlier,
   canMoveLater: later,
   canRemove: removable,
+  switch_: switched,
 );
 
 final standardGates = [
@@ -2720,9 +2722,13 @@ final standardGates = [
   ),
   gateOf(
     'your-approval',
-    'Your approval',
+    'Your approval (protected files)',
     GateWho.you,
     earlier: true,
     removable: true,
+    switched: const GateSwitchDto(
+      gate: 'your-approval:everything',
+      words: 'Hold everything',
+    ),
   ),
 ];

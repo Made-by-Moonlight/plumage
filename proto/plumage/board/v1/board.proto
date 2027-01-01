@@ -368,6 +368,9 @@ message Brief {
   // deploy. Empty means it is verified before it is merged. The roost merges such work first and
   // opens verification on what was merged.
   string verify_after_merge = 10;
+  // Whether a person approves this piece of work before it merges, whatever its project's Your
+  // approval gate says. It then waits at that gate with its pull request until they merge it.
+  bool hold_for_approval = 11;
 }
 
 // Other items are named, and must exist when this one is added.
@@ -647,6 +650,7 @@ enum ItemField {
   ITEM_FIELD_LEVEL = 9;
   ITEM_FIELD_PRIORITY = 10;
   ITEM_FIELD_PROJECT = 11;
+  ITEM_FIELD_HOLD_FOR_APPROVAL = 12;
 }
 
 message FieldChange {
@@ -1064,6 +1068,9 @@ message EditItemRequest {
   // splits it. Absent leaves it where it is. Changed alone, it is taken whoever holds the item, and
   // for an item that is done.
   optional string project = 14;
+  // Absent leaves whether a person approves the work before it merges as it is. Changed alone, it
+  // is taken whoever holds the item, and for an item that is done but not merged.
+  optional bool hold_for_approval = 15;
 }
 
 message EditItemResponse {

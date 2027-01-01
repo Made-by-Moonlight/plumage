@@ -257,7 +257,7 @@ class DesignPictureDto {
           signedOffClock == other.signedOffClock;
 }
 
-enum GateOperation { add, remove, move }
+enum GateOperation { add, remove, move, choose }
 
 class ImageDto {
   final String name;

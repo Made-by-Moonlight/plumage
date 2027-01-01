@@ -20,10 +20,20 @@ pub struct ItemChanges {
     pub level: Option<ItemLevel>,
     pub priority: Option<bool>,
     pub project: Option<ProjectId>,
+    pub hold_for_approval: Option<bool>,
     pub gives_back: bool,
 }
 
 impl ItemChanges {
+    pub fn only_holds_it(&self) -> bool {
+        self.hold_for_approval.is_some()
+            && *self
+                == Self {
+                    hold_for_approval: self.hold_for_approval,
+                    ..Self::default()
+                }
+    }
+
     pub fn only_moves_it(&self) -> bool {
         self.project.is_some()
             && *self
@@ -70,6 +80,10 @@ fn needing(items: &[ItemName]) -> String {
     let named: Vec<&str> = items.iter().map(ItemName::as_str).collect();
     let verb = if named.len() == 1 { "needs" } else { "need" };
     format!("{} {verb}", named.join(", "))
+}
+
+pub fn hold_word(hold: bool) -> &'static str {
+    if hold { "held" } else { "not held" }
 }
 
 pub fn priority_word(priority: bool) -> &'static str {
@@ -227,13 +241,8 @@ impl Item {
             let was = item.brief.repo.replace(repo.clone());
             note(ItemField::Repo, texts(was.iter().map(RepoName::as_str)));
         }
-        if let Some(level) = changes.level.filter(|new| *new != item.level) {
-            let was = std::mem::replace(&mut item.level, level);
-            note(ItemField::Level, vec![was.as_str().to_owned()]);
-        }
-        if let Some(priority) = changes.priority.filter(|new| *new != item.priority) {
-            let was = std::mem::replace(&mut item.priority, priority);
-            note(ItemField::Priority, vec![priority_word(was).to_owned()]);
+        for setting in item.changed_settings(changes) {
+            note(setting.field, setting.was);
         }
         let own = self.links.project.as_ref();
         if let Some(project) = changes.project.as_ref().filter(|new| own != Some(*new)) {
@@ -259,13 +268,34 @@ impl Item {
         Ok((edited, Some(edit)))
     }
 
+    fn changed_settings(&mut self, changes: &ItemChanges) -> Vec<FieldChange> {
+        let mut made = Vec::new();
+        let mut note = |field, was: Vec<String>| made.push(FieldChange { field, was });
+        if let Some(level) = changes.level.filter(|new| *new != self.level) {
+            let was = std::mem::replace(&mut self.level, level);
+            note(ItemField::Level, vec![was.as_str().to_owned()]);
+        }
+        if let Some(priority) = changes.priority.filter(|new| *new != self.priority) {
+            let was = std::mem::replace(&mut self.priority, priority);
+            note(ItemField::Priority, vec![priority_word(was).to_owned()]);
+        }
+        if let Some(hold) = changes
+            .hold_for_approval
+            .filter(|new| *new != self.brief.hold_for_approval)
+        {
+            let was = std::mem::replace(&mut self.brief.hold_for_approval, hold);
+            note(ItemField::HoldForApproval, vec![hold_word(was).to_owned()]);
+        }
+        made
+    }
+
     fn editable(
         &self,
         by: &PlumeName,
         now: UnixMillis,
         changes: &ItemChanges,
     ) -> Result<bool, CurateError> {
-        if changes.only_moves_it() {
+        if changes.only_moves_it() || changes.only_holds_it() {
             return Ok(true);
         }
         if let Some(withdrawal) = &self.withdrawn {
@@ -656,6 +686,7 @@ mod tests {
             level: Some(plumage_kernel::ItemLevel::Deep),
             gives_back: false,
             priority: Some(true),
+            hold_for_approval: Some(true),
             project: Some("finch".parse().unwrap()),
         };
         let (edited, edit) = item.edit(&plume("kit"), at(5), &changes).unwrap();
@@ -678,11 +709,13 @@ mod tests {
                 was(ItemField::Repo, &["plumage"]),
                 was(ItemField::Level, &["standard"]),
                 was(ItemField::Priority, &["ordinary"]),
+                was(ItemField::HoldForApproval, &["not held"]),
                 was(ItemField::Project, &[]),
             ]
         );
         assert_eq!(edited.level, plumage_kernel::ItemLevel::Deep);
         assert!(edited.priority);
+        assert!(edited.brief.hold_for_approval);
         assert_eq!(edited.brief.reads, changes.reads.clone().unwrap());
         assert_eq!(edited.brief.checks, changes.checks.clone().unwrap());
         assert_eq!(edited.links.needs, BTreeSet::new());
@@ -692,6 +725,39 @@ mod tests {
             (edited, None),
             "sending it again changes nothing"
         );
+    }
+
+    #[test]
+    fn holding_work_for_approval_is_allowed_whoever_holds_it_and_keeps_the_claim() {
+        let holds = ItemChanges {
+            hold_for_approval: Some(true),
+            ..ItemChanges::default()
+        };
+        assert!(holds.only_holds_it());
+        assert!(
+            !ItemChanges {
+                priority: Some(true),
+                ..holds.clone()
+            }
+            .only_holds_it()
+        );
+        let held = claimed(&work("greet", &[]));
+        let (edited, edit) = held.edit(&plume("kit"), at(5), &holds).unwrap();
+        assert!(edited.brief.hold_for_approval);
+        assert_eq!(edited.state, held.state);
+        assert_eq!(edit.unwrap().changes[0].field, ItemField::HoldForApproval);
+        let (released, undone) = edited
+            .edit(
+                &plume("kit"),
+                at(6),
+                &ItemChanges {
+                    hold_for_approval: Some(false),
+                    ..ItemChanges::default()
+                },
+            )
+            .unwrap();
+        assert!(!released.brief.hold_for_approval);
+        assert_eq!(undone.unwrap().changes[0].was, ["held"]);
     }
 
     #[test]

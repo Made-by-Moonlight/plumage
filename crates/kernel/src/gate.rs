@@ -11,8 +11,8 @@ pub enum GateKind {
     MatchesItsSpec,
     /// The person signed off the design; only for work that adds or changes a screen.
     DesignSignOff,
-    /// The person approves; only for work that touches what the repo guards or deletes or converts
-    /// stored data.
+    /// The person approves: all work, or only work that touches what the repo guards or deletes or
+    /// converts stored data, as set.
     YourApproval,
     /// A command the project gives succeeds on the exact commit.
     RunCommand,
@@ -64,6 +64,11 @@ impl GateKind {
         Self::ADDED.contains(&self)
     }
 
+    /// Whether it can be given a setting, though it has one without: which work needs approval.
+    pub fn may_be_set(self) -> bool {
+        self == Self::YourApproval
+    }
+
     /// The kind with this slug.
     pub fn from_slug(slug: &str) -> Option<Self> {
         Self::ALL
@@ -112,11 +117,71 @@ fn setting_needed(kind: GateKind) -> &'static str {
     match kind {
         GateKind::RunCommand => "a command, such as run-command:just test",
         GateKind::CostLimit => "an amount in dollars, such as cost-limit:5.00",
+        GateKind::YourApproval => {
+            "everything or protected-files, as in your-approval:everything, or no setting for protected-files"
+        }
         GateKind::FitsOnMain
         | GateKind::ChecksAreGreen
         | GateKind::MatchesItsSpec
-        | GateKind::DesignSignOff
-        | GateKind::YourApproval => "no setting",
+        | GateKind::DesignSignOff => "no setting",
+    }
+}
+
+/// Which work a project's Your approval gate holds for a person.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
+pub enum Approval {
+    /// Only work that changes what its repo protects or deletes or converts stored data. A repo
+    /// that lists nothing it protects holds nothing.
+    #[default]
+    ProtectedFiles,
+    /// Every piece of the project's work.
+    Everything,
+}
+
+impl Approval {
+    pub const ALL: [Self; 2] = [Self::ProtectedFiles, Self::Everything];
+
+    /// The word a command takes after the colon and a store keeps.
+    pub fn slug(self) -> &'static str {
+        match self {
+            Self::ProtectedFiles => "protected-files",
+            Self::Everything => "everything",
+        }
+    }
+
+    /// What a person reads.
+    pub fn title(self) -> &'static str {
+        match self {
+            Self::ProtectedFiles => "protected files",
+            Self::Everything => "everything",
+        }
+    }
+
+    /// What the gate holds, in a sentence.
+    pub fn holds(self) -> &'static str {
+        match self {
+            Self::ProtectedFiles => {
+                "Holds work that changes protected files or deletes or converts stored data; \
+                 where a repo lists no protected files, nothing is held"
+            }
+            Self::Everything => {
+                "Holds every piece of work until a person approves its pull request"
+            }
+        }
+    }
+
+    /// The setting with this slug.
+    pub fn from_slug(slug: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|kept| kept.slug() == slug)
+    }
+
+    /// The setting a gate that is not this one would have.
+    #[must_use]
+    pub fn other(self) -> Self {
+        match self {
+            Self::ProtectedFiles => Self::Everything,
+            Self::Everything => Self::ProtectedFiles,
+        }
     }
 }
 
@@ -127,7 +192,8 @@ pub enum Gate {
     ChecksAreGreen,
     MatchesItsSpec,
     DesignSignOff,
-    YourApproval,
+    /// Passed when a person approved the work, if the setting holds it.
+    YourApproval(Approval),
     /// Passed when this command, run on the exact commit, succeeds.
     RunCommand(CheckCommand),
     /// Passed when the work cost no more than this, or the person approves.
@@ -141,7 +207,7 @@ impl Gate {
             Self::ChecksAreGreen => GateKind::ChecksAreGreen,
             Self::MatchesItsSpec => GateKind::MatchesItsSpec,
             Self::DesignSignOff => GateKind::DesignSignOff,
-            Self::YourApproval => GateKind::YourApproval,
+            Self::YourApproval(_) => GateKind::YourApproval,
             Self::RunCommand(_) => GateKind::RunCommand,
             Self::CostLimit(_) => GateKind::CostLimit,
         }
@@ -154,7 +220,7 @@ impl Gate {
             GateKind::ChecksAreGreen => Ok(Self::ChecksAreGreen),
             GateKind::MatchesItsSpec => Ok(Self::MatchesItsSpec),
             GateKind::DesignSignOff => Ok(Self::DesignSignOff),
-            GateKind::YourApproval => Ok(Self::YourApproval),
+            GateKind::YourApproval => Ok(Self::YourApproval(Approval::ProtectedFiles)),
             GateKind::RunCommand | GateKind::CostLimit => Err(GateError::BadSetting(kind)),
         }
     }
@@ -165,11 +231,14 @@ impl Gate {
         match self {
             Self::RunCommand(command) => format!("{}:{command}", self.kind().slug()),
             Self::CostLimit(limit) => format!("{}:{}", self.kind().slug(), dollars(*limit)),
+            Self::YourApproval(Approval::Everything) => {
+                format!("{}:{}", self.kind().slug(), Approval::Everything.slug())
+            }
             Self::FitsOnMain
             | Self::ChecksAreGreen
             | Self::MatchesItsSpec
             | Self::DesignSignOff
-            | Self::YourApproval => self.kind().slug().to_owned(),
+            | Self::YourApproval(Approval::ProtectedFiles) => self.kind().slug().to_owned(),
         }
     }
 
@@ -188,6 +257,9 @@ impl Gate {
                 .map(|limit| Self::CostLimit(Micros(limit)))
                 .ok_or(GateError::BadSetting(kind)),
             (GateKind::RunCommand | GateKind::CostLimit, None) => Err(GateError::BadSetting(kind)),
+            (GateKind::YourApproval, Some(approval)) => Approval::from_slug(approval.trim())
+                .map(Self::YourApproval)
+                .ok_or(GateError::BadSetting(kind)),
             (_, Some(_)) => Err(GateError::NoSetting(kind)),
             (_, None) => Self::of(kind),
         }
@@ -198,11 +270,13 @@ impl Gate {
         match self {
             Self::RunCommand(command) => format!("{} ({command})", self.kind().title()),
             Self::CostLimit(limit) => format!("{} (${})", self.kind().title(), dollars(*limit)),
+            Self::YourApproval(approval) => {
+                format!("{} ({})", self.kind().title(), approval.title())
+            }
             Self::FitsOnMain
             | Self::ChecksAreGreen
             | Self::MatchesItsSpec
-            | Self::DesignSignOff
-            | Self::YourApproval => self.kind().title().to_owned(),
+            | Self::DesignSignOff => self.kind().title().to_owned(),
         }
     }
 }
@@ -285,9 +359,24 @@ impl MergeGates {
                 Gate::ChecksAreGreen,
                 Gate::MatchesItsSpec,
                 Gate::DesignSignOff,
-                Gate::YourApproval,
+                Gate::YourApproval(Approval::ProtectedFiles),
             ],
         }
+    }
+
+    /// These gates with Your approval holding everything, put last if they had none.
+    #[must_use]
+    pub fn holding_everything(&self) -> Self {
+        let mut gates = self.gates.clone();
+        let approval = Gate::YourApproval(Approval::Everything);
+        match gates
+            .iter_mut()
+            .find(|kept| kept.kind() == GateKind::YourApproval)
+        {
+            Some(kept) => *kept = approval,
+            None => gates.push(approval),
+        }
+        Self { gates }
     }
 
     /// The gates as kept, if they begin with the fixed three and none repeats.
@@ -409,7 +498,7 @@ impl GateRecord {
 
 #[cfg(test)]
 mod tests {
-    use super::{Gate, GateChange, GateError, GateKind, MergeGates};
+    use super::{Approval, Gate, GateChange, GateError, GateKind, MergeGates};
     use crate::{CheckCommand, Micros};
 
     fn kinds(gates: &MergeGates) -> Vec<GateKind> {
@@ -489,7 +578,7 @@ mod tests {
             Err(GateError::Fixed(GateKind::FitsOnMain))
         );
         let mut repeated = MergeGates::standard().gates().to_vec();
-        repeated.push(Gate::YourApproval);
+        repeated.push(Gate::YourApproval(Approval::Everything));
         assert_eq!(
             MergeGates::parse(repeated),
             Err(GateError::AlreadyThere(GateKind::YourApproval))
@@ -508,6 +597,8 @@ mod tests {
         assert!(!GateKind::ChecksAreGreen.waits_for_a_person());
         assert!(GateKind::RunCommand.takes_setting());
         assert!(!GateKind::YourApproval.takes_setting());
+        assert!(GateKind::YourApproval.may_be_set());
+        assert!(!GateKind::CostLimit.may_be_set());
     }
 
     #[test]
@@ -536,11 +627,24 @@ mod tests {
             command("just test --all"),
             Gate::CostLimit(Micros(5_000_000)),
             Gate::CostLimit(Micros(1)),
-            Gate::YourApproval,
+            Gate::YourApproval(Approval::ProtectedFiles),
+            Gate::YourApproval(Approval::Everything),
         ] {
             assert_eq!(Gate::parse(&gate.text()), Ok(gate));
         }
         assert_eq!(command("a:b").text(), "run-command:a:b");
+        assert_eq!(
+            Gate::YourApproval(Approval::ProtectedFiles).text(),
+            "your-approval"
+        );
+        assert_eq!(
+            Gate::YourApproval(Approval::Everything).text(),
+            "your-approval:everything"
+        );
+        assert_eq!(
+            Gate::parse("your-approval:protected-files"),
+            Ok(Gate::YourApproval(Approval::ProtectedFiles))
+        );
         assert_eq!(Gate::parse("run-command:a:b"), Ok(command("a:b")));
         assert_eq!(
             Gate::parse("cost-limit:$5"),
@@ -572,13 +676,20 @@ mod tests {
         }
         assert_eq!(
             Gate::parse("your-approval:yes"),
-            Err(GateError::NoSetting(GateKind::YourApproval))
+            Err(GateError::BadSetting(GateKind::YourApproval))
+        );
+        assert_eq!(
+            Gate::parse("checks-are-green:everything"),
+            Err(GateError::NoSetting(GateKind::ChecksAreGreen))
         );
         assert_eq!(
             Gate::of(GateKind::CostLimit),
             Err(GateError::BadSetting(GateKind::CostLimit))
         );
-        assert_eq!(Gate::of(GateKind::YourApproval), Ok(Gate::YourApproval));
+        assert_eq!(
+            Gate::of(GateKind::YourApproval),
+            Ok(Gate::YourApproval(Approval::ProtectedFiles))
+        );
     }
 
     #[test]
@@ -603,5 +714,48 @@ mod tests {
             MergeGates::standard().changed(GateChange::Set(Gate::CostLimit(Micros(1)))),
             Err(GateError::NotThere(GateKind::CostLimit))
         );
+    }
+
+    #[test]
+    fn the_approval_setting_is_changed_where_the_gate_is_and_read_in_words() {
+        let everything = Gate::YourApproval(Approval::Everything);
+        let set = MergeGates::standard()
+            .changed(GateChange::Set(everything.clone()))
+            .unwrap();
+        assert_eq!(set.gates()[4], everything);
+        assert_eq!(
+            set.changed(GateChange::Set(everything.clone())),
+            Err(GateError::AlreadyThere(GateKind::YourApproval))
+        );
+        assert_eq!(everything.label(), "Your approval (everything)");
+        assert_eq!(
+            MergeGates::standard().gates()[4].label(),
+            "Your approval (protected files)"
+        );
+        assert_eq!(Approval::default().other(), Approval::Everything);
+        assert_eq!(Approval::Everything.other(), Approval::ProtectedFiles);
+        assert!(
+            Approval::ProtectedFiles
+                .holds()
+                .contains("where a repo lists no protected files, nothing is held")
+        );
+        assert!(Approval::Everything.holds().contains("every piece of work"));
+    }
+
+    #[test]
+    fn one_piece_held_for_approval_holds_everything_even_where_its_project_has_no_such_gate() {
+        let standard = MergeGates::standard();
+        let held = standard.holding_everything();
+        assert_eq!(held.gates()[4], Gate::YourApproval(Approval::Everything));
+        assert_eq!(held.in_order(), standard.in_order());
+        let removed = standard
+            .changed(GateChange::Remove(GateKind::YourApproval))
+            .unwrap();
+        let held = removed.holding_everything();
+        assert_eq!(
+            held.gates().last(),
+            Some(&Gate::YourApproval(Approval::Everything))
+        );
+        assert_eq!(held.gates().len(), removed.gates().len() + 1);
     }
 }

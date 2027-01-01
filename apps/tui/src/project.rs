@@ -6,10 +6,10 @@ use plumage_client_app::{
     ShownDesign, Suspended, age_label, chat_notice, find_lines, read_in_full_hint, show_designs,
 };
 use plumage_kernel::{
-    AerieKind, BuiltDifferently, ChatMessage, ChatProposal, Gate, GateChange, GateKind, Given,
-    IdeaHost, Line, NamedWork, PlumeName, Preview, Project, ProjectId, ProposalId, Prose, SentItem,
-    Settlement, Spec, SpecCause, SpecLine, SpecLineId, Title, Told, TrackerName, UnixMillis,
-    WHOLE_TEAM, WorkId, WorkIdeas, WorkRef, WorkState, WorkWait, WorkWaits,
+    AerieKind, Approval, BuiltDifferently, ChatMessage, ChatProposal, Gate, GateChange, GateKind,
+    Given, IdeaHost, Line, NamedWork, PlumeName, Preview, Project, ProjectId, ProposalId, Prose,
+    SentItem, Settlement, Spec, SpecCause, SpecLine, SpecLineId, Title, Told, TrackerName,
+    UnixMillis, WHOLE_TEAM, WorkId, WorkIdeas, WorkRef, WorkState, WorkWait, WorkWaits,
 };
 
 use crate::commands::{named, print, say};
@@ -124,7 +124,15 @@ fn gates_text(project: &ProjectId, shown: &ProjectGates) -> String {
         .iter()
         .enumerate()
         .map(|(index, gate)| {
-            let who = if gate.kind() == GateKind::CostLimit {
+            let who = if let Gate::YourApproval(approval) = gate {
+                match approval {
+                    Approval::Everything => "a person decides every piece of work",
+                    Approval::ProtectedFiles => {
+                        "a person decides work that changes protected files or stored data; \
+                         where a repo lists no protected files, nothing is held"
+                    }
+                }
+            } else if gate.kind() == GateKind::CostLimit {
                 "decided by Plumage, then by a person if it costs more"
             } else if gate.kind().waits_for_a_person() {
                 "a person decides"
@@ -463,8 +471,8 @@ async fn change_gates<A: ProjectApi>(
 }
 
 const GATES_ARE: &str = "the gates are fits-on-main, checks-are-green, matches-its-spec, \
-                         design-sign-off, your-approval, run-command:COMMAND and \
-                         cost-limit:DOLLARS";
+                         design-sign-off, your-approval, your-approval:everything, \
+                         run-command:COMMAND and cost-limit:DOLLARS";
 
 async fn change_kind<A: ProjectApi>(
     api: &A,
@@ -1739,9 +1747,29 @@ mod tests {
         let text = gates_text(&plumage_kernel::ProjectId::parse("shop").unwrap(), &shown);
         assert_eq!(
             text,
-            "merge gates of shop, in order:\n  1. Fits onto main (fits-on-main): decided by Plumage\n  2. Checks are green (checks-are-green): decided by Plumage\n  3. Matches its spec (matches-its-spec): decided by Plumage\n  4. Your approval (your-approval): a person decides\nchanges:\n  2026-12-29 13:03 UTC sam removed Design sign-off"
+            "merge gates of shop, in order:\n  1. Fits onto main (fits-on-main): decided by Plumage\n  2. Checks are green (checks-are-green): decided by Plumage\n  3. Matches its spec (matches-its-spec): decided by Plumage\n  4. Your approval (protected files) (your-approval): a person decides work that changes protected files or stored data; where a repo lists no protected files, nothing is held\nchanges:\n  2026-12-29 13:03 UTC sam removed Design sign-off"
         );
         assert_eq!(age_stamp(UnixMillis::new(0)), "1970-01-01 00:00 UTC");
+    }
+
+    #[test]
+    fn your_approval_says_which_work_it_holds() {
+        let gates = plumage_kernel::MergeGates::standard()
+            .changed(plumage_kernel::GateChange::Set(
+                plumage_kernel::Gate::parse("your-approval:everything").unwrap(),
+            ))
+            .unwrap();
+        let shown = plumage_client_app::ProjectGates {
+            gates,
+            changes: Vec::new(),
+        };
+        let text = gates_text(&plumage_kernel::ProjectId::parse("shop").unwrap(), &shown);
+        assert!(
+            text.contains(
+                "5. Your approval (everything) (your-approval:everything): a person decides every piece of work"
+            ),
+            "{text}"
+        );
     }
 
     #[test]
