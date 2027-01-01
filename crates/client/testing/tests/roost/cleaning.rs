@@ -29,10 +29,12 @@ fn a_finished_item_leaves_no_build_output_and_the_limit_is_kept() {
 #[test]
 fn build_output_that_cannot_be_removed_is_told_and_tried_again() {
     let world = World::with_item("a");
-    world.0.workspaces.fail_next_clean(CleanError::Busy);
+    for _ in 0..8 {
+        world.0.workspaces.fail_next_clean(CleanError::Busy);
+    }
     world.0.harnesses.every_agent(builder());
 
-    let status = world.doing_after(HOUR);
+    let status = world.doing_after(MINUTE);
 
     world.has_finished("a", &status.doing);
     let notices = world.record().notices;
@@ -42,6 +44,7 @@ fn build_output_that_cannot_be_removed_is_told_and_tried_again() {
             .any(|notice| notice.starts_with("build output was not removed")),
         "{notices:?}"
     );
+    world.doing_after(HOUR);
     assert!(world.0.workspaces.cleaned().contains(&tawny_place()));
 }
 
@@ -289,4 +292,45 @@ fn removing_a_repo_keeps_workspaces_with_work_that_is_not_on_the_remote() {
     });
 
     assert_eq!(world.0.workspaces.desks(), before);
+}
+
+fn notices_of_build_output(world: &World) -> Vec<String> {
+    world
+        .record()
+        .notices
+        .into_iter()
+        .filter(|notice| notice.starts_with("build output was not removed"))
+        .collect()
+}
+
+#[test]
+fn a_note_about_build_output_that_was_not_removed_goes_once_a_later_clean_up_went_through() {
+    let world = World::with_item("a");
+    for _ in 0..8 {
+        world.0.workspaces.fail_next_clean(CleanError::Busy);
+    }
+    world.0.harnesses.every_agent(builder());
+    world.doing_after(MINUTE);
+    assert_eq!(notices_of_build_output(&world).len(), 1);
+
+    world.doing_after(HOUR);
+
+    assert_eq!(notices_of_build_output(&world), Vec::<String>::new());
+}
+
+#[test]
+fn a_note_about_build_output_kept_by_an_earlier_version_goes_once_a_clean_up_went_through() {
+    let world = World::with_item("a");
+    world.0.harnesses.every_agent(builder());
+    world.doing_after(HOUR);
+    let mut record = world.record();
+    record
+        .notices
+        .push("build output was not removed: it is busy".to_owned());
+    plumage_client_app::PlumeRecords::store(&world.0.records, &record).unwrap();
+
+    world.add("b");
+    world.doing_after(HOUR);
+
+    assert_eq!(notices_of_build_output(&world), Vec::<String>::new());
 }

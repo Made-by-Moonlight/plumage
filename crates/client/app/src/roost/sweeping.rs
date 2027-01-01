@@ -5,9 +5,10 @@ use super::keeper::{Desk, Keeper};
 use super::roster::Known;
 use super::trouble::Trouble;
 use crate::{
-    CleanError, Clock as _, DiskSpace, Doing, Duty, Place, ResourceLimit, RoostPorts, Toolchain,
-    ToolchainVariable, Workspaces as _, full_reason,
+    CleanError, Clock as _, DiskSpace, Doing, Duty, Place, PlumeRecord, ResourceLimit, RoostPorts,
+    Toolchain, ToolchainVariable, Workspaces as _, full_reason,
 };
+use plumage_kernel::RepoName;
 
 const CACHE_FOLDER: &str = "SCCACHE_DIR";
 const CACHE_WRAPPER: &str = "RUSTC_WRAPPER";
@@ -18,6 +19,21 @@ const DEBUG_INFO: [&str; 2] = ["CARGO_PROFILE_DEV_DEBUG", "CARGO_PROFILE_TEST_DE
 /// Leaves out the debug information. Symbols stay, so a panic still names where it was raised, but
 /// a backtrace loses file and line. Line tables alone still took most of the saving's space.
 const NO_DEBUG_INFO: &str = "0";
+
+pub(super) const BUILD_OUTPUT_KEPT: &str = "build output was not removed";
+pub(super) const CHECKS_FOLDER_KEPT: &str = "the folder its checks ran in was not removed";
+pub(super) const READS_KEPT: &str = "the repos it read were not removed";
+
+/// What a notice about a clean-up that failed says, naming the repo whose folder it was.
+pub(super) fn not_removed(what: &str, repo: &RepoName, why: &str) -> String {
+    format!("{what} in {repo}: {why}")
+}
+
+/// Drops the notices of earlier clean-ups of the same place, once one went through.
+pub(super) fn removed(record: &mut PlumeRecord, what: &str, repo: &RepoName) {
+    let about = format!("{what} in {repo}: ");
+    record.notices.retain(|notice| !notice.starts_with(&about));
+}
 
 /// How many times longer than usual work is given while the machine is held to a limit, which is
 /// by default half of it.
@@ -98,21 +114,34 @@ impl<P: RoostPorts> Keeper<P> {
             return Ok(());
         }
         let mut failures = Vec::new();
+        let mut cleared = Vec::new();
         for repo in self.repos() {
             let place = Place {
                 plume: record.setup.plume.clone(),
-                repo: repo.name,
+                repo: repo.name.clone(),
             };
-            if let Err(error) = self.ports.workspaces().clear_build_output(&place).await {
-                failures.push(format!(
-                    "build output was not removed: {}",
-                    full_reason(&error)
-                ));
+            match self.ports.workspaces().clear_build_output(&place).await {
+                Ok(()) => cleared.push(repo.name),
+                Err(error) => failures.push(not_removed(
+                    BUILD_OUTPUT_KEPT,
+                    &repo.name,
+                    &full_reason(&error),
+                )),
             }
         }
         let tidied = tidy(&*self.ports, &self.known, None).await;
         self.unswept = !failures.is_empty() || tidied.is_err();
+        let all_cleared = failures.is_empty();
         self.ledger.change(|record| {
+            for repo in &cleared {
+                removed(record, BUILD_OUTPUT_KEPT, repo);
+            }
+            if all_cleared {
+                let earlier = format!("{BUILD_OUTPUT_KEPT}: ");
+                record
+                    .notices
+                    .retain(|notice| !notice.starts_with(&earlier));
+            }
             for notice in failures {
                 if !record.notices.contains(&notice) {
                     record.notices.push(notice);

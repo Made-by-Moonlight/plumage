@@ -7,6 +7,7 @@ use super::keeper::{Hold, Keeper, Rest};
 use super::ledger::Scribe;
 use super::pulling::Ready;
 use super::signal::{First, Order, race};
+use super::sweeping::{CHECKS_FOLDER_KEPT, not_removed, removed};
 use super::trouble::Trouble;
 use crate::{
     Awaited, CheckOrder, CheckReport, CheckRun, CheckRunner as _, CheckoutOrder, ClaimAction,
@@ -364,14 +365,21 @@ impl<P: RoostPorts> Keeper<P> {
             repo: repo.clone(),
         };
         let closing = self.ports.workspaces().close_checkout(&place);
-        if let Some(Err(error)) = self.ledger.asks.unless_halted(closing).await {
-            let why = full_reason(&error);
-            self.ledger.change(|record| {
-                let notice = format!("the folder its checks ran in was not removed: {why}");
-                if !record.notices.contains(&notice) {
-                    record.notices.push(notice);
-                }
-            })?;
+        match self.ledger.asks.unless_halted(closing).await {
+            Some(Err(error)) => {
+                let why = full_reason(&error);
+                self.ledger.change(|record| {
+                    let notice = not_removed(CHECKS_FOLDER_KEPT, &place.repo, &why);
+                    if !record.notices.contains(&notice) {
+                        record.notices.push(notice);
+                    }
+                })?;
+            }
+            Some(Ok(())) => {
+                self.ledger
+                    .change(|record| removed(record, CHECKS_FOLDER_KEPT, &place.repo))?;
+            }
+            None => {}
         }
         Ok(())
     }
