@@ -66,6 +66,12 @@ pub struct FeatureLine {
     pub fresh: bool,
 }
 
+#[derive(Debug, Clone, Copy)]
+pub struct ThreadRead<'a> {
+    pub thread: &'a [ChatMessage],
+    pub me: &'a PlumeName,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Happened {
     pub title: String,
@@ -113,10 +119,10 @@ impl FeaturePage {
         details: &[ItemDetail],
         spec: &Spec,
         project: Option<String>,
-        thread: &[ChatMessage],
-        me: &PlumeName,
+        read: ThreadRead<'_>,
         now: UnixMillis,
     ) -> Option<Self> {
+        let ThreadRead { thread, me } = read;
         let family = family_of(cards, root);
         let top = details.iter().find(|detail| &detail.card.name == root)?;
         let members: Vec<&ItemDetail> = details
@@ -566,6 +572,35 @@ fn first_lower(text: &str) -> String {
     })
 }
 
+fn question_row(
+    event: &FeatureEvent,
+    told: &[(UnixMillis, &ToldBuilder)],
+    told_used: &mut Vec<UnixMillis>,
+    now: UnixMillis,
+) -> Happened {
+    let decided = event.answer.as_ref().and_then(|_| {
+        told.iter()
+            .find(|(at, _)| *at >= event.at && !told_used.contains(at))
+    });
+    match (decided, &event.answer) {
+        (Some((at, told)), _) => {
+            told_used.push(*at);
+            Happened {
+                title: format!("You decided {}", first_lower(told.decided.as_str())),
+                when: when_with(*at, now, event.lines.clone()),
+            }
+        }
+        (None, Some(_)) => Happened {
+            title: format!("Answered: {}", event.title),
+            when: when_with(event.at, now, event.lines.clone()),
+        },
+        (None, None) => Happened {
+            title: format!("Asked: {}", event.title),
+            when: when_since(event.at, now),
+        },
+    }
+}
+
 fn happened_of(
     top: &ItemDetail,
     members: &[&ItemDetail],
@@ -614,29 +649,7 @@ fn happened_of(
                     ),
                 }
             }
-            EventKind::Question => {
-                let decided = event.answer.as_ref().and_then(|_| {
-                    told.iter()
-                        .find(|(at, _)| *at >= event.at && !told_used.contains(at))
-                });
-                match (decided, &event.answer) {
-                    (Some((at, told)), _) => {
-                        told_used.push(*at);
-                        Happened {
-                            title: format!("You decided {}", first_lower(told.decided.as_str())),
-                            when: when_with(*at, now, event.lines.clone()),
-                        }
-                    }
-                    (None, Some(_)) => Happened {
-                        title: format!("Answered: {}", event.title),
-                        when: when_with(event.at, now, event.lines.clone()),
-                    },
-                    (None, None) => Happened {
-                        title: format!("Asked: {}", event.title),
-                        when: when_since(event.at, now),
-                    },
-                }
-            }
+            EventKind::Question => question_row(event, &told, &mut told_used, now),
             EventKind::Merged => Happened {
                 title: event.title.clone(),
                 when: when_since(event.at, now),
@@ -704,7 +717,7 @@ mod tests {
         UnixMillis, Verdict, WorkId,
     };
 
-    use super::{EventKind, FeaturePage, Happened, LeftOut};
+    use super::{EventKind, FeaturePage, Happened, LeftOut, ThreadRead};
     use crate::{
         AskedKind, Brief, Card, CardState, GaveUp, ItemDetail, ItemStep, Links, PieceTick, Pin,
         ProgressEntry, Speaker,
@@ -905,8 +918,10 @@ mod tests {
             &[detail(steps)],
             &spec(),
             Some("Plumage".to_owned()),
-            &[],
-            &PlumeName::parse("sam").unwrap(),
+            ThreadRead {
+                thread: &[],
+                me: &PlumeName::parse("sam").unwrap(),
+            },
             UnixMillis::new(40 * HOUR),
         )
         .unwrap()
@@ -1017,8 +1032,10 @@ mod tests {
             &[detail(Vec::new())],
             &empty,
             None,
-            &[],
-            &PlumeName::parse("sam").unwrap(),
+            ThreadRead {
+                thread: &[],
+                me: &PlumeName::parse("sam").unwrap(),
+            },
             UnixMillis::new(40 * HOUR),
         )
         .unwrap();
@@ -1053,8 +1070,10 @@ mod tests {
             &[detail(built()), verifying],
             &spec(),
             None,
-            &[],
-            &PlumeName::parse("sam").unwrap(),
+            ThreadRead {
+                thread: &[],
+                me: &PlumeName::parse("sam").unwrap(),
+            },
             UnixMillis::new(40 * HOUR),
         )
         .unwrap();
@@ -1084,8 +1103,10 @@ mod tests {
                 &[],
                 &empty,
                 None,
-                &[],
-                &PlumeName::parse("sam").unwrap(),
+                ThreadRead {
+                    thread: &[],
+                    me: &PlumeName::parse("sam").unwrap(),
+                },
                 UnixMillis::new(0)
             )
             .is_none()
@@ -1123,8 +1144,7 @@ mod tests {
             &[detail],
             spec,
             None,
-            thread,
-            &sam(),
+            ThreadRead { thread, me: &sam() },
             UnixMillis::new(40 * HOUR),
         )
         .unwrap()

@@ -873,7 +873,7 @@ mod board {
         async fn owl_answers(&self, proposed: &Proposing) -> Result<(), ProjectApiError> {
             let (project, work, text) = (chat_project(), chat_work(), prose("Rotate daily."));
             self.api
-                .answer_chat_reply(&project, &work, &owl(), &text, None, proposed, None)
+                .answer_chat_reply(&project, &work, &owl(), &text, None, proposed)
                 .await
                 .map(|_| ())
         }
@@ -2389,6 +2389,7 @@ mod board {
         Proposing {
             ruling: Some(ruling()),
             drafts: drafts.iter().map(|name| drafted(name)).collect(),
+            settling: None,
         }
     }
 
@@ -2413,6 +2414,25 @@ mod board {
             .await
             .unwrap_err();
         Err(plumage_client_api::status_to_api_error(status))
+    }
+
+    async fn settle_nothing(world: &World) -> Result<(), ProjectApiError> {
+        let settling = plumage_kernel::Settling {
+            item: ItemName::parse("nothing-here").unwrap(),
+            decided: plumage_kernel::Line::parse("Daily").unwrap(),
+            told: prose("Tokens rotate daily."),
+            lines: Vec::new(),
+        };
+        let carried = Proposing {
+            settling: Some(settling),
+            ..Proposing::default()
+        };
+        let (project, work, text) = (chat_project(), chat_work(), prose("Rotate daily."));
+        world
+            .api
+            .answer_chat_reply(&project, &work, &owl(), &text, None, &carried)
+            .await
+            .map(|_| ())
     }
 
     async fn trigger_in_chat(world: &World, reason: InChat) -> Result<(), ProjectApiError> {
@@ -2450,15 +2470,7 @@ mod board {
                 let (work, text) = (chat_work(), prose("Unasked."));
                 world
                     .api
-                    .answer_chat_reply(
-                        &project,
-                        &work,
-                        &barn,
-                        &text,
-                        None,
-                        &Proposing::default(),
-                        None,
-                    )
+                    .answer_chat_reply(&project, &work, &barn, &text, None, &Proposing::default())
                     .await
                     .map(|_| ())
             }
@@ -2513,28 +2525,7 @@ mod board {
                 };
                 world.api.record_aerie_act(&project, &act).await
             }
-            InChat::NotSettled => {
-                let settling = plumage_kernel::Settling {
-                    item: ItemName::parse("nothing-here").unwrap(),
-                    decided: plumage_kernel::Line::parse("Daily").unwrap(),
-                    told: prose("Tokens rotate daily."),
-                    lines: Vec::new(),
-                };
-                let (work, text) = (chat_work(), prose("Rotate daily."));
-                world
-                    .api
-                    .answer_chat_reply(
-                        &project,
-                        &work,
-                        &owl(),
-                        &text,
-                        None,
-                        &Proposing::default(),
-                        Some(&settling),
-                    )
-                    .await
-                    .map(|_| ())
-            }
+            InChat::NotSettled => settle_nothing(world).await,
             InChat::DraftedTwice => world.owl_answers(&proposing(&["rotate", "rotate"])).await,
             InChat::NoRepo => {
                 let mut proposed = proposing(&["rotate"]);

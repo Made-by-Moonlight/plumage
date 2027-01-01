@@ -253,6 +253,10 @@ impl<P: RoostPorts> Keeper<P> {
                 settling,
             } => {
                 let projects = self.ports.projects();
+                let carried = Proposing {
+                    settling: settling.map(|settled| *settled),
+                    ..*proposing
+                };
                 let mut written = projects
                     .answer_chat_reply(
                         &brief.project.id,
@@ -260,12 +264,15 @@ impl<P: RoostPorts> Keeper<P> {
                         &plume,
                         &text,
                         filing.as_ref(),
-                        &proposing,
-                        settling.as_deref(),
+                        &carried,
                     )
                     .await;
                 if let Err(ProjectApiError::NotSettled(why)) = &written {
                     let unsettled = Prose::unsettled(&text, why);
+                    let unsettling = Proposing {
+                        settling: None,
+                        ..carried.clone()
+                    };
                     written = projects
                         .answer_chat_reply(
                             &brief.project.id,
@@ -273,8 +280,7 @@ impl<P: RoostPorts> Keeper<P> {
                             &plume,
                             &unsettled,
                             filing.as_ref(),
-                            &proposing,
-                            None,
+                            &unsettling,
                         )
                         .await;
                 }
@@ -327,7 +333,6 @@ impl<P: RoostPorts> Keeper<P> {
                 &text,
                 None,
                 &Proposing::default(),
-                None,
             )
             .await;
         written.map_err(|error| Trouble::server(&error))?;

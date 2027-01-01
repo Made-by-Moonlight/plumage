@@ -12,8 +12,11 @@ import 'work_screen.dart';
 
 typedef FeatureOpened = ({FeaturePageDto? page, FeaturePageFailure? failure});
 
-typedef SayInThread =
-    Future<ProjectFailure?> Function(String project, String work, String text);
+typedef SayInThread = Future<ProjectFailure?> Function(
+  String project,
+  String work,
+  String text,
+);
 
 String featureFailureMessage(FeaturePageProblem problem) => switch (problem) {
   FeaturePageProblem.runtimeUnavailable =>
@@ -606,7 +609,9 @@ class FeatureTalkPane extends StatelessWidget {
                   refusal ?? waiting,
                   key: const Key('talk-status'),
                   style: TextStyle(
-                    color: refusal == null ? colors.textMuted : colors.attention,
+                    color: refusal == null
+                        ? colors.textMuted
+                        : colors.attention,
                     fontSize: 13,
                   ),
                 ),
@@ -757,9 +762,8 @@ class AskedPin extends StatelessWidget {
               excludeSemantics: true,
               child: InkWell(
                 key: const Key('talk-pin-link'),
-                onTap: () => unawaited(
-                  Clipboard.setData(ClipboardData(text: link.url)),
-                ),
+                onTap: () =>
+                    unawaited(Clipboard.setData(ClipboardData(text: link.url))),
                 child: Padding(
                   padding: const EdgeInsets.only(top: 6),
                   child: Tooltip(
@@ -975,8 +979,11 @@ class AskBox extends StatelessWidget {
         children: [
           CallbackShortcuts(
             bindings: {
-              const SingleActivator(LogicalKeyboardKey.enter, control: true):
-                  () => send?.call(),
+              const SingleActivator(
+                LogicalKeyboardKey.enter,
+                control: true,
+              ): () =>
+                  send?.call(),
               const SingleActivator(LogicalKeyboardKey.enter, meta: true): () =>
                   send?.call(),
             },
@@ -1005,10 +1012,8 @@ class AskBox extends StatelessWidget {
                 shape: RoundedRectangleBorder(
                   borderRadius: BorderRadius.circular(9),
                 ),
-                textStyle: Theme.of(context).textTheme.labelLarge?.copyWith(
-                  fontWeight: FontWeight.w600,
-                  fontSize: 14,
-                ),
+                textStyle: Theme.of(context).textTheme.labelLarge
+                    ?.copyWith(fontWeight: FontWeight.w600, fontSize: 14),
               ),
               child: const Text('Send'),
             ),

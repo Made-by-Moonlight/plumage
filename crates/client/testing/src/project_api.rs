@@ -757,8 +757,8 @@ impl FakeProjectApi {
         text: &Prose,
         filing: Option<&ChatFiling>,
         proposing: &Proposing,
-        settling: Option<&Settling>,
     ) -> Result<ChatMessage, ProjectApiError> {
+        let settling = proposing.settling.as_ref();
         let mut state = self.state();
         let at = state.clock.now();
         held_by(state.work_mut(project, work)?, plume)?;
@@ -1056,10 +1056,9 @@ impl ProjectApi for FakeProjectApi {
         text: &Prose,
         filing: Option<&ChatFiling>,
         proposing: &Proposing,
-        settling: Option<&Settling>,
     ) -> impl Future<Output = Result<ChatMessage, ProjectApiError>> + Send {
         std::future::ready(
-            self.answer_chat_reply_now(project, work, plume, text, filing, proposing, settling),
+            self.answer_chat_reply_now(project, work, plume, text, filing, proposing),
         )
     }
 

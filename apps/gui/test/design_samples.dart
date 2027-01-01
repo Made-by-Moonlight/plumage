@@ -1091,7 +1091,7 @@ FeatureLineDto _tLine(String text, String origin, {bool fresh = false}) =>
 final _tIdleSpec = [
   _tLine(
     'Withdrawn work is not listed as open. You can still see it when you ask '
-    'for it.',
+        'for it.',
     'in the first spec',
   ),
   _tLine(
@@ -1100,12 +1100,12 @@ final _tIdleSpec = [
   ),
   _tLine(
     'Every open ticket that nobody can take shows its reason, in the app and '
-    'the terminal.',
+        'the terminal.',
     'in the first spec',
   ),
   _tLine(
     'Waiting on work that is built but not checked: "built, not verified '
-    'yet".',
+        'yet".',
     'from a failed check',
   ),
 ];
@@ -1259,7 +1259,11 @@ FeaturePageDto featureTalkDesign(TalkState state) => switch (state) {
     talk: _tTalking,
   ),
   TalkState.settled => _tIdle(
-    stretches: _talkSpans([..._tIdleSpans, (_tYou, 58, 89), (_tBuilt, 89, 100)]),
+    stretches: _talkSpans([
+      ..._tIdleSpans,
+      (_tYou, 58, 89),
+      (_tBuilt, 89, 100),
+    ]),
     pin: const PinDto(
       kind: PinKindDto.decided,
       heading: 'Decided at 09:20',
@@ -1271,13 +1275,13 @@ FeaturePageDto featureTalkDesign(TalkState state) => switch (state) {
       ..._tIdleSpec,
       _tLine(
         'A ticket with no repo says: "It names no repo yet, so nobody can '
-        'start".',
+            'start".',
         'new, from this conversation',
         fresh: true,
       ),
       _tLine(
         'A ticket whose repo nobody has says: "No computer has this repo '
-        'yet", with a link to add it.',
+            'yet", with a link to add it.',
         'new, from this conversation',
         fresh: true,
       ),
@@ -1402,7 +1406,7 @@ FeaturePageDto featureTalkDesign(TalkState state) => switch (state) {
       ),
       _tLine(
         'A release that does not start is not published, and the chat says '
-        'so.',
+            'so.',
         'in the first spec',
       ),
     ],

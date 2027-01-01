@@ -1,4 +1,6 @@
-use plumage_client_domain::{FeaturePage, FeatureThread, ItemDetail, Thread, family_names};
+use plumage_client_domain::{
+    FeaturePage, FeatureThread, ItemDetail, Thread, ThreadRead, family_names,
+};
 use plumage_kernel::{ChatMessage, Fault, ItemKind, ItemName, PlumeName, ProjectId, Spec};
 
 use crate::atlas::{Trouble, board_trouble};
@@ -58,8 +60,10 @@ impl<B: BoardApi, P: ProjectApi> FeaturePageActions<'_, B, P> {
             &details,
             &spec,
             project,
-            &thread,
-            me,
+            ThreadRead {
+                thread: &thread,
+                me,
+            },
             snapshot.now,
         )
         .ok_or(LoadFeatureError::NoSuchFeature)

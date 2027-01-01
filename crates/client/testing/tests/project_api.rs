@@ -207,7 +207,6 @@ mod project_api {
             &prose("hello"),
             None,
             &Proposing::default(),
-            None,
         ))
         .unwrap();
         assert_eq!(message.by, plume("one"));
@@ -248,8 +247,10 @@ mod project_api {
                 &plume("one"),
                 &prose(text),
                 None,
-                &Proposing::default(),
-                Some(&settling),
+                &Proposing {
+                    settling: Some(settling.clone()),
+                    ..Proposing::default()
+                },
             ))
         };
 
@@ -289,7 +290,6 @@ mod project_api {
             &prose("no"),
             None,
             &Proposing::default(),
-            None,
         ));
         match answered {
             Err(ProjectApiError::NotHeld { by }) => assert_eq!(by, Some(plume("one"))),
@@ -349,6 +349,7 @@ mod project_api {
                 issues: BTreeSet::new(),
                 priority: false,
             }],
+            settling: None,
         }
     }
 
@@ -374,7 +375,6 @@ mod project_api {
             &prose("ok"),
             None,
             proposing,
-            None,
         ))
         .map(|_| ())
     }

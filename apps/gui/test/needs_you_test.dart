@@ -104,17 +104,9 @@ class TwoProjects extends FakeProjectDesk {
     String project,
     String? work,
     String text,
-    List<ImageDto> images, {
-    String? question,
-  }) async {
-    calls.add('say $project $work [$question] $text');
-    works[project] = [
-      for (final open in works[project]!)
-        threadOn(open.id, open.label, [
-          for (final waiting in open.waiting)
-            if (waiting.questionId != question) waiting,
-        ]),
-    ];
+    List<ImageDto> images,
+  ) async {
+    calls.add('say $project $work $text');
     return null;
   }
 }
@@ -223,9 +215,8 @@ void main() {
     expect(find.text('Plumage, Plume status'), findsOneWidget);
   });
 
-  testWidgets('choosing one opens its thread and answering it clears it', (
-    tester,
-  ) async {
+  testWidgets('choosing one opens its thread, and a reply there leaves the '
+      'question to be talked through', (tester) async {
     final desk = TwoProjects();
     await opened(tester, desk);
 
@@ -245,19 +236,8 @@ void main() {
     await tester.testTextInput.receiveAction(TextInputAction.send);
     await tester.pumpAndSettle();
 
-    expect(
-      desk.calls,
-      contains('say plumage plume-status [status-q1] Nothing.'),
-    );
-    expect(find.byKey(const Key('needs-status-q1')), findsNothing);
-    expect(find.byKey(const Key('needs-panes-q1')), findsOneWidget);
-    expect(
-      find.descendant(
-        of: find.byKey(const Key('needs-you')),
-        matching: find.text('3'),
-      ),
-      findsOneWidget,
-    );
+    expect(desk.calls, contains('say plumage plume-status Nothing.'));
+    expect(find.byKey(const Key('needs-status-q1')), findsOneWidget);
   });
 
   testWidgets('Needs you stays on screen while a chosen thread loads', (

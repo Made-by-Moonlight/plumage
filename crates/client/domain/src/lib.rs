@@ -48,6 +48,7 @@ pub use detail::{
 };
 pub use feature_page::{
     EventAnswer, EventChoice, EventKind, FeatureEvent, FeatureLine, FeaturePage, Happened, LeftOut,
+    ThreadRead,
 };
 pub use feature_talk::{
     Asked, AskedKind, FeatureTalk, FeatureThread, Pin, PullLink, Speaker, TalkLine, WaitingOnPerson,
