@@ -1,4 +1,7 @@
-use plumage_client_domain::{BoardWork, Card, KnownFact, OpenThread, knowing, standing_line};
+use plumage_client_domain::{
+    BoardWork, Card, ItemDetail, KnownFact, OpenThread, WaitingOnPerson, family_names, knowing,
+    standing_line,
+};
 use plumage_kernel::{BrainEntry, RepoName};
 
 use crate::{BoardApi, BrainApi, BrainBriefQuery, OpenWork, ProjectApi, WorkBrief};
@@ -36,6 +39,32 @@ impl<B: BrainApi + BoardApi, P: ProjectApi> DesignerContext<'_, B, P> {
             text: knowing(&facts, &standing),
             seen,
         }
+    }
+
+    /// What waits on the person about each item of the thread: its question, approval or work
+    /// builders gave back, with what the builders handed over. Left out when the board cannot be
+    /// read.
+    pub async fn waiting(&self, brief: &WorkBrief) -> Vec<WaitingOnPerson> {
+        let Ok(snapshot) = self.brain.snapshot().await else {
+            return Vec::new();
+        };
+        let mut waiting = Vec::new();
+        for item in &brief.items {
+            let mut details: Vec<ItemDetail> = Vec::new();
+            for member in family_names(&snapshot.cards, &item.name) {
+                if let Ok(detail) = self.brain.detail(&member).await {
+                    details.push(detail);
+                }
+            }
+            let Some(top) = details.iter().find(|detail| detail.card.name == item.name) else {
+                continue;
+            };
+            let members: Vec<&ItemDetail> = details.iter().collect();
+            if let Some(found) = WaitingOnPerson::of(top, &members) {
+                waiting.push(found);
+            }
+        }
+        waiting
     }
 
     async fn entries(&self, brief: &WorkBrief, repos: &[RepoName]) -> Vec<BrainEntry> {

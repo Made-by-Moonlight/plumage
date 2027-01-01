@@ -3,14 +3,14 @@ use plumage_backend_domain::{
     propose,
 };
 use plumage_kernel::{
-    ChatFiling, ChatMessage, Design, DesignVersion, Fault, PlumeName, ProjectId, Prose, Work,
-    WorkId, WorkIdeas,
+    ChatFiling, ChatMessage, Design, DesignVersion, Fault, PlumeName, ProjectId, Prose, Settling,
+    ToldBuilder, Work, WorkId, WorkIdeas,
 };
 
 use crate::chat_ideas::on_board;
 use crate::{
     ChatStore, ChatWriteError, Clock, IdeasWrite, ItemStore, ItemStoreError, MAX_ATTEMPTS,
-    UsageStore,
+    PresenceStore, SettleInChat, SettleInChatError, SpecStore, UsageStore,
     following::{design_drawn, designs_awaiting},
     work_ideas,
 };
@@ -31,6 +31,8 @@ pub enum AnswerInChatError {
     AlreadyFiled,
     #[error("the proposal cannot be kept: {0}")]
     BadProposal(ProposeError),
+    #[error("what waited on a person was not settled: {0}")]
+    NotSettled(#[source] SettleInChatError),
     #[error("others kept writing in this work; try again")]
     Contended,
     #[error("the chat is unavailable")]
@@ -55,6 +57,9 @@ pub struct Reply<'a> {
     /// Pages the answer attaches. Each is kept unchanged as the next version of the design of its
     /// name, with the answer, or none of them and no answer is kept.
     pub designs: Vec<Design>,
+    /// What the person decided, settled with the answer: the answer keeps what the builder was
+    /// told. Nothing is written if it cannot be settled.
+    pub settling: Option<&'a Settling>,
 }
 
 /// An answer that was kept, and the design versions it made.
@@ -64,7 +69,11 @@ pub struct Answered {
     pub designs: Vec<DesignVersion>,
 }
 
-impl<S: ChatStore + ItemStore + UsageStore, C: Clock> AnswerInChat<'_, S, C> {
+impl<S, C> AnswerInChat<'_, S, C>
+where
+    S: ChatStore + ItemStore + UsageStore + SpecStore + PresenceStore,
+    C: Clock,
+{
     pub async fn run(
         &self,
         plume: &PlumeName,
@@ -79,6 +88,7 @@ impl<S: ChatStore + ItemStore + UsageStore, C: Clock> AnswerInChat<'_, S, C> {
             filing,
             proposed,
             designs: Vec::new(),
+            settling: None,
         };
         self.run_reply(plume, project, work, &reply)
             .await
@@ -110,12 +120,25 @@ impl<S: ChatStore + ItemStore + UsageStore, C: Clock> AnswerInChat<'_, S, C> {
         if let Some(proposed) = proposed {
             self.keep_proposal(plume, project, work, proposed).await?;
         }
+        if let Some(settling) = reply.settling {
+            SettleInChat {
+                store: self.store,
+                clock: self.clock,
+            }
+            .run(plume, project, work, settling)
+            .await
+            .map_err(AnswerInChatError::NotSettled)?;
+        }
         let message = ChatMessage {
             work: work.clone(),
             by: plume.clone(),
             at: self.clock.now(),
             text: text.clone(),
             images: Vec::new(),
+            told: reply.settling.map(|settling| ToldBuilder {
+                decided: settling.decided.clone(),
+                told: settling.told.clone(),
+            }),
         };
         let awaiting = designs_awaiting(self.store, project)
             .await

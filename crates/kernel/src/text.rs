@@ -382,6 +382,13 @@ impl Prose {
 }
 
 impl Prose {
+    /// A designer's answer whose decision could not be settled, saying why, so the person knows
+    /// nothing went on yet. The answer alone when both would be too long.
+    pub fn unsettled(answer: &Self, why: &str) -> Self {
+        Self::parse(&format!("{answer}\n\nNothing is settled yet: {why}."))
+            .unwrap_or_else(|_too_long| answer.clone())
+    }
+
     /// For work handed in with no change of its own, because the default branch already makes its
     /// outcome true: what is true, and the evidence for it, each shortened to fit.
     pub fn delivered_by_main(summary: &Prose, evidence: &Prose) -> Self {

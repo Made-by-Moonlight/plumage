@@ -61,6 +61,7 @@ mod chat {
             at: UnixMillis::new(2),
             text: Prose::parse("hello").unwrap(),
             images: Vec::new(),
+            told: None,
         };
 
         assert!(matches!(

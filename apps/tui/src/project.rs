@@ -1284,6 +1284,7 @@ mod tests {
             at: UnixMillis::new(90_000),
             text: text.parse().unwrap(),
             images: Vec::new(),
+            told: None,
         }
     }
 

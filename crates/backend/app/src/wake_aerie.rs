@@ -410,6 +410,7 @@ impl<S: AerieStore + ChatStore + ItemStore + UsageStore, C: Clock> WakeAerie<'_,
                         at,
                         text: text.clone(),
                         images: Vec::new(),
+                        told: None,
                     };
                     return self
                         .store

@@ -53,6 +53,18 @@ impl Placed {
                     }
                 }
             }
+            for work in &shown {
+                let named = ItemName::from_work(&work.id);
+                let own = items.get(&named).is_some_and(|item| {
+                    item.links.decided_in.is_none()
+                        && item.links.project.as_ref() == Some(&project.id)
+                });
+                if own {
+                    sent_from
+                        .entry(named)
+                        .or_insert_with(|| (project.id.clone(), work.id.clone()));
+                }
+            }
             for work in shown {
                 if let Some(question) = work.waiting {
                     waited_on.insert(question, (project.id.clone(), work.id));

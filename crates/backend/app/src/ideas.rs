@@ -246,8 +246,7 @@ fn said(error: SayInProjectError) -> SyncIdeasError {
         SayInProjectError::Unavailable(fault) => SyncIdeasError::Unavailable(fault),
         error @ (SayInProjectError::UnknownProject
         | SayInProjectError::UnknownWork
-        | SayInProjectError::Archived
-        | SayInProjectError::TooLongToAnswer(_)) => SyncIdeasError::Unavailable(Fault::new(error)),
+        | SayInProjectError::Archived) => SyncIdeasError::Unavailable(Fault::new(error)),
     }
 }
 

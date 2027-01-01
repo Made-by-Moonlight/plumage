@@ -153,6 +153,7 @@ fn design_unread(error: ProjectApiError) -> BoardApiError {
         | ProjectApiError::ProposalRefused(_)
         | ProjectApiError::AerieTurnedOff { .. }
         | ProjectApiError::WorkWaitLoop(_)
+        | ProjectApiError::NotSettled(_)
         | ProjectApiError::NotAPerson { .. }
         | ProjectApiError::Contended
         | ProjectApiError::NotHeld { .. }

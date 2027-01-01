@@ -1,5 +1,5 @@
-use plumage_client_domain::{FeaturePage, ItemDetail, Thread, family_names};
-use plumage_kernel::{Fault, ItemKind, ItemName, ProjectId, Spec};
+use plumage_client_domain::{FeaturePage, FeatureThread, ItemDetail, Thread, family_names};
+use plumage_kernel::{ChatMessage, Fault, ItemKind, ItemName, PlumeName, ProjectId, Spec};
 
 use crate::atlas::{Trouble, board_trouble};
 use crate::{BoardApi, BoardApiError, ProjectApi, UnderWayActions};
@@ -17,14 +17,19 @@ pub enum LoadFeatureError {
     NoSuchFeature,
 }
 
-/// One feature's page: what it is, why, its timeline, and its spec with what changed each line.
+/// One feature's page: what it is, why, its timeline, its spec with what changed each line, and
+/// its thread of the project's chat, read as `me` reads it.
 pub struct FeaturePageActions<'a, B, P> {
     pub board: &'a B,
     pub projects: &'a P,
 }
 
 impl<B: BoardApi, P: ProjectApi> FeaturePageActions<'_, B, P> {
-    pub async fn load(&self, name: &ItemName) -> Result<FeaturePage, LoadFeatureError> {
+    pub async fn load(
+        &self,
+        name: &ItemName,
+        me: &PlumeName,
+    ) -> Result<FeaturePage, LoadFeatureError> {
         let snapshot = self.board.snapshot().await.map_err(failed)?;
         let is_feature = snapshot
             .cards
@@ -46,12 +51,15 @@ impl<B: BoardApi, P: ProjectApi> FeaturePageActions<'_, B, P> {
             .title_of(own.and_then(|card| card.project.as_ref()))
             .await;
         let spec = self.spec_of(own.and_then(Thread::of)).await;
+        let thread = self.thread_of(own.and_then(FeatureThread::of)).await;
         FeaturePage::of(
             name,
             &snapshot.cards,
             &details,
             &spec,
             project,
+            &thread,
+            me,
             snapshot.now,
         )
         .ok_or(LoadFeatureError::NoSuchFeature)
@@ -66,6 +74,17 @@ impl<B: BoardApi, P: ProjectApi> FeaturePageActions<'_, B, P> {
         .homes()
         .await;
         homes.get(project).map(|home| home.title.clone())
+    }
+
+    async fn thread_of(&self, thread: Option<FeatureThread>) -> Vec<ChatMessage> {
+        let Some(thread) = thread else {
+            return Vec::new();
+        };
+        self.projects
+            .read_project(&thread.project, Some(&thread.work), false)
+            .await
+            .map(|view| view.messages)
+            .unwrap_or_default()
     }
 
     async fn spec_of(&self, thread: Option<Thread>) -> Spec {

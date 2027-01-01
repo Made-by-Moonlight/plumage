@@ -42,9 +42,8 @@ abstract interface class ProjectDesk {
     String project,
     String? work,
     String text,
-    List<ImageDto> images, {
-    String? question,
-  });
+    List<ImageDto> images,
+  );
   Future<ProjectFailure?> checkImage(ImageDto image);
   Future<ProjectFailure?> removeWork(String project, String work);
   Future<ProjectFailure?> signOffDesign(
@@ -733,9 +732,6 @@ class _ProjectScreenState extends State<ProjectScreen> {
         work.id,
         text,
         toSend,
-        question: work.waiting.any((q) => q.questionId == focusedQuestion)
-            ? focusedQuestion
-            : null,
       ),
     );
     if (refused == null && mounted) {
@@ -1651,7 +1647,7 @@ class ThreadPane extends StatelessWidget {
           hint: work.archived
               ? 'Archived work: bring it back to write in it'
               : work.waiting.isNotEmpty
-              ? 'Reply to answer the question'
+              ? 'Ask, disagree or decide'
               : 'Reply in ${work.label}',
           onSend: onSend,
         ),

@@ -9,8 +9,8 @@ use plumage_client_domain::{CardState, ItemDetail};
 use plumage_kernel::{
     BrainEntry, BranchName, ChatFiling, CommitId, Craft, Decision, DesignWait, EntryName, ItemName,
     KeptDesign, Line, PlumeName, Prose, Question, QuestionId, ReleaseReason, Remark, RepoName,
-    Results, ResultsError, Settled, Stage as QuestionStage, Statement, Tag, UnixMillis, Verdict,
-    WorkId,
+    Results, ResultsError, Settled, Settling, Stage as QuestionStage, Statement, Tag, UnixMillis,
+    Verdict, WorkId,
 };
 
 use super::assignment::{Assignment, Beginning, Finished, Job, Parent, ReadCheckout, SignedDesign};
@@ -24,7 +24,7 @@ use crate::{
     Leftovers, LoadBoardError, Needed, Opening, Place, PrepareError, Prepared, ProgramFinder,
     ProgressNote, Proposing, ReachError, ReadOrder, RepoSource, ReportStatusError, ResumeError,
     ReviewError, ReviewOrder, SaveError, SaveProgressError, SavedKind, SavedWork, ShowItemError,
-    SplitItemError, Splitting, StartFrom, StatusSaid, Submission, SubmitItemError,
+    SplitItemError, Splitting, StartFrom, StatusSaid, Submission, SubmitItemError, WaitingOnPerson,
     WithdrawQuestionError, WorkBrief, WorkOrder, Workspaces, full_reason,
 };
 
@@ -128,6 +128,8 @@ pub enum Standing {
         /// Where a message written without naming work goes, before the answer is written there.
         filing: Option<ChatFiling>,
         proposing: Box<Proposing>,
+        /// What the person decided, settled when the answer is written.
+        settling: Option<Box<Settling>>,
     },
 }
 
@@ -530,6 +532,8 @@ pub struct AgentSession<B, W> {
     /// Set for a designer's session that answers in the chat of one piece of work.
     pub(super) chatting: Option<Box<WorkBrief>>,
     pub(super) known: String,
+    /// What waits on the person about the items of the thread a designer answers in.
+    pub(super) waiting: Vec<WaitingOnPerson>,
     /// How current the folder a designer reads is.
     pub(super) freshness: Freshness,
     /// Tells a command a designer proposes as a check from a sentence. Unset, nothing is refused.
@@ -577,6 +581,7 @@ impl<B: BoardApi, W: Workspaces> AgentSession<B, W> {
             watch: None,
             seen_entries: BTreeMap::new(),
             known: String::new(),
+            waiting: Vec::new(),
         })
     }
 
@@ -602,7 +607,16 @@ impl<B: BoardApi, W: Workspaces> AgentSession<B, W> {
             watch: None,
             seen_entries: BTreeMap::new(),
             known: String::new(),
+            waiting: Vec::new(),
         }
+    }
+
+    /// Gives a designer's session what waits on the person about the items of its thread: each
+    /// question, approval or work builders gave back, with what the builders handed over.
+    #[must_use]
+    pub fn waiting_on_person(mut self, waiting: Vec<WaitingOnPerson>) -> Self {
+        self.waiting = waiting;
+        self
     }
 
     /// Gives a designer's session what Plumage knows that fits the message and the project.

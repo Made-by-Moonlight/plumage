@@ -130,6 +130,7 @@ mod designer_chat {
                 &prose("Hi."),
                 None,
                 &Proposing::default(),
+                None,
             )
             .await
             .unwrap();
@@ -141,7 +142,8 @@ mod designer_chat {
                 &plume("kite"),
                 &prose("Again."),
                 None,
-                &Proposing::default()
+                &Proposing::default(),
+                None,
             )
             .await,
             Err(ProjectApiError::NotHeld { by: None })
@@ -216,7 +218,8 @@ mod designer_chat {
                 &plume("kite"),
                 &prose("x"),
                 None,
-                &Proposing::default()
+                &Proposing::default(),
+                None,
             )
             .await,
             Err(ProjectApiError::UnknownWork)
@@ -271,6 +274,7 @@ mod designer_chat {
                 ruling: None,
                 drafts: Vec::new(),
                 filing: Some(ChatFiling::New(Title::parse("Tomatoes").unwrap())),
+                settling: None,
             }))
             .await
         else {
@@ -281,6 +285,7 @@ mod designer_chat {
             text,
             filing,
             proposing,
+            settling: _,
         } = session.standing()
         else {
             panic!("the session answered");
@@ -293,6 +298,7 @@ mod designer_chat {
                 &text,
                 filing.as_ref(),
                 &proposing,
+                None,
             )
             .await
             .unwrap();
@@ -346,6 +352,7 @@ mod designer_chat {
                 &prose("Soon."),
                 Some(&ChatFiling::New(Title::parse("Tui talk").unwrap())),
                 &Proposing::default(),
+                None,
             )
             .await
             .unwrap();
@@ -405,6 +412,7 @@ mod designer_chat {
             &prose("Soon."),
             Some(&ChatFiling::New(Title::parse("Tui talk").unwrap())),
             &Proposing::default(),
+            None,
         )
         .await
         .unwrap();
@@ -473,6 +481,7 @@ mod designer_chat {
                 &prose("Not yet."),
                 Some(&ChatFiling::New(Title::parse("tui").unwrap())),
                 &Proposing::default(),
+                None,
             )
             .await
             .unwrap();
@@ -504,6 +513,7 @@ mod designer_chat {
                 &prose("Soon."),
                 Some(&ChatFiling::New(Title::parse("Store").unwrap())),
                 &Proposing::default(),
+                None,
             )
             .await;
         assert!(matches!(moved, Err(ProjectApiError::InvalidFields(_))));
@@ -582,6 +592,7 @@ mod designer_chat {
                 ruling: proposing.ruling.clone(),
                 drafts: proposing.drafts.clone(),
                 filing: Some(ChatFiling::New(Title::parse("Tomatoes").unwrap())),
+                settling: None,
             }))
             .await
         else {
@@ -592,6 +603,7 @@ mod designer_chat {
             text,
             filing,
             proposing,
+            settling: _,
         } = session.standing()
         else {
             panic!("the session answered");
@@ -603,6 +615,7 @@ mod designer_chat {
             &text,
             filing.as_ref(),
             &proposing,
+            None,
         )
         .await
         .unwrap();
@@ -713,6 +726,7 @@ mod designer_chat {
                 &prose("Yes."),
                 Some(&ChatFiling::New(Title::parse("Tomatoes").unwrap())),
                 &proposing(None),
+                None,
             )
             .await;
         assert!(matches!(refused, Err(ProjectApiError::ProposalRefused(_))));

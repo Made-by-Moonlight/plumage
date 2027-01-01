@@ -6,8 +6,8 @@ use plumage_kernel::{
     Awaited, ChatImage, ChatMessage, ChatProposal, CheckCommand, Decision, DecisionId, Design,
     DesignPreview, DraftItem, Gate, GateChange, GateKind, GateRecord, Handled, ItemName, Line,
     MergeGates, Micros, Outcome, PlumeName, Preview, PreviewFailure, Previewed, Project, ProjectId,
-    Prose, QuestionId, Recorded, ReplyHold, RepoName, Ruling, SentItem, SignOff, Title, UnixMillis,
-    Work, WorkId, WorkIdeas, WorkState,
+    Prose, QuestionId, Recorded, ReplyHold, RepoName, Ruling, SentItem, SignOff, Title,
+    ToldBuilder, UnixMillis, Work, WorkId, WorkIdeas, WorkState,
 };
 
 pub use crate::item_store_contract::Breach;
@@ -53,6 +53,7 @@ fn said(work: &str, at: i64, text: &str) -> Result<ChatMessage, Breach> {
         at: UnixMillis::new(at),
         text: valid(Prose::parse(text))?,
         images: Vec::new(),
+        told: None,
     })
 }
 
@@ -178,6 +179,37 @@ async fn files_messages_under_work<S: ChatStore>(store: &S) -> Result<(), Breach
         check,
         &lost,
     )
+}
+
+async fn keeps_what_the_builder_was_told<S: ChatStore>(store: &S) -> Result<(), Breach> {
+    let check = "keeps what a settling answer told the builder, and nothing on other messages";
+    let plumage = project_id("told")?;
+    must(store.add_project(&project("told", 1)?).await, check)?;
+    must(store.add_work(&work("told", "tickets")?).await, check)?;
+    let settled = ChatMessage {
+        told: Some(ToldBuilder {
+            decided: valid(Line::parse("Both kinds of ticket give a reason"))?,
+            told: valid(Prose::parse(
+                "Both give a reason, because one sat silent for days.",
+            ))?,
+        }),
+        ..said("tickets", 2, "wren is carrying on.")?
+    };
+    must(
+        store
+            .file_message(&plumage, &said("tickets", 1, "Yes, both.")?)
+            .await,
+        check,
+    )?;
+    must(store.file_message(&plumage, &settled).await, check)?;
+
+    let kept = must(store.chat_messages(&plumage, None).await, check)?;
+    ensure(
+        kept.first().is_some_and(|plain| plain.told.is_none()) && kept.get(1) == Some(&settled),
+        check,
+        &kept,
+    )?;
+    must(store.remove_project(&plumage).await, check)
 }
 
 async fn keeps_pictures_with_their_message<S: ChatStore>(store: &S) -> Result<(), Breach> {
@@ -1193,6 +1225,7 @@ pub async fn run<S: ChatStore + ItemStore>(store: &S) -> Result<(), Breach> {
     keeps_work_in_the_order_it_was_added(store).await?;
     files_messages_under_work(store).await?;
     keeps_pictures_with_their_message(store).await?;
+    keeps_what_the_builder_was_told(store).await?;
     keeps_every_version_of_a_design(store).await?;
     keeps_a_preview_for_each_version_of_a_design(store).await?;
     keeps_one_sign_off_for_each_design(store).await?;

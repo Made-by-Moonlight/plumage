@@ -8,9 +8,10 @@ use plumage_kernel::{
     ChatMessage, ChatProposal, CheckCommand, DesignPreview, DesignVersion, DraftItem, Fault,
     FeatureItem, GateChange, GateRecord, Given, Giver, Handled, IdeaHost, IdeaLevel, ItemName,
     KeptDesign, Line, MergeGates, NamedWork, Outcome, PlumeName, Preview, PreviewFailure,
-    Previewed, Project, ProjectId, ProposalId, Prose, QuestionId, RepoName, SentItem, Settlement,
+    Previewed, Project, ProjectId, ProposalId, Prose, RepoName, SentItem, Settlement, Settling,
     SignOff, Spec, SpecCause, SpecLine, SpecLineId, SpecWording, Suspension, Title, Told,
-    TrackerName, UnixMillis, Work, WorkId, WorkIdeas, WorkRef, WorkState, WorkWait, WorkWaits,
+    ToldBuilder, TrackerName, UnixMillis, Work, WorkId, WorkIdeas, WorkRef, WorkState, WorkWait,
+    WorkWaits,
 };
 use plumage_protocol::brain::v1::FeatureItem as BrainFeatureItem;
 use plumage_protocol::project::v1 as pb;
@@ -436,6 +437,16 @@ fn message(sent: &pb::ChatMessage) -> Result<ChatMessage, WireError> {
             .map(|picture| ChatImage::parse(&picture.name, picture.data.clone()))
             .collect::<Result<_, _>>()
             .map_err(WireError::Image)?,
+        told: sent
+            .told
+            .as_ref()
+            .map(|told| {
+                Ok::<_, WireError>(ToldBuilder {
+                    decided: wire::line("message.told.decided", &told.decided)?,
+                    told: prose("message.told.told", &told.told)?,
+                })
+            })
+            .transpose()?,
     })
 }
 
@@ -627,20 +638,7 @@ impl ProjectApi for GrpcBoardApi {
         said: &Prose,
         images: &[ChatImage],
     ) -> Result<ChatMessage, ProjectApiError> {
-        self.say(project, work, by, said, images, None).await
-    }
-
-    async fn reply_in_project(
-        &self,
-        project: &ProjectId,
-        work: &WorkId,
-        by: &PlumeName,
-        said: &Prose,
-        images: &[ChatImage],
-        question: Option<&QuestionId>,
-    ) -> Result<ChatMessage, ProjectApiError> {
-        self.say(project, Some(work), by, said, images, question)
-            .await
+        self.say(project, work, by, said, images).await
     }
 
     async fn list_projects(&self, archived: bool) -> Result<ProjectList, ProjectApiError> {
@@ -939,6 +937,7 @@ impl ProjectApi for GrpcBoardApi {
         text: &Prose,
         filing: Option<&ChatFiling>,
         proposing: &Proposing,
+        settling: Option<&Settling>,
     ) -> Result<ChatMessage, ProjectApiError> {
         let carries_ruling = proposing.ruling.is_some();
         let file_under = filing.map(|filing| match filing {
@@ -962,6 +961,12 @@ impl ProjectApi for GrpcBoardApi {
                     .map(|draft| chat_draft_request(draft, carries_ruling))
                     .collect(),
                 designs: Vec::new(),
+                settling: settling.map(|settling| pb::Settling {
+                    item: settling.item.to_string(),
+                    decided: settling.decided.to_string(),
+                    told: settling.told.to_string(),
+                    lines: settling.lines.iter().map(ToString::to_string).collect(),
+                }),
             })
             .await
             .map_err(into_project_error)?
@@ -1503,7 +1508,6 @@ impl GrpcBoardApi {
         by: &PlumeName,
         said: &Prose,
         images: &[ChatImage],
-        question: Option<&QuestionId>,
     ) -> Result<ChatMessage, ProjectApiError> {
         let response = self
             .project
@@ -1514,7 +1518,6 @@ impl GrpcBoardApi {
                 by: by.to_string(),
                 text: said.to_string(),
                 images: images.iter().map(wire_image).collect(),
-                question: question.map_or_else(Default::default, ToString::to_string),
             })
             .await
             .map_err(into_project_error)?

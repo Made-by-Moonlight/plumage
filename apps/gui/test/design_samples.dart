@@ -1051,7 +1051,165 @@ const pieceDesign = PieceDto(
   ],
 );
 
-FeaturePageDto designFeaturePage() => FeaturePageDto(
+enum TalkState { asked, talking, settled, givenBack, approval, quiet }
+
+const _talkQuestion =
+    'Should tickets with no repo, or a repo no computer has, give a reason '
+    'too?';
+
+List<StretchDto> _talkSpans(List<(StepKindDto, int, int)> spans) => [
+  for (final (kind, from, to) in spans)
+    StretchDto(kind: kind, from: from * 100, to: to * 100),
+];
+
+const _tBuilt = StepKindDto.built;
+const _tGap = StepKindDto.waiting;
+const _tChecked = StepKindDto.checked;
+const _tFixed = StepKindDto.fixed;
+const _tYou = StepKindDto.waitingForPerson;
+
+final _tIdleSpans = [
+  (_tBuilt, 0, 8),
+  (_tGap, 8, 36),
+  (_tBuilt, 36, 42),
+  (_tChecked, 42, 44),
+  (_tGap, 44, 52),
+  (_tFixed, 52, 57),
+  (_tChecked, 57, 58),
+];
+
+FeatureLineDto _tLine(String text, String origin, {bool fresh = false}) =>
+    FeatureLineDto(
+      first: text,
+      now: text,
+      agreedAtStart: origin == 'in the first spec',
+      causedBy: Uint32List(0),
+      origin: origin,
+      fresh: fresh,
+    );
+
+final _tIdleSpec = [
+  _tLine(
+    'Withdrawn work is not listed as open. You can still see it when you ask '
+    'for it.',
+    'in the first spec',
+  ),
+  _tLine(
+    'Work that waits on something withdrawn says so, and asks you what to do.',
+    'in the first spec',
+  ),
+  _tLine(
+    'Every open ticket that nobody can take shows its reason, in the app and '
+    'the terminal.',
+    'in the first spec',
+  ),
+  _tLine(
+    'Waiting on work that is built but not checked: "built, not verified '
+    'yet".',
+    'from a failed check',
+  ),
+];
+
+const _tIdleCame = [
+  HappenedDto(
+    title: 'The first check sent it back',
+    when: 'Fri 22:31, added one line',
+  ),
+  HappenedDto(
+    title: 'You asked, and it was agreed',
+    when: 'Fri 11:47, first spec',
+  ),
+];
+
+TalkLineDto _tSaid(
+  SpeakerDto speaker,
+  String clock,
+  List<String> paragraphs, {
+  String? day,
+  String? told,
+  String? name,
+}) => TalkLineDto(
+  speaker: speaker,
+  name:
+      name ??
+      switch (speaker) {
+        SpeakerDto.person => 'You',
+        SpeakerDto.aerie => 'Aerie',
+        SpeakerDto.plume => 'wren',
+      },
+  clock: clock,
+  day: day,
+  paragraphs: paragraphs,
+  told: told,
+);
+
+final _tAsked = [
+  _tSaid(SpeakerDto.plume, '03:02', [
+    'The goal names only withdrawn work, but the points to check say every '
+        'ticket. These two kinds still show nothing. Should they?',
+  ], day: 'Today'),
+  _tSaid(SpeakerDto.aerie, '03:03', [
+    'Both kinds of ticket sit on the board today without a word. We can pass '
+        'this as it is and do them separately, or add them before it merges.',
+    'I would add them now, as it is the same part of the board. wren has '
+        'stopped until we agree.',
+  ]),
+];
+
+final _tTalking = [
+  ..._tAsked,
+  _tSaid(SpeakerDto.person, '09:10', ['How often does that happen?']),
+  _tSaid(SpeakerDto.aerie, '09:11', [
+    'A ticket without a repo: twice in the last month. A repo that no '
+        'computer has: once.',
+  ]),
+  _tSaid(SpeakerDto.person, '09:14', [
+    'Then only do the first. The other can wait.',
+  ]),
+  _tSaid(SpeakerDto.aerie, '09:15', [
+    'We can. But the other is the ticket that sat for 4 days, the one you '
+        'asked me about. Without it, that exact case stays silent. Leave it '
+        'out anyway?',
+  ]),
+  _tSaid(SpeakerDto.person, '09:17', [
+    'Ah. No, then I want both. What would the ticket say?',
+  ]),
+  _tSaid(SpeakerDto.aerie, '09:18', [
+    '"It names no repo yet, so nobody can start", and "No machine has this '
+        'repo yet" with a link to add it.',
+    'Shall I ask wren to add both, with those words?',
+  ]),
+];
+
+final _tSettled = [
+  ..._tTalking,
+  _tSaid(SpeakerDto.person, '09:20', ['Yes, but say computer, not machine.']),
+  _tSaid(
+    SpeakerDto.aerie,
+    '09:20',
+    ['wren is carrying on. If I got something wrong, say so here.'],
+    told:
+        'Both kinds of ticket give a reason, because the second is the one '
+        'that sat silent for 4 days. They say "It names no repo yet, so '
+        'nobody can start" and "No computer has this repo yet", with a link '
+        'to add it.',
+  ),
+];
+
+PinDto _tNeedsYou(String title, String said) => PinDto(
+  kind: PinKindDto.needsYou,
+  heading: 'Needs you',
+  title: title,
+  said: said,
+);
+
+FeaturePageDto _tIdle({
+  required List<StretchDto> stretches,
+  required PinDto pin,
+  required List<TalkLineDto> talk,
+  List<FeatureLineDto>? lines,
+  List<HappenedDto>? happened,
+}) => FeaturePageDto(
   name: 'idle-tickets',
   title: 'Idle tickets on the board',
   project: 'Plumage',
@@ -1059,205 +1217,244 @@ FeaturePageDto designFeaturePage() => FeaturePageDto(
       'The board lists only work that is really open, and every ticket nobody '
       'can take says why.',
   why:
-      'Half of the 17 open tickets were withdrawn, and one had sat for 4 days '
-      'with no reason given. You asked: "There are a few plumage tickets in '
-      'the board but not being worked on, why is that?"',
-  stretches: const [
-    StretchDto(kind: StepKindDto.built, from: 0, to: 549),
-    StretchDto(kind: StepKindDto.waiting, from: 549, to: 3502),
-    StretchDto(kind: StepKindDto.built, from: 3502, to: 3673),
-    StretchDto(kind: StepKindDto.checked, from: 3673, to: 3708),
-    StretchDto(kind: StepKindDto.waiting, from: 3708, to: 5081),
-    StretchDto(kind: StepKindDto.fixed, from: 5081, to: 5218),
-    StretchDto(kind: StepKindDto.checked, from: 5218, to: 5235),
-    StretchDto(kind: StepKindDto.waitingForPerson, from: 5235, to: 9440),
-    StretchDto(kind: StepKindDto.checked, from: 9440, to: 9458),
-    StretchDto(kind: StepKindDto.waitingForPerson, from: 9458, to: 9499),
-    StretchDto(kind: StepKindDto.waiting, from: 9499, to: 9852),
-    StretchDto(kind: StepKindDto.fixed, from: 9852, to: 9979),
-    StretchDto(kind: StepKindDto.checked, from: 9979, to: 10000),
-  ],
+      'You asked: "There are a few plumage tickets in the board but not being '
+      'worked on, why is that?"',
+  stretches: stretches,
   began: 'Fri 11:47',
-  waited: '12 h waiting for an answer',
-  ended: 'passed Sat 16:55',
-  events: [
-    const FeatureEventDto(
-      number: 1,
-      kind: EventKindDto.agreed,
-      place: 0,
-      title: 'You asked, and it was agreed',
-      when: 'Fri 11:47, in the chat',
-      body:
-          'Three things were promised: withdrawn work leaves the open list, '
-          'work that waits on something withdrawn says so, and every ticket '
-          'nobody can take gives a reason.',
-      choices: [],
-      did: 'First version of the spec',
-    ),
-    const FeatureEventDto(
-      number: 2,
-      kind: EventKindDto.failedCheck,
-      place: 3708,
-      title: 'The first check sent it back',
-      when: 'Fri 22:31, found by kite',
-      body:
-          'A ticket waiting on work that was built but not yet checked still '
-          'showed a tick, as if it could start. The spec had not mentioned '
-          'that case.',
-      choices: [],
-      did: 'Added one line',
-    ),
-    const FeatureEventDto(
-      number: 3,
-      kind: EventKindDto.question,
-      place: 5235,
-      title:
-          'Should tickets with no repo, or a repo no machine serves, give a '
-          'reason too?',
-      when: 'Sat 03:02, asked by wren while checking',
-      body:
-          'The goal named only withdrawn work, but the points to check said '
-          'every ticket. These two cases still showed nothing on the board.',
-      choices: [
-        EventChoiceDto(
-          text: 'Pass it as it is, and track the repo reasons separately',
-          chosen: false,
-        ),
-        EventChoiceDto(text: 'Require both repo reasons now', chosen: true),
-        EventChoiceDto(
-          text: 'Also show withdrawn work in the live terminal',
-          chosen: false,
-        ),
-      ],
-      answer: EventAnswerDto(
-        by: 'Answered by claude, 12 h later',
-        text:
-            'Require both. A ticket with no repo, and one whose repo nobody '
-            'serves, must say so on the board itself. The live terminal is '
-            'not needed.',
-        byAgent: false,
-      ),
-      did: 'Added two lines, left one thing out',
-    ),
-    const FeatureEventDto(
-      number: 4,
-      kind: EventKindDto.question,
-      place: 9499,
-      title: 'What should the next try do differently?',
-      when: 'Sat 15:19, asked after the second failed check',
-      body:
-          'Two tries had failed, so nobody would start a third without '
-          'something new to go on.',
-      choices: [],
-      answer: EventAnswerDto(
-        by: 'Answered by claude, 8 min later',
-        text:
-            'Keep what passed. Give the no-repo reason on the ticket page '
-            'too, and say "being reworked" when work has been sent back. '
-            'Leave out checks that were added early.',
-        byAgent: false,
-      ),
-      did: 'Changed two lines, left one thing out',
-    ),
-    const FeatureEventDto(
-      number: 5,
-      kind: EventKindDto.merged,
-      place: 10000,
-      title: 'The third check passed',
-      when: 'Sat 16:55, checked by wren',
-      body:
-          'The third try did what both answers asked for. The check did not '
-          'mention that one line was built differently.',
-      choices: [],
-      did: 'No change to the spec',
-    ),
-  ],
-  lines: [
-    FeatureLineDto(
-      first:
-          'Withdrawn work is not listed as open. You can still see it when '
-          'you ask for it.',
-      now:
-          'Withdrawn work is not listed as open. You can still see it when '
-          'you ask for it.',
-      agreedAtStart: true,
-      causedBy: Uint32List.fromList([1]),
-    ),
-    FeatureLineDto(
-      first:
-          'Work that waits on something withdrawn says so, and asks you what '
-          'to do.',
-      now:
-          'Work that waits on something withdrawn says so, and asks you what '
-          'to do.',
-      flag:
-          'Built differently: it shows a line on the ticket but does not ask '
-          'you a question. Nobody was asked about this.',
-      agreedAtStart: true,
-      causedBy: Uint32List.fromList([1]),
-    ),
-    FeatureLineDto(
-      first:
-          'Every open ticket that no plume can take shows its reason, in the '
-          'app and the terminal.',
-      now:
-          'Every open ticket that no plume can take shows its reason, in the '
-          'app and the terminal.',
-      agreedAtStart: true,
-      causedBy: Uint32List.fromList([1]),
-    ),
-    FeatureLineDto(
-      first:
-          'Waiting on work that is built but not checked: "built, not '
-          'verified yet".',
-      now:
-          'Waiting on work that is built but not checked: "built, not '
-          'verified yet".',
-      agreedAtStart: false,
-      addedBy: 2,
-      causedBy: Uint32List.fromList([2]),
-    ),
-    FeatureLineDto(
-      first: 'Waiting on work that was sent back: "built, not verified yet".',
-      now: 'Waiting on work that was sent back: "being reworked".',
-      was: 'Waiting on work that was sent back: "built, not verified yet".',
-      agreedAtStart: false,
-      changedBy: 4,
-      causedBy: Uint32List.fromList([4]),
-    ),
-    FeatureLineDto(
-      first:
-          'No repo: "Names no repo, so no plume can take it", on the board '
-          'and on the ticket page.',
-      now:
-          'No repo: "Names no repo, so no plume can take it", on the board '
-          'and on the ticket page.',
-      agreedAtStart: false,
-      addedBy: 3,
-      changedBy: 4,
-      causedBy: Uint32List.fromList([3, 4]),
-    ),
-    FeatureLineDto(
-      first: 'A repo that no machine is serving: the reason names that repo.',
-      now: 'A repo that no machine is serving: the reason names that repo.',
-      agreedAtStart: false,
-      addedBy: 3,
-      causedBy: Uint32List.fromList([3]),
-    ),
-  ],
-  leftOut: const [
-    LeftOutDto(
-      text: 'Showing withdrawn work in the live terminal',
-      decidedIn: 3,
-    ),
-    LeftOutDto(
-      text: 'Checks that were added before their work was finished',
-      decidedIn: 4,
-    ),
-  ],
-  days: const [PieceTickDto(label: 'Sat', place: 4195)],
+  events: const [],
+  lines: lines ?? _tIdleSpec,
+  leftOut: const [],
+  days: const [],
   hasSpec: true,
+  judged: const [],
+  judgedWhy: 'It was started before specs were kept',
+  happened: happened ?? _tIdleCame,
+  pin: pin,
+  talk: talk,
+  thread: const ThreadDto(
+    project: 'plumage',
+    work: 'idle-tickets',
+    title: 'Idle tickets on the board',
+  ),
+  hint: pin.kind == PinKindDto.needsYou
+      ? 'Ask, disagree or decide'
+      : 'Ask about this work, or change something',
 );
+
+FeaturePageDto featureTalkDesign(TalkState state) => switch (state) {
+  TalkState.asked => _tIdle(
+    stretches: _talkSpans([..._tIdleSpans, (_tYou, 58, 100)]),
+    pin: _tNeedsYou(
+      _talkQuestion,
+      'Asked at 03:02. The work has stopped until this is decided.',
+    ),
+    talk: _tAsked,
+  ),
+  TalkState.talking => _tIdle(
+    stretches: _talkSpans([..._tIdleSpans, (_tYou, 58, 100)]),
+    pin: _tNeedsYou(
+      _talkQuestion,
+      'Still open. Nothing is decided until you say so.',
+    ),
+    talk: _tTalking,
+  ),
+  TalkState.settled => _tIdle(
+    stretches: _talkSpans([..._tIdleSpans, (_tYou, 58, 89), (_tBuilt, 89, 100)]),
+    pin: const PinDto(
+      kind: PinKindDto.decided,
+      heading: 'Decided at 09:20',
+      title: 'Both kinds of ticket give a reason',
+      said: 'The work is carrying on. Write here to change it.',
+    ),
+    talk: _tSettled,
+    lines: [
+      ..._tIdleSpec,
+      _tLine(
+        'A ticket with no repo says: "It names no repo yet, so nobody can '
+        'start".',
+        'new, from this conversation',
+        fresh: true,
+      ),
+      _tLine(
+        'A ticket whose repo nobody has says: "No computer has this repo '
+        'yet", with a link to add it.',
+        'new, from this conversation',
+        fresh: true,
+      ),
+    ],
+    happened: [
+      const HappenedDto(
+        title: 'You decided both kinds of ticket give a reason',
+        when: 'Today 09:20, added two lines',
+      ),
+      ..._tIdleCame,
+    ],
+  ),
+  TalkState.quiet => _tIdle(
+    stretches: _talkSpans([..._tIdleSpans, (_tBuilt, 58, 100)]),
+    pin: const PinDto(
+      kind: PinKindDto.calm,
+      heading: '',
+      title: 'Talk about this work',
+      said: 'Nothing waits for you here.',
+    ),
+    talk: [
+      _tSaid(SpeakerDto.aerie, 'Fri 11:52', [
+        'It is agreed and on the board. I will write here if something comes '
+            'up.',
+      ], day: 'Friday'),
+    ],
+  ),
+  TalkState.givenBack => FeaturePageDto(
+    name: 'notes-go',
+    title: 'Notes go away once they no longer hold',
+    project: 'Plumage',
+    what:
+        'Notes about finished or withdrawn work go away, and notes that still '
+        'hold stay.',
+    why:
+        'Finished work is listed as stuck, so you look for a problem that is '
+        'not there.',
+    stretches: _talkSpans([
+      (_tBuilt, 0, 10),
+      (_tGap, 10, 46),
+      (_tBuilt, 46, 56),
+      (_tChecked, 56, 58),
+      (_tYou, 58, 100),
+    ]),
+    began: 'Today 00:39',
+    events: const [],
+    lines: const [],
+    leftOut: const [],
+    days: const [],
+    hasSpec: false,
+    judged: const [
+      'A note about a piece goes once it landed or was withdrawn.',
+      'A note about a failed clean-up goes once a later one went through.',
+      'Notes that say where unsaved work is kept always stay.',
+    ],
+    judgedWhy: 'It was put on the board without a spec',
+    happened: const [
+      HappenedDto(
+        title: 'Given back a second time: newer main could not be fetched',
+        when: 'Today 13:18',
+      ),
+      HappenedDto(
+        title: 'Given back: a test failed that this work had not touched',
+        when: 'Today 01:31',
+      ),
+      HappenedDto(title: 'Put on the board', when: 'Today 00:39'),
+    ],
+    pin: _tNeedsYou(
+      'Two builders gave this back. How should it go on?',
+      'Stopped at 13:18. Nobody starts it again until this is decided.',
+    ),
+    talk: [
+      _tSaid(SpeakerDto.aerie, '13:18', [
+        'The work itself is finished and its checks passed. It cannot merge, '
+            'because main has moved and the builders could not fetch the newer '
+            'version.',
+        'That is a fault in Plumage, not in this work. Its fix is being '
+            'checked now. We can wait for it, or I can have the work redone '
+            'from the newer main.',
+      ], day: 'Today'),
+      _tSaid(SpeakerDto.person, '13:24', ['Do we lose anything by waiting?']),
+      _tSaid(SpeakerDto.aerie, '13:24', [
+        'No. The finished work is saved, and nothing else waits for it. '
+            'Redoing it would cost more and give the same result.',
+      ]),
+      _tSaid(SpeakerDto.person, '13:26', [
+        'And do you need me again after the fix?',
+      ]),
+      _tSaid(SpeakerDto.aerie, '13:26', [
+        'No. I would start it again once the fix is installed, and tell you '
+            'here when it has merged. Shall we do that?',
+      ]),
+    ],
+    thread: const ThreadDto(
+      project: 'plumage',
+      work: 'notes-go',
+      title: 'Notes go away once they no longer hold',
+    ),
+    hint: 'Ask, disagree or decide',
+  ),
+  TalkState.approval => FeaturePageDto(
+    name: 'release-trial',
+    title: 'The release is tried before it goes out',
+    project: 'Plumage',
+    what:
+        'Every release is installed and started on a clean computer before '
+        'anyone gets it.',
+    why: 'Two releases this week installed but did not start.',
+    stretches: _talkSpans([
+      (_tBuilt, 0, 30),
+      (_tChecked, 30, 36),
+      (_tFixed, 36, 46),
+      (_tChecked, 46, 50),
+      (_tYou, 50, 100),
+    ]),
+    began: 'Today 08:12',
+    events: const [],
+    lines: [
+      _tLine(
+        'A release is installed on a clean computer and started there.',
+        'in the first spec',
+      ),
+      _tLine(
+        'A release that does not start is not published, and the chat says '
+        'so.',
+        'in the first spec',
+      ),
+    ],
+    leftOut: const [],
+    days: const [],
+    hasSpec: true,
+    judged: const [],
+    judgedWhy: 'It was started before specs were kept',
+    happened: const [
+      HappenedDto(title: 'The second check passed', when: 'Today 10:48'),
+      HappenedDto(title: 'The first check sent it back', when: 'Today 10:02'),
+      HappenedDto(
+        title: 'You asked, and it was agreed',
+        when: 'Today 08:12, first spec',
+      ),
+    ],
+    pin: const PinDto(
+      kind: PinKindDto.needsYou,
+      heading: 'Needs you',
+      title: 'Approve this before it merges?',
+      said:
+          'It is built and checked. It changes the release steps, and you '
+          'approve those yourself.',
+      link: LinkDto(
+        label: 'Read pull request 412',
+        url: 'https://github.com/made-by-moonlight/plumage/pull/412',
+      ),
+    ),
+    talk: [
+      _tSaid(SpeakerDto.aerie, '10:49', [
+        'This is ready. It adds one step that installs the release and starts '
+            'it. If that fails, nothing is published.',
+        'It makes each release about 4 minutes slower.',
+      ], day: 'Today'),
+      _tSaid(SpeakerDto.person, '11:05', [
+        'What happens if the trial itself breaks?',
+      ]),
+      _tSaid(SpeakerDto.aerie, '11:06', [
+        'Then the release waits, and I say so in the chat. You can still run '
+            'it again from GitHub.',
+        'You approve it on the pull request. If you want it changed first, '
+            'tell me here.',
+      ]),
+    ],
+    thread: const ThreadDto(
+      project: 'plumage',
+      work: 'release-trial',
+      title: 'The release is tried before it goes out',
+    ),
+    hint: 'Ask, disagree or decide',
+  ),
+};
 
 FakeBoardDesk designPiecesDesk() =>
     FakeBoardDesk(pieceList: featurePiecesDesign, onePiece: pieceDesign);

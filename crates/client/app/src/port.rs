@@ -11,7 +11,7 @@ use plumage_kernel::{
     StatusSource, Tag, Title, TokenUsage, UnixMillis, Verdict, VerifyAgainReason, WorkId,
 };
 use plumage_kernel::{
-    CheckCommand, DesignVersion, DesignWait, ItemEdit, KeptDesign, Line, Outcome,
+    CheckCommand, DesignVersion, DesignWait, ItemEdit, KeptDesign, Line, Outcome, Settling,
 };
 
 /// The board as the server last saw it, with the server's own clock.
@@ -649,6 +649,8 @@ pub struct Reply {
     /// For a message a person wrote without naming work: the work it goes under, where the
     /// answer is written.
     pub filing: Option<ChatFiling>,
+    /// What the person decided, once they did: settled with the answer.
+    pub settling: Option<Settling>,
 }
 
 fn needing(items: &[ItemName]) -> String {

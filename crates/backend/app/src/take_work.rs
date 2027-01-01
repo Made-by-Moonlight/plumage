@@ -160,7 +160,7 @@ pub(crate) async fn work_brief<S: ChatStore + ItemStore>(
         .iter()
         .map(|stored| (&stored.item.name, &stored.item))
         .collect();
-    let featured: Vec<FeatureItem> = ideas
+    let mut featured: Vec<FeatureItem> = ideas
         .sent
         .iter()
         .map(|sent| FeatureItem {
@@ -173,6 +173,18 @@ pub(crate) async fn work_brief<S: ChatStore + ItemStore>(
                 }),
         })
         .collect();
+    let own = items.get(&ItemName::from_work(&work.id)).filter(|item| {
+        item.links.decided_in.is_none() && item.links.project.as_ref() == Some(&project.id)
+    });
+    if let Some(item) = own
+        && featured.iter().all(|sent| sent.name != item.name)
+    {
+        featured.push(FeatureItem {
+            name: item.name.clone(),
+            title: item.title.clone(),
+            state: item_state(item),
+        });
+    }
     let decisions = ideas.decisions;
     let mut questions: Vec<Question> = store
         .questions(0)

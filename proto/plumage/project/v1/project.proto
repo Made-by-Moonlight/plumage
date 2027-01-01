@@ -197,6 +197,28 @@ message ChatMessage {
   int64 at_ms = 3;
   string text = 4;
   repeated ChatImage images = 5;
+  // Set on the designer's answer that settled what waited on a person.
+  ToldBuilder told = 6;
+}
+
+// What a person decided in a thread, as the designer passed it on to the builder.
+message ToldBuilder {
+  // The decision in a few words.
+  string decided = 1;
+  // The conclusion and its reasons, as the builder got them.
+  string told = 2;
+}
+
+// The designer settles what waits on a person about one item, once the person decided it.
+message Settling {
+  // The item whose question is answered, or that is let go on.
+  string item = 1;
+  // The decision in a few words.
+  string decided = 2;
+  // The conclusion and its reasons: the answer to the question, or the note for the next builder.
+  string told = 3;
+  // Lines to add to the thread's spec, caused by the answer.
+  repeated string lines = 4;
 }
 
 message OpenWork {
@@ -303,9 +325,8 @@ message SayInProjectRequest {
   string text = 4;
   // At most four, each at most 5 MiB.
   repeated ChatImage images = 5;
-  // Empty: the message answers the oldest question that waits in the thread. Otherwise the one
-  // question it answers, if that still waits there.
-  string question = 6;
+  reserved 6;
+  reserved "question";
 }
 
 message SayInProjectResponse {
@@ -449,6 +470,8 @@ message AnswerChatReplyRequest {
   // Pages to keep with the answer, each unchanged as the next version of the design of its name.
   // If any is refused, nothing is kept and the answer is not written.
   repeated Design designs = 9;
+  // Not set unless the answer settles what waited on a person.
+  Settling settling = 10;
 }
 
 message AnswerChatReplyResponse {

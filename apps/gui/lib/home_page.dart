@@ -296,6 +296,7 @@ class _HomePageState extends State<HomePage> {
       brainDesk: ClientBrainDesk(client: () => client),
       brainRefresh: brainRefresh,
       projectRefresh: brainRefresh,
+      talkRefresh: brainRefresh,
       updatesDesk: const ClientUpdatesDesk(),
       onResume: resumeAll,
       offer: StartOffer(
@@ -416,13 +417,11 @@ class ClientProjectDesk implements ProjectDesk {
     String project,
     String? work,
     String text,
-    List<ImageDto> images, {
-    String? question,
-  }) => call(
+    List<ImageDto> images,
+  ) => call(
     (client) => client.sayInProject(
       project: project,
       work: work,
-      question: question,
       text: text,
       images: images,
     ),

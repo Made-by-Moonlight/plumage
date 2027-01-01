@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use plumage_kernel::{Line, PlumeName, ProjectId, RepoName, WorkId};
+use plumage_kernel::{Line, PlumeName, ProjectId, Prose, RepoName, WorkId};
 
 use super::keeper::{Keeper, Rest, Session, run_report};
 use super::session::{Ending, PROMPT, permissions};
@@ -12,7 +12,7 @@ use crate::{
     Admittance as _, AgentDoor as _, AgentSession, Assignee, Clock as _, CommandAccess,
     DesignerContext, DesignerKnows, Doing, Freshness, HarnessSession as _, Place, ProjectApi as _,
     ProjectApiError, Proposing, Reading, ReadingOrder, RepoSource, RoostPorts, Seat, SessionLaunch,
-    Standing, WorkBrief, Workspaces as _, full_reason,
+    Standing, WaitingOnPerson, WorkBrief, Workspaces as _, full_reason,
 };
 
 impl<P: RoostPorts> Keeper<P> {
@@ -117,6 +117,18 @@ impl<P: RoostPorts> Keeper<P> {
         .await
     }
 
+    async fn waiting_for(&self, brief: &WorkBrief) -> Vec<WaitingOnPerson> {
+        if brief.woken_by_rule() {
+            return Vec::new();
+        }
+        DesignerContext {
+            brain: self.ports.board(),
+            projects: self.ports.projects(),
+        }
+        .waiting(brief)
+        .await
+    }
+
     async fn write_reply(
         &mut self,
         brief: &WorkBrief,
@@ -148,9 +160,11 @@ impl<P: RoostPorts> Keeper<P> {
         let (board, workspaces) = (self.ports.board().clone(), self.ports.workspaces().clone());
         let names: Vec<RepoName> = self.repos().iter().map(|one| one.name.clone()).collect();
         let known = self.known_for(brief, &names).await;
+        let waiting = self.waiting_for(brief).await;
         let session =
             AgentSession::chatting(board, workspaces, seat, folder.clone(), brief.clone())
                 .knowing(known.text)
+                .waiting_on_person(waiting)
                 .seeing(known.seen)
                 .reading(freshness.clone())
                 .checking_with(self.ports.checks().programs(&self.toolchain()));
@@ -236,10 +250,10 @@ impl<P: RoostPorts> Keeper<P> {
                 text,
                 filing,
                 proposing,
+                settling,
             } => {
-                let written = self
-                    .ports
-                    .projects()
+                let projects = self.ports.projects();
+                let mut written = projects
                     .answer_chat_reply(
                         &brief.project.id,
                         &work,
@@ -247,8 +261,23 @@ impl<P: RoostPorts> Keeper<P> {
                         &text,
                         filing.as_ref(),
                         &proposing,
+                        settling.as_deref(),
                     )
                     .await;
+                if let Err(ProjectApiError::NotSettled(why)) = &written {
+                    let unsettled = Prose::unsettled(&text, why);
+                    written = projects
+                        .answer_chat_reply(
+                            &brief.project.id,
+                            &work,
+                            &plume,
+                            &unsettled,
+                            filing.as_ref(),
+                            &proposing,
+                            None,
+                        )
+                        .await;
+                }
                 return match written {
                     Ok(_) => {
                         self.retry.reset();
@@ -298,6 +327,7 @@ impl<P: RoostPorts> Keeper<P> {
                 &text,
                 None,
                 &Proposing::default(),
+                None,
             )
             .await;
         written.map_err(|error| Trouble::server(&error))?;

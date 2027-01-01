@@ -83,21 +83,23 @@ pub use pictures::{DesignPictures, DrawError};
 pub use pieces::PieceActions;
 pub use planned::{AimError, IdeaLevelError, LoadPlannedError, PlannedActions};
 pub use plumage_client_domain::{
-    AerieRow, AerieSwitch, AerieView, Alone, Area, AreaGraph, AreaLink, AskedQuestion, Attention,
-    AwaitedDesign, BoardView, BrainEntry, BrainView, Brief, BrokenPage, CONTEXT_LIMIT, Card,
-    CardLinks, CardState, CheckRun, Checked, ClusterBy, Column, ColumnKind, DEFAULT_HOPS,
-    DecisionGroup, DecisionNode, EntryKind, EventKind, FOCUS_REACH, Feature, FeatureEvent,
-    FeatureLine, FeaturePage, FeaturePieces, Filter as BrainFilter, Focus, Footprint,
-    Found as BrainFound, Freshness as BrainFreshness, GateStop, GaveUp, Graph as BrainGraph,
-    HeldBack, Home, How as BrainHow, IssueReading, IssueText, ItemDetail, Layout as BrainLayout,
-    LeftOut, LineageGraph, LinkedIssue, Links, MOST_HOPS, MoneyError, Neighbour, Overlap,
-    PLUME_PRESENT, Pausing, Piece, PieceLog, PieceRow, PieceSaid, PieceSpan, PieceStep, PieceTick,
-    Pieces, Planned, PlannedFeature, PlannedIdea, PlannedStanding, ProgressEntry, ProjectFeatures,
-    QuestionNode, QuestionsView, ROOST_SILENT, Related, RepoWanted, ReworkLink, Row as BrainRow,
-    RunCost, Said, Scope as BrainScope, Searchable, SessionRef, SharedDesign, ShownStatus, Split,
-    StatusRow, Taking, TimeShare, UnderWay, UnreadIssue, VerificationNode, Weight, WorkNode,
-    WorkResult, age_label, build_graph, date_label, dollars, find_lines, overlap, parse_dollars,
-    price_dollars, read_in_full_hint, span_label, tokens_label, total_text,
+    AerieRow, AerieSwitch, AerieView, Alone, Area, AreaGraph, AreaLink, Asked, AskedKind,
+    AskedQuestion, Attention, AwaitedDesign, BoardView, BrainEntry, BrainView, Brief, BrokenPage,
+    CONTEXT_LIMIT, Card, CardLinks, CardState, CheckRun, Checked, ClusterBy, Column, ColumnKind,
+    DEFAULT_HOPS, DecisionGroup, DecisionNode, EntryKind, EventKind, FOCUS_REACH, Feature,
+    FeatureEvent, FeatureLine, FeaturePage, FeaturePieces, FeatureTalk, FeatureThread,
+    Filter as BrainFilter, Focus, Footprint, Found as BrainFound, Freshness as BrainFreshness,
+    GateStop, GaveUp, Graph as BrainGraph, Happened, HeldBack, Home, How as BrainHow, IssueReading,
+    IssueText, ItemDetail, Layout as BrainLayout, LeftOut, LineageGraph, LinkedIssue, Links,
+    MOST_HOPS, MoneyError, Neighbour, Overlap, PLUME_PRESENT, Pausing, Piece, PieceLog, PieceRow,
+    PieceSaid, PieceSpan, PieceStep, PieceTick, Pieces, Pin as TalkPin, Planned, PlannedFeature,
+    PlannedIdea, PlannedStanding, ProgressEntry, ProjectFeatures, QuestionNode, QuestionsView,
+    ROOST_SILENT, Related, RepoWanted, ReworkLink, Row as BrainRow, RunCost, Said,
+    Scope as BrainScope, Searchable, SessionRef, SharedDesign, ShownStatus, Speaker as TalkSpeaker,
+    Split, StatusRow, Taking, TalkLine, TimeShare, UnderWay, UnreadIssue, VerificationNode,
+    WaitingOnPerson, Weight, WorkNode, WorkResult, age_label, build_graph, date_label, dollars,
+    find_lines, overlap, parse_dollars, price_dollars, read_in_full_hint, span_label, tokens_label,
+    total_text,
 };
 pub use plumes::{PlumeActivity, PlumeRow, PlumesActions, PlumesView};
 pub use port::{

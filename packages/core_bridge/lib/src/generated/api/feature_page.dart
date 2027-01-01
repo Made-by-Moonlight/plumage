@@ -10,8 +10,8 @@ import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 import 'pieces.dart';
 import 'under_way.dart';
 
-// These functions are ignored because they are not marked as `pub`: `event_dto`, `event_kind`, `failed`, `feature_page_dto`, `left_out_dto`, `line_dto`
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`
+// These functions are ignored because they are not marked as `pub`: `asked_said`, `asked_why`, `event_dto`, `event_kind`, `failed`, `feature_page_dto`, `left_out_dto`, `line_dto`, `lowered`, `pin_dto`, `talk_dto`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`
 
 class EventAnswerDto {
   final String by;
@@ -117,6 +117,8 @@ class FeatureLineDto {
   final int? addedBy;
   final int? changedBy;
   final Uint32List causedBy;
+  final String origin;
+  final bool fresh;
 
   const FeatureLineDto({
     required this.first,
@@ -127,6 +129,8 @@ class FeatureLineDto {
     this.addedBy,
     this.changedBy,
     required this.causedBy,
+    required this.origin,
+    required this.fresh,
   });
 
   @override
@@ -138,7 +142,9 @@ class FeatureLineDto {
       agreedAtStart.hashCode ^
       addedBy.hashCode ^
       changedBy.hashCode ^
-      causedBy.hashCode;
+      causedBy.hashCode ^
+      origin.hashCode ^
+      fresh.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -152,7 +158,9 @@ class FeatureLineDto {
           agreedAtStart == other.agreedAtStart &&
           addedBy == other.addedBy &&
           changedBy == other.changedBy &&
-          causedBy == other.causedBy;
+          causedBy == other.causedBy &&
+          origin == other.origin &&
+          fresh == other.fresh;
 }
 
 class FeaturePageDto {
@@ -170,6 +178,13 @@ class FeaturePageDto {
   final List<LeftOutDto> leftOut;
   final List<PieceTickDto> days;
   final bool hasSpec;
+  final List<String> judged;
+  final String judgedWhy;
+  final List<HappenedDto> happened;
+  final PinDto pin;
+  final List<TalkLineDto> talk;
+  final ThreadDto? thread;
+  final String hint;
 
   const FeaturePageDto({
     required this.name,
@@ -186,6 +201,13 @@ class FeaturePageDto {
     required this.leftOut,
     required this.days,
     required this.hasSpec,
+    required this.judged,
+    required this.judgedWhy,
+    required this.happened,
+    required this.pin,
+    required this.talk,
+    this.thread,
+    required this.hint,
   });
 
   @override
@@ -203,7 +225,14 @@ class FeaturePageDto {
       lines.hashCode ^
       leftOut.hashCode ^
       days.hashCode ^
-      hasSpec.hashCode;
+      hasSpec.hashCode ^
+      judged.hashCode ^
+      judgedWhy.hashCode ^
+      happened.hashCode ^
+      pin.hashCode ^
+      talk.hashCode ^
+      thread.hashCode ^
+      hint.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -223,7 +252,14 @@ class FeaturePageDto {
           lines == other.lines &&
           leftOut == other.leftOut &&
           days == other.days &&
-          hasSpec == other.hasSpec;
+          hasSpec == other.hasSpec &&
+          judged == other.judged &&
+          judgedWhy == other.judgedWhy &&
+          happened == other.happened &&
+          pin == other.pin &&
+          talk == other.talk &&
+          thread == other.thread &&
+          hint == other.hint;
 }
 
 class FeaturePageFailure implements FrbException {
@@ -250,6 +286,24 @@ enum FeaturePageProblem {
   noSuchFeature,
 }
 
+class HappenedDto {
+  final String title;
+  final String when;
+
+  const HappenedDto({required this.title, required this.when});
+
+  @override
+  int get hashCode => title.hashCode ^ when.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is HappenedDto &&
+          runtimeType == other.runtimeType &&
+          title == other.title &&
+          when == other.when;
+}
+
 class LeftOutDto {
   final String text;
   final int? decidedIn;
@@ -266,4 +320,128 @@ class LeftOutDto {
           runtimeType == other.runtimeType &&
           text == other.text &&
           decidedIn == other.decidedIn;
+}
+
+class LinkDto {
+  final String label;
+  final String url;
+
+  const LinkDto({required this.label, required this.url});
+
+  @override
+  int get hashCode => label.hashCode ^ url.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is LinkDto &&
+          runtimeType == other.runtimeType &&
+          label == other.label &&
+          url == other.url;
+}
+
+class PinDto {
+  final PinKindDto kind;
+  final String heading;
+  final String title;
+  final String said;
+  final String? why;
+  final LinkDto? link;
+
+  const PinDto({
+    required this.kind,
+    required this.heading,
+    required this.title,
+    required this.said,
+    this.why,
+    this.link,
+  });
+
+  @override
+  int get hashCode =>
+      kind.hashCode ^
+      heading.hashCode ^
+      title.hashCode ^
+      said.hashCode ^
+      why.hashCode ^
+      link.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is PinDto &&
+          runtimeType == other.runtimeType &&
+          kind == other.kind &&
+          heading == other.heading &&
+          title == other.title &&
+          said == other.said &&
+          why == other.why &&
+          link == other.link;
+}
+
+enum PinKindDto { needsYou, decided, calm }
+
+enum SpeakerDto { person, aerie, plume }
+
+class TalkLineDto {
+  final SpeakerDto speaker;
+  final String name;
+  final String clock;
+  final String? day;
+  final List<String> paragraphs;
+  final String? told;
+
+  const TalkLineDto({
+    required this.speaker,
+    required this.name,
+    required this.clock,
+    this.day,
+    required this.paragraphs,
+    this.told,
+  });
+
+  @override
+  int get hashCode =>
+      speaker.hashCode ^
+      name.hashCode ^
+      clock.hashCode ^
+      day.hashCode ^
+      paragraphs.hashCode ^
+      told.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is TalkLineDto &&
+          runtimeType == other.runtimeType &&
+          speaker == other.speaker &&
+          name == other.name &&
+          clock == other.clock &&
+          day == other.day &&
+          paragraphs == other.paragraphs &&
+          told == other.told;
+}
+
+class ThreadDto {
+  final String project;
+  final String work;
+  final String title;
+
+  const ThreadDto({
+    required this.project,
+    required this.work,
+    required this.title,
+  });
+
+  @override
+  int get hashCode => project.hashCode ^ work.hashCode ^ title.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is ThreadDto &&
+          runtimeType == other.runtimeType &&
+          project == other.project &&
+          work == other.work &&
+          title == other.title;
 }

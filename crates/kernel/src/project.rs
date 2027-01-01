@@ -1,6 +1,6 @@
 use crate::{
-    Awaited, Decision, DecisionId, DraftItem, Handled, Line, PlumeName, ProjectId, ProposalId,
-    Prose, QuestionId, Ruling, SentItem, Title, UnixMillis, WorkId,
+    Awaited, Decision, DecisionId, DraftItem, Handled, ItemName, Line, PlumeName, ProjectId,
+    ProposalId, Prose, QuestionId, Ruling, SentItem, Title, UnixMillis, WorkId,
 };
 
 /// What a person is building, with one chat for all of it. It does not fix which repos the work
@@ -66,6 +66,32 @@ pub struct ChatMessage {
     pub text: Prose,
     /// Pictures attached to the message, in the order they were attached.
     pub images: Vec<ChatImage>,
+    /// Set on the designer's answer that settled what waited on a person: what it told the
+    /// builder. The text of the message then says what happens next.
+    pub told: Option<ToldBuilder>,
+}
+
+/// The designer settles what waits on a person about one item, once the person decided it in the
+/// thread: it answers the item's question, or lets the item go on when builders gave it back.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Settling {
+    pub item: ItemName,
+    /// The decision in a few words, as a heading.
+    pub decided: Line,
+    /// The conclusion and its reasons: the answer to the question, or the note the next builder
+    /// gets.
+    pub told: Prose,
+    /// Lines the answer adds to the thread's spec.
+    pub lines: Vec<Line>,
+}
+
+/// What a person decided in a thread, as the designer passed it on to the builder.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ToldBuilder {
+    /// The decision in a few words, as a heading.
+    pub decided: Line,
+    /// The conclusion and its reasons, as the builder got them.
+    pub told: Prose,
 }
 
 /// What a picture is, found from its first bytes and never from its name.
@@ -296,6 +322,7 @@ mod tests {
             at: UnixMillis::new(at),
             text: "hello".parse().unwrap(),
             images: Vec::new(),
+            told: None,
         }
     }
 

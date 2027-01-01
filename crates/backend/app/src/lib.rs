@@ -45,6 +45,7 @@ mod request_context;
 mod save_progress;
 mod say_in_project;
 mod search_brain;
+mod settle_in_chat;
 mod sign_off_design;
 mod signed_designs;
 mod small_differences;
@@ -135,6 +136,7 @@ pub use search_brain::{
     Cached, Embedder, EmbedderError, Found, FoundEntries, FoundEntry, Ranking, SearchBrain,
     SearchBrainError, VectorCache, VectorCacheError,
 };
+pub use settle_in_chat::{SettleInChat, SettleInChatError};
 pub use sign_off_design::{ListSignOffs, ListSignOffsError, SignOffDesign, SignOffDesignError};
 pub use spec::{
     ReadSpec, ReadSpecError, ReportBuiltDifferently, ReportBuiltDifferentlyError, RewriteSpecLine,
