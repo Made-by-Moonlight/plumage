@@ -435,3 +435,21 @@ fn advice_about_a_repo_goes_when_the_repo_is_removed_or_given_another_remote() {
         .unwrap();
     assert_eq!(seen, [1, 0, 1, 0]);
 }
+
+#[test]
+fn a_builder_may_read_the_mirrors_of_its_repo_and_the_repos_it_reads() {
+    let world = World::with_design();
+    world.add_in("a", design(), &[repo()]);
+    world.0.harnesses.every_agent(builder());
+
+    world.doing_after(HOUR);
+
+    let launches = world.0.harnesses.launches();
+    assert_eq!(
+        launches[0].mirrors,
+        [
+            PathBuf::from("/mirrors/design"),
+            PathBuf::from("/mirrors/plumage")
+        ]
+    );
+}

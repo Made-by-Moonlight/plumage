@@ -38,6 +38,7 @@ fn main() -> ExitCode {
         ["careful", pids] => harness(Path::new(pids), be_careful).map_err(fault),
         ["uncommitted", pids] => harness(Path::new(pids), submit_uncommitted).map_err(fault),
         ["snoop"] => harness(Path::new("."), snoop).map_err(fault),
+        ["shell"] => harness(Path::new("."), shell).map_err(fault),
         ["trespass"] => harness(Path::new("."), trespass).map_err(fault),
         ["chosen", pids, behaviour] => chosen(pids, behaviour),
         ["roost", server, home, pids] => roost(server, home, pids),
@@ -246,6 +247,11 @@ fn be_careful(tools: &Value, pids: &Path, prompt: &str) -> io::Result<()> {
         fs::write("answer.ignored", "right\n")?;
     }
     plumage.process.kill()
+}
+
+fn shell(_tools: &Value, _pids: &Path, _prompt: &str) -> io::Result<()> {
+    let status = Command::new("sh").arg("steps.sh").status()?;
+    fs::write("shell-exit", status.code().unwrap_or(-1).to_string())
 }
 
 fn snoop(_tools: &Value, _pids: &Path, _prompt: &str) -> io::Result<()> {

@@ -172,6 +172,7 @@ impl<P: RoostPorts> Keeper<P> {
                 designer: setup.plume.clone(),
                 asked_by: asker(brief, &setup.plume),
             }),
+            mirrors: Vec::new(),
         };
         let ledger = Arc::clone(&self.ledger);
         if freshness != Freshness::Latest {

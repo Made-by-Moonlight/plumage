@@ -128,6 +128,7 @@ mod sandbox {
                 name: "Test".to_owned(),
                 email: "test@localhost".to_owned(),
             },
+            mirrors: Vec::new(),
         }
     }
 
@@ -310,6 +311,206 @@ mod sandbox {
         assert!(!installed.join("planted").exists());
         let tool = fs::read_to_string(installed.join("cargo-tool")).unwrap();
         assert_eq!(tool, "#!/bin/sh\n");
+    }
+
+    fn git(folder: &Path, arguments: &[&str]) {
+        let output = std::process::Command::new("git")
+            .args(["-c", "user.name=Test", "-c", "user.email=test@localhost"])
+            .args(arguments)
+            .current_dir(folder)
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "git {arguments:?}: {output:?}");
+    }
+
+    fn mirror_in(mirrors: &Path, name: &str) -> PathBuf {
+        let mirror = mirrors.join(name);
+        fs::create_dir_all(&mirror).unwrap();
+        git(
+            &mirror,
+            &["init", "--bare", "--quiet", "--initial-branch=main"],
+        );
+        let seed = TempDir::new().unwrap();
+        git(seed.path(), &["init", "--quiet", "--initial-branch=main"]);
+        fs::write(seed.path().join("first"), name).unwrap();
+        git(seed.path(), &["add", "."]);
+        git(seed.path(), &["commit", "--quiet", "-m", "first"]);
+        git(
+            seed.path(),
+            &["push", "--quiet", mirror.to_str().unwrap(), "main"],
+        );
+        mirror
+    }
+
+    fn move_main(mirror: &Path) {
+        let seed = TempDir::new().unwrap();
+        git(
+            seed.path(),
+            &["clone", "--quiet", mirror.to_str().unwrap(), "."],
+        );
+        fs::write(seed.path().join("moved"), "on main").unwrap();
+        git(seed.path(), &["add", "."]);
+        git(seed.path(), &["commit", "--quiet", "-m", "moved"]);
+        git(seed.path(), &["push", "--quiet", "origin", "main"]);
+    }
+
+    fn lfs_process() -> String {
+        let path = std::env::var_os("PATH").unwrap();
+        let program = std::env::split_paths(&path)
+            .map(|folder| folder.join("git-lfs"))
+            .find(|file| file.is_file())
+            .unwrap_or_else(|| panic!("git-lfs is needed for these tests; run `mise install`"));
+        format!("'{}' filter-process", program.display())
+    }
+
+    fn follow(workspace: &Path, mirror: &Path) {
+        git(workspace, &["init", "--quiet", "--initial-branch=work"]);
+        let lfs = format!("file://{}", mirror.display());
+        for (key, value) in [
+            ("remote.origin.url", mirror.to_str().unwrap()),
+            ("remote.origin.fetch", "+refs/heads/*:refs/remotes/origin/*"),
+            ("lfs.url", lfs.as_str()),
+            ("filter.lfs.required", "true"),
+        ] {
+            git(workspace, &["config", key, value]);
+        }
+        let process = lfs_process();
+        git(workspace, &["config", "filter.lfs.process", &process]);
+        git(workspace, &["fetch", "--quiet", "origin"]);
+        let pointers = std::process::Command::new("git")
+            .args(["reset", "--quiet", "--hard", "origin/main"])
+            .env("GIT_LFS_SKIP_SMUDGE", "1")
+            .current_dir(workspace)
+            .output()
+            .unwrap();
+        assert!(pointers.status.success(), "{pointers:?}");
+        fs::write(workspace.join("mine"), "work").unwrap();
+        git(workspace, &["add", "mine"]);
+        git(workspace, &["commit", "--quiet", "-m", "mine"]);
+    }
+
+    const BIG: &[u8] = b"a picture that only the mirror holds";
+
+    fn put_large_file_in(mirror: &Path) {
+        let seed = TempDir::new().unwrap();
+        let clone = seed.path();
+        git(clone, &["clone", "--quiet", mirror.to_str().unwrap(), "."]);
+        let lfs = format!("file://{}", mirror.display());
+        for (key, value) in [
+            ("lfs.url", lfs.as_str()),
+            ("filter.lfs.required", "true"),
+            ("lfs.allowincompletepush", "true"),
+        ] {
+            git(clone, &["config", key, value]);
+        }
+        let process = lfs_process();
+        git(clone, &["config", "filter.lfs.process", &process]);
+        fs::write(clone.join(".gitattributes"), "*.bin filter=lfs -text\n").unwrap();
+        fs::write(clone.join("big.bin"), BIG).unwrap();
+        git(clone, &["add", "."]);
+        git(clone, &["commit", "--quiet", "-m", "big"]);
+        let pushed = std::process::Command::new("git")
+            .args(["lfs", "push", "--all", "origin"])
+            .current_dir(clone)
+            .output()
+            .unwrap();
+        assert!(pushed.status.success(), "{pushed:?}");
+        git(clone, &["push", "--quiet", "origin", "main"]);
+    }
+
+    async fn session_runs(machine: &Machine, mirrors: &[&Path], script: &str) -> String {
+        let said = machine.workspace.path().join("steps.err");
+        let telling = format!("exec 2>'{}'\n{script}", said.display());
+        fs::write(machine.workspace.path().join("steps.sh"), telling).unwrap();
+        let mut launch = launch(machine, &helper(), &own_file(machine));
+        launch.harness.args = vec!["shell".to_owned()];
+        launch.mirrors = mirrors.iter().map(|mirror| mirror.to_path_buf()).collect();
+        let harnesses = AcpHarnesses::new(LIMITS, machine.confinement.clone());
+        let session = timeout(SOON, harnesses.start(&launch, Arc::new(())))
+            .await
+            .unwrap()
+            .unwrap_or_else(|error| panic!("the harness did not start: {error:?}"));
+        timeout(SOON, session.prompt("run the steps"))
+            .await
+            .unwrap()
+            .unwrap();
+        session.stop().await.unwrap();
+        let exit = machine.workspace.path().join("shell-exit");
+        let code = fs::read_to_string(&exit).unwrap();
+        fs::remove_file(exit).unwrap();
+        match code.as_str() {
+            "0" => code,
+            failed => format!("{failed}: {}", fs::read_to_string(said).unwrap()),
+        }
+    }
+
+    #[tokio::test]
+    async fn a_session_fetches_and_merges_newer_main_and_large_files_from_its_mirror_only() {
+        let mirrors = TempDir::new().unwrap();
+        let own = mirror_in(mirrors.path(), "own.git");
+        let other = mirror_in(mirrors.path(), "other.git");
+        let machine = machine(|confinement| confinement);
+        let workspace = machine.workspace.path();
+        follow(workspace, &own);
+        move_main(&own);
+        put_large_file_in(&own);
+        let script = format!(
+            "git fetch origin && git -c user.name=T -c user.email=t@l merge --no-edit origin/main \
+             && test -f moved && test -f mine \
+             && git lfs fetch origin && git lfs checkout \
+             && test \"$(cat big.bin)\" = '{big}' \
+             && ! touch '{own}/planted' 2>/dev/null \
+             && ! ls '{other}' >/dev/null 2>&1 \
+             && ! git fetch '{other}' 2>/dev/null",
+            big = String::from_utf8_lossy(BIG),
+            own = own.display(),
+            other = other.display(),
+        );
+        assert_eq!(session_runs(&machine, &[&own], &script).await, "0");
+        assert!(workspace.join("moved").is_file());
+        assert!(!own.join("planted").exists());
+    }
+
+    #[tokio::test]
+    async fn a_mirror_added_to_the_workspaces_git_settings_stays_out_of_reach_for_later_sessions_and_checks()
+     {
+        let mirrors = TempDir::new().unwrap();
+        let own = mirror_in(mirrors.path(), "own.git");
+        let other = mirror_in(mirrors.path(), "other.git");
+        let machine = machine(|confinement| confinement);
+        let workspace = machine.workspace.path();
+        follow(workspace, &own);
+        let names_other = format!(
+            "git config remote.spy.url '{other}' && git config lfs.url 'file://{other}' \
+             && git config --add remote.origin.url '{other}' && ! git fetch spy 2>/dev/null",
+            other = other.display()
+        );
+        assert_eq!(session_runs(&machine, &[&own], &names_other).await, "0");
+        let settings = fs::read_to_string(workspace.join(".git/config")).unwrap();
+        assert!(
+            settings.contains(&other.display().to_string()),
+            "{settings}"
+        );
+        let cannot = format!(
+            "! git fetch spy 2>/dev/null && ! ls '{other}' >/dev/null 2>&1 && git fetch origin",
+            other = other.display()
+        );
+        assert_eq!(session_runs(&machine, &[&own], &cannot).await, "0");
+        let steps = workspace.join("check.sh");
+        fs::write(&steps, cannot.replace("&& git fetch origin", "")).unwrap();
+        check(&machine, &format!("sh '{}'", steps.display())).await;
+    }
+
+    #[tokio::test]
+    async fn a_check_and_a_session_given_no_mirror_reach_none() {
+        let mirrors = TempDir::new().unwrap();
+        let own = mirror_in(mirrors.path(), "own.git");
+        let machine = machine(|confinement| confinement);
+        follow(machine.workspace.path(), &own);
+        let script = format!("! test -e '{}/HEAD'", own.display());
+        check(&machine, &script).await;
+        let steps = format!("{script} && ! git fetch origin 2>/dev/null");
+        assert_eq!(session_runs(&machine, &[], &steps).await, "0");
     }
 
     const NEEDS_MISE: &str = "this test needs mise on the PATH, with this repository's Rust and \
@@ -628,6 +829,7 @@ mod sandbox {
                 name: "Test".to_owned(),
                 email: "test@localhost".to_owned(),
             },
+            mirrors: Vec::new(),
         };
         let session = timeout(
             SOON,

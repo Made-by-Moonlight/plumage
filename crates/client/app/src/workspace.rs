@@ -704,6 +704,10 @@ pub enum CheckoutError {
 /// A git command that is still running there is given a moment to finish. Stop any other session
 /// first: what it writes during the call could be lost.
 pub trait Workspaces: Send + Sync {
+    /// The folder of the repo's mirror on this machine, which the workspaces of the repo fetch
+    /// from.
+    fn mirror_of(&self, repo: &RepoName) -> PathBuf;
+
     /// Makes the folder ready for a session to start in, and returns its path. Unless the plume
     /// still holds the item in it, what is there is saved, to be reported by the next
     /// [`prepare`](Self::prepare) or [`open_review`](Self::open_review), and the folder then holds

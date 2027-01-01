@@ -50,6 +50,7 @@ mod harnesses {
                 email: "test@localhost".to_owned(),
             },
             command: None,
+            mirrors: Vec::new(),
         }
     }
 

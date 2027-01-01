@@ -97,6 +97,7 @@ impl Harness {
             login_keyring: launch.harness.login_keyring.as_ref(),
             mcp_servers: &launch.mcp_servers,
             command: launch.command.as_ref(),
+            mirrors: &launch.mirrors,
             program,
             arguments: &arguments,
         };
