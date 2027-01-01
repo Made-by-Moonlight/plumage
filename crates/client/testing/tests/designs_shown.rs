@@ -119,6 +119,7 @@ mod designs_shown {
             at: UnixMillis::new(at),
             text: Prose::parse("here").unwrap(),
             images: Vec::new(),
+            told: None,
         };
 
         assert!(shown[0].made_in(&reply(&owl(), 1_000)));

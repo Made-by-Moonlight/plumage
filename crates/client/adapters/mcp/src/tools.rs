@@ -7,7 +7,7 @@ use plumage_client_domain::{Brief, Links};
 use plumage_kernel::{
     ChatFiling, CheckCommand, Choice, Choices, ChoicesError, CommitId, CommitIdError, DecisionId,
     DraftItem, EntryKind, EntryName, Finding, ItemName, Line, NameError, Outcome, Phase,
-    PointResult, Prose, QuestionText, Remark, RepoName, Results, ResultsError, Ruling,
+    PointResult, Prose, QuestionText, Remark, RepoName, Results, ResultsError, Ruling, Settling,
     SmallDifference, Statement, StatusSource, Tag, TextError, Title, TitleError, Verdict, WorkId,
 };
 use rmcp::model::Tool;
@@ -41,6 +41,7 @@ const READS: &str = "reads";
 const DECISION: &str = "decision";
 const DRAFTS: &str = "drafts";
 const FILE_UNDER: &str = "file_under";
+const SETTLED: &str = "settled";
 const VERDICT: &str = "verdict";
 const CHOICES: &str = "choices";
 const POINTS: &str = "points";
@@ -218,6 +219,16 @@ struct ReplyArguments {
     decision: Option<DecisionArgument>,
     drafts: Option<Vec<DraftArgument>>,
     file_under: Option<FileUnderArgument>,
+    settled: Option<SettledArgument>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SettledArgument {
+    item: String,
+    decided: String,
+    told: String,
+    lines: Option<Vec<String>>,
 }
 
 #[derive(Deserialize)]
@@ -424,6 +435,16 @@ fn reply(arguments: ReplyArguments) -> Result<Reply, CallProblem> {
             .map(|draft| proposed_draft(draft, proposes))
             .collect::<Result<_, _>>()?,
         filing: arguments.file_under.map(chat_filing).transpose()?,
+        settling: arguments.settled.map(settling).transpose()?,
+    })
+}
+
+fn settling(settled: SettledArgument) -> Result<Settling, CallProblem> {
+    Ok(Settling {
+        item: name("item", ItemName::parse(&settled.item))?,
+        decided: text("decided", Line::parse(&settled.decided))?,
+        told: prose("told", &settled.told)?,
+        lines: lines("lines", settled.lines, Line::parse)?,
     })
 }
 
@@ -1111,6 +1132,14 @@ fn reply_tool() -> Tool {
                 "Only when your brief says the message starts a thread: \
                  its `title`, a short label, and your answer with it.",
             ),
+            (
+                SETTLED,
+                "Only once the person clearly decided what waits on them about an item: the \
+                 `item`, `decided` (the decision in a few words), `told` (the conclusion and its \
+                 reasons, which the builder gets as the answer or as its next note) and `lines` \
+                 (spec lines the answer adds, only for a question). Its question is answered, or \
+                 work builders gave back goes on. Leave it out while the matter is still open.",
+            ),
         ],
     )
 }
@@ -1284,6 +1313,18 @@ fn field_schema(field: &str, meaning: &str) -> Value {
             "properties": {
                 "title": {"type": "string"},
             },
+            "additionalProperties": false,
+            "description": meaning,
+        }),
+        SETTLED => json!({
+            "type": "object",
+            "properties": {
+                "item": {"type": "string"},
+                "decided": {"type": "string"},
+                "told": {"type": "string"},
+                "lines": {"type": "array", "items": {"type": "string"}},
+            },
+            "required": ["item", "decided", "told"],
             "additionalProperties": false,
             "description": meaning,
         }),

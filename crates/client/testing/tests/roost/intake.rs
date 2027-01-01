@@ -347,6 +347,7 @@ fn chat_answer() -> FakeAgent {
             ruling: None,
             drafts: Vec::new(),
             filing: None,
+            settling: None,
         })),
     ])
 }

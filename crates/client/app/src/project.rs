@@ -7,9 +7,9 @@ use plumage_kernel::{
     AerieAct, AerieKind, AerieSwitches, BuiltDifferently, ChatFiling, ChatImage, ChatMessage,
     Decision, DesignPreview, DesignVersion, DraftItem, Fault, FeatureItem, GateChange, GateRecord,
     IdeaHost, IdeaLevel, ItemName, KeptDesign, Line, MergeGates, PlumeName, Previewed, Project,
-    ProjectId, ProposalId, Prose, Question, QuestionId, Ruling, Settlement, SignOff, Spec,
-    SpecCause, SpecLine, SpecLineId, Suspension, Title, Told, TrackerName, UnixMillis, Work,
-    WorkId, WorkIdeas, WorkRef, WorkWait, WorkWaits,
+    ProjectId, ProposalId, Prose, Question, Ruling, Settlement, Settling, SignOff, Spec, SpecCause,
+    SpecLine, SpecLineId, Suspension, Title, Told, TrackerName, UnixMillis, Work, WorkId,
+    WorkIdeas, WorkRef, WorkWait, WorkWaits,
 };
 
 /// A piece of work that is not done, with the question of a plume that waits on a person for it.
@@ -176,6 +176,10 @@ pub enum ProjectApiError {
     NotHeld { by: Option<PlumeName> },
     #[error("a person turned off {} for this project, so Aerie may not do it by itself", .kind.title())]
     AerieTurnedOff { kind: AerieKind },
+    /// The answer would settle what waits on a person, and that cannot be settled now; the
+    /// message says why. Nothing was written.
+    #[error("{0}")]
+    NotSettled(String),
     #[error("the server rejected {}", .0.join(", "))]
     InvalidFields(Vec<String>),
     #[error(
@@ -214,21 +218,6 @@ pub trait ProjectApi: Send + Sync {
         text: &Prose,
         images: &[ChatImage],
     ) -> impl Future<Output = Result<ChatMessage, ProjectApiError>> + Send;
-
-    /// Says something in the thread of `work`, answering `question` when it still waits there and
-    /// the oldest question that waits there when none is named. Stores that cannot tell questions
-    /// apart say it as `say_in_project` does.
-    fn reply_in_project(
-        &self,
-        project: &ProjectId,
-        work: &WorkId,
-        by: &PlumeName,
-        text: &Prose,
-        images: &[ChatImage],
-        _question: Option<&QuestionId>,
-    ) -> impl Future<Output = Result<ChatMessage, ProjectApiError>> + Send {
-        self.say_in_project(project, Some(work), by, text, images)
-    }
 
     /// Every project with its open work and the questions waiting on a person for it. Archived work
     /// is left out unless `archived` asks for it.
@@ -301,7 +290,9 @@ pub trait ProjectApi: Send + Sync {
 
     /// The designer that holds the work answers in its chat, which clears the mark that the work
     /// waits for the designer. A thread without a title is first given the title `filing` names, and the
-    /// answer goes there. What it proposes is kept for a person to accept.
+    /// answer goes there. What it proposes is kept for a person to accept. With `settling`, what the
+    /// person decided is settled first, and the answer keeps what the builder was told; if it cannot
+    /// be settled, nothing is written.
     fn answer_chat_reply(
         &self,
         project: &ProjectId,
@@ -310,6 +301,7 @@ pub trait ProjectApi: Send + Sync {
         text: &Prose,
         filing: Option<&ChatFiling>,
         proposing: &Proposing,
+        settling: Option<&Settling>,
     ) -> impl Future<Output = Result<ChatMessage, ProjectApiError>> + Send;
 
     /// A person takes what a designer proposed: its decision is recorded under their name and its

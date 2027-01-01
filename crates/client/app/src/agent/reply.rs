@@ -25,6 +25,9 @@ pub enum WriteReplyError {
     /// A sentence run as a command fails, and finished work could then never pass.
     #[error("check `{check}` is a sentence, not a command")]
     NotACommand { check: String },
+    /// Only what a person decided is settled, so a person must have written last.
+    #[error("a person did not write last, so there is no decision of theirs to settle")]
+    NotDecided,
 }
 
 /// A repo the designer asked to read was not checked out.

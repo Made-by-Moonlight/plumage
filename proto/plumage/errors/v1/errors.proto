@@ -152,4 +152,7 @@ enum ErrorReason {
   // Aerie may not do this kind of thing by itself in the project: a person turned it off.
   // ErrorInfo.metadata["kind"] is the slug of the kind.
   ERROR_REASON_AERIE_TURNED_OFF = 67;
+  // The designer's answer would settle what waits on a person, and it cannot be settled now, such
+  // as when the person did not write last. Nothing was written. The status message says why.
+  ERROR_REASON_NOT_SETTLED = 68;
 }

@@ -207,6 +207,7 @@ mod project_api {
             &prose("hello"),
             None,
             &Proposing::default(),
+            None,
         ))
         .unwrap();
         assert_eq!(message.by, plume("one"));
@@ -218,6 +219,51 @@ mod project_api {
         );
         let view = block_on(api.read_project(&project(), Some(&work("alpha")), false)).unwrap();
         assert_eq!(view.messages.len(), 2);
+    }
+
+    #[test]
+    fn a_settling_answer_keeps_what_the_builder_was_told_unless_settling_is_refused() {
+        let (_clock, api) = served();
+        let settling = plumage_kernel::Settling {
+            item: plumage_kernel::ItemName::parse("idle-tickets").unwrap(),
+            decided: plumage_kernel::Line::parse("Both kinds give a reason").unwrap(),
+            told: prose("Both give a reason, because one sat silent for days."),
+            lines: Vec::new(),
+        };
+        let answered = |text: &str| {
+            block_on(api.say_in_project(
+                &project(),
+                Some(&work("alpha")),
+                &plume("sam"),
+                &prose("Both."),
+                &[],
+            ))
+            .unwrap();
+            block_on(api.take_chat_reply(&designer("one")))
+                .unwrap()
+                .unwrap();
+            block_on(api.answer_chat_reply(
+                &project(),
+                &work("alpha"),
+                &plume("one"),
+                &prose(text),
+                None,
+                &Proposing::default(),
+                Some(&settling),
+            ))
+        };
+
+        let kept = answered("wren is carrying on.").unwrap();
+        assert_eq!(
+            kept.told.map(|told| told.decided),
+            Some(settling.decided.clone())
+        );
+        api.refuse_settling("a person did not write last");
+        assert!(matches!(
+            answered("Again."),
+            Err(ProjectApiError::NotSettled(why)) if why == "a person did not write last"
+        ));
+        assert_eq!(api.settled().len(), 1);
     }
 
     #[test]
@@ -243,6 +289,7 @@ mod project_api {
             &prose("no"),
             None,
             &Proposing::default(),
+            None,
         ));
         match answered {
             Err(ProjectApiError::NotHeld { by }) => assert_eq!(by, Some(plume("one"))),
@@ -327,6 +374,7 @@ mod project_api {
             &prose("ok"),
             None,
             proposing,
+            None,
         ))
         .map(|_| ())
     }

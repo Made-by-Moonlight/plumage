@@ -873,7 +873,7 @@ mod board {
         async fn owl_answers(&self, proposed: &Proposing) -> Result<(), ProjectApiError> {
             let (project, work, text) = (chat_project(), chat_work(), prose("Rotate daily."));
             self.api
-                .answer_chat_reply(&project, &work, &owl(), &text, None, proposed)
+                .answer_chat_reply(&project, &work, &owl(), &text, None, proposed, None)
                 .await
                 .map(|_| ())
         }
@@ -2226,6 +2226,7 @@ mod board {
         NotAPerson,
         WorkWaitLoop,
         AerieTurnedOff,
+        NotSettled,
     }
 
     fn chat_project() -> ProjectId {
@@ -2244,6 +2245,7 @@ mod board {
                         at: self.clock.now(),
                         text: Prose::parse("Here.").unwrap(),
                         images: Vec::new(),
+                        told: None,
                     },
                     &[
                         plumage_kernel::Design::parse(&Line::parse("login").unwrap(), html)
@@ -2448,7 +2450,15 @@ mod board {
                 let (work, text) = (chat_work(), prose("Unasked."));
                 world
                     .api
-                    .answer_chat_reply(&project, &work, &barn, &text, None, &Proposing::default())
+                    .answer_chat_reply(
+                        &project,
+                        &work,
+                        &barn,
+                        &text,
+                        None,
+                        &Proposing::default(),
+                        None,
+                    )
                     .await
                     .map(|_| ())
             }
@@ -2502,6 +2512,28 @@ mod board {
                     why: plumage_kernel::Line::parse("the same check failed twice").unwrap(),
                 };
                 world.api.record_aerie_act(&project, &act).await
+            }
+            InChat::NotSettled => {
+                let settling = plumage_kernel::Settling {
+                    item: ItemName::parse("nothing-here").unwrap(),
+                    decided: plumage_kernel::Line::parse("Daily").unwrap(),
+                    told: prose("Tokens rotate daily."),
+                    lines: Vec::new(),
+                };
+                let (work, text) = (chat_work(), prose("Rotate daily."));
+                world
+                    .api
+                    .answer_chat_reply(
+                        &project,
+                        &work,
+                        &owl(),
+                        &text,
+                        None,
+                        &Proposing::default(),
+                        Some(&settling),
+                    )
+                    .await
+                    .map(|_| ())
             }
             InChat::DraftedTwice => world.owl_answers(&proposing(&["rotate", "rotate"])).await,
             InChat::NoRepo => {
@@ -2618,6 +2650,7 @@ mod board {
             ErrorReason::BrainNoRepo => Some(InBrain::NoRepo),
             ErrorReason::BrainBrokenPage => Some(InBrain::BrokenPage),
             ErrorReason::Unspecified
+            | ErrorReason::NotSettled
             | ErrorReason::NotVerified
             | ErrorReason::VerifiedTooOften
             | ErrorReason::InvalidField
@@ -2703,6 +2736,7 @@ mod board {
                 too_many_facts(world).await
             }
             ErrorReason::Unspecified
+            | ErrorReason::NotSettled
             | ErrorReason::NotVerified
             | ErrorReason::VerifiedTooOften
             | ErrorReason::InvalidField
@@ -2773,6 +2807,7 @@ mod board {
             ErrorReason::NotAPerson => return in_chat(InChat::NotAPerson).await,
             ErrorReason::WorkWaitLoop => return in_chat(InChat::WorkWaitLoop).await,
             ErrorReason::AerieTurnedOff => return in_chat(InChat::AerieTurnedOff).await,
+            ErrorReason::NotSettled => return in_chat(InChat::NotSettled).await,
             ErrorReason::NotVerified => return Tried::Raw(rework_unverified_work(world).await),
             ErrorReason::VerifiedTooOften => verify_too_often(world).await,
             ErrorReason::SplitRefused => split_into_nothing(world).await,
@@ -3116,6 +3151,7 @@ mod board {
                 "ERROR_REASON_PROJECT_SUSPENDED -> Suspended(ana)",
                 "ERROR_REASON_RESULTS_REFUSED -> ResultsRefused",
                 "ERROR_REASON_AERIE_TURNED_OFF -> Err(AerieTurnedOff { kind: PutFixesOnBoard })",
+                "ERROR_REASON_NOT_SETTLED -> Err(NotSettled(\"what waited on a person was not settled: there is no item nothing-here\"))",
             ]
         );
     }

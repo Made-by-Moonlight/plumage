@@ -4,8 +4,8 @@ use plumage_client_app::{
 };
 use plumage_kernel::{
     AerieKind, ChatImage, ChatMessage, ChatProposal, DraftItem, Gate, GateChange, GateKind,
-    ImageError, Line, PICTURES_ONLY, Preview, ProjectId, ProposalId, Prose, QuestionId, SentItem,
-    TextError, Title, WorkId,
+    ImageError, Line, PICTURES_ONLY, Preview, ProjectId, ProposalId, Prose, SentItem, TextError,
+    Title, WorkId,
 };
 
 use super::{BoardClient, StatementDto, ago, clock, day_label, person, runtime, statement_dto};
@@ -70,6 +70,7 @@ fn api_failure(error: &ProjectApiError) -> ProjectFailure {
         ProjectApiError::Contended
         | ProjectApiError::AerieTurnedOff { .. }
         | ProjectApiError::WorkWaitLoop(_)
+        | ProjectApiError::NotSettled(_)
         | ProjectApiError::NotHeld { .. }
         | ProjectApiError::Unimplemented
         | ProjectApiError::BadResponse(_) => ProjectProblem::ServerMisbehaved,
@@ -546,16 +547,11 @@ impl BoardClient {
         &self,
         project: &str,
         work: Option<String>,
-        question: Option<String>,
         text: &str,
         images: Vec<ImageDto>,
     ) -> Result<(), ProjectFailure> {
         let project = project_id(project)?;
         let work = work.as_deref().map(work_id).transpose()?;
-        let question = question
-            .as_deref()
-            .map(|raw| QuestionId::parse(raw).map_err(|_bad| failed(ProjectProblem::BadInput)))
-            .transpose()?;
         let images = chat_images(images)?;
         let text = match Prose::parse(text) {
             Err(TextError::Blank) if !images.is_empty() => Prose::parse(PICTURES_ONLY),
@@ -564,23 +560,13 @@ impl BoardClient {
         .map_err(|_bad| failed(ProjectProblem::BadInput))?;
         let runtime =
             runtime().map_err(|_unstartable| failed(ProjectProblem::RuntimeUnavailable))?;
-        let said = match &work {
-            Some(work) => runtime.block_on(self.api.reply_in_project(
-                &project,
-                work,
-                &person(),
-                &text,
-                &images,
-                question.as_ref(),
-            )),
-            None => {
-                runtime.block_on(
-                    self.api
-                        .say_in_project(&project, None, &person(), &text, &images),
-                )
-            }
-        };
-        said.map(|_said| ()).map_err(|error| api_failure(&error))
+        runtime
+            .block_on(
+                self.api
+                    .say_in_project(&project, work.as_ref(), &person(), &text, &images),
+            )
+            .map(|_said| ())
+            .map_err(|error| api_failure(&error))
     }
 
     pub fn sign_off_design(

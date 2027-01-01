@@ -2,7 +2,7 @@ use plumage_backend_app::{
     AcceptChatProposalError, AnswerInChatError, ArchiveWorkError, DiscardChatProposalError,
     JoinWorkError, KeepChatReplyError, KeepPreviewError, ListDesignsError, ListPreviewedError,
     ListProjectsError, ListSignOffsError, ReadDesignError, ReadPreviewError, ReadProjectError,
-    ReadWorkBriefError, RemoveProjectError, RestoreWorkError, SayInProjectError,
+    ReadWorkBriefError, RemoveProjectError, RestoreWorkError, SayInProjectError, SettleInChatError,
     SignOffDesignError, StartProjectError, SuspendProjectError, TakeWorkError,
     UnsuspendProjectError,
 };
@@ -29,7 +29,7 @@ use plumage_backend_app::{
     WriteSpecLineError,
 };
 use plumage_backend_domain::ProposeError;
-use plumage_kernel::{Fault, GateError, ItemName, MOST_ANSWER, PlumeName, QuestionId};
+use plumage_kernel::{Fault, GateError, ItemName, PlumeName, QuestionId};
 use plumage_protocol::errors::v1::ErrorReason;
 use tonic::{Code, Status};
 use tonic_types::{ErrorDetails, StatusExt};
@@ -806,7 +806,6 @@ pub fn say_in_project(error: &SayInProjectError) -> Status {
     match error {
         SayInProjectError::UnknownProject => no_project(message),
         SayInProjectError::UnknownWork | SayInProjectError::Archived => no_work(message),
-        SayInProjectError::TooLongToAnswer(_) => too_long(MOST_ANSWER, message),
         SayInProjectError::Unavailable(fault) => unavailable(fault),
     }
 }
@@ -859,6 +858,17 @@ pub fn answer_chat_reply(error: &AnswerInChatError) -> Status {
                 message,
             ),
             ProposeError::UnknownNeed(item) => unknown_need(item, message),
+        },
+        AnswerInChatError::NotSettled(refused) => match refused {
+            SettleInChatError::Contended => contended(message),
+            SettleInChatError::Unavailable(fault) => unavailable(fault),
+            SettleInChatError::NotDecidedByPerson
+            | SettleInChatError::UnknownItem(_)
+            | SettleInChatError::NothingToSettle(_)
+            | SettleInChatError::LinesNeedAQuestion(_)
+            | SettleInChatError::TooLongToAnswer(_) => {
+                status(Code::FailedPrecondition, ErrorReason::NotSettled, message)
+            }
         },
         AnswerInChatError::Contended => contended(message),
         AnswerInChatError::Unavailable(fault) => unavailable(fault),

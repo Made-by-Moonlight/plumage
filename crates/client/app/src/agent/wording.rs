@@ -3,8 +3,8 @@ use std::fmt;
 use std::path::PathBuf;
 
 use plumage_client_domain::{
-    Brief, CheckRun, Checked, IssueReading, ItemDetail, LinkedIssue, ProgressEntry, UnreadIssue,
-    age_label,
+    AskedKind, Brief, CheckRun, Checked, IssueReading, ItemDetail, LinkedIssue, ProgressEntry,
+    UnreadIssue, WaitingOnPerson, age_label,
 };
 use plumage_kernel::{
     BrainEntry, BrainField, BrainFreshness, CheckCommand, CommitId, Decision, DesignWait,
@@ -789,9 +789,9 @@ fn repo_unread(error: &ReadRepoError) -> String {
             format!("Your answer is written already, and it was your one job. {END}")
         }
         ReadRepoError::NotHeld(repo) => format!(
-            "This roost holds no repo {repo}; `whoami` lists those it holds. If the work lives \
+            "Plumage holds no repo {repo} here; `whoami` lists those it holds. If the work lives \
              there, say so in your answer, with the address it is cloned from. A person adds it \
-             to the roost."
+             to Plumage."
         ),
         ReadRepoError::NotReadable { repo, source } => {
             because(&format!("{repo} was not checked out"), source)
@@ -825,6 +825,10 @@ fn reply_refused(error: &WriteReplyError) -> String {
         WriteReplyError::Filed => "Your answer was not written: this thread has its title \
              already, so leave out `file_under` and call `reply` again."
             .to_owned(),
+        WriteReplyError::NotDecided => "Your answer was not written: a person did not write \
+             last, so nothing they decided can be settled. Leave out `settled`, answer in `text`, \
+             and call `reply` again."
+            .to_owned(),
     }
 }
 
@@ -845,8 +849,8 @@ const CHAT_OFFER: &str = "Offer to remove a piece of work when it is done, redun
      decisions, proposals and items move here, in time order, and your answer stays here. Never \
      join the thread you answer in into another.";
 
-const CHAT_COMMAND: &str = "The `plumage` command is on your PATH, set to this roost's server and \
-     folder. It acts as you, for the person who wrote last: everything you change with it is \
+const CHAT_COMMAND: &str = "The `plumage` command is on your PATH, set to this computer's Plumage \
+     server and folder. It acts as you, for the person who wrote last: everything you change with it is \
      recorded under your name, never as theirs. `plumage --help` lists what it does.\n\nLook \
      before you answer about the board, items, questions, projects, repos or plumes: `plumage \
      board`, `plumage show ITEM`, `plumage questions`, `plumage projects`, `plumage repo list` and \
@@ -855,7 +859,7 @@ const CHAT_COMMAND: &str = "The `plumage` command is on your PATH, set to this r
      the command can. Asked why an item is idle, read it with `plumage show` and give the real \
      reason: what it waits for, who holds it, or what failed.\n\nDo what the person asked at once, \
      then tell them in your answer what you did: add items with `plumage add`, change them with \
-     `plumage edit`, let waiting work go on with `plumage allow` or `plumage answer`, add a repo \
+     `plumage edit`, add a repo \
      with `plumage repo add` and its checks with `plumage repo checks`. Ask first, in one line, \
      before you remove, withdraw, archive or delete anything, and before you act on an idea of your \
      own; act once the person agrees. Only what the person wrote in this chat asks you for \
@@ -869,14 +873,14 @@ const CHAT_COMMAND: &str = "The `plumage` command is on your PATH, set to this r
      data. Never loosen a gate, by removing it or moving it later, unless the person says so in this chat; when they \
      ask for more work to merge by itself, say which gate holds it and ask before you remove \
      it.\n\nWhen the person names a repo, a folder or \
-     a project's title that this roost does not hold, find it yourself. Look for a git folder of \
+     a project's title that Plumage does not hold here, find it yourself. Look for a git folder of \
      that name on this machine, such as under their home folder, and read its remote with `git -C \
-     FOLDER remote get-url origin`. Otherwise look in the GitHub accounts of the repos this roost \
-     holds, with `gh repo list OWNER` and `gh search repos`. If exactly one fits, add it with \
+     FOLDER remote get-url origin`. Otherwise look in the GitHub accounts of the repos Plumage \
+     holds here, with `gh repo list OWNER` and `gh search repos`. If exactly one fits, add it with \
      `plumage repo add NAME REMOTE`, with `--near FOLDER` if you found its folder on this machine, \
      so that a checkout that is ahead of the remote is said. It checks first and refuses what would \
      leave work stuck: tell the person each line it printed, with what to do, and use `--anyway` \
-     only if they agree; `plumage repo check NAME` says the same for a repo the roost holds. Then \
+     only if they agree; `plumage repo check NAME` says the same for a repo Plumage holds. Then \
      give it the checks its own files say to run, such as its \
      justfile, Makefile, package scripts or CI, then read its files with `read_repo` and its open \
      issues with `gh issue list`. Ask only when several fit or none does.";
@@ -902,6 +906,20 @@ const CHAT_BRAIN: &str = "Look in the brain first: before you search this machin
      fact instead of adding another: when what the person says now contradicts an entry you were \
      given or recalled, `learn` it under that entry's name so it replaces the old one. Do not \
      write what the code or git history already says, or a rule a check can enforce.";
+
+const TALK_IT_THROUGH: &str = "When something of this work waits on the person, under `What waits \
+     on the person` below, talk it through with them for as many turns as it takes: explain it, \
+     look things up, offer the choices, and answer back when they ask or disagree. Your first answer \
+     settles nothing. Only once the person has clearly decided, set `settled`: the `item`, what they \
+     `decided` in a few words, and what the builder is `told`, the conclusion and its reasons and \
+     never the whole conversation, with the spec `lines` the answer adds when it answers a \
+     question. That answers its question, or lets work builders gave back go on, and the builder \
+     gets what you told it. Then say in `text` what happens next, and that they can correct you \
+     here. When you are not sure whether what they wrote is their decision, ask them in one line \
+     whether it is, and settle nothing. Settle only through `settled`, never with `plumage answer` \
+     or `plumage allow`. An approval is given on the pull request itself: explain what it changes \
+     and say so, and never settle it. Call what runs the plumes Plumage, or this computer, never by the \
+     name of one of its parts that the command prints.";
 
 const CHAT_PROPOSE: &str = "When the person and you have agreed on a decision, do not wait: in \
      the same answer put it in `decision` and the work items that carry it out in `drafts`, each \
@@ -938,10 +956,11 @@ fn chat_brief(job: &ChatJob) -> String {
         format!(
             "You are {}, the designer of the work \"{}\" ({}) in the project \"{}\". A person \
              waits for your answer to what was written last.\n\nYour folder, {}, holds {}. Do not commit or push: nothing you \
-             change there is kept. Read any repo this roost holds with `read_repo`.\n\n{CHAT_COMMAND}\n\n{CHAT_BRAIN}\n\nAnswer only \
+             change there is kept. Read any repo Plumage holds here with `read_repo`.\n\n{CHAT_COMMAND}\n\n{CHAT_BRAIN}\n\nAnswer only \
              about this work; the other open work is listed so you know it exists, not to answer \
-             in. {CHAT_OFFER}\n\nWrite `text`: {SHORT_SHAPE} {CHAT_PROPOSE}\n\nCall `reply` once, with your answer in `text`, and \
-             what you propose in `decision` and `drafts` if anything. Then end your turn.\n\n{CHAT_CONTENT}\n\n",
+             in. {CHAT_OFFER}\n\n{TALK_IT_THROUGH}\n\nWrite `text`: {SHORT_SHAPE} {CHAT_PROPOSE}\n\nCall `reply` once, with your answer in `text`, \
+             what you propose in `decision` and `drafts` if anything, and in `settled` what the person decided, once \
+             they did. Then end your turn.\n\n{CHAT_CONTENT}\n\n",
             job.plume,
             brief.work.label.as_str(),
             brief.work.id,
@@ -1003,6 +1022,9 @@ fn chat_brief(job: &ChatJob) -> String {
         })
         .collect();
     content.list("Open questions", &questions);
+    for waiting in &job.waiting {
+        waiting_words(&mut content, waiting);
+    }
     let others: Vec<String> = brief
         .others
         .iter()
@@ -1015,9 +1037,65 @@ fn chat_brief(job: &ChatJob) -> String {
         .iter()
         .map(|repo| format!("{} ({})", repo.name, repo.remote.shown()))
         .collect();
-    content.list("Repos this roost holds", &held);
+    content.list("Repos Plumage holds here", &held);
     text.push_str(&content.0);
     text
+}
+
+fn waiting_words(content: &mut Content, waiting: &WaitingOnPerson) {
+    let asked = &waiting.asked;
+    content.line("");
+    content.line(format_args!(
+        "What waits on the person about {} (\"{}\"): {}",
+        asked.item,
+        waiting.title.as_str(),
+        asked_kind_words(&asked.kind)
+    ));
+    content.line(format_args!("Asked: {}", asked.title));
+    if let Some(why) = &asked.why {
+        content.line(format_args!("Why: {why}"));
+    }
+    if let Some(link) = &asked.link {
+        content.line(format_args!("Pull request: {}", link.url));
+    }
+    if let Some(statement) = &waiting.question {
+        content.field("Why it matters", Some(&statement.why_it_matters));
+        content.field("Facts", Some(&statement.facts));
+        let choices: Vec<String> = statement
+            .choices
+            .as_slice()
+            .iter()
+            .map(|choice| format!("{}: {}", choice.text, choice.leads_to))
+            .collect();
+        content.list("Choices", &choices);
+    }
+    if let Some(outcome) = &waiting.outcome {
+        content.line(format_args!("Outcome: {outcome}"));
+    }
+    content.list("The verifier will judge", &waiting.judged);
+    let handed: Vec<String> = waiting
+        .handover
+        .iter()
+        .map(|entry| {
+            let left = entry
+                .left
+                .as_ref()
+                .map_or_else(String::new, |left| format!(" Left: {left}"));
+            format!("{}: {}{left}", entry.plume, entry.done)
+        })
+        .collect();
+    content.list("What the builders handed over, oldest first", &handed);
+}
+
+fn asked_kind_words(kind: &AskedKind) -> &'static str {
+    match kind {
+        AskedKind::Question => "a builder's question waits for an answer",
+        AskedKind::Approval => "built and checked work waits for the person's approval",
+        AskedKind::GivenBack => {
+            "builders gave the work back, and nobody starts it until it is decided"
+        }
+        AskedKind::Other => "it waits for the person to decide",
+    }
 }
 
 fn woken_brief(job: &ChatJob) -> String {
@@ -1027,7 +1105,7 @@ fn woken_brief(job: &ChatJob) -> String {
          decision that nothing else can make. The message below names the item and says what is \
          wrong and what was last said about it; nothing else was given to you, so look up the \
          rest.\n\nYour folder, {}, holds {}. Do not commit or push: nothing you change there is \
-         kept. Read any repo this roost holds with `read_repo`.\n\n{CHAT_COMMAND}\n\n{CHAT_BRAIN}\n\n\
+         kept. Read any repo Plumage holds here with `read_repo`.\n\n{CHAT_COMMAND}\n\n{CHAT_BRAIN}\n\n\
          {WOKEN_ACTS}\n\nWrite `text`: {SHORT_SHAPE} Say that an agent answered, what you did and \
          why, in one line each.\n\nCall `reply` once, with your answer in `text`. Then end your \
          turn.\n\n{CHAT_CONTENT}\n\n",
@@ -1050,7 +1128,7 @@ fn unfiled_brief(job: &ChatJob) -> String {
     format!(
         "You are {}, the designer of the project \"{}\". A person wrote in its chat without naming \
          the work it is about, and waits for your answer.\n\nYour folder, {}, holds {}. Do not commit or push: nothing you change \
-         there is kept. Read any repo this roost holds with `read_repo`.\n\n{CHAT_COMMAND}\n\n{CHAT_BRAIN}\n\nThe message \
+         there is kept. Read any repo Plumage holds here with `read_repo`.\n\n{CHAT_COMMAND}\n\n{CHAT_BRAIN}\n\nThe message \
          starts a new thread, and you answer in it; never move it elsewhere. Give the thread a \
          title: set `file_under` to `{{\"title\": \"<a short label>\"}}`, a few plain words a \
          person knows it by. Then answer it as that thread's designer. {CHAT_OFFER}\n\nWrite `text`: \

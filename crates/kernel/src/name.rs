@@ -116,6 +116,12 @@ impl WorkId {
         self.0.starts_with(UNFILED)
     }
 
+    /// The thread of an item that was put on the board directly, not sent from a thread: it has
+    /// the item's name, and is started when something is first said about the item.
+    pub fn of_item(item: &ItemName) -> Self {
+        Self(item.0.clone())
+    }
+
     /// The work that gathers the questions waiting on a person about items no other work sent.
     pub fn other_questions() -> Self {
         Self(OTHER_QUESTIONS.to_owned())

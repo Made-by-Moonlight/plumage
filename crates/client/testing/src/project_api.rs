@@ -13,9 +13,9 @@ use plumage_kernel::{
     ChatMessage, ChatProposal, Decision, DecisionId, DesignPreview, DesignVersion, DraftItem,
     Fault, GateChange, GateRecord, Handled, IdeaHost, IdeaLevel, ItemName, KeptDesign, Line,
     MOST_AERIE_ACTS, MergeGates, NamedWork, PlumeName, Previewed, Project, ProjectId, ProposalId,
-    Prose, Recorded, ReplyHold, SentItem, Settlement, SignOff, Spec, SpecCause, SpecLine,
-    SpecLineId, SpecWording, Suspension, Title, TrackerName, Work, WorkId, WorkIdeas, WorkRef,
-    WorkState, WorkWait, WorkWaits,
+    Prose, Recorded, ReplyHold, SentItem, Settlement, Settling, SignOff, Spec, SpecCause, SpecLine,
+    SpecLineId, SpecWording, Suspension, Title, ToldBuilder, TrackerName, Work, WorkId, WorkIdeas,
+    WorkRef, WorkState, WorkWait, WorkWaits,
 };
 
 use crate::FakeClock;
@@ -42,6 +42,8 @@ struct State {
     waits: Vec<WorkWait>,
     idea_sources: Vec<(ProjectId, IdeaSourceView)>,
     idea_views: Vec<(ProjectId, IdeaView)>,
+    settled: Vec<(ProjectId, WorkId, Settling)>,
+    unsettled_because: Option<String>,
 }
 
 impl State {
@@ -304,6 +306,8 @@ impl FakeProjectApi {
             waits: Vec::new(),
             idea_sources: Vec::new(),
             idea_views: Vec::new(),
+            settled: Vec::new(),
+            unsettled_because: None,
         })))
     }
 
@@ -412,6 +416,14 @@ impl FakeProjectApi {
     pub fn with_project(self, project: Project) -> Self {
         self.state().projects.push(project);
         self
+    }
+
+    pub fn settled(&self) -> Vec<(ProjectId, WorkId, Settling)> {
+        self.state().settled.clone()
+    }
+
+    pub fn refuse_settling(&self, why: &str) {
+        self.state().unsettled_because = Some(why.to_owned());
     }
 
     #[must_use]
@@ -543,6 +555,7 @@ impl FakeProjectApi {
             at,
             text: text.clone(),
             images: images.to_vec(),
+            told: None,
         };
         state.messages.push((project.clone(), message.clone()));
         Ok(message)
@@ -744,10 +757,14 @@ impl FakeProjectApi {
         text: &Prose,
         filing: Option<&ChatFiling>,
         proposing: &Proposing,
+        settling: Option<&Settling>,
     ) -> Result<ChatMessage, ProjectApiError> {
         let mut state = self.state();
         let at = state.clock.now();
         held_by(state.work_mut(project, work)?, plume)?;
+        if let (Some(_), Some(why)) = (settling, &state.unsettled_because) {
+            return Err(ProjectApiError::NotSettled(why.clone()));
+        }
         let work = &match filing {
             Some(filing) => state.file(project, work, filing)?,
             None => work.clone(),
@@ -817,7 +834,16 @@ impl FakeProjectApi {
             at,
             text: text.clone(),
             images: Vec::new(),
+            told: settling.map(|settling| ToldBuilder {
+                decided: settling.decided.clone(),
+                told: settling.told.clone(),
+            }),
         };
+        if let Some(settling) = settling {
+            state
+                .settled
+                .push((project.clone(), work.clone(), settling.clone()));
+        }
         state.messages.push((project.clone(), message.clone()));
         Ok(message)
     }
@@ -1030,9 +1056,10 @@ impl ProjectApi for FakeProjectApi {
         text: &Prose,
         filing: Option<&ChatFiling>,
         proposing: &Proposing,
+        settling: Option<&Settling>,
     ) -> impl Future<Output = Result<ChatMessage, ProjectApiError>> + Send {
         std::future::ready(
-            self.answer_chat_reply_now(project, work, plume, text, filing, proposing),
+            self.answer_chat_reply_now(project, work, plume, text, filing, proposing, settling),
         )
     }
 

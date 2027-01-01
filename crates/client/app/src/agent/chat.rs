@@ -1,10 +1,12 @@
 use std::path::PathBuf;
 
-use plumage_kernel::{PlumeName, Prose, WorkId};
+use plumage_kernel::{AERIE_WAKER, ChatMessage, PlumeName, Prose, WorkId};
 
 use super::reply::{WriteReplyError, names_a_program, reply_fits};
 use super::session::{AgentSession, Stage, Standing, Whoami};
-use crate::{BoardApi, Freshness, Proposing, Reply, RepoSource, WorkBrief, Workspaces};
+use crate::{
+    BoardApi, Freshness, Proposing, Reply, RepoSource, WaitingOnPerson, WorkBrief, Workspaces,
+};
 
 /// Everything a designer's agent is told about the one piece of work it answers in.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -20,6 +22,8 @@ pub struct ChatJob {
     /// A few brain facts that match the message and a few lines on how the project stands, worked
     /// out without a model. At most `CONTEXT_LIMIT` characters.
     pub known: String,
+    /// What waits on the person about the thread's items, with what builders handed over.
+    pub waiting: Vec<WaitingOnPerson>,
 }
 
 impl<B: BoardApi, W: Workspaces> AgentSession<B, W> {
@@ -41,6 +45,7 @@ impl<B: BoardApi, W: Workspaces> AgentSession<B, W> {
             repos: self.seat.repos.clone(),
             freshness: self.freshness.clone(),
             known: self.known.clone(),
+            waiting: self.waiting.clone(),
         }))
     }
 
@@ -72,6 +77,9 @@ impl<B: BoardApi, W: Workspaces> AgentSession<B, W> {
             (false, Some(_)) => return Err(WriteReplyError::Filed),
             (true, Some(_)) | (false, None) => {}
         }
+        if reply.settling.is_some() && !decided_by_person(&brief.messages, &self.seat.plume) {
+            return Err(WriteReplyError::NotDecided);
+        }
         let text: Prose = reply.text.clone();
         let filing = reply.filing.clone();
         let proposing = Box::new(Proposing {
@@ -83,7 +91,14 @@ impl<B: BoardApi, W: Workspaces> AgentSession<B, W> {
             text,
             filing,
             proposing,
+            settling: reply.settling.clone().map(Box::new),
         });
         Ok(())
     }
+}
+
+fn decided_by_person(messages: &[ChatMessage], designer: &PlumeName) -> bool {
+    messages.last().is_some_and(|last| {
+        last.by != *designer && !last.by.is_acting_for() && last.by.as_str() != AERIE_WAKER
+    })
 }

@@ -1,10 +1,12 @@
 use std::collections::BTreeMap;
 
 use plumage_kernel::{
-    ItemName, Question, Spec, SpecCause, SpecLine, StepKind, Title, UnixMillis, Verdict,
+    ChatMessage, ItemName, PlumeName, Question, Spec, SpecCause, SpecLine, StepKind, Title,
+    ToldBuilder, UnixMillis, Verdict,
 };
 
-use crate::piece::{PieceTick, ticks_between, when_label};
+use crate::feature_talk::{FeatureTalk, given_back_notes, last_told};
+use crate::piece::{PieceTick, count_words, ticks_between, when_label, when_since};
 use crate::under_way::{family_of, stretches_between};
 use crate::{Card, CardState, ItemDetail, Stretch, age_label, span_label};
 
@@ -47,6 +49,7 @@ pub struct FeatureEvent {
     pub choices: Vec<EventChoice>,
     pub answer: Option<EventAnswer>,
     pub did: String,
+    pub lines: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -59,6 +62,14 @@ pub struct FeatureLine {
     pub added_by: Option<u32>,
     pub changed_by: Option<u32>,
     pub caused_by: Vec<u32>,
+    pub origin: String,
+    pub fresh: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Happened {
+    pub title: String,
+    pub when: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -77,6 +88,11 @@ pub struct FeaturePage {
     pub left_out: Vec<LeftOut>,
     pub days: Vec<PieceTick>,
     pub has_spec: bool,
+    pub judged: Vec<String>,
+    pub judged_why: String,
+    pub happened: Vec<Happened>,
+    pub talk: FeatureTalk,
+    pub now: UnixMillis,
 }
 
 struct Raw {
@@ -97,6 +113,8 @@ impl FeaturePage {
         details: &[ItemDetail],
         spec: &Spec,
         project: Option<String>,
+        thread: &[ChatMessage],
+        me: &PlumeName,
         now: UnixMillis,
     ) -> Option<Self> {
         let family = family_of(cards, root);
@@ -117,7 +135,28 @@ impl FeaturePage {
         let mut raws = raw_events(top, &members, spec, began);
         raws.sort_by_key(|raw| raw.at);
         let (events, numbers) = numbered(raws, spec, began, end);
-        let lines = lines_of(spec, &numbers);
+        let lines = lines_of(spec, &numbers, thread);
+        let happened = happened_of(top, &members, &events, spec, thread, now);
+        let judged: Vec<String> = if top.brief.judge.is_empty() {
+            top.brief
+                .outcome
+                .iter()
+                .map(|outcome| outcome.as_str().to_owned())
+                .collect()
+        } else {
+            top.brief
+                .judge
+                .iter()
+                .map(|line| line.as_str().to_owned())
+                .collect()
+        };
+        let judged_why = if top.decision.is_some() {
+            "It was started before specs were kept"
+        } else {
+            "It was put on the board without a spec"
+        }
+        .to_owned();
+        let talk = FeatureTalk::of(top, &members, thread, me);
         let waited = last
             .filter(|step| step.kind == StepKind::WaitingForPerson && step.ended_at.is_none())
             .map(|step| format!("{} waiting for you", age_label(now, step.started_at)));
@@ -144,6 +183,11 @@ impl FeaturePage {
                 })
                 .collect(),
             days: ticks_between(began, end, now).into_iter().skip(1).collect(),
+            judged,
+            judged_why,
+            happened,
+            talk,
+            now,
         })
     }
 }
@@ -332,6 +376,20 @@ fn numbered(
             let number = u32::try_from(index + 1).unwrap_or(u32::MAX);
             let place = (raw.at.get() - began.get()).clamp(0, span) * 10_000 / span;
             let did = did_of(raw.cause.as_deref(), spec);
+            let lines = raw.cause.as_deref().and_then(|cause| {
+                let added = spec
+                    .lines
+                    .iter()
+                    .filter(|line| cause_key(&line.first.cause) == cause)
+                    .count();
+                let changed = spec
+                    .lines
+                    .iter()
+                    .flat_map(|line| &line.rewrites)
+                    .filter(|wording| cause_key(&wording.cause) == cause)
+                    .count();
+                lines_words(added, changed)
+            });
             if let Some(cause) = raw.cause {
                 numbers.insert(cause, number);
             }
@@ -346,6 +404,7 @@ fn numbered(
                 choices: raw.choices,
                 answer: raw.answer,
                 did,
+                lines,
             }
         })
         .collect();
@@ -384,7 +443,12 @@ fn number_of(cause: &SpecCause, numbers: &BTreeMap<String, u32>) -> Option<u32> 
     numbers.get(&cause_key(cause)).copied()
 }
 
-fn lines_of(spec: &Spec, numbers: &BTreeMap<String, u32>) -> Vec<FeatureLine> {
+fn lines_of(
+    spec: &Spec,
+    numbers: &BTreeMap<String, u32>,
+    thread: &[ChatMessage],
+) -> Vec<FeatureLine> {
+    let settled_at = last_told(thread).map(|(at, _)| at);
     spec.lines
         .iter()
         .map(|line| {
@@ -414,9 +478,204 @@ fn lines_of(spec: &Spec, numbers: &BTreeMap<String, u32>) -> Vec<FeatureLine> {
                 },
                 changed_by: latest.and_then(|wording| number_of(&wording.cause, numbers)),
                 caused_by,
+                origin: origin_words(line, settled_at).to_owned(),
+                fresh: is_fresh(line, settled_at),
             }
         })
         .collect()
+}
+
+const FRESH_WINDOW_MS: i64 = 600_000;
+
+fn is_fresh(line: &SpecLine, settled_at: Option<UnixMillis>) -> bool {
+    let latest = line.latest();
+    matches!(latest.cause, SpecCause::Answered(_))
+        && settled_at
+            .is_some_and(|settled| (latest.at.get() - settled.get()).abs() <= FRESH_WINDOW_MS)
+}
+
+fn origin_words(line: &SpecLine, settled_at: Option<UnixMillis>) -> &'static str {
+    if is_fresh(line, settled_at) {
+        return "new, from this conversation";
+    }
+    match (&line.latest().cause, line.rewrites.is_empty()) {
+        (SpecCause::Agreed(_), true) => "in the first spec",
+        (SpecCause::Agreed(_), false) => "changed when it was agreed",
+        (SpecCause::Answered(_), true) => "from an answer you gave",
+        (SpecCause::Answered(_), false) => "changed by an answer you gave",
+        (SpecCause::FailedCheck(_), true) => "from a failed check",
+        (SpecCause::FailedCheck(_), false) => "changed by a failed check",
+    }
+}
+
+const ORDINALS: [&str; 5] = ["first", "second", "third", "fourth", "fifth"];
+
+fn ordinal(index: usize) -> String {
+    ORDINALS
+        .get(index)
+        .map_or_else(|| format!("{}th", index + 1), |word| (*word).to_owned())
+}
+
+fn lines_words(added: usize, changed: usize) -> Option<String> {
+    let lines = |count: usize| {
+        format!(
+            "{} {}",
+            count_words(count),
+            if count == 1 { "line" } else { "lines" }
+        )
+    };
+    match (added, changed) {
+        (0, 0) => None,
+        (added, 0) => Some(format!("added {}", lines(added))),
+        (0, changed) => Some(format!("changed {}", lines(changed))),
+        (added, changed) => Some(format!(
+            "added {}, changed {}",
+            lines(added),
+            count_words(changed)
+        )),
+    }
+}
+
+fn counted(spec: &Spec, cause: &SpecCause) -> (usize, usize) {
+    let key = cause_key(cause);
+    let added = spec
+        .lines
+        .iter()
+        .filter(|line| cause_key(&line.first.cause) == key)
+        .count();
+    let changed = spec
+        .lines
+        .iter()
+        .flat_map(|line| &line.rewrites)
+        .filter(|wording| cause_key(&wording.cause) == key)
+        .count();
+    (added, changed)
+}
+
+fn when_with(at: UnixMillis, now: UnixMillis, words: Option<String>) -> String {
+    match words {
+        Some(words) => format!("{}, {words}", when_since(at, now)),
+        None => when_since(at, now),
+    }
+}
+
+fn first_lower(text: &str) -> String {
+    let mut chars = text.chars();
+    chars.next().map_or_else(String::new, |first| {
+        first.to_lowercase().chain(chars).collect()
+    })
+}
+
+fn happened_of(
+    top: &ItemDetail,
+    members: &[&ItemDetail],
+    events: &[FeatureEvent],
+    spec: &Spec,
+    thread: &[ChatMessage],
+    now: UnixMillis,
+) -> Vec<Happened> {
+    let mut rows: Vec<(UnixMillis, Happened)> = Vec::new();
+    let mut checks = 0;
+    let mut told_used: Vec<UnixMillis> = Vec::new();
+    let told: Vec<(UnixMillis, &ToldBuilder)> = thread
+        .iter()
+        .filter_map(|message| message.told.as_ref().map(|told| (message.at, told)))
+        .collect();
+    if top.decision.is_none() {
+        rows.push((
+            top.card.added_at,
+            Happened {
+                title: "Put on the board".to_owned(),
+                when: when_since(top.card.added_at, now),
+            },
+        ));
+    }
+    for event in events {
+        let row = match event.kind {
+            EventKind::Agreed => {
+                let first = top
+                    .decision
+                    .as_ref()
+                    .map(|decision| counted(spec, &SpecCause::Agreed(decision.id.clone())))
+                    .is_some_and(|(added, _)| added > 0);
+                Happened {
+                    title: event.title.clone(),
+                    when: when_with(event.at, now, first.then(|| "first spec".to_owned())),
+                }
+            }
+            EventKind::FailedCheck => {
+                let title = format!("The {} check sent it back", ordinal(checks));
+                checks += 1;
+                Happened {
+                    title,
+                    when: event.lines.clone().map_or_else(
+                        || when_since(event.at, now),
+                        |words| when_with(event.at, now, Some(words)),
+                    ),
+                }
+            }
+            EventKind::Question => {
+                let decided = event.answer.as_ref().and_then(|_| {
+                    told.iter()
+                        .find(|(at, _)| *at >= event.at && !told_used.contains(at))
+                });
+                match (decided, &event.answer) {
+                    (Some((at, told)), _) => {
+                        told_used.push(*at);
+                        Happened {
+                            title: format!("You decided {}", first_lower(told.decided.as_str())),
+                            when: when_with(*at, now, event.lines.clone()),
+                        }
+                    }
+                    (None, Some(_)) => Happened {
+                        title: format!("Answered: {}", event.title),
+                        when: when_with(event.at, now, event.lines.clone()),
+                    },
+                    (None, None) => Happened {
+                        title: format!("Asked: {}", event.title),
+                        when: when_since(event.at, now),
+                    },
+                }
+            }
+            EventKind::Merged => Happened {
+                title: event.title.clone(),
+                when: when_since(event.at, now),
+            },
+        };
+        rows.push((event.at, row));
+    }
+    let mut given: Vec<(UnixMillis, String)> = members
+        .iter()
+        .flat_map(|detail| given_back_notes(detail))
+        .collect();
+    given.sort_by_key(|(at, _)| *at);
+    for (index, (at, why)) in given.into_iter().enumerate() {
+        let title = match index {
+            0 => format!("Given back: {why}"),
+            more => format!("Given back a {} time: {why}", ordinal(more)),
+        };
+        rows.push((
+            at,
+            Happened {
+                title,
+                when: when_since(at, now),
+            },
+        ));
+    }
+    for (at, told) in told {
+        if told_used.contains(&at) {
+            continue;
+        }
+        rows.push((
+            at,
+            Happened {
+                title: format!("You decided {}", first_lower(told.decided.as_str())),
+                when: when_since(at, now),
+            },
+        ));
+    }
+    rows.sort_by_key(|(at, _)| std::cmp::Reverse(*at));
+    rows.into_iter().map(|(_, row)| row).collect()
 }
 
 fn built_differently(spec: &Spec, line: &SpecLine) -> Option<String> {
@@ -445,8 +704,12 @@ mod tests {
         UnixMillis, Verdict, WorkId,
     };
 
-    use super::{EventKind, FeaturePage, LeftOut};
-    use crate::{Brief, Card, CardState, ItemDetail, ItemStep, Links, PieceTick};
+    use super::{EventKind, FeaturePage, Happened, LeftOut};
+    use crate::{
+        AskedKind, Brief, Card, CardState, GaveUp, ItemDetail, ItemStep, Links, PieceTick, Pin,
+        ProgressEntry, Speaker,
+    };
+    use plumage_kernel::{ChatMessage, MergeWait, ToldBuilder};
 
     const HOUR: i64 = 3_600_000;
 
@@ -642,6 +905,8 @@ mod tests {
             &[detail(steps)],
             &spec(),
             Some("Plumage".to_owned()),
+            &[],
+            &PlumeName::parse("sam").unwrap(),
             UnixMillis::new(40 * HOUR),
         )
         .unwrap()
@@ -752,6 +1017,8 @@ mod tests {
             &[detail(Vec::new())],
             &empty,
             None,
+            &[],
+            &PlumeName::parse("sam").unwrap(),
             UnixMillis::new(40 * HOUR),
         )
         .unwrap();
@@ -786,6 +1053,8 @@ mod tests {
             &[detail(built()), verifying],
             &spec(),
             None,
+            &[],
+            &PlumeName::parse("sam").unwrap(),
             UnixMillis::new(40 * HOUR),
         )
         .unwrap();
@@ -815,9 +1084,260 @@ mod tests {
                 &[],
                 &empty,
                 None,
+                &[],
+                &PlumeName::parse("sam").unwrap(),
                 UnixMillis::new(0)
             )
             .is_none()
         );
+    }
+
+    fn sam() -> PlumeName {
+        plume("sam")
+    }
+
+    fn open_question() -> Question {
+        let answered = asked();
+        Question {
+            later: Vec::new(),
+            ..answered
+        }
+    }
+
+    fn message(by: &str, hours: i64, text: &str) -> ChatMessage {
+        ChatMessage {
+            work: work(),
+            by: plume(by),
+            at: UnixMillis::new(hours * HOUR),
+            text: Prose::parse(text).unwrap(),
+            images: Vec::new(),
+            told: None,
+        }
+    }
+
+    fn shown(detail: ItemDetail, spec: &Spec, thread: &[ChatMessage]) -> FeaturePage {
+        let cards = [detail.card.clone()];
+        FeaturePage::of(
+            &name("tickets"),
+            &cards,
+            &[detail],
+            spec,
+            None,
+            thread,
+            &sam(),
+            UnixMillis::new(40 * HOUR),
+        )
+        .unwrap()
+    }
+
+    fn no_spec() -> Spec {
+        Spec {
+            lines: Vec::new(),
+            answers: Vec::new(),
+            built_differently: Vec::new(),
+        }
+    }
+
+    fn waiting_on(question: Question) -> ItemDetail {
+        let mut waiting = detail(Vec::new());
+        waiting.card.state = CardState::Waiting(Box::new(question.clone()));
+        waiting.questions = vec![question];
+        waiting.answered_by = Vec::new();
+        waiting
+    }
+
+    #[test]
+    fn a_question_that_waits_is_pinned_and_is_discussed_only_once_the_person_wrote() {
+        let just_asked = shown(waiting_on(open_question()), &spec(), &[]);
+        let Pin::Asked(asked) = &just_asked.talk.pin else {
+            panic!("the question is pinned: {:?}", just_asked.talk.pin);
+        };
+        assert_eq!(asked.kind, AskedKind::Question);
+        assert_eq!(
+            asked.title,
+            "Should tickets with no repo give a reason too?"
+        );
+        assert!(!asked.discussed);
+        assert_eq!(just_asked.talk.lines.len(), 1);
+        assert_eq!(just_asked.talk.lines[0].speaker, Speaker::Plume);
+        assert_eq!(just_asked.talk.lines[0].by, plume("wren"));
+
+        let thread = [
+            message("heron", 11, "Both sit there silent."),
+            message("sam", 12, "How often does that happen?"),
+        ];
+        let talking = shown(waiting_on(open_question()), &spec(), &thread);
+        let Pin::Asked(asked) = &talking.talk.pin else {
+            panic!("still pinned");
+        };
+        assert!(asked.discussed);
+        let speakers: Vec<Speaker> = talking.talk.lines.iter().map(|line| line.speaker).collect();
+        assert_eq!(speakers, [Speaker::Plume, Speaker::Aerie, Speaker::Person]);
+    }
+
+    #[test]
+    fn an_approval_is_pinned_with_a_link_to_its_pull_request() {
+        let mut waiting = detail(Vec::new());
+        waiting.card.state = CardState::Done {
+            plume: plume("wren"),
+            at: UnixMillis::new(30 * HOUR),
+            verdict: None,
+            craft: None,
+        };
+        waiting.card.merge_wait = Some(MergeWait {
+            why: line("It changes the release steps"),
+            pull_request: line("https://github.com/o/plumage/pull/412"),
+            gate: None,
+        });
+
+        let page = shown(waiting, &spec(), &[]);
+
+        let Pin::Asked(asked) = &page.talk.pin else {
+            panic!("the approval is pinned: {:?}", page.talk.pin);
+        };
+        assert_eq!(asked.kind, AskedKind::Approval);
+        let link = asked.link.as_ref().unwrap();
+        assert_eq!(link.label, "Read pull request 412");
+        assert_eq!(link.url, "https://github.com/o/plumage/pull/412");
+    }
+
+    #[test]
+    fn work_given_back_is_pinned_with_how_many_gave_it_back_and_why() {
+        let mut given = detail(Vec::new());
+        given.card.needs_person = true;
+        given.card.given_up = vec![
+            GaveUp {
+                plume: plume("wren"),
+                until: UnixMillis::new(50 * HOUR),
+            },
+            GaveUp {
+                plume: plume("kite"),
+                until: UnixMillis::new(50 * HOUR),
+            },
+        ];
+        let note = |by: &str, hours: i64, done: &str| ProgressEntry {
+            plume: plume(by),
+            at: UnixMillis::new(hours * HOUR),
+            done: Prose::parse(done).unwrap(),
+            learned: None,
+            left: None,
+            branch: None,
+            commit: None,
+        };
+        given.progress = vec![
+            note(
+                "wren",
+                20,
+                "Gave this item back, because a test failed that this work had not touched. There was no unsaved work.",
+            ),
+            note(
+                "kite",
+                30,
+                "Gave this item back: newer main could not be fetched. Its unfinished work was saved first.",
+            ),
+        ];
+
+        let page = shown(given, &spec(), &[]);
+
+        let Pin::Asked(asked) = &page.talk.pin else {
+            panic!("the work is pinned: {:?}", page.talk.pin);
+        };
+        assert_eq!(asked.kind, AskedKind::GivenBack);
+        assert_eq!(
+            asked.title,
+            "Two builders gave this back. How should it go on?"
+        );
+        assert_eq!(
+            asked.why.as_deref(),
+            Some("newer main could not be fetched")
+        );
+        assert_eq!(asked.since, UnixMillis::new(30 * HOUR));
+        let titles: Vec<&str> = page.happened.iter().map(|row| row.title.as_str()).collect();
+        assert!(titles.contains(&"Given back a second time: newer main could not be fetched"));
+        assert!(titles.contains(&"Given back: a test failed that this work had not touched"));
+    }
+
+    #[test]
+    fn once_decided_the_pin_says_what_and_the_lines_it_added_are_new() {
+        let mut decided = message("heron", 22, "wren is carrying on.");
+        decided.told = Some(ToldBuilder {
+            decided: line("Both kinds of ticket give a reason"),
+            told: Prose::parse("Both give a reason, because one sat silent.").unwrap(),
+        });
+        let thread = [message("sam", 21, "Yes, both."), decided];
+
+        let page = shown(detail(Vec::new()), &spec(), &thread);
+
+        assert_eq!(
+            page.talk.pin,
+            Pin::Decided {
+                at: UnixMillis::new(22 * HOUR),
+                decided: "Both kinds of ticket give a reason".to_owned(),
+            }
+        );
+        assert_eq!(page.lines[1].origin, "new, from this conversation");
+        assert!(page.lines[1].fresh);
+        assert_eq!(page.lines[0].origin, "new, from this conversation");
+        assert!(page.happened.contains(&Happened {
+            title: "You decided both kinds of ticket give a reason".to_owned(),
+            when: "Thu 22:00, added one line, changed one".to_owned(),
+        }));
+        let told = page.talk.lines.last().and_then(|line| line.told.as_ref());
+        assert!(told.is_some());
+
+        let old = shown(detail(Vec::new()), &spec(), &[]);
+        assert_eq!(old.lines[1].origin, "from an answer you gave");
+        assert!(!old.lines[1].fresh);
+        assert_eq!(old.talk.pin, Pin::Calm);
+    }
+
+    #[test]
+    fn finished_work_is_calm_even_after_a_decision() {
+        let mut decided = message("heron", 22, "wren is carrying on.");
+        decided.told = Some(ToldBuilder {
+            decided: line("Both"),
+            told: Prose::parse("Both.").unwrap(),
+        });
+        let mut done = detail(built());
+        done.card.state = CardState::Done {
+            plume: plume("wren"),
+            at: UnixMillis::new(31 * HOUR),
+            verdict: None,
+            craft: None,
+        };
+
+        assert_eq!(shown(done, &spec(), &[decided]).talk.pin, Pin::Calm);
+    }
+
+    #[test]
+    fn work_put_on_the_board_without_a_spec_shows_what_it_is_judged_on() {
+        let mut direct = detail(Vec::new());
+        direct.decision = None;
+        direct.card.decided_in = None;
+        direct.questions = Vec::new();
+        direct.brief.judge = vec![
+            line("A note about a piece goes once it landed."),
+            line("Notes that say where unsaved work is kept always stay."),
+        ];
+
+        let page = shown(direct.clone(), &no_spec(), &[]);
+
+        assert!(!page.has_spec);
+        assert_eq!(
+            page.judged,
+            [
+                "A note about a piece goes once it landed.",
+                "Notes that say where unsaved work is kept always stay."
+            ]
+        );
+        assert_eq!(page.judged_why, "It was put on the board without a spec");
+        assert_eq!(
+            page.happened.last().map(|row| row.title.as_str()),
+            Some("Put on the board")
+        );
+
+        direct.brief.judge = Vec::new();
+        let bare = shown(direct, &no_spec(), &[]);
+        assert_eq!(bare.judged, ["The board lists only open work."]);
     }
 }

@@ -218,6 +218,9 @@ class FeatureStages extends StatefulWidget {
     required this.desk,
     required this.onClose,
     required this.onOpenChat,
+    this.onSay,
+    this.onOpenThread,
+    this.talkRefresh,
   });
 
   final String feature;
@@ -225,6 +228,9 @@ class FeatureStages extends StatefulWidget {
   final BoardDesk desk;
   final VoidCallback onClose;
   final VoidCallback onOpenChat;
+  final SayInThread? onSay;
+  final ValueChanged<ThreadDto>? onOpenThread;
+  final Duration? talkRefresh;
 
   @override
   State<FeatureStages> createState() => _FeatureStagesState();
@@ -249,6 +255,9 @@ class _FeatureStagesState extends State<FeatureStages> {
         open: () => widget.desk.openFeature(feature),
         onClose: widget.onClose,
         onPieces: () => push(const WorkStage(WorkStageKind.pieces)),
+        onSay: widget.onSay,
+        onOpenThread: widget.onOpenThread,
+        refresh: widget.talkRefresh,
       ),
       WorkStageKind.pieces => FeaturePiecesScreen(
         key: ValueKey<String>('pieces $feature'),
@@ -306,10 +315,16 @@ class WorkScreen extends StatelessWidget {
     required this.onSetAerieAllowed,
     required this.onSuspend,
     required this.onOpenChat,
+    this.onSay,
+    this.onOpenThread,
+    this.talkRefresh,
     this.isPaused = false,
     this.today,
   });
 
+  final SayInThread? onSay;
+  final ValueChanged<ThreadDto>? onOpenThread;
+  final Duration? talkRefresh;
   final WorkView view;
   final String? feature;
   final ValueChanged<String> onOpenFeature;
@@ -356,6 +371,9 @@ class WorkScreen extends StatelessWidget {
             desk: desk,
             onClose: onCloseFeature,
             onOpenChat: onOpenChat,
+            onSay: onSay,
+            onOpenThread: onOpenThread,
+            talkRefresh: talkRefresh,
           ),
       ],
     );

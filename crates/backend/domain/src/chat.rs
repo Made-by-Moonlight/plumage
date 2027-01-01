@@ -160,6 +160,7 @@ mod tests {
             at: UnixMillis::new(1),
             text: Prose::parse(text).unwrap(),
             images: Vec::new(),
+            told: None,
         }
     }
 

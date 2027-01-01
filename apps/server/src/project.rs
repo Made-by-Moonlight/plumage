@@ -18,8 +18,8 @@ use plumage_kernel::{
     ChatFiling, ChatImage, ChatMessage, ChatProposal, CheckCommand, DecisionId, Design,
     DesignError, DesignPreview, DesignVersion, DraftItem, GateChange, GateRecord, IssueRef,
     ItemName, Line, Outcome, PICTURES_ONLY, PlumeName, Preview, PreviewFailure, Project, ProjectId,
-    ProposalId, Prose, QuestionId, RepoName, SentItem, SignOff, Tag, TextError, Title, Work,
-    WorkId, WorkIdeas, WorkRef, WorkState, WorkWait,
+    ProposalId, Prose, RepoName, SentItem, Settling, SignOff, Tag, TextError, Title, Work, WorkId,
+    WorkIdeas, WorkRef, WorkState, WorkWait,
 };
 use plumage_kernel::{Gate, MergeGates};
 use plumage_kernel::{Idea, IdeaHost, IdeaLevel, IdeaSource, Told, TrackerName};
@@ -87,7 +87,28 @@ fn message(message: &ChatMessage) -> pb::ChatMessage {
         at_ms: message.at.get(),
         text: message.text.to_string(),
         images: message.images.iter().map(image).collect(),
+        told: message.told.as_ref().map(|told| pb::ToldBuilder {
+            decided: told.decided.to_string(),
+            told: told.told.to_string(),
+        }),
     }
+}
+
+fn settling_of(reader: &mut Reader, raw: &pb::Settling) -> Option<Settling> {
+    let item = reader.one("settling.item", ItemName::parse(&raw.item));
+    let decided = reader.one("settling.decided", Line::parse(&raw.decided));
+    let told = reader.one("settling.told", Prose::parse(&raw.told));
+    let lines: Vec<Line> = raw
+        .lines
+        .iter()
+        .filter_map(|line| reader.one("settling.lines", Line::parse(line)))
+        .collect();
+    Some(Settling {
+        item: item?,
+        decided: decided?,
+        told: told?,
+        lines,
+    })
 }
 
 fn image(image: &ChatImage) -> pb::ChatImage {
@@ -642,7 +663,6 @@ where
             .collect();
         let images = reader.one("images", ChatImage::all(images));
         let said = reader.one("text", say(&request.text, request.images.len()));
-        let answering = reader.optional("question", &request.question, QuestionId::parse);
         let (Some(id), Some(by), Some(said), Some(images)) = (id, by, said, images) else {
             return Err(invalid(&reader));
         };
@@ -653,7 +673,7 @@ where
             store: &*self.store,
             clock: &*self.clock,
         }
-        .run_answering(&id, on.as_ref(), &by, &said, images, answering.as_ref())
+        .run(&id, on.as_ref(), &by, &said, images)
         .await
         .map_err(|error| status::say_in_project(&error))?;
         SignOffDesign {
@@ -865,6 +885,10 @@ where
             .as_ref()
             .and_then(|raw| reader.ruling(Some(raw)));
         let pages = reader.one("designs", designs(&request.designs));
+        let settling = request
+            .settling
+            .as_ref()
+            .and_then(|raw| settling_of(&mut reader, raw));
         let (Some(id), Some(on), Some(plume), Some(text), Some(pages)) =
             (id, on, plume, text, pages)
         else {
@@ -885,6 +909,7 @@ where
             filing: filing.as_ref(),
             proposed: Some(&proposed),
             designs: pages,
+            settling: settling.as_ref(),
         };
         let answered = AnswerInChat {
             store: &*self.store,

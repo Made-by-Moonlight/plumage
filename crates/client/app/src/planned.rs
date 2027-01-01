@@ -150,6 +150,7 @@ impl<B: BoardApi, P: ProjectApi> PlannedActions<'_, B, P> {
                 | ProjectApiError::ProposalRefused(_)
                 | ProjectApiError::AerieTurnedOff { .. }
                 | ProjectApiError::WorkWaitLoop(_)
+                | ProjectApiError::NotSettled(_)
                 | ProjectApiError::Contended
                 | ProjectApiError::NotHeld { .. }
                 | ProjectApiError::BrainRefused

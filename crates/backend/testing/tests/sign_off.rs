@@ -64,6 +64,7 @@ mod sign_off {
                     at: UnixMillis::new(at),
                     text: Prose::parse("Here.").unwrap(),
                     images: Vec::new(),
+                    told: None,
                 },
                 &designs,
             ))
@@ -240,6 +241,7 @@ mod sign_off {
                 at: UnixMillis::new(at),
                 text: Prose::parse("Again.").unwrap(),
                 images: Vec::new(),
+                told: None,
             },
             &[Design::parse(&name("login"), "<p>y</p>").unwrap()],
         ))
@@ -389,6 +391,7 @@ mod sign_off {
                     filing: None,
                     proposed: None,
                     designs: vec![Design::parse(&name("login"), "<p>y</p>").unwrap()],
+                    settling: None,
                 },
             ),
         )

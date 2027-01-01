@@ -14,15 +14,18 @@ mod designer {
         REMOTE_CUT_OFF, ReadRepoError, ReadingOrder, RemoteAddress, Reply, RepoSource, Role, Roost,
         Seat, Standing, Toolchain, Workspaces, WriteReplyError,
     };
-    use plumage_client_domain::{Brief, Card, CardState, Links};
+    use plumage_client_domain::{
+        Asked, AskedKind, Brief, Card, CardState, Links, ProgressEntry, WaitingOnPerson,
+    };
     use plumage_client_testing::workspace_contract::{DEFAULT_BRANCH, Hands as _};
     use plumage_client_testing::{
         FakeAgent, FakeBoardApi, FakeClock, FakeEnding, FakeRoostPorts, FakeStep, FakeWorkspaces,
     };
     use plumage_kernel::{
         BrainEntry, ChatFiling, ChatImage, CommitId, DecisionId, DraftItem, EntryKind, EntryName,
-        ItemLevel, ItemName, Outcome, PlumeName, Preview, Project, ProjectId, Prose, RepoName,
-        Ruling, Title, TokenUsage, UnixMillis, Work, WorkId, WorkState,
+        FeatureItem, FeatureItemState, ItemLevel, ItemName, Line, MergeWait, Outcome, PlumeName,
+        Preview, Project, ProjectId, Prose, RepoName, Ruling, Settling, Title, TokenUsage,
+        UnixMillis, Work, WorkId, WorkState,
     };
 
     const HOUR: Duration = Duration::from_hours(1);
@@ -90,6 +93,7 @@ mod designer {
                 priority: false,
             }],
             filing: None,
+            settling: None,
         }
     }
 
@@ -216,6 +220,7 @@ mod designer {
             ruling: None,
             drafts: Vec::new(),
             filing: None,
+            settling: None,
         }
     }
 
@@ -759,7 +764,7 @@ mod designer {
             "`plumage repo add NAME REMOTE`, with `--near FOLDER` if you found its folder",
             "tell the person each line it printed, with what to do, and use `--anyway` only if \
              they agree",
-            "`plumage repo check NAME` says the same for a repo the roost holds",
+            "`plumage repo check NAME` says the same for a repo Plumage holds",
             "Name no command in your answer unless the person asks how",
             "is really the same matter as this one, offer to join it",
             "plumage join-work PROJECT THAT-THREAD THIS-THREAD",
@@ -1098,6 +1103,206 @@ mod designer {
             filed.answer_in_chat(&filed_reply("Sure.", tui)),
             Err(WriteReplyError::Filed)
         ));
+    }
+
+    fn settled_reply(text: &str) -> Reply {
+        Reply {
+            settling: Some(Settling {
+                item: ItemName::parse("idle-tickets").unwrap(),
+                decided: "Both kinds of ticket give a reason".parse().unwrap(),
+                told: "Both give a reason, because the second sat silent for 4 days."
+                    .parse()
+                    .unwrap(),
+                lines: Vec::new(),
+            }),
+            ..chat_reply(text)
+        }
+    }
+
+    #[test]
+    fn a_designer_settles_what_the_person_decided_with_its_answer() {
+        let ports = chat_ports();
+        said(&ports, "store");
+        ports.harnesses.every_agent(agent([
+            WHOAMI,
+            FakeStep::Call(AgentCall::Reply(settled_reply(
+                "wren is carrying on. If I got something wrong, say so here.",
+            ))),
+        ]));
+
+        run_roost(&ports);
+
+        let settled = ports.projects.settled();
+        assert_eq!(settled.len(), 1);
+        assert_eq!(settled[0].2.item, ItemName::parse("idle-tickets").unwrap());
+        let brief = block_on(
+            ports
+                .projects
+                .read_work_brief(&project(), &WorkId::parse("store").unwrap()),
+        )
+        .unwrap();
+        let last = brief.messages.last().unwrap();
+        assert_eq!(
+            last.told.as_ref().map(|told| told.decided.as_str()),
+            Some("Both kinds of ticket give a reason")
+        );
+    }
+
+    #[test]
+    fn an_answer_whose_decision_the_server_will_not_settle_is_written_saying_nothing_is_settled() {
+        let ports = chat_ports();
+        said(&ports, "store");
+        ports
+            .projects
+            .refuse_settling("a person did not write last");
+        ports.harnesses.every_agent(agent([
+            WHOAMI,
+            FakeStep::Call(AgentCall::Reply(settled_reply("wren is carrying on."))),
+        ]));
+
+        run_roost(&ports);
+
+        assert!(ports.projects.settled().is_empty());
+        let said = last_words(&ports);
+        assert!(said.starts_with("wren is carrying on."), "{said}");
+        assert!(
+            said.contains("Nothing is settled yet: a person did not write last."),
+            "{said}"
+        );
+    }
+
+    #[test]
+    fn a_designer_cannot_settle_anything_when_no_person_wrote_last() {
+        let ports = chat_ports();
+        said(&ports, "store");
+        let mut brief = block_on(ports.projects.take_chat_reply(&designer()))
+            .unwrap()
+            .unwrap();
+        let mut designer_last = brief.messages.last().unwrap().clone();
+        designer_last.by = owl();
+        brief.messages.push(designer_last);
+        let mut session = AgentSession::chatting(
+            ports.board.clone(),
+            FakeWorkspaces::new(),
+            seat(),
+            "/checks/owl/plumage".into(),
+            brief,
+        );
+        block_on(session.answer(AgentCall::Whoami));
+
+        assert!(matches!(
+            session.answer_in_chat(&settled_reply("Done.")),
+            Err(WriteReplyError::NotDecided)
+        ));
+        session.answer_in_chat(&chat_reply("Still open.")).unwrap();
+    }
+
+    #[test]
+    fn aerie_is_told_what_waits_on_the_person_and_to_talk_it_through_until_they_decide() {
+        let ports = chat_ports();
+        said(&ports, "store");
+        on_the_board(&ports, "release-trial", |card| {
+            card.merge_wait = Some(MergeWait {
+                why: Line::parse("It changes the release steps").unwrap(),
+                pull_request: Line::parse("https://github.com/o/plumage/pull/412").unwrap(),
+                gate: None,
+            });
+        });
+        let mut brief = block_on(ports.projects.take_chat_reply(&designer()))
+            .unwrap()
+            .unwrap();
+        brief.items.push(FeatureItem {
+            name: ItemName::parse("release-trial").unwrap(),
+            title: Title::parse("Work release-trial").unwrap(),
+            state: FeatureItemState::Done,
+        });
+        let waiting = block_on(
+            DesignerContext {
+                brain: &ports.board,
+                projects: &ports.projects,
+            }
+            .waiting(&brief),
+        );
+        assert_eq!(waiting.len(), 1);
+        assert_eq!(waiting[0].asked.kind, AskedKind::Approval);
+
+        let mut session = AgentSession::chatting(
+            ports.board.clone(),
+            FakeWorkspaces::new(),
+            seat(),
+            "/checks/owl/plumage".into(),
+            brief,
+        )
+        .waiting_on_person(waiting);
+        let told = block_on(session.answer(AgentCall::Whoami)).text;
+
+        for expected in [
+            "What waits on the person about release-trial",
+            "Approve this before it merges?",
+            "Pull request: https://github.com/o/plumage/pull/412",
+            "Your first answer settles nothing",
+            "Only once the person has clearly decided, set `settled`",
+            "ask them in one line whether it is, and settle nothing",
+            "never settle it",
+        ] {
+            assert!(told.contains(expected), "{expected}: {told}");
+        }
+        assert!(!told.to_lowercase().contains("roost"), "{told}");
+    }
+
+    #[test]
+    fn aerie_is_told_the_question_and_what_the_builders_handed_over() {
+        let ports = chat_ports();
+        said(&ports, "store");
+        let brief = block_on(ports.projects.take_chat_reply(&designer()))
+            .unwrap()
+            .unwrap();
+        let question = "Should tickets with no repo give a reason too?";
+        let waiting = WaitingOnPerson {
+            item: ItemName::parse("idle-tickets").unwrap(),
+            title: Title::parse("Idle tickets on the board").unwrap(),
+            outcome: Some("Every idle ticket says why.".to_owned()),
+            judged: vec!["A ticket with no repo says so.".to_owned()],
+            asked: Asked {
+                kind: AskedKind::Question,
+                item: ItemName::parse("idle-tickets").unwrap(),
+                title: question.to_owned(),
+                since: UnixMillis::new(1),
+                why: None,
+                discussed: false,
+                link: None,
+            },
+            question: None,
+            handover: vec![ProgressEntry {
+                plume: PlumeName::parse("wren").unwrap(),
+                at: UnixMillis::new(1),
+                done: Prose::parse("Built the reason for withdrawn work.").unwrap(),
+                learned: None,
+                left: Some(Prose::parse("Tickets without a repo still say nothing.").unwrap()),
+                branch: None,
+                commit: None,
+            }],
+        };
+        let mut session = AgentSession::chatting(
+            ports.board.clone(),
+            FakeWorkspaces::new(),
+            seat(),
+            "/checks/owl/plumage".into(),
+            brief,
+        )
+        .waiting_on_person(vec![waiting]);
+        let told = block_on(session.answer(AgentCall::Whoami)).text;
+
+        for expected in [
+            "a builder's question waits for an answer",
+            question,
+            "Outcome: Every idle ticket says why.",
+            "A ticket with no repo says so.",
+            "wren: Built the reason for withdrawn work. Left: Tickets without a repo still say \
+             nothing.",
+        ] {
+            assert!(told.contains(expected), "{expected}: {told}");
+        }
     }
 
     fn refused_login() -> CheckoutError {

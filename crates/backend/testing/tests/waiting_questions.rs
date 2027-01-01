@@ -304,106 +304,29 @@ mod waiting_questions {
     }
 
     #[test]
-    fn a_reply_in_the_thread_answers_the_question_and_the_item_is_worked_on_again() {
+    fn a_reply_in_the_thread_answers_nothing_and_waits_for_the_designer() {
         let store = stocked();
         sent_from(&store, "store", "rotate");
         asked_about(&store, "rotate", "Daily or hourly?", 10);
 
         reply(&store, "store", "Daily, please.").unwrap();
 
-        assert_eq!(thread(&store, "store").asked.len(), 0);
-        assert_eq!(waiting_in_all(&store), 0);
-        block_on(
-            ClaimItem {
-                store: &store,
-                clock: &clock(),
-                lease: LEASE,
-            }
-            .run(&item("rotate"), &plume("tern")),
-        )
-        .unwrap();
-    }
-
-    #[test]
-    fn a_reply_in_the_work_for_other_questions_answers_the_oldest_waiting_there() {
-        let store = stocked();
-        asked_about(&store, "stray", "Which branch holds the fix?", 10);
-        asked_about(&store, "loose", "Is a footer wanted?", 20);
-        assert_eq!(thread(&store, "other-questions").asked.len(), 2);
-
-        reply(&store, "other-questions", "The release branch.").unwrap();
-
-        let left = thread(&store, "other-questions");
-        assert_eq!(left.asked.len(), 1);
-        assert_eq!(
-            left.asked[0].question.statement().question.as_str(),
-            "Is a footer wanted?"
-        );
+        let shown = thread(&store, "store");
+        assert_eq!(shown.asked.len(), 1);
+        assert!(shown.work.awaited.is_some());
         assert_eq!(waiting_in_all(&store), 1);
     }
 
     #[test]
-    fn a_reply_that_names_a_question_answers_that_one_and_not_the_oldest() {
+    fn a_reply_in_the_work_for_other_questions_answers_none_of_them() {
         let store = stocked();
         asked_about(&store, "stray", "Which branch holds the fix?", 10);
         asked_about(&store, "loose", "Is a footer wanted?", 20);
-        let newer = thread(&store, "other-questions").asked[1]
-            .question
-            .id
-            .clone();
 
-        block_on(
-            SayInProject {
-                store: &store,
-                clock: &clock(),
-            }
-            .run_answering(
-                &project(),
-                Some(&work("other-questions")),
-                &plume("ana"),
-                &Prose::parse("Yes.").unwrap(),
-                Vec::new(),
-                Some(&newer),
-            ),
-        )
-        .unwrap();
-
-        let left = thread(&store, "other-questions");
-        assert_eq!(left.asked.len(), 1);
-        assert_eq!(
-            left.asked[0].question.statement().question.as_str(),
-            "Which branch holds the fix?"
-        );
-    }
-
-    #[test]
-    fn a_reply_naming_a_question_that_no_longer_waits_answers_nothing() {
-        let store = stocked();
-        asked_about(&store, "stray", "Which branch holds the fix?", 10);
-        let gone = thread(&store, "other-questions").asked[0]
-            .question
-            .id
-            .clone();
         reply(&store, "other-questions", "The release branch.").unwrap();
-        asked_about(&store, "loose", "Is a footer wanted?", 20);
 
-        block_on(
-            SayInProject {
-                store: &store,
-                clock: &clock(),
-            }
-            .run_answering(
-                &project(),
-                Some(&work("other-questions")),
-                &plume("ana"),
-                &Prose::parse("Late.").unwrap(),
-                Vec::new(),
-                Some(&gone),
-            ),
-        )
-        .unwrap();
-
-        assert_eq!(thread(&store, "other-questions").asked.len(), 1);
+        assert_eq!(thread(&store, "other-questions").asked.len(), 2);
+        assert_eq!(waiting_in_all(&store), 2);
     }
 
     #[test]
@@ -439,29 +362,5 @@ mod waiting_questions {
 
         assert!(matches!(archived, Err(ArchiveWorkError::UnknownWork)));
         assert!(!thread(&store, "other-questions").work.archived);
-    }
-
-    #[test]
-    fn a_reply_too_long_to_be_an_answer_is_refused_and_files_nothing() {
-        let store = stocked();
-        sent_from(&store, "store", "rotate");
-        asked_about(&store, "rotate", "Daily or hourly?", 10);
-
-        let refused = reply(&store, "store", &"word ".repeat(1_200));
-
-        assert!(matches!(
-            refused,
-            Err(SayInProjectError::TooLongToAnswer(_))
-        ));
-        assert_eq!(thread(&store, "store").asked.len(), 1);
-        let filed = block_on(
-            ReadProject {
-                store: &store,
-                clock: &clock(),
-            }
-            .run(&project(), None, false),
-        )
-        .unwrap();
-        assert_eq!(filed.messages.len(), 0);
     }
 }

@@ -624,7 +624,8 @@ mod project {
     }
 
     #[tokio::test]
-    async fn every_waiting_question_is_found_in_a_thread_and_a_reply_there_answers_it() {
+    async fn every_waiting_question_is_found_in_a_thread_and_a_reply_there_leaves_it_to_the_designer()
+     {
         let store = InMemoryItemStore::new();
         store
             .add_project(&Project {
@@ -679,14 +680,8 @@ mod project {
         )
         .await
         .unwrap();
-        assert_eq!(waiting_for_a_person(&api).await, 1);
-        assert_eq!(found_in_threads(&api).await, 1);
-        api.claim(
-            &ItemName::parse("rotate").unwrap(),
-            &PlumeName::parse("tern").unwrap(),
-        )
-        .await
-        .unwrap();
+        assert_eq!(waiting_for_a_person(&api).await, 2);
+        assert_eq!(found_in_threads(&api).await, 2);
 
         api.say_in_project(
             &project(),
@@ -697,53 +692,8 @@ mod project {
         )
         .await
         .unwrap();
-        assert_eq!(waiting_for_a_person(&api).await, 0);
-        assert_eq!(found_in_threads(&api).await, 0);
-    }
-
-    #[tokio::test]
-    async fn a_reply_naming_a_question_answers_that_one_against_the_real_server() {
-        let store = InMemoryItemStore::new();
-        store
-            .add_project(&Project {
-                id: project(),
-                title: Title::parse("Plumage").unwrap(),
-                created_at: UnixMillis::new(1),
-                suspended: None,
-            })
-            .await
-            .unwrap();
-        asked(&store, "stray", "Which branch holds the fix?").await;
-        asked(&store, "loose", "Is a footer wanted?").await;
-        let api = serve(store);
-        let view = api.read_project(&project(), None, false).await.unwrap();
-        let chosen = view.open[0]
-            .asked
-            .iter()
-            .find(|asked| asked.question.statement().question.as_str() == "Is a footer wanted?")
-            .unwrap()
-            .question
-            .id
-            .clone();
-
-        api.reply_in_project(
-            &project(),
-            &work("other-questions"),
-            &wren(),
-            &prose("Yes."),
-            &[],
-            Some(&chosen),
-        )
-        .await
-        .unwrap();
-
-        assert_eq!(waiting_for_a_person(&api).await, 1);
-        assert_eq!(found_in_threads(&api).await, 1);
-        let left = api.read_project(&project(), None, false).await.unwrap();
-        assert_eq!(
-            left.open[0].asked[0].question.statement().question.as_str(),
-            "Which branch holds the fix?"
-        );
+        assert_eq!(waiting_for_a_person(&api).await, 2);
+        assert_eq!(found_in_threads(&api).await, 2);
     }
 
     #[tokio::test]
@@ -821,6 +771,7 @@ mod project {
             ruling: None,
             drafts: Vec::new(),
             designs,
+            settling: None,
         }
     }
 

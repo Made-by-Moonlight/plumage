@@ -863,6 +863,8 @@ final sampleFeaturePage = FeaturePageDto(
       agreedAtStart: true,
       changedBy: 2,
       causedBy: Uint32List.fromList([1, 2]),
+      origin: 'changed by an answer you gave',
+      fresh: false,
     ),
     FeatureLineDto(
       first: 'Work with no repo says so.',
@@ -870,17 +872,68 @@ final sampleFeaturePage = FeaturePageDto(
       agreedAtStart: false,
       addedBy: 2,
       causedBy: Uint32List.fromList([2]),
+      origin: 'new, from this conversation',
+      fresh: true,
     ),
     FeatureLineDto(
       first: 'Every ticket gives its reason.',
       now: 'Every ticket gives its reason.',
       agreedAtStart: true,
       causedBy: Uint32List.fromList([1]),
+      origin: 'in the first spec',
+      fresh: false,
     ),
   ],
   leftOut: const [LeftOutDto(text: 'The live terminal', decidedIn: 2)],
   days: const [],
   hasSpec: true,
+  judged: const [],
+  judgedWhy: 'It was started before specs were kept',
+  happened: const [
+    HappenedDto(title: 'It merged', when: 'Sat 16:55'),
+    HappenedDto(
+      title: 'You decided both give a reason',
+      when: 'Sat 15:02, added one line, changed one',
+    ),
+    HappenedDto(
+      title: 'You asked, and it was agreed',
+      when: 'Fri 11:47, first spec',
+    ),
+  ],
+  pin: const PinDto(
+    kind: PinKindDto.calm,
+    heading: '',
+    title: 'Talk about this work',
+    said: 'Nothing waits for you here.',
+  ),
+  talk: const [
+    TalkLineDto(
+      speaker: SpeakerDto.plume,
+      name: 'wren',
+      clock: '03:02',
+      day: 'Fri 25 Dec',
+      paragraphs: ['Should tickets with no repo give a reason too?'],
+    ),
+    TalkLineDto(
+      speaker: SpeakerDto.person,
+      name: 'You',
+      clock: '15:01',
+      paragraphs: ['Require both.'],
+    ),
+    TalkLineDto(
+      speaker: SpeakerDto.aerie,
+      name: 'Aerie',
+      clock: '15:02',
+      paragraphs: ['wren is carrying on.'],
+      told: 'Both kinds of ticket give a reason.',
+    ),
+  ],
+  thread: const ThreadDto(
+    project: 'plumage',
+    work: 'tickets',
+    title: 'Idle tickets on the board',
+  ),
+  hint: 'Ask about this work, or change something',
 );
 
 const samplePiece = PieceDto(

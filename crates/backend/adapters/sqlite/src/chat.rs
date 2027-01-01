@@ -7,7 +7,7 @@ use plumage_kernel::{
     Awaited, ChatImage, ChatMessage, Design, DesignPreview, DesignVersion, Fault, Gate, GateRecord,
     KeptDesign, Line, MergeGates, PastSuspension, PlumeName, Preview, PreviewFailure, Previewed,
     Project, ProjectId, Prose, QuestionId, ReplyHold, SignOff, Suspension, TextError, Title,
-    UnixMillis, Work, WorkId, WorkIdeas, WorkState, WorkWait,
+    ToldBuilder, UnixMillis, Work, WorkId, WorkIdeas, WorkState, WorkWait,
 };
 use sqlx::SqliteConnection;
 
@@ -147,6 +147,8 @@ struct MessageRow {
     by_name: String,
     at: i64,
     body: String,
+    told_decided: Option<String>,
+    told_text: Option<String>,
 }
 
 impl ProjectRow {
@@ -255,6 +257,13 @@ impl MessageRow {
             at: UnixMillis::new(self.at),
             text: Prose::parse(&self.body).map_err(bad_text(&row, "body"))?,
             images,
+            told: match (self.told_decided, self.told_text) {
+                (Some(decided), Some(told)) => Some(ToldBuilder {
+                    decided: Line::parse(&decided).map_err(bad_text(&row, "told_decided"))?,
+                    told: Prose::parse(&told).map_err(bad_text(&row, "told_text"))?,
+                }),
+                (None, _) | (_, None) => None,
+            },
         })
     }
 }
@@ -268,15 +277,17 @@ async fn insert_message(
         return Err(ChatWriteError::UnknownWork);
     }
     let number: i64 = sqlx::query_scalar(
-        "INSERT INTO chat_messages (project, number, work, by_name, at, body) \
+        "INSERT INTO chat_messages (project, number, work, by_name, at, body, told_decided, told_text) \
          VALUES (?1, (SELECT COALESCE(MAX(number), 0) + 1 FROM chat_messages WHERE project = ?1), \
-             ?2, ?3, ?4, ?5) RETURNING number",
+             ?2, ?3, ?4, ?5, ?6, ?7) RETURNING number",
     )
     .bind(project.as_str())
     .bind(message.work.as_str())
     .bind(message.by.as_str())
     .bind(message.at.get())
     .bind(message.text.as_str())
+    .bind(message.told.as_ref().map(|told| told.decided.as_str()))
+    .bind(message.told.as_ref().map(|told| told.told.as_str()))
     .fetch_one(&mut *connection)
     .await
     .map_err(unwritable_chat)?;
@@ -585,7 +596,7 @@ impl ChatStore for SqliteItemStore {
         only: Option<&WorkId>,
     ) -> Result<Vec<ChatMessage>, ItemStoreError> {
         let rows: Vec<MessageRow> = sqlx::query_as(
-            "SELECT project, number, work, by_name, at, body FROM chat_messages \
+            "SELECT project, number, work, by_name, at, body, told_decided, told_text FROM chat_messages \
              WHERE project = ?1 AND (?2 IS NULL OR work = ?2) ORDER BY number",
         )
         .bind(project.as_str())

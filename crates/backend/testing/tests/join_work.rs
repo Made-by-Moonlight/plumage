@@ -48,6 +48,7 @@ mod join_work {
                     at: UnixMillis::new(at),
                     text: Prose::parse("hello").unwrap(),
                     images: Vec::new(),
+                    told: None,
                 },
             ))
             .unwrap();

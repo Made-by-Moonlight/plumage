@@ -56,13 +56,13 @@ const COUNT_WORDS: [&str; 13] = [
     "twelve",
 ];
 
-fn count_words(count: usize) -> String {
+pub(crate) fn count_words(count: usize) -> String {
     COUNT_WORDS
         .get(count)
         .map_or_else(|| count.to_string(), |words| (*words).to_owned())
 }
 
-fn capitalized(words: &str) -> String {
+pub(crate) fn capitalized(words: &str) -> String {
     let mut letters = words.chars();
     match letters.next() {
         Some(first) => first.to_uppercase().chain(letters).collect(),
@@ -70,7 +70,7 @@ fn capitalized(words: &str) -> String {
     }
 }
 
-fn when_since(at: UnixMillis, now: UnixMillis) -> String {
+pub(crate) fn when_since(at: UnixMillis, now: UnixMillis) -> String {
     format!("{} {}", day_name(at, now, false), clock_label(at))
 }
 

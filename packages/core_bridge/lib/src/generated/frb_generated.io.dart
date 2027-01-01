@@ -136,6 +136,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   LineageRulingDto dco_decode_box_autoadd_lineage_ruling_dto(dynamic raw);
 
   @protected
+  LinkDto dco_decode_box_autoadd_link_dto(dynamic raw);
+
+  @protected
   PriceInput dco_decode_box_autoadd_price_input(dynamic raw);
 
   @protected
@@ -146,6 +149,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   StatementDto dco_decode_box_autoadd_statement_dto(dynamic raw);
+
+  @protected
+  ThreadDto dco_decode_box_autoadd_thread_dto(dynamic raw);
 
   @protected
   int dco_decode_box_autoadd_u_32(dynamic raw);
@@ -313,6 +319,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   GraphScope dco_decode_graph_scope(dynamic raw);
 
   @protected
+  HappenedDto dco_decode_happened_dto(dynamic raw);
+
+  @protected
   int dco_decode_i_32(dynamic raw);
 
   @protected
@@ -350,6 +359,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   LineageRulingDto dco_decode_lineage_ruling_dto(dynamic raw);
+
+  @protected
+  LinkDto dco_decode_link_dto(dynamic raw);
 
   @protected
   LinkFailure dco_decode_link_failure(dynamic raw);
@@ -445,6 +457,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<GraphNodeDto> dco_decode_list_graph_node_dto(dynamic raw);
 
   @protected
+  List<HappenedDto> dco_decode_list_happened_dto(dynamic raw);
+
+  @protected
   List<ImageDto> dco_decode_list_image_dto(dynamic raw);
 
   @protected
@@ -532,6 +547,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<StretchDto> dco_decode_list_stretch_dto(dynamic raw);
 
   @protected
+  List<TalkLineDto> dco_decode_list_talk_line_dto(dynamic raw);
+
+  @protected
   List<TimeShareDto> dco_decode_list_time_share_dto(dynamic raw);
 
   @protected
@@ -583,6 +601,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   LineageRulingDto? dco_decode_opt_box_autoadd_lineage_ruling_dto(dynamic raw);
 
   @protected
+  LinkDto? dco_decode_opt_box_autoadd_link_dto(dynamic raw);
+
+  @protected
   RowHow? dco_decode_opt_box_autoadd_row_how(dynamic raw);
 
   @protected
@@ -590,6 +611,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   StatementDto? dco_decode_opt_box_autoadd_statement_dto(dynamic raw);
+
+  @protected
+  ThreadDto? dco_decode_opt_box_autoadd_thread_dto(dynamic raw);
 
   @protected
   int? dco_decode_opt_box_autoadd_u_32(dynamic raw);
@@ -629,6 +653,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   PieceTickDto dco_decode_piece_tick_dto(dynamic raw);
+
+  @protected
+  PinDto dco_decode_pin_dto(dynamic raw);
+
+  @protected
+  PinKindDto dco_decode_pin_kind_dto(dynamic raw);
 
   @protected
   PlannedDto dco_decode_planned_dto(dynamic raw);
@@ -718,6 +748,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   SignOffDto dco_decode_sign_off_dto(dynamic raw);
 
   @protected
+  SpeakerDto dco_decode_speaker_dto(dynamic raw);
+
+  @protected
   StartFailure dco_decode_start_failure(dynamic raw);
 
   @protected
@@ -728,6 +761,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   StretchDto dco_decode_stretch_dto(dynamic raw);
+
+  @protected
+  TalkLineDto dco_decode_talk_line_dto(dynamic raw);
+
+  @protected
+  ThreadDto dco_decode_thread_dto(dynamic raw);
 
   @protected
   TimeShareDto dco_decode_time_share_dto(dynamic raw);
@@ -910,6 +949,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  LinkDto sse_decode_box_autoadd_link_dto(SseDeserializer deserializer);
+
+  @protected
   PriceInput sse_decode_box_autoadd_price_input(SseDeserializer deserializer);
 
   @protected
@@ -922,6 +964,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   StatementDto sse_decode_box_autoadd_statement_dto(
     SseDeserializer deserializer,
   );
+
+  @protected
+  ThreadDto sse_decode_box_autoadd_thread_dto(SseDeserializer deserializer);
 
   @protected
   int sse_decode_box_autoadd_u_32(SseDeserializer deserializer);
@@ -1099,6 +1144,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   GraphScope sse_decode_graph_scope(SseDeserializer deserializer);
 
   @protected
+  HappenedDto sse_decode_happened_dto(SseDeserializer deserializer);
+
+  @protected
   int sse_decode_i_32(SseDeserializer deserializer);
 
   @protected
@@ -1140,6 +1188,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   LineageRulingDto sse_decode_lineage_ruling_dto(SseDeserializer deserializer);
+
+  @protected
+  LinkDto sse_decode_link_dto(SseDeserializer deserializer);
 
   @protected
   LinkFailure sse_decode_link_failure(SseDeserializer deserializer);
@@ -1269,6 +1320,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  List<HappenedDto> sse_decode_list_happened_dto(SseDeserializer deserializer);
+
+  @protected
   List<ImageDto> sse_decode_list_image_dto(SseDeserializer deserializer);
 
   @protected
@@ -1384,6 +1438,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<StretchDto> sse_decode_list_stretch_dto(SseDeserializer deserializer);
 
   @protected
+  List<TalkLineDto> sse_decode_list_talk_line_dto(SseDeserializer deserializer);
+
+  @protected
   List<TimeShareDto> sse_decode_list_time_share_dto(
     SseDeserializer deserializer,
   );
@@ -1451,6 +1508,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  LinkDto? sse_decode_opt_box_autoadd_link_dto(SseDeserializer deserializer);
+
+  @protected
   RowHow? sse_decode_opt_box_autoadd_row_how(SseDeserializer deserializer);
 
   @protected
@@ -1460,6 +1520,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   StatementDto? sse_decode_opt_box_autoadd_statement_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  ThreadDto? sse_decode_opt_box_autoadd_thread_dto(
     SseDeserializer deserializer,
   );
 
@@ -1507,6 +1572,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   PieceTickDto sse_decode_piece_tick_dto(SseDeserializer deserializer);
+
+  @protected
+  PinDto sse_decode_pin_dto(SseDeserializer deserializer);
+
+  @protected
+  PinKindDto sse_decode_pin_kind_dto(SseDeserializer deserializer);
 
   @protected
   PlannedDto sse_decode_planned_dto(SseDeserializer deserializer);
@@ -1604,6 +1675,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   SignOffDto sse_decode_sign_off_dto(SseDeserializer deserializer);
 
   @protected
+  SpeakerDto sse_decode_speaker_dto(SseDeserializer deserializer);
+
+  @protected
   StartFailure sse_decode_start_failure(SseDeserializer deserializer);
 
   @protected
@@ -1614,6 +1688,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   StretchDto sse_decode_stretch_dto(SseDeserializer deserializer);
+
+  @protected
+  TalkLineDto sse_decode_talk_line_dto(SseDeserializer deserializer);
+
+  @protected
+  ThreadDto sse_decode_thread_dto(SseDeserializer deserializer);
 
   @protected
   TimeShareDto sse_decode_time_share_dto(SseDeserializer deserializer);
@@ -1826,6 +1906,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_box_autoadd_link_dto(LinkDto self, SseSerializer serializer);
+
+  @protected
   void sse_encode_box_autoadd_price_input(
     PriceInput self,
     SseSerializer serializer,
@@ -1843,6 +1926,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_box_autoadd_statement_dto(
     StatementDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_box_autoadd_thread_dto(
+    ThreadDto self,
     SseSerializer serializer,
   );
 
@@ -2060,6 +2149,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_graph_scope(GraphScope self, SseSerializer serializer);
 
   @protected
+  void sse_encode_happened_dto(HappenedDto self, SseSerializer serializer);
+
+  @protected
   void sse_encode_i_32(int self, SseSerializer serializer);
 
   @protected
@@ -2112,6 +2204,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
     LineageRulingDto self,
     SseSerializer serializer,
   );
+
+  @protected
+  void sse_encode_link_dto(LinkDto self, SseSerializer serializer);
 
   @protected
   void sse_encode_link_failure(LinkFailure self, SseSerializer serializer);
@@ -2282,6 +2377,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_list_happened_dto(
+    List<HappenedDto> self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_list_image_dto(List<ImageDto> self, SseSerializer serializer);
 
   @protected
@@ -2447,6 +2548,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_list_talk_line_dto(
+    List<TalkLineDto> self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_list_time_share_dto(
     List<TimeShareDto> self,
     SseSerializer serializer,
@@ -2537,6 +2644,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_opt_box_autoadd_link_dto(
+    LinkDto? self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_opt_box_autoadd_row_how(
     RowHow? self,
     SseSerializer serializer,
@@ -2551,6 +2664,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_opt_box_autoadd_statement_dto(
     StatementDto? self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_opt_box_autoadd_thread_dto(
+    ThreadDto? self,
     SseSerializer serializer,
   );
 
@@ -2601,6 +2720,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_piece_tick_dto(PieceTickDto self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_pin_dto(PinDto self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_pin_kind_dto(PinKindDto self, SseSerializer serializer);
 
   @protected
   void sse_encode_planned_dto(PlannedDto self, SseSerializer serializer);
@@ -2720,6 +2845,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_sign_off_dto(SignOffDto self, SseSerializer serializer);
 
   @protected
+  void sse_encode_speaker_dto(SpeakerDto self, SseSerializer serializer);
+
+  @protected
   void sse_encode_start_failure(StartFailure self, SseSerializer serializer);
 
   @protected
@@ -2730,6 +2858,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_stretch_dto(StretchDto self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_talk_line_dto(TalkLineDto self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_thread_dto(ThreadDto self, SseSerializer serializer);
 
   @protected
   void sse_encode_time_share_dto(TimeShareDto self, SseSerializer serializer);

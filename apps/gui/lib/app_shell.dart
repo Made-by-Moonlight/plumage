@@ -50,6 +50,7 @@ class AppShell extends StatefulWidget {
     this.opensOnQuestion,
     this.brainRefresh,
     this.projectRefresh,
+    this.talkRefresh,
     this.updatesDesk,
     this.onResume,
     this.updatesRefresh = const Duration(minutes: 5),
@@ -83,6 +84,7 @@ class AppShell extends StatefulWidget {
   final String? opensOnQuestion;
   final Duration? brainRefresh;
   final Duration? projectRefresh;
+  final Duration? talkRefresh;
   final UpdatesDesk? updatesDesk;
   final Future<String?> Function()? onResume;
   final Duration updatesRefresh;
@@ -415,6 +417,10 @@ class _AppShellState extends State<AppShell> {
                       onSetAerieAllowed: widget.projectDesk.setAerieAllowed,
                       onSuspend: widget.projectDesk.suspendProject,
                       onOpenChat: () => openDesign(''),
+                      onSay: (project, work, text) =>
+                          widget.projectDesk.say(project, work, text, const []),
+                      onOpenThread: (thread) => openThread(thread.work),
+                      talkRefresh: widget.talkRefresh,
                       isPaused: widget.plumes?.paused != null,
                     ),
                   },

@@ -10,6 +10,7 @@ mod chain;
 mod cost;
 mod detail;
 mod feature_page;
+mod feature_talk;
 mod found;
 mod guarded;
 mod issue;
@@ -46,7 +47,10 @@ pub use detail::{
     RunCost, SharedDesign, ShownStatus, Split, StatusRow, Taking, WorkResult,
 };
 pub use feature_page::{
-    EventAnswer, EventChoice, EventKind, FeatureEvent, FeatureLine, FeaturePage, LeftOut,
+    EventAnswer, EventChoice, EventKind, FeatureEvent, FeatureLine, FeaturePage, Happened, LeftOut,
+};
+pub use feature_talk::{
+    Asked, AskedKind, FeatureTalk, FeatureThread, Pin, PullLink, Speaker, TalkLine, WaitingOnPerson,
 };
 pub use found::{MOST_FOUND_LINES, Said, Searchable, find_lines, read_in_full_hint};
 pub use guarded::Guarded;
