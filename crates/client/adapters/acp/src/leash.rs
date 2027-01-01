@@ -315,9 +315,10 @@ mod scratch_tests {
     use std::fs;
     use std::os::unix::fs::PermissionsExt;
 
-    use super::{MOUNTS, Scratch, in_memory, own_part, remove_scratch_of};
+    use super::{MOUNTS, SCRATCH_ROOTS, Scratch, in_memory, own_part, remove_scratch_of};
     use crate::process::Marker;
     use plumage_client_app::SessionMarker;
+    use std::path::Path;
 
     #[test]
     fn a_scratch_folder_is_short_and_removed_with_its_read_only_files() {
@@ -325,10 +326,11 @@ mod scratch_tests {
         let scratch = Scratch::create(marker.recorded()).unwrap();
         let folder = scratch.0.clone();
         assert!(folder.as_os_str().len() < 60);
-        assert!(!in_memory(
-            &fs::read_to_string(MOUNTS).unwrap_or_default(),
-            &folder
-        ));
+        let mounts = fs::read_to_string(MOUNTS).unwrap_or_default();
+        let a_disk_root_exists = SCRATCH_ROOTS
+            .into_iter()
+            .any(|root| Path::new(root).is_dir() && !in_memory(&mounts, Path::new(root)));
+        assert!(!a_disk_root_exists || !in_memory(&mounts, &folder));
         let inner = folder.join("locked");
         fs::create_dir(&inner).unwrap();
         fs::write(inner.join("file"), "x").unwrap();
