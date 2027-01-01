@@ -27,6 +27,7 @@ mod confinement {
             harness_login: Vec::new(),
             tools: Vec::new(),
             changing_tools: Vec::new(),
+            mirrors: Vec::new(),
         }
     }
 

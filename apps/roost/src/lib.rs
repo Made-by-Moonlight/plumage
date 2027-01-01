@@ -113,6 +113,7 @@ fn confinement(
         let confinement = Confinement::new(sandbox, user_home)
             .with_build_output([cache.clone()])
             .with_caches(&cache)
+            .with_mirrors(home.join("workspaces").join("mirrors"))
             .with_keyring(Arc::new(SecretService::on_the_session_bus()));
         with_persons_tools(confinement, user_home)
     };

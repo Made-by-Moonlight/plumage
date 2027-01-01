@@ -476,4 +476,38 @@ mod confinement {
         let without_caches = launched(&room, &plain, &[]);
         assert_eq!(without_caches("MISE_CARGO_HOME"), None);
     }
+    #[test]
+    fn only_the_mirrors_the_workspace_names_inside_the_mirrors_folder_are_readable() {
+        let room = Room::new();
+        let mirrors = room.folder("mirrors");
+        let own = room.folder("mirrors/own.git");
+        let other = room.folder("mirrors/other.git");
+        let outside = room.folder("elsewhere/repo.git");
+        let named = |urls: &[String]| {
+            let config = urls
+                .iter()
+                .map(|url| format!("\turl = {url}"))
+                .collect::<Vec<_>>()
+                .join("\n");
+            write(room.at("workspace/.git/config"), config).unwrap();
+            let with = confinement(&room, &[]).with_mirrors(&mirrors);
+            policy(&room, &with, &Asked::program(Path::new("/usr/bin/env"))).mirrors
+        };
+        create_dir_all(room.at("workspace/.git")).unwrap();
+        let own_url = own.display().to_string();
+        assert_eq!(named(&[]), Vec::<PathBuf>::new());
+        assert_eq!(named(std::slice::from_ref(&own_url)), vec![own.clone()]);
+        let lfs = format!("file://{}", own.display());
+        assert_eq!(named(&[own_url.clone(), lfs]), vec![own.clone()]);
+        let encoded = format!("file://{}", own.display()).replace("own", "%6Fwn");
+        assert_eq!(named(&[encoded]), vec![own.clone()]);
+        let sideways = format!("{}/../other.git", own.display());
+        let urls = [
+            outside.display().to_string(),
+            sideways,
+            "https://example.com/a.git".to_owned(),
+        ];
+        assert_eq!(named(&urls), Vec::<PathBuf>::new());
+        assert!(other.is_dir());
+    }
 }

@@ -312,6 +312,103 @@ mod sandbox {
         assert_eq!(tool, "#!/bin/sh\n");
     }
 
+    fn git(folder: &Path, arguments: &[&str]) {
+        let output = std::process::Command::new("git")
+            .args(["-c", "user.name=Test", "-c", "user.email=test@localhost"])
+            .args(arguments)
+            .current_dir(folder)
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "git {arguments:?}: {output:?}");
+    }
+
+    fn mirror_in(mirrors: &Path, name: &str) -> PathBuf {
+        let mirror = mirrors.join(name);
+        fs::create_dir_all(&mirror).unwrap();
+        git(
+            &mirror,
+            &["init", "--bare", "--quiet", "--initial-branch=main"],
+        );
+        let seed = TempDir::new().unwrap();
+        git(seed.path(), &["init", "--quiet", "--initial-branch=main"]);
+        fs::write(seed.path().join("first"), name).unwrap();
+        git(seed.path(), &["add", "."]);
+        git(seed.path(), &["commit", "--quiet", "-m", "first"]);
+        git(
+            seed.path(),
+            &["push", "--quiet", mirror.to_str().unwrap(), "main"],
+        );
+        mirror
+    }
+
+    fn move_main(mirror: &Path) {
+        let seed = TempDir::new().unwrap();
+        git(
+            seed.path(),
+            &["clone", "--quiet", mirror.to_str().unwrap(), "."],
+        );
+        fs::write(seed.path().join("moved"), "on main").unwrap();
+        git(seed.path(), &["add", "."]);
+        git(seed.path(), &["commit", "--quiet", "-m", "moved"]);
+        git(seed.path(), &["push", "--quiet", "origin", "main"]);
+    }
+
+    fn follow(workspace: &Path, mirror: &Path) {
+        git(workspace, &["init", "--quiet", "--initial-branch=work"]);
+        git(
+            workspace,
+            &["remote", "add", "origin", mirror.to_str().unwrap()],
+        );
+        let lfs = format!("file://{}", mirror.display());
+        git(workspace, &["config", "lfs.url", &lfs]);
+        git(workspace, &["fetch", "--quiet", "origin"]);
+        git(workspace, &["reset", "--quiet", "--hard", "origin/main"]);
+        fs::write(workspace.join("mine"), "work").unwrap();
+        git(workspace, &["add", "."]);
+        git(workspace, &["commit", "--quiet", "-m", "mine"]);
+    }
+
+    #[tokio::test]
+    async fn a_session_fetches_and_merges_newer_main_from_its_own_mirror_and_reaches_no_other() {
+        let mirrors = TempDir::new().unwrap();
+        let own = mirror_in(mirrors.path(), "own.git");
+        let other = mirror_in(mirrors.path(), "other.git");
+        let stored = own.join("lfs/objects/ab/cd/abcdef");
+        fs::create_dir_all(stored.parent().unwrap()).unwrap();
+        let content: Vec<u8> = (0..3_000_000_u32).map(|n| (n % 251) as u8).collect();
+        fs::write(&stored, &content).unwrap();
+        let machine = machine(|confinement| confinement.with_mirrors(mirrors.path()));
+        let workspace = machine.workspace.path();
+        follow(workspace, &own);
+        move_main(&own);
+        let script = format!(
+            "git fetch origin && git -c user.name=T -c user.email=t@l merge --no-edit origin/main \
+             && test -f moved && test -f mine \
+             && test \"$(wc -c < '{stored}')\" = {size} \
+             && ! touch '{own}/planted' 2>/dev/null \
+             && ! test -e '{other}/HEAD' && ! ls '{other}' >/dev/null 2>&1 \
+             && ! git fetch '{other}' 2>/dev/null",
+            stored = stored.display(),
+            size = content.len(),
+            own = own.display(),
+            other = other.display(),
+        );
+        let steps = machine.workspace.path().join("steps.sh");
+        fs::write(&steps, script).unwrap();
+        check(&machine, &format!("sh '{}'", steps.display())).await;
+        assert!(workspace.join("moved").is_file());
+        assert!(!own.join("planted").exists());
+    }
+
+    #[tokio::test]
+    async fn a_workspace_that_follows_no_mirror_reaches_none() {
+        let mirrors = TempDir::new().unwrap();
+        let own = mirror_in(mirrors.path(), "own.git");
+        let machine = machine(|confinement| confinement.with_mirrors(mirrors.path()));
+        let script = format!("! test -e '{}/HEAD'", own.display());
+        check(&machine, &script).await;
+    }
+
     const NEEDS_MISE: &str = "this test needs mise on the PATH, with this repository's Rust and \
                               Flutter installed by it, as `mise install` does";
 

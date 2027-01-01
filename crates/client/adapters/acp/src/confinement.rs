@@ -3,7 +3,8 @@ use std::ffi::{OsStr, OsString};
 use std::fmt;
 use std::fs;
 use std::io;
-use std::path::{Path, PathBuf};
+use std::os::unix::ffi::OsStringExt;
+use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
 
 use plumage_client_app::{
@@ -53,6 +54,7 @@ const EVERY_PROGRAM_NEEDS: [&str; 34] = [
     "NO_PROXY",
     "ALL_PROXY",
 ];
+const FILE_URL: &str = "file://";
 const LOCALE: &str = "LC_";
 const CARGO_HOME: &str = "CARGO_HOME";
 const CACHES: [(&str, &str); 2] = [(CARGO_HOME, "cargo"), ("PUB_CACHE", "pub")];
@@ -119,6 +121,7 @@ pub struct Confinement {
     tools: Vec<PathBuf>,
     changing_tools: Vec<PathBuf>,
     caches: Option<PathBuf>,
+    mirrors: Option<PathBuf>,
     keyring: Option<Arc<dyn Keyring>>,
     environment: Environment,
 }
@@ -173,6 +176,32 @@ fn with_what_it_leads_to(path: PathBuf) -> Vec<PathBuf> {
         reached.extend(HOMEBREW_PROGRAMS.map(|folder| prefix.join(folder)));
     }
     reached
+}
+
+fn located_at(url: &str) -> Option<PathBuf> {
+    let path = match url.strip_prefix(FILE_URL) {
+        Some(encoded) => decoded(encoded)?,
+        None => PathBuf::from(url),
+    };
+    let plain = path
+        .components()
+        .all(|part| !matches!(part, Component::ParentDir | Component::CurDir));
+    (path.is_absolute() && plain).then_some(path)
+}
+
+fn decoded(encoded: &str) -> Option<PathBuf> {
+    let mut bytes = Vec::new();
+    let mut rest = encoded.bytes();
+    while let Some(byte) = rest.next() {
+        if byte != b'%' {
+            bytes.push(byte);
+            continue;
+        }
+        let high = char::from(rest.next()?).to_digit(16)?;
+        let low = char::from(rest.next()?).to_digit(16)?;
+        bytes.push(u8::try_from(high * 16 + low).unwrap_or_default());
+    }
+    Some(PathBuf::from(OsString::from_vec(bytes)))
 }
 
 fn folder_of(target: PathBuf) -> Option<PathBuf> {
@@ -239,6 +268,7 @@ impl Confinement {
             tools: Vec::new(),
             changing_tools: Vec::new(),
             caches: None,
+            mirrors: None,
             keyring: None,
             environment: Environment(vars_os().collect()),
         }
@@ -265,6 +295,12 @@ impl Confinement {
     #[must_use]
     pub fn with_caches(mut self, folder: impl Into<PathBuf>) -> Self {
         self.caches = Some(folder.into());
+        self
+    }
+
+    #[must_use]
+    pub fn with_mirrors(mut self, folder: impl Into<PathBuf>) -> Self {
+        self.mirrors = Some(folder.into());
         self
     }
 
@@ -306,6 +342,27 @@ impl Confinement {
             .absolute_variable(MISE_CARGO_HOME)
             .or_else(|| self.absolute_variable(CARGO_HOME));
         Some(named.unwrap_or_else(|| self.home.join(PERSONS_CARGO)))
+    }
+
+    fn mirrors_of(&self, workspace: &Path) -> Vec<PathBuf> {
+        let Some(root) = &self.mirrors else {
+            return Vec::new();
+        };
+        let Ok(config) = fs::read_to_string(workspace.join(".git").join("config")) else {
+            return Vec::new();
+        };
+        config
+            .lines()
+            .filter_map(|line| line.trim().strip_prefix("url"))
+            .filter_map(|rest| rest.trim_start().strip_prefix('='))
+            .filter_map(|value| located_at(value.trim().trim_matches('"')))
+            .filter_map(|path| {
+                let Ok(inside) = path.strip_prefix(root) else {
+                    return None;
+                };
+                inside.components().next().map(|mirror| root.join(mirror))
+            })
+            .collect()
     }
 
     fn owned(&self, launch: &Launch<'_>) -> Vec<Owned> {
@@ -416,6 +473,7 @@ impl Confinement {
                 .collect(),
             tools: existing_and_absolute(tools),
             changing_tools: existing_and_absolute(self.changing_tools.iter().cloned()),
+            mirrors: existing_and_absolute(self.mirrors_of(launch.workspace)),
         }
     }
 
