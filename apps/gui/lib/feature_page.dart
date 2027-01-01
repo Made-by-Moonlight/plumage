@@ -839,7 +839,7 @@ class TalkRow extends StatelessWidget {
     final colors = PlumageTheme.of(context);
     final day = line.day;
     final told = line.told;
-    final said = TextStyle(color: colors.text, fontSize: 15, height: 1.5);
+    final said = TextStyle(color: colors.text, fontSize: 15, height: 1.45);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -898,7 +898,6 @@ class TalkRow extends StatelessWidget {
                         ),
                       ],
                     ),
-                    const SizedBox(height: 2),
                     if (told != null)
                       Container(
                         key: const Key('told-builder'),

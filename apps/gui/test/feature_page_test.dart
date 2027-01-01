@@ -188,6 +188,19 @@ void main() {
     );
   });
 
+  testWidgets('the thread starts about 28 px under the pinned box, not cut '
+      'off under it when it is long', (tester) async {
+    await shown(
+      tester,
+      featureTalkDesign(TalkState.givenBack),
+      size: const Size(1440, 850),
+    );
+
+    final pin = tester.getRect(find.byKey(const Key('talk-pin')));
+    final day = tester.getRect(inTalk(find.text('Today')));
+    expect(day.center.dy - pin.bottom, closeTo(28, 2));
+  });
+
   testWidgets('an approval links to its pull request', (tester) async {
     await shown(tester, featureTalkDesign(TalkState.approval));
 
