@@ -437,7 +437,8 @@ fn advice_about_a_repo_goes_when_the_repo_is_removed_or_given_another_remote() {
 }
 
 #[test]
-fn a_builder_may_read_the_mirrors_of_its_repo_and_the_repos_it_reads() {
+fn a_builder_is_shown_the_mirrors_of_its_repo_and_the_repos_it_reads_and_the_folder_they_are_opened_in()
+ {
     let world = World::with_design();
     world.add_in("a", design(), &[repo()]);
     world.0.harnesses.every_agent(builder());
@@ -449,7 +450,8 @@ fn a_builder_may_read_the_mirrors_of_its_repo_and_the_repos_it_reads() {
         launches[0].mirrors,
         [
             PathBuf::from("/mirrors/design"),
-            PathBuf::from("/mirrors/plumage")
+            PathBuf::from("/mirrors/plumage"),
+            PathBuf::from("/reads/tawny/design")
         ]
     );
 }

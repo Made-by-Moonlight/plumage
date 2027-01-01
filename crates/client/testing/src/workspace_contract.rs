@@ -797,6 +797,15 @@ impl<W: Workspaces, H: Hands> Scene<'_, W, H> {
             "a repo to read is apart from the work, at its latest default branch",
             &read,
         )?;
+        let shown = must(
+            self.workspaces.reads_folder(&self.place()).await,
+            "the folder for repos to read is made",
+        )?;
+        ensure(
+            read.starts_with(&shown) && !shown.starts_with(&held.path) && shown != held.path,
+            "a repo to read is inside the folder that a sandbox shows, apart from the work",
+            &shown,
+        )?;
         self.hands.write(&read, "to-read", "changed");
         self.hands.write(&read, "scribble", "x");
         self.commit(&read)?;
@@ -875,6 +884,15 @@ impl<W: Workspaces, H: Hands> Scene<'_, W, H> {
             .file_name()
             .map(|name| name.to_string_lossy().into_owned())
             .unwrap_or_default();
+        let shown = must(
+            self.workspaces.reads_folder(&self.place()).await,
+            "the folder for designs to read is made",
+        )?;
+        ensure(
+            file.starts_with(&shown),
+            "a signed-off design is inside the folder that a sandbox shows",
+            &file,
+        )?;
         ensure(
             !file.starts_with(&held.path)
                 && self.hands.read(&folder, &name).as_deref() == Some(page),

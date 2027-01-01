@@ -27,7 +27,8 @@ pub struct SandboxPolicy {
     /// Tool folders that their tools write to as they start, as Flutter does. The program may
     /// write there, and the folders on disk do not change.
     pub changing_tools: Vec<PathBuf>,
-    /// The repositories its workspace fetches from, which it may read and not write.
+    /// The repositories its workspace fetches from, and the folder of the repos and designs it is
+    /// told to read, which it may read and not write.
     pub mirrors: Vec<PathBuf>,
 }
 
