@@ -118,6 +118,18 @@ mod forge {
         }
     }
 
+    fn unrequired_at(at: usize, mut replies: Vec<RecordedReply>) -> Vec<RecordedReply> {
+        let none = [
+            RecordedReply::ok(r#"{"default_branch":"main"}"#),
+            RecordedReply::ok(r#"{"protected":false}"#),
+            RecordedReply::ok("[]"),
+        ];
+        for (offset, reply) in none.into_iter().enumerate() {
+            replies.insert(at + offset, reply);
+        }
+        replies
+    }
+
     fn repo() -> RepoSource {
         RepoSource {
             name: RepoName::parse("plumage").unwrap(),
@@ -780,20 +792,26 @@ mod forge {
         );
 
         let in_progress = r#"[{"total_count":2,"check_runs":[{"status":"completed","conclusion":"success"},{"status":"in_progress","conclusion":null}]}]"#;
-        let pending = FakeGh::replaying(&[
-            RecordedReply::ok(in_progress),
-            RecordedReply::ok(empty_status),
-        ]);
+        let pending = FakeGh::replaying(&unrequired_at(
+            2,
+            vec![
+                RecordedReply::ok(in_progress),
+                RecordedReply::ok(empty_status),
+            ],
+        ));
         assert_eq!(
             pending.forge.ci_at(&repo(), &commit("a")).await.unwrap(),
             CiState::Pending
         );
 
         let failed_and_running = r#"[{"total_count":2,"check_runs":[{"status":"completed","conclusion":"failure"},{"status":"queued","conclusion":null}]}]"#;
-        let failed = FakeGh::replaying(&[
-            RecordedReply::ok(failed_and_running),
-            RecordedReply::ok(empty_status),
-        ]);
+        let failed = FakeGh::replaying(&unrequired_at(
+            2,
+            vec![
+                RecordedReply::ok(failed_and_running),
+                RecordedReply::ok(empty_status),
+            ],
+        ));
         assert_eq!(
             failed.forge.ci_at(&repo(), &commit("a")).await.unwrap(),
             CiState::Failed
@@ -828,10 +846,13 @@ mod forge {
 
         let status_failed =
             r#"{"state":"failure","total_count":1,"statuses":[{"state":"failure"}]}"#;
-        let failed_by_status = FakeGh::replaying(&[
-            RecordedReply::ok(passed_checks),
-            RecordedReply::ok(status_failed),
-        ]);
+        let failed_by_status = FakeGh::replaying(&unrequired_at(
+            2,
+            vec![
+                RecordedReply::ok(passed_checks),
+                RecordedReply::ok(status_failed),
+            ],
+        ));
         assert_eq!(
             failed_by_status
                 .forge
@@ -843,10 +864,13 @@ mod forge {
 
         let status_pending =
             r#"{"state":"pending","total_count":1,"statuses":[{"state":"pending"}]}"#;
-        let pending_by_status = FakeGh::replaying(&[
-            RecordedReply::ok(passed_checks),
-            RecordedReply::ok(status_pending),
-        ]);
+        let pending_by_status = FakeGh::replaying(&unrequired_at(
+            2,
+            vec![
+                RecordedReply::ok(passed_checks),
+                RecordedReply::ok(status_pending),
+            ],
+        ));
         assert_eq!(
             pending_by_status
                 .forge
@@ -872,17 +896,164 @@ mod forge {
         );
     }
 
+    fn required_by_protection(contexts: &str) -> Vec<RecordedReply> {
+        vec![
+            RecordedReply::ok(r#"{"default_branch":"main"}"#),
+            RecordedReply::ok(&format!(
+                r#"{{"protected":true,"protection":{{"enabled":true,"required_status_checks":{{"contexts":{contexts},"checks":[]}}}}}}"#
+            )),
+            RecordedReply::ok("[]"),
+        ]
+    }
+
+    const OPTIONAL_FAILED_REQUIRED_GREEN: &str = r#"[{"total_count":2,"check_runs":[{"name":"ci","status":"completed","conclusion":"success"},{"name":"review","status":"completed","conclusion":"failure","details_url":"https://github.com/plumage-dev/plumage/actions/runs/900/job/5"}]}]"#;
+    const NO_STATUS: &str = r#"{"state":"pending","total_count":0,"statuses":[]}"#;
+
+    #[tokio::test]
+    async fn ci_at_ignores_a_failed_check_the_branch_does_not_require() {
+        let mut replies = vec![
+            RecordedReply::ok(OPTIONAL_FAILED_REQUIRED_GREEN),
+            RecordedReply::ok(NO_STATUS),
+        ];
+        replies.extend(required_by_protection(r#"["ci"]"#));
+        let gh = FakeGh::replaying(&replies);
+
+        assert_eq!(
+            gh.forge.ci_at(&repo(), &commit("a")).await.unwrap(),
+            CiState::Passed
+        );
+    }
+
+    #[tokio::test]
+    async fn ci_at_takes_the_required_checks_of_a_ruleset_too() {
+        let replies = vec![
+            RecordedReply::ok(OPTIONAL_FAILED_REQUIRED_GREEN),
+            RecordedReply::ok(NO_STATUS),
+            RecordedReply::ok(r#"{"default_branch":"main"}"#),
+            RecordedReply::ok(r#"{"protected":false}"#),
+            RecordedReply::ok(
+                r#"[{"type":"pull_request"},{"type":"required_status_checks","parameters":{"required_status_checks":[{"context":"ci"}]}}]"#,
+            ),
+        ];
+        let gh = FakeGh::replaying(&replies);
+
+        assert_eq!(
+            gh.forge.ci_at(&repo(), &commit("a")).await.unwrap(),
+            CiState::Passed
+        );
+    }
+
+    #[tokio::test]
+    async fn ci_at_fails_when_a_required_check_failed() {
+        let mut replies = vec![
+            RecordedReply::ok(OPTIONAL_FAILED_REQUIRED_GREEN),
+            RecordedReply::ok(NO_STATUS),
+        ];
+        replies.extend(required_by_protection(r#"["review"]"#));
+        let gh = FakeGh::replaying(&replies);
+
+        assert_eq!(
+            gh.forge.ci_at(&repo(), &commit("a")).await.unwrap(),
+            CiState::Failed
+        );
+    }
+
+    #[tokio::test]
+    async fn ci_at_ignores_a_failed_status_the_branch_does_not_require() {
+        let mut replies = vec![
+            RecordedReply::ok(
+                r#"[{"total_count":1,"check_runs":[{"name":"ci","status":"completed","conclusion":"success"}]}]"#,
+            ),
+            RecordedReply::ok(
+                r#"{"state":"failure","total_count":1,"statuses":[{"context":"coverage","state":"failure"}]}"#,
+            ),
+        ];
+        replies.extend(required_by_protection(r#"["ci"]"#));
+        let gh = FakeGh::replaying(&replies);
+
+        assert_eq!(
+            gh.forge.ci_at(&repo(), &commit("a")).await.unwrap(),
+            CiState::Passed
+        );
+    }
+
+    #[tokio::test]
+    async fn ci_at_counts_every_check_where_none_is_required() {
+        let mut replies = vec![
+            RecordedReply::ok(OPTIONAL_FAILED_REQUIRED_GREEN),
+            RecordedReply::ok(NO_STATUS),
+        ];
+        replies.extend(required_by_protection("[]"));
+        let gh = FakeGh::replaying(&replies);
+
+        assert_eq!(
+            gh.forge.ci_at(&repo(), &commit("a")).await.unwrap(),
+            CiState::Failed
+        );
+    }
+
+    #[tokio::test]
+    async fn ci_at_does_not_guess_when_the_required_checks_cannot_be_read() {
+        let replies = vec![
+            RecordedReply::ok(OPTIONAL_FAILED_REQUIRED_GREEN),
+            RecordedReply::ok(NO_STATUS),
+            RecordedReply::ok(r#"{"default_branch":"main"}"#),
+            RecordedReply::ok(r#"{"protected":true}"#),
+        ];
+        let gh = FakeGh::replaying(&replies);
+        assert!(matches!(
+            gh.forge.ci_at(&repo(), &commit("a")).await,
+            Err(ReadCiError::Unavailable(_))
+        ));
+
+        let replies = vec![
+            RecordedReply::ok(OPTIONAL_FAILED_REQUIRED_GREEN),
+            RecordedReply::ok(NO_STATUS),
+            RecordedReply::ok(r#"{"default_branch":"main"}"#),
+            RecordedReply::err(
+                1,
+                r#"{"message":"Forbidden","status":"403"}"#,
+                "gh: Forbidden (HTTP 403)\n",
+            ),
+        ];
+        let gh = FakeGh::replaying(&replies);
+        assert!(matches!(
+            gh.forge.ci_at(&repo(), &commit("a")).await,
+            Err(ReadCiError::Unavailable(_))
+        ));
+    }
+
+    #[tokio::test]
+    async fn failures_at_and_rerun_failed_leave_out_checks_that_are_not_required() {
+        let mut replies = vec![RecordedReply::ok(OPTIONAL_FAILED_REQUIRED_GREEN)];
+        replies.extend(required_by_protection(r#"["ci"]"#));
+        let gh = FakeGh::replaying(&replies);
+        assert_eq!(
+            gh.forge.failures_at(&repo(), &commit("a")).await.unwrap(),
+            []
+        );
+
+        let mut replies = vec![RecordedReply::ok(OPTIONAL_FAILED_REQUIRED_GREEN)];
+        replies.extend(required_by_protection(r#"["ci"]"#));
+        let gh = FakeGh::replaying(&replies);
+        gh.forge.rerun_failed(&repo(), &commit("a")).await.unwrap();
+        assert_eq!(gh.calls().len(), 4);
+    }
+
     #[tokio::test]
     async fn ci_at_reruns_jobs_cancelled_for_want_of_a_runner_and_keeps_waiting() {
         let runs = r#"[{"total_count":2,"check_runs":[{"id":5,"status":"completed","conclusion":"cancelled","details_url":"https://github.com/plumage-dev/plumage/actions/runs/900/job/1"},{"id":6,"status":"completed","conclusion":"cancelled","details_url":"https://github.com/plumage-dev/plumage/actions/runs/900/job/2"}]}]"#;
         let stranded = r#"[{"message":"The job was not acquired by Runner of type hosted even after multiple attempts"}]"#;
-        let gh = FakeGh::replaying(&[
-            RecordedReply::ok(runs),
-            RecordedReply::ok(stranded),
-            RecordedReply::ok(stranded),
-            RecordedReply::ok("{}"),
-            RecordedReply::ok(r#"{"state":"pending","total_count":0,"statuses":[]}"#),
-        ]);
+        let gh = FakeGh::replaying(&unrequired_at(
+            5,
+            vec![
+                RecordedReply::ok(runs),
+                RecordedReply::ok(stranded),
+                RecordedReply::ok(stranded),
+                RecordedReply::ok("{}"),
+                RecordedReply::ok(r#"{"state":"pending","total_count":0,"statuses":[]}"#),
+            ],
+        ));
 
         assert_eq!(
             gh.forge.ci_at(&repo(), &commit("a")).await.unwrap(),
@@ -906,17 +1077,22 @@ mod forge {
     #[tokio::test]
     async fn ci_at_counts_a_job_cancelled_for_another_reason_as_failed() {
         let runs = r#"[{"total_count":1,"check_runs":[{"id":5,"status":"completed","conclusion":"cancelled","details_url":"https://github.com/plumage-dev/plumage/actions/runs/900/job/1"}]}]"#;
-        let gh = FakeGh::replaying(&[
-            RecordedReply::ok(runs),
-            RecordedReply::ok(r#"[{"message":"Canceling since a higher priority run exists"}]"#),
-            RecordedReply::ok(r#"{"state":"pending","total_count":0,"statuses":[]}"#),
-        ]);
+        let gh = FakeGh::replaying(&unrequired_at(
+            3,
+            vec![
+                RecordedReply::ok(runs),
+                RecordedReply::ok(
+                    r#"[{"message":"Canceling since a higher priority run exists"}]"#,
+                ),
+                RecordedReply::ok(r#"{"state":"pending","total_count":0,"statuses":[]}"#),
+            ],
+        ));
 
         assert_eq!(
             gh.forge.ci_at(&repo(), &commit("a")).await.unwrap(),
             CiState::Failed
         );
-        assert_eq!(gh.calls().len(), 3);
+        assert_eq!(gh.calls().len(), 6);
     }
 
     #[tokio::test]
@@ -927,11 +1103,14 @@ mod forge {
             .map(|n| format!("line {n}"))
             .collect::<Vec<_>>()
             .join("\n");
-        let gh = FakeGh::replaying(&[
-            RecordedReply::ok(runs),
-            RecordedReply::ok(job),
-            RecordedReply::ok(&log),
-        ]);
+        let gh = FakeGh::replaying(&unrequired_at(
+            1,
+            vec![
+                RecordedReply::ok(runs),
+                RecordedReply::ok(job),
+                RecordedReply::ok(&log),
+            ],
+        ));
 
         let failures = gh.forge.failures_at(&repo(), &commit("a")).await.unwrap();
 
@@ -945,7 +1124,7 @@ mod forge {
         assert!(failures[0].log_tail.len() < 100);
         let calls = gh.calls();
         assert_eq!(
-            calls[2].last().map(String::as_str),
+            calls[5].last().map(String::as_str),
             Some("repos/plumage-dev/plumage/actions/jobs/55/logs")
         );
     }
@@ -957,11 +1136,14 @@ mod forge {
         let mut lines = vec!["error: test failed".to_owned()];
         lines.extend((0..50).map(|n| format!("cleanup {n}")));
         lines.insert(1, "Post job cleanup.".to_owned());
-        let gh = FakeGh::replaying(&[
-            RecordedReply::ok(runs),
-            RecordedReply::ok(job),
-            RecordedReply::ok(&lines.join("\n")),
-        ]);
+        let gh = FakeGh::replaying(&unrequired_at(
+            1,
+            vec![
+                RecordedReply::ok(runs),
+                RecordedReply::ok(job),
+                RecordedReply::ok(&lines.join("\n")),
+            ],
+        ));
 
         let failures = gh.forge.failures_at(&repo(), &commit("a")).await.unwrap();
 
@@ -979,11 +1161,14 @@ mod forge {
                 .to_owned(),
         ];
         lines.extend((0..100).map(|n| format!("2026-12-24T04:24:59.0000000Z cleanup {n}")));
-        let gh = FakeGh::replaying(&[
-            RecordedReply::ok(runs),
-            RecordedReply::ok(job),
-            RecordedReply::ok(&lines.join("\n")),
-        ]);
+        let gh = FakeGh::replaying(&unrequired_at(
+            1,
+            vec![
+                RecordedReply::ok(runs),
+                RecordedReply::ok(job),
+                RecordedReply::ok(&lines.join("\n")),
+            ],
+        ));
 
         let failures = gh.forge.failures_at(&repo(), &commit("a")).await.unwrap();
 
@@ -1007,15 +1192,18 @@ mod forge {
     async fn failures_at_keeps_the_job_and_step_when_its_log_cannot_be_read() {
         let runs = r#"[{"total_count":1,"check_runs":[{"name":"build","status":"completed","conclusion":"cancelled","details_url":"https://github.com/plumage-dev/plumage/actions/runs/900/job/55"}]}]"#;
         let job = r#"{"steps":[{"name":"cargo test","conclusion":"failure"}]}"#;
-        let gh = FakeGh::replaying(&[
-            RecordedReply::ok(runs),
-            RecordedReply::ok(job),
-            RecordedReply::err(
-                1,
-                r#"{"message":"Not Found","status":"404"}"#,
-                "gh: Not Found (HTTP 404)\n",
-            ),
-        ]);
+        let gh = FakeGh::replaying(&unrequired_at(
+            1,
+            vec![
+                RecordedReply::ok(runs),
+                RecordedReply::ok(job),
+                RecordedReply::err(
+                    1,
+                    r#"{"message":"Not Found","status":"404"}"#,
+                    "gh: Not Found (HTTP 404)\n",
+                ),
+            ],
+        ));
 
         let failures = gh.forge.failures_at(&repo(), &commit("a")).await.unwrap();
 
@@ -1027,7 +1215,7 @@ mod forge {
     #[tokio::test]
     async fn failures_at_names_a_failed_check_that_keeps_no_log() {
         let runs = r#"[{"total_count":1,"check_runs":[{"name":"external","status":"completed","conclusion":"failure"}]}]"#;
-        let gh = FakeGh::replaying(&[RecordedReply::ok(runs)]);
+        let gh = FakeGh::replaying(&unrequired_at(1, vec![RecordedReply::ok(runs)]));
 
         let failures = gh.forge.failures_at(&repo(), &commit("a")).await.unwrap();
 
@@ -1040,17 +1228,20 @@ mod forge {
     #[tokio::test]
     async fn rerun_failed_requests_each_failed_check_suite_once() {
         let runs = r#"[{"total_count":3,"check_runs":[{"status":"completed","conclusion":"failure","check_suite":{"id":77}},{"status":"completed","conclusion":"failure","check_suite":{"id":77}},{"status":"completed","conclusion":"success","check_suite":{"id":78}},{"status":"completed","conclusion":"timed_out","check_suite":{"id":79}}]}]"#;
-        let gh = FakeGh::replaying(&[
-            RecordedReply::ok(runs),
-            RecordedReply::ok("{}"),
-            RecordedReply::ok("{}"),
-        ]);
+        let gh = FakeGh::replaying(&unrequired_at(
+            1,
+            vec![
+                RecordedReply::ok(runs),
+                RecordedReply::ok("{}"),
+                RecordedReply::ok("{}"),
+            ],
+        ));
 
         gh.forge.rerun_failed(&repo(), &commit("a")).await.unwrap();
 
         let calls = gh.calls();
-        assert_eq!(calls.len(), 3);
-        for (call, suite) in calls[1..].iter().zip([77, 79]) {
+        assert_eq!(calls.len(), 6);
+        for (call, suite) in calls[4..].iter().zip([77, 79]) {
             assert_eq!(
                 call,
                 &vec![
@@ -1068,14 +1259,17 @@ mod forge {
     #[tokio::test]
     async fn rerun_failed_reruns_the_failed_jobs_of_each_workflow_run_once() {
         let runs = r#"[{"total_count":2,"check_runs":[{"status":"completed","conclusion":"failure","details_url":"https://github.com/plumage-dev/plumage/actions/runs/900/job/1","check_suite":{"id":77}},{"status":"completed","conclusion":"cancelled","details_url":"https://github.com/plumage-dev/plumage/actions/runs/900/job/2","check_suite":{"id":77}}]}]"#;
-        let gh = FakeGh::replaying(&[RecordedReply::ok(runs), RecordedReply::ok("{}")]);
+        let gh = FakeGh::replaying(&unrequired_at(
+            1,
+            vec![RecordedReply::ok(runs), RecordedReply::ok("{}")],
+        ));
 
         gh.forge.rerun_failed(&repo(), &commit("a")).await.unwrap();
 
         let calls = gh.calls();
-        assert_eq!(calls.len(), 2);
+        assert_eq!(calls.len(), 5);
         assert_eq!(
-            calls[1].last().map(String::as_str),
+            calls[4].last().map(String::as_str),
             Some("repos/plumage-dev/plumage/actions/runs/900/rerun-failed-jobs")
         );
     }
@@ -1107,16 +1301,38 @@ mod forge {
         ));
 
         let runs = r#"[{"total_count":1,"check_runs":[{"status":"completed","conclusion":"failure","check_suite":{"id":77}}]}]"#;
-        let refused = FakeGh::replaying(&[
-            RecordedReply::ok(runs),
-            RecordedReply::err(
-                1,
-                r#"{"message":"Resource not accessible by integration","status":"403"}"#,
-                "gh: Resource not accessible by integration (HTTP 403)\n",
-            ),
-        ]);
+        let refused = FakeGh::replaying(&unrequired_at(
+            1,
+            vec![
+                RecordedReply::ok(runs),
+                RecordedReply::err(
+                    1,
+                    r#"{"message":"This workflow run cannot be retried","status":"403"}"#,
+                    "gh: This workflow run cannot be retried (HTTP 403)\n",
+                ),
+            ],
+        ));
+        assert!(
+            refused
+                .forge
+                .rerun_failed(&repo(), &commit("a"))
+                .await
+                .is_ok()
+        );
+
+        let broken = FakeGh::replaying(&unrequired_at(
+            1,
+            vec![
+                RecordedReply::ok(runs),
+                RecordedReply::err(
+                    1,
+                    r#"{"message":"Not Found","status":"404"}"#,
+                    "gh: Not Found (HTTP 404)\n",
+                ),
+            ],
+        ));
         assert!(matches!(
-            refused.forge.rerun_failed(&repo(), &commit("a")).await,
+            broken.forge.rerun_failed(&repo(), &commit("a")).await,
             Err(ReadCiError::Unavailable(_))
         ));
     }
@@ -1645,9 +1861,9 @@ mod forge {
                     replies.push(count(1));
                     replies
                 }
-                Scene::Checks(CiState::Pending) => run("in_progress", "null"),
+                Scene::Checks(CiState::Pending) => unrequired_at(2, run("in_progress", "null")),
                 Scene::Checks(CiState::Passed) => run("completed", "\"success\""),
-                Scene::Checks(CiState::Failed) => run("completed", "\"failure\""),
+                Scene::Checks(CiState::Failed) => unrequired_at(2, run("completed", "\"failure\"")),
                 Scene::UnknownCommit => vec![RecordedReply::err(
                     1,
                     r#"{"message":"No commit found for SHA","status":"422"}"#,

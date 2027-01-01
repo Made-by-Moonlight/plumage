@@ -725,6 +725,37 @@ fn trouble_with_one_merge_lets_the_next_in_line_by() {
 }
 
 #[test]
+fn work_whose_merge_met_trouble_waits_with_the_reason_and_merges_on_a_later_round() {
+    let world = World::with_item("a");
+    let commit = world.built_by_someone_else();
+    world.0.harnesses.next_agent(judges(Verdict::Pass));
+    world
+        .0
+        .forge
+        .fail_next_ci(plumage_client_app::ReadCiError::Unavailable(
+            plumage_kernel::Fault::new(InjectedFault),
+        ));
+    world.while_running(async |roost| {
+        let mut said = None;
+        for _ in 0..120 {
+            world.wait(Duration::from_secs(1)).await;
+            said = roost.status().waiting_work(&name("a"));
+            if said.is_some() {
+                break;
+            }
+        }
+        let said = said.expect("work whose merge met trouble is listed as waiting");
+        assert!(said.starts_with("merging a: "), "{said}");
+        assert!(said.contains("could not be checked"), "{said}");
+        assert_eq!(world.merged(), []);
+        assert_eq!(world.record().waiting.len(), 1);
+        world.wait(MINUTE * 10).await;
+    });
+    assert_eq!(world.merged(), [commit]);
+    assert_eq!(world.record().waiting, []);
+}
+
+#[test]
 fn waiting_work_is_found_by_its_name() {
     let world = World::with_item("a");
     let commit = world.built_by_someone_else();

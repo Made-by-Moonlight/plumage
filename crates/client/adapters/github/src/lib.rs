@@ -23,9 +23,9 @@ use crate::gh::{ApiErrorDetail, GhCli, GhFailure};
 use crate::looks::{GRAPHQL, HostLook};
 use crate::remote::{GITHUB, Repository, SSH_HOST};
 use crate::wire::{
-    Annotation, CheckRun, CheckRunsResponse, CombinedStatus, Count, JobDetail, MergeResponse,
-    PullRequestSummary, RepositoryInfo, WorkflowRunsResponse, aggregate_ci, decode_json,
-    has_no_runner_annotation,
+    Annotation, BranchInfo, CheckRun, CheckRunsResponse, CombinedStatus, Count, JobDetail,
+    MergeResponse, PullRequestSummary, RepositoryInfo, Rule, WorkflowRunsResponse, aggregate_ci,
+    aggregate_required, decode_json, has_no_runner_annotation, required_by_rules,
 };
 
 #[derive(Debug, Clone)]
@@ -90,6 +90,81 @@ impl GithubForge {
             .await
             .map_err(|failure| map_ci_failure(failure, commit))?;
         decode_json(&endpoint, &stdout).map_err(ci_unavailable)
+    }
+
+    async fn required_checks(
+        &self,
+        parsed: &Repository,
+        commit: &CommitId,
+    ) -> Result<Vec<String>, ReadCiError> {
+        let info_endpoint = parsed.api_prefix();
+        let stdout = self
+            .gh
+            .api(
+                &parsed.host,
+                &info_endpoint,
+                ["-X", "GET", info_endpoint.as_str()],
+            )
+            .await
+            .map_err(|failure| map_ci_failure(failure, commit))?;
+        let info: RepositoryInfo = decode_json(&info_endpoint, &stdout).map_err(ci_unavailable)?;
+        let base = info.default_branch;
+
+        let branch_endpoint = format!("{}/branches/{base}", parsed.api_prefix());
+        let stdout = self
+            .gh
+            .api(
+                &parsed.host,
+                &branch_endpoint,
+                ["-X", "GET", branch_endpoint.as_str()],
+            )
+            .await
+            .map_err(|failure| map_ci_failure(failure, commit))?;
+        let branch: BranchInfo = decode_json(&branch_endpoint, &stdout).map_err(ci_unavailable)?;
+        let mut required = branch.required().ok_or_else(|| {
+            ci_unavailable(GithubFault::RequiredChecksUnreadable {
+                branch: base.clone(),
+            })
+        })?;
+
+        let rules_endpoint = format!("{}/rules/branches/{base}", parsed.api_prefix());
+        match self
+            .gh
+            .api(
+                &parsed.host,
+                &rules_endpoint,
+                ["-X", "GET", rules_endpoint.as_str()],
+            )
+            .await
+        {
+            Ok(stdout) => {
+                let rules: Vec<Rule> =
+                    decode_json(&rules_endpoint, &stdout).map_err(ci_unavailable)?;
+                required.extend(required_by_rules(rules));
+            }
+            Err(GhFailure::Api { status: 404, .. }) => {}
+            Err(failure) => return Err(map_ci_failure(failure, commit)),
+        }
+        Ok(required)
+    }
+
+    async fn required_among(
+        &self,
+        parsed: &Repository,
+        runs: Vec<CheckRun>,
+        commit: &CommitId,
+    ) -> Result<Vec<CheckRun>, ReadCiError> {
+        if !runs.iter().any(CheckRun::failed) {
+            return Ok(runs);
+        }
+        let required = self.required_checks(parsed, commit).await?;
+        if required.is_empty() {
+            return Ok(runs);
+        }
+        Ok(runs
+            .into_iter()
+            .filter(|run| run.is_among(&required))
+            .collect())
     }
 
     async fn has_ci(&self, parsed: &Repository, commit: &CommitId) -> Result<bool, ReadCiError> {
@@ -651,7 +726,14 @@ impl Forge for GithubForge {
         let combined: CombinedStatus =
             decode_json(&status_endpoint, &status_stdout).map_err(ci_unavailable)?;
 
-        match aggregate_ci(&check_runs, &combined) {
+        let mut state = aggregate_ci(&check_runs, &combined);
+        if matches!(state, CiState::Failed | CiState::Pending) {
+            let required = self.required_checks(&parsed, commit).await?;
+            if !required.is_empty() {
+                state = aggregate_required(&check_runs, &combined, &required);
+            }
+        }
+        match state {
             CiState::Unreported if !self.has_ci(&parsed, commit).await? => Ok(CiState::Absent),
             state @ (CiState::Unreported
             | CiState::Absent
@@ -668,6 +750,7 @@ impl Forge for GithubForge {
     ) -> Result<Vec<FailedCheck>, ReadCiError> {
         let parsed = Repository::parse(&repo.remote).map_err(ci_unavailable)?;
         let runs = self.read_check_runs(&parsed, commit).await?.into_runs();
+        let runs = self.required_among(&parsed, runs, commit).await?;
         let mut failures = Vec::new();
         for run in runs.iter().filter(|run| run.failed()) {
             failures.push(self.failed_check(&parsed, run, commit).await?);
@@ -678,6 +761,7 @@ impl Forge for GithubForge {
     async fn rerun_failed(&self, repo: &RepoSource, commit: &CommitId) -> Result<(), ReadCiError> {
         let parsed = Repository::parse(&repo.remote).map_err(ci_unavailable)?;
         let runs = self.read_check_runs(&parsed, commit).await?.into_runs();
+        let runs = self.required_among(&parsed, runs, commit).await?;
         let mut reruns: Vec<String> = runs
             .iter()
             .filter(|run| run.failed())
@@ -687,10 +771,17 @@ impl Forge for GithubForge {
         reruns.dedup();
         for rerun in reruns {
             let endpoint = format!("{}/{rerun}", parsed.api_prefix());
-            self.gh
+            match self
+                .gh
                 .api(&parsed.host, &endpoint, ["-X", "POST", endpoint.as_str()])
                 .await
-                .map_err(|failure| map_ci_failure(failure, commit))?;
+            {
+                Ok(_)
+                | Err(GhFailure::Api {
+                    status: 403 | 409, ..
+                }) => {}
+                Err(failure) => return Err(map_ci_failure(failure, commit)),
+            }
         }
         Ok(())
     }

@@ -49,6 +49,11 @@ pub enum GithubFault {
     },
     #[error("GitHub returned an empty default branch for {repo}")]
     EmptyDefaultBranch { repo: String },
+    #[error(
+        "GitHub does not say which checks {branch} requires to this login, so none can be told \
+         apart from the ones that are optional"
+    )]
+    RequiredChecksUnreadable { branch: String },
     #[error("GitHub reported merge not completed: {message}")]
     MergeNotConfirmed { message: String },
 }
