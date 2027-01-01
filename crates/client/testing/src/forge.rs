@@ -3,8 +3,9 @@ use std::future::{Future, ready};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use plumage_client_app::{
-    CiState, FailedCheck, Forge, HostUnfit, MergeError, MergeMethod, OpenPullRequestError,
-    PullRequest, PullState, ReadCiError, ReleaseRun, ReleaseState, RepoSource, Toolchain,
+    Allowance, CiState, FailedCheck, Forge, HostUnfit, MergeError, MergeMethod,
+    OpenPullRequestError, PullLook, PullLooks, PullRequest, PullState, ReadCiError, ReleaseRun,
+    ReleaseState, RepoLookup, RepoSource, Toolchain,
 };
 use plumage_kernel::{BranchName, CommitId, Fault};
 
@@ -47,6 +48,8 @@ struct World {
     unfit: Option<String>,
     asked: Vec<(&'static str, String)>,
     release_as: Option<ReleaseState>,
+    allowance: Option<Allowance>,
+    look_failures: VecDeque<OpenPullRequestError>,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -136,6 +139,48 @@ impl FakeForge {
 
     pub fn asked(&self) -> Vec<(&'static str, String)> {
         self.world().asked.clone()
+    }
+
+    pub fn leave_allowance(&self, allowance: Allowance) {
+        self.world().allowance = Some(allowance);
+    }
+
+    pub fn fail_next_look(&self, error: OpenPullRequestError) {
+        self.world().look_failures.push_back(error);
+    }
+
+    pub fn pull_state(&self, branch: &BranchName) -> PullState {
+        let world = self.world();
+        let mut own = world.pulls.iter().filter(|pull| pull.branch == *branch);
+        match own.next() {
+            None => PullState::Missing,
+            Some(pull) if pull.merged => PullState::Merged,
+            Some(_) if world.closed.contains(branch) => PullState::Closed,
+            Some(_) => PullState::Open,
+        }
+    }
+
+    fn look(&self, branch: &BranchName) -> PullLook {
+        let state = self.pull_state(branch);
+        let world = self.world();
+        let pull = world.pulls.iter().find(|pull| pull.branch == *branch);
+        let head = pull.map(|pull| pull.head.clone());
+        PullLook {
+            state,
+            checks: head.as_ref().and_then(|head| world.ci.get(head).copied()),
+            head,
+            mergeable: pull.map(|_| !world.conflicting.contains(branch)),
+        }
+    }
+
+    fn open_branches(&self) -> Vec<BranchName> {
+        let world = self.world();
+        world
+            .pulls
+            .iter()
+            .filter(|pull| !pull.merged && !world.closed.contains(&pull.branch))
+            .map(|pull| pull.branch.clone())
+            .collect()
     }
 
     fn note_asked(&self, what: &'static str, about: &str) {
@@ -428,21 +473,36 @@ impl Forge for FakeForge {
         })
     }
 
-    fn pull_state(
+    fn look_at_pulls(
         &self,
-        _repo: &RepoSource,
-        branch: &BranchName,
-    ) -> impl Future<Output = Result<PullState, OpenPullRequestError>> + Send {
-        self.note_asked("state", branch.as_str());
-        let world = self.world();
-        let mut own = world.pulls.iter().filter(|pull| pull.branch == *branch);
-        let state = match own.next() {
-            None => PullState::Missing,
-            Some(pull) if pull.merged => PullState::Merged,
-            Some(_) if world.closed.contains(branch) => PullState::Closed,
-            Some(_) => PullState::Open,
+        lookups: &[RepoLookup],
+    ) -> impl Future<Output = Result<PullLooks, OpenPullRequestError>> + Send {
+        let about: Vec<&str> = lookups
+            .iter()
+            .flat_map(|lookup| lookup.branches.iter().map(BranchName::as_str))
+            .collect();
+        self.note_asked("look", &about.join(" "));
+        if let Some(error) = self.world().look_failures.pop_front() {
+            return ready(Err(error));
+        }
+        let mut found = PullLooks {
+            allowance: self.world().allowance,
+            ..PullLooks::default()
         };
-        ready(Ok(state))
+        for lookup in lookups {
+            for branch in &lookup.branches {
+                found.looks.insert(
+                    (lookup.repo.name.clone(), branch.clone()),
+                    self.look(branch),
+                );
+            }
+            if lookup.open_ones {
+                found
+                    .open
+                    .insert(lookup.repo.name.clone(), self.open_branches());
+            }
+        }
+        ready(Ok(found))
     }
 
     fn close(

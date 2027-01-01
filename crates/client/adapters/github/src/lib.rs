@@ -1,5 +1,6 @@
 mod fault;
 mod gh;
+mod looks;
 mod releases;
 mod remote;
 mod wire;
@@ -11,13 +12,15 @@ use std::time::Duration;
 
 use plumage_client_app::{
     CiState, FailedCheck, Forge, HostLogin, HostUnfit, MergeError, MergeMethod,
-    OpenPullRequestError, PullRequest, PullState, ReadCiError, ReleaseRun, RepoSource, Toolchain,
+    OpenPullRequestError, PullLooks, PullRequest, ReadCiError, ReleaseRun, RepoLookup, RepoSource,
+    Toolchain,
 };
 use plumage_client_domain::{excerpt_of, is_semantic};
 use plumage_kernel::{BranchName, CommitId, Fault};
 
 use crate::fault::GithubFault;
 use crate::gh::{ApiErrorDetail, GhCli, GhFailure};
+use crate::looks::{GRAPHQL, HostLook};
 use crate::remote::{GITHUB, Repository, SSH_HOST};
 use crate::wire::{
     Annotation, CheckRun, CheckRunsResponse, CombinedStatus, Count, JobDetail, MergeResponse,
@@ -581,22 +584,21 @@ impl Forge for GithubForge {
             .map_err(open_unavailable)
     }
 
-    async fn pull_state(
+    async fn look_at_pulls(
         &self,
-        repo: &RepoSource,
-        branch: &BranchName,
-    ) -> Result<PullState, OpenPullRequestError> {
-        let parsed = Repository::parse(&repo.remote).map_err(open_unavailable)?;
-        let pulls = self.pulls_of(&parsed, branch).await?;
-        if pulls.iter().any(PullRequestSummary::is_open) {
-            Ok(PullState::Open)
-        } else if pulls.iter().any(PullRequestSummary::is_merged) {
-            Ok(PullState::Merged)
-        } else if pulls.is_empty() {
-            Ok(PullState::Missing)
-        } else {
-            Ok(PullState::Closed)
+        lookups: &[RepoLookup],
+    ) -> Result<PullLooks, OpenPullRequestError> {
+        let mut found = PullLooks::default();
+        for host in HostLook::by_host(lookups).map_err(open_unavailable)? {
+            let query = format!("query={}", host.query());
+            let answer = self
+                .gh
+                .api(&host.host, GRAPHQL, [GRAPHQL, "-f", query.as_str()])
+                .await
+                .map_err(map_open_failure)?;
+            host.read(&answer, &mut found).map_err(open_unavailable)?;
         }
+        Ok(found)
     }
 
     async fn close(
@@ -858,7 +860,9 @@ fn unreadable_job(
             first_error: Vec::new(),
             log_tail: Vec::new(),
         }),
-        GhFailure::Unreachable(_) | GhFailure::Fault(_) => Err(map_ci_failure(failure, commit)),
+        GhFailure::Unreachable(_) | GhFailure::RateLimited(_) | GhFailure::Fault(_) => {
+            Err(map_ci_failure(failure, commit))
+        }
     }
 }
 
@@ -877,6 +881,7 @@ fn merge_unavailable(fault: GithubFault) -> MergeError {
 fn map_open_failure(failure: GhFailure) -> OpenPullRequestError {
     match failure {
         GhFailure::Unreachable(reason) => OpenPullRequestError::ForgeUnreachable(reason),
+        GhFailure::RateLimited(reason) => OpenPullRequestError::OutOfAllowance(reason),
         GhFailure::Api {
             endpoint,
             status,
@@ -894,6 +899,7 @@ fn map_open_failure(failure: GhFailure) -> OpenPullRequestError {
 fn map_ci_failure(failure: GhFailure, commit: &CommitId) -> ReadCiError {
     match failure {
         GhFailure::Unreachable(reason) => ReadCiError::ForgeUnreachable(reason),
+        GhFailure::RateLimited(reason) => ReadCiError::OutOfAllowance(reason),
         GhFailure::Api {
             endpoint,
             status,
@@ -921,6 +927,7 @@ fn map_ci_failure(failure: GhFailure, commit: &CommitId) -> ReadCiError {
 fn map_merge_failure(failure: GhFailure) -> MergeError {
     match failure {
         GhFailure::Unreachable(reason) => MergeError::ForgeUnreachable(reason),
+        GhFailure::RateLimited(reason) => MergeError::OutOfAllowance(reason),
         GhFailure::Api {
             endpoint,
             status,

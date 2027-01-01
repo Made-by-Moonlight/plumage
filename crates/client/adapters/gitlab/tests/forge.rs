@@ -6,7 +6,7 @@ mod forge {
 
     use plumage_client_app::{
         CiState, FailedCheck, Forge, HostLogin, MergeError, MergeMethod, OpenPullRequestError,
-        PullState, ReadCiError, RemoteAddress, RepoSource, full_reason,
+        PullState, ReadCiError, RemoteAddress, RepoLookup, RepoSource, full_reason,
     };
     use plumage_client_gitlab::GitlabForge;
     use plumage_client_testing::forge_contract::{
@@ -232,15 +232,19 @@ mod forge {
         fn forge(&mut self, scene: Scene) -> GitlabForge {
             let made = format!(r#""merge_commit_sha":"{LANDED}""#);
             let routes = match scene {
-                Scene::Pull(PullState::Open) => vec![
+                Scene::Pull(PullState::Open) | Scene::Looked(PullState::Open) => vec![
                     on(LISTED, list(&[request("opened", r#""title":"feat: x""#)])),
                     on(OWN_BRANCH, at(HEAD)),
                 ],
-                Scene::Pull(PullState::Merged) => {
+                Scene::Pull(PullState::Merged) | Scene::Looked(PullState::Merged) => {
                     vec![on(LISTED, list(&[request("merged", &made)]))]
                 }
-                Scene::Pull(PullState::Closed) => vec![on(LISTED, list(&[request("closed", "")]))],
-                Scene::Pull(PullState::Missing) => vec![on(LISTED, "[]")],
+                Scene::Pull(PullState::Closed) | Scene::Looked(PullState::Closed) => {
+                    vec![on(LISTED, list(&[request("closed", "")]))]
+                }
+                Scene::Pull(PullState::Missing) | Scene::Looked(PullState::Missing) => {
+                    vec![on(LISTED, "[]")]
+                }
                 Scene::NotPushed => vec![
                     on(LISTED, "[]"),
                     on("GET ", project("")),
@@ -435,8 +439,16 @@ mod forge {
         let fork =
             request("opened", "").replace(r#""source_project_id":5"#, r#""source_project_id":9"#);
         let fake = FakeGlab::answering(vec![on(LISTED, list(&[fork]))]);
-        let state = fake.forge.pull_state(&repo(), &branch()).await.unwrap();
-        assert_eq!(state, PullState::Missing);
+        let lookup = RepoLookup {
+            repo: repo(),
+            branches: vec![branch()],
+            open_ones: false,
+        };
+        let looks = fake.forge.look_at_pulls(&[lookup]).await.unwrap();
+        assert_eq!(
+            looks.looks[&(repo().name, branch())].state,
+            PullState::Missing
+        );
     }
 
     #[tokio::test]

@@ -5,7 +5,7 @@ use plumage_kernel::{CommitId, Craft, Fault, ItemName, PlumeName, RepoName, Tag,
 
 use crate::{
     Assignee, CheckRun, GitIdentity, ItemDetail, RepoSource, ResourceChoice, ResourceLimit,
-    SessionId, SessionTrace, Submission, Toolchain, UnsavedWork,
+    SessionId, SessionTrace, SettledPull, Submission, Toolchain, UnsavedWork,
 };
 
 /// What a person decides about a plume when adding it.
@@ -312,4 +312,9 @@ pub trait PlumeRecords: Send + Sync {
     fn repos(&self) -> Result<Vec<RepoSource>, LoadRecordError>;
 
     fn set_repos(&self, repos: &[RepoSource]) -> Result<(), SaveRecordError>;
+
+    /// The pull requests seen settled, which are not asked about again; empty if none were written.
+    fn settled_pulls(&self) -> Result<Vec<SettledPull>, LoadRecordError>;
+
+    fn set_settled_pulls(&self, settled: &[SettledPull]) -> Result<(), SaveRecordError>;
 }

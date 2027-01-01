@@ -379,6 +379,7 @@ fn published(error: PublishError) -> Trouble {
 pub(super) fn opened(error: OpenPullRequestError) -> Trouble {
     match error {
         OpenPullRequestError::ForgeUnreachable(why) => Trouble::Remote(why),
+        OpenPullRequestError::OutOfAllowance(why) => Trouble::Allowance(why),
         error @ (OpenPullRequestError::BranchNotPushed(_)
         | OpenPullRequestError::Unavailable(_)) => Trouble::Checks(full_reason(&error)),
     }
@@ -396,6 +397,7 @@ pub(super) fn merging(error: MergeabilityError) -> Trouble {
 pub(super) fn read(error: ReadCiError) -> Trouble {
     match error {
         ReadCiError::ForgeUnreachable(why) => Trouble::Remote(why),
+        ReadCiError::OutOfAllowance(why) => Trouble::Allowance(why),
         error @ (ReadCiError::UnknownCommit(_) | ReadCiError::Unavailable(_)) => {
             Trouble::Checks(full_reason(&error))
         }

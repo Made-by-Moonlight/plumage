@@ -2,11 +2,11 @@ use std::num::{NonZeroU32, NonZeroU64};
 
 use plumage_client_app::{
     Awaited, CheckRun, Conversation, Duty, GitIdentity, KnownProcess, Offered, PlumeRecord,
-    PlumeRecords, PlumeSetup, RemoteAddress, Removal, RepoSource, ResourceChoice, ResourceLimit,
-    Role, SessionId, SessionMarker, SessionTrace, Submission, Tally, Toolchain, ToolchainVariable,
-    UnsavedWork, Waiting,
+    PlumeRecords, PlumeSetup, PullState, RemoteAddress, Removal, RepoSource, ResourceChoice,
+    ResourceLimit, Role, SessionId, SessionMarker, SessionTrace, SettledPull, Submission, Tally,
+    Toolchain, ToolchainVariable, UnsavedWork, Waiting,
 };
-use plumage_kernel::{CommitId, ItemName, NameError, TextError, UnixMillis};
+use plumage_kernel::{BranchName, CommitId, ItemName, NameError, RepoName, TextError, UnixMillis};
 use std::path::PathBuf;
 
 pub use crate::contract::Breach;
@@ -190,7 +190,45 @@ pub fn run<R: PlumeRecords>(records: &R) -> Result<(), Breach> {
     identity(records)?;
     work_limit(records)?;
     resource_limit(records)?;
+    settled_pulls(records)?;
     repos(records)
+}
+
+fn settled_pulls<R: PlumeRecords>(records: &R) -> Result<(), Breach> {
+    let none = must(
+        records.settled_pulls(),
+        "a new roost knows its settled pulls",
+    )?;
+    ensure(none.is_empty(), "a new roost has none settled", &none)?;
+    let pulls = [
+        SettledPull {
+            repo: must(RepoName::parse("widgets"), "a repo name")?,
+            branch: BranchName::for_item(&must(ItemName::parse("merged-one"), "an item")?),
+            state: PullState::Merged,
+        },
+        SettledPull {
+            repo: must(RepoName::parse("widgets"), "a repo name")?,
+            branch: BranchName::for_item(&must(ItemName::parse("closed-one"), "an item")?),
+            state: PullState::Closed,
+        },
+    ];
+    must(
+        records.set_settled_pulls(&pulls),
+        "settled pulls are written",
+    )?;
+    let read = must(records.settled_pulls(), "settled pulls can be read")?;
+    ensure(read == pulls, "settled pulls come back", &read)?;
+    let found = must(records.load(), "records can be read beside settled pulls")?;
+    ensure(
+        found
+            .iter()
+            .all(|record| !record.setup.plume.as_str().starts_with('_')),
+        "settled pulls are not plumes",
+        &found,
+    )?;
+    must(records.set_settled_pulls(&[]), "settled pulls are cleared")?;
+    let read = must(records.settled_pulls(), "no settled pulls can be read")?;
+    ensure(read.is_empty(), "cleared settled pulls are gone", &read)
 }
 
 fn repos<R: PlumeRecords>(records: &R) -> Result<(), Breach> {

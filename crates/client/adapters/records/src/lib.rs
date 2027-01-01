@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 
 use plumage_client_app::{
     GitIdentity, LoadRecordError, PlumeRecord, PlumeRecords, RepoSource, ResourceChoice,
-    ResourceLimit, SaveRecordError, Toolchain,
+    ResourceLimit, SaveRecordError, SettledPull, Toolchain,
 };
 use plumage_kernel::{Fault, PlumeName, UnixMillis};
 
@@ -19,7 +19,7 @@ use serde::Serialize;
 
 use stored::{
     Loaded, Stored, StoredPause, StoredRepos, StoredResourceLimit, StoredRoostIdentity,
-    StoredToolchain, StoredWorkLimit,
+    StoredSettledPulls, StoredToolchain, StoredWorkLimit,
 };
 
 pub use folds::{FOLDS, FoldFile};
@@ -31,6 +31,7 @@ pub const IDENTITY: &str = "_identity.settings";
 pub const REPOS: &str = "_repos.settings";
 pub const WORK_LIMIT: &str = "_work_limit.settings";
 pub const RESOURCE_LIMIT: &str = "_resource_limit.settings";
+pub const SETTLED_PULLS: &str = "_settled_pulls.settings";
 
 #[derive(Debug, Clone)]
 pub struct RecordFiles {
@@ -324,6 +325,31 @@ impl PlumeRecords for RecordFiles {
             self.delete(&path)
         } else {
             self.write(&path, &StoredRepos::of(repos))
+        }
+    }
+
+    fn settled_pulls(&self) -> Result<Vec<SettledPull>, LoadRecordError> {
+        let path = self.folder.join(SETTLED_PULLS);
+        let raw = match fs::read(&path) {
+            Ok(raw) => raw,
+            Err(error) if error.kind() == ErrorKind::NotFound => return Ok(Vec::new()),
+            Err(error) => return Err(LoadRecordError::Unavailable(unusable(&path, error))),
+        };
+        let damaged = |why: String| LoadRecordError::Damaged {
+            path: path.clone(),
+            why,
+        };
+        let stored: StoredSettledPulls =
+            serde_json::from_slice(&raw).map_err(|error| damaged(error.to_string()))?;
+        stored.parse().map_err(|error| damaged(error.to_string()))
+    }
+
+    fn set_settled_pulls(&self, settled: &[SettledPull]) -> Result<(), SaveRecordError> {
+        let path = self.folder.join(SETTLED_PULLS);
+        if settled.is_empty() {
+            self.delete(&path)
+        } else {
+            self.write(&path, &StoredSettledPulls::of(settled))
         }
     }
 }

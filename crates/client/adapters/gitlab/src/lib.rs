@@ -11,7 +11,8 @@ use std::time::Duration;
 
 use plumage_client_app::{
     CiState, FailedCheck, Forge, HostLogin, HostUnfit, MergeError, MergeMethod,
-    OpenPullRequestError, PullRequest, PullState, ReadCiError, ReleaseRun, RepoSource, Toolchain,
+    OpenPullRequestError, PullLook, PullLooks, PullRequest, PullState, ReadCiError, ReleaseRun,
+    RepoLookup, RepoSource, Toolchain,
 };
 use plumage_client_domain::{LogExcerpt, is_semantic};
 use plumage_kernel::{BranchName, CommitId, Fault};
@@ -128,6 +129,21 @@ impl GitlabForge {
             .filter(|request| {
                 request.source_branch == branch.as_str() && request.is_from_the_project()
             })
+            .collect())
+    }
+
+    async fn open_branches(&self, project: &Project) -> Result<Vec<BranchName>, GlabFailure> {
+        let found: Vec<MergeRequest> = self
+            .get(
+                project,
+                "merge_requests",
+                &["state=opened", "order_by=updated_at", MANY],
+            )
+            .await?;
+        Ok(found
+            .iter()
+            .filter(|request| request.is_from_the_project())
+            .flat_map(|request| BranchName::parse(&request.source_branch))
             .collect())
     }
 
@@ -626,22 +642,26 @@ impl Forge for GitlabForge {
             .map_err(open_unavailable)
     }
 
-    async fn pull_state(
+    async fn look_at_pulls(
         &self,
-        repo: &RepoSource,
-        branch: &BranchName,
-    ) -> Result<PullState, OpenPullRequestError> {
-        let project = Project::parse(&repo.remote).map_err(open_unavailable)?;
-        let requests = self.requests_of(&project, branch).await.map_err(opening)?;
-        Ok(if requests.iter().any(MergeRequest::is_open) {
-            PullState::Open
-        } else if requests.iter().any(MergeRequest::is_merged) {
-            PullState::Merged
-        } else if requests.is_empty() {
-            PullState::Missing
-        } else {
-            PullState::Closed
-        })
+        lookups: &[RepoLookup],
+    ) -> Result<PullLooks, OpenPullRequestError> {
+        let mut found = PullLooks::default();
+        for lookup in lookups {
+            let project = Project::parse(&lookup.repo.remote).map_err(open_unavailable)?;
+            for branch in &lookup.branches {
+                let requests = self.requests_of(&project, branch).await.map_err(opening)?;
+                found.looks.insert(
+                    (lookup.repo.name.clone(), branch.clone()),
+                    look_of(&requests).map_err(open_unavailable)?,
+                );
+            }
+            if lookup.open_ones {
+                let open = self.open_branches(&project).await.map_err(opening)?;
+                found.open.insert(lookup.repo.name.clone(), open);
+            }
+        }
+        Ok(found)
     }
 
     async fn close(
@@ -816,6 +836,30 @@ fn ci_unavailable(fault: GitlabFault) -> ReadCiError {
 
 fn merge_unavailable(fault: GitlabFault) -> MergeError {
     MergeError::Unavailable(Fault::new(fault))
+}
+
+fn look_of(requests: &[MergeRequest]) -> Result<PullLook, GitlabFault> {
+    let chosen = requests
+        .iter()
+        .find(|request| request.is_open())
+        .or_else(|| requests.iter().find(|request| request.is_merged()))
+        .or_else(|| requests.first());
+    let state = match chosen {
+        None => PullState::Missing,
+        Some(request) if request.is_open() => PullState::Open,
+        Some(request) if request.is_merged() => PullState::Merged,
+        Some(_) => PullState::Closed,
+    };
+    let head = chosen
+        .and_then(|request| request.sha.as_deref())
+        .map(commit_id)
+        .transpose()?;
+    Ok(PullLook {
+        state,
+        head,
+        checks: None,
+        mergeable: None,
+    })
 }
 
 fn opening(failure: GlabFailure) -> OpenPullRequestError {

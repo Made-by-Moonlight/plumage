@@ -6,7 +6,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use plumage_client_app::{
     GitIdentity, LoadRecordError, PlumeRecord, PlumeRecords, RepoSource, ResourceChoice,
-    ResourceLimit, SaveRecordError, Toolchain,
+    ResourceLimit, SaveRecordError, SettledPull, Toolchain,
 };
 use plumage_kernel::{Fault, PlumeName, UnixMillis};
 
@@ -28,6 +28,7 @@ struct State {
     toolchain: Toolchain,
     identity: Option<GitIdentity>,
     repos: Vec<RepoSource>,
+    settled_pulls: Vec<SettledPull>,
     work_limit: Option<NonZeroU32>,
     resource_limit: ResourceChoice,
     damaged: Option<String>,
@@ -162,5 +163,13 @@ impl PlumeRecords for FakeRecords {
 
     fn set_repos(&self, repos: &[RepoSource]) -> Result<(), SaveRecordError> {
         self.write(|state| state.repos = repos.to_vec())
+    }
+
+    fn settled_pulls(&self) -> Result<Vec<SettledPull>, LoadRecordError> {
+        Ok(self.state().settled_pulls.clone())
+    }
+
+    fn set_settled_pulls(&self, settled: &[SettledPull]) -> Result<(), SaveRecordError> {
+        self.write(|state| state.settled_pulls = settled.to_vec())
     }
 }

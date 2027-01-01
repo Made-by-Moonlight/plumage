@@ -1,6 +1,6 @@
 use plumage_client_app::{
     CiState, Forge, MergeError, MergeMethod, OpenPullRequestError, PullState, ReadCiError,
-    RemoteAddress, RepoSource,
+    RemoteAddress, RepoLookup, RepoSource,
 };
 use plumage_kernel::{BranchName, CommitId, RepoName};
 
@@ -16,6 +16,7 @@ pub const MOVED: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Scene {
     Pull(PullState),
+    Looked(PullState),
     NotPushed,
     Checks(CiState),
     UnknownCommit,
@@ -64,9 +65,25 @@ async fn pulls(
         PullState::Closed,
         PullState::Missing,
     ] {
-        let forge = stage.forge(Scene::Pull(state));
-        let found = must(forge.pull_state(repo, branch).await, "the state is read")?;
-        ensure(found == state, "the state is the forge's", (found, state))?;
+        let forge = stage.forge(Scene::Looked(state));
+        let lookup = RepoLookup {
+            repo: repo.clone(),
+            branches: vec![branch.clone()],
+            open_ones: false,
+        };
+        let looks = must(
+            forge.look_at_pulls(&[lookup]).await,
+            "the state is read in a batch",
+        )?;
+        let found = looks
+            .looks
+            .get(&(repo.name.clone(), branch.clone()))
+            .map(|look| look.state);
+        ensure(
+            found == Some(state),
+            "the state is the forge's",
+            (found, state),
+        )?;
         let forge = stage.forge(Scene::Pull(state));
         let pull = must(
             forge.find(repo, branch).await,
@@ -238,13 +255,20 @@ impl Stage for FakeStage {
             forge.open_pull(&self.branch);
         };
         match scene {
-            Scene::Pull(PullState::Missing) | Scene::NotPushed | Scene::UnknownCommit => {}
-            Scene::Pull(PullState::Open) | Scene::Mergeable => open(&forge),
-            Scene::Pull(PullState::Merged) | Scene::AlreadyMerged => {
+            Scene::Pull(PullState::Missing)
+            | Scene::Looked(PullState::Missing)
+            | Scene::NotPushed
+            | Scene::UnknownCommit => {}
+            Scene::Pull(PullState::Open) | Scene::Looked(PullState::Open) | Scene::Mergeable => {
+                open(&forge);
+            }
+            Scene::Pull(PullState::Merged)
+            | Scene::Looked(PullState::Merged)
+            | Scene::AlreadyMerged => {
                 open(&forge);
                 forge.merge_pull(&self.branch, &self.moved);
             }
-            Scene::Pull(PullState::Closed) => {
+            Scene::Pull(PullState::Closed) | Scene::Looked(PullState::Closed) => {
                 open(&forge);
                 forge.close_pull(&self.branch);
             }

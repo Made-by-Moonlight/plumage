@@ -26,7 +26,7 @@ struct Latest {
 
 fn describe(failure: &GhFailure) -> String {
     match failure {
-        GhFailure::Unreachable(why) => why.clone(),
+        GhFailure::Unreachable(why) | GhFailure::RateLimited(why) => why.clone(),
         GhFailure::Api { message, .. } => message.clone(),
         GhFailure::Fault(fault) => full_reason(fault),
     }

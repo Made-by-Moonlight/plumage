@@ -105,7 +105,9 @@ impl GhCli {
         match self.ask_login(host).await {
             Ok(login) => login,
             Err(GhFailure::Fault(GithubFault::Missing { .. })) => HostLogin::NoProgram,
-            Err(GhFailure::Unreachable(why)) => HostLogin::Unreachable(why),
+            Err(GhFailure::Unreachable(why) | GhFailure::RateLimited(why)) => {
+                HostLogin::Unreachable(why)
+            }
             Err(GhFailure::Api { message, .. }) => HostLogin::Failed(message),
             Err(GhFailure::Fault(fault)) => HostLogin::Failed(full_reason(&fault)),
         }
@@ -202,6 +204,7 @@ pub struct ApiErrorDetail {
 #[derive(Debug)]
 pub enum GhFailure {
     Unreachable(String),
+    RateLimited(String),
     Api {
         endpoint: String,
         status: u16,
@@ -305,11 +308,13 @@ pub fn classify_failure(endpoint: &str, output: &GhOutput) -> GhFailure {
         return GhFailure::Fault(GithubFault::NotAuthenticated { reason });
     }
 
+    let limited = is_rate_limited(&reason, &output.stderr)
+        || String::from_utf8_lossy(&output.stdout).contains("RATE_LIMITED");
+    if status == Some(429) || (limited && matches!(status, Some(403 | 200) | None)) {
+        return GhFailure::RateLimited(reason);
+    }
     if let Some(code) = status {
-        if code == 429 || (500..=599).contains(&code) {
-            return GhFailure::Unreachable(reason);
-        }
-        if code == 403 && is_rate_limited(&reason, &output.stderr) {
+        if (500..=599).contains(&code) {
             return GhFailure::Unreachable(reason);
         }
         return GhFailure::Api {

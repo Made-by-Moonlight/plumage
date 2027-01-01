@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use plumage_client_domain::{Card, CardState, Guarded, StoredData};
+use plumage_client_domain::{BoardView, Card, CardState, Guarded, StoredData};
 use plumage_kernel::{
     BranchName, CheckCommand, CommitId, Gate, GateKind, ItemName, Line, MOST_REWORKS_TO_LAND,
     MergeGates, MergeWait, Micros, PlumeName, Prose, Remark, RepoName, ReworkReason, Verdict,
@@ -15,8 +15,9 @@ use super::trouble::Trouble;
 use crate::{
     CheckOrder, CheckRunner as _, CheckoutOrder, CiState, Clock as _, Duty, Forge as _, Loaded,
     MergeError, MergeMethod, Mergeability, MergeabilityError, OpenPullRequestError,
-    OpenReworkError, Place, ProjectApi as _, PullRequest, PullState, RepoSource, ReportMergeError,
-    RoostPorts, Stage, VerifyAgainError, WithdrawItemError, Workspaces as _, full_reason,
+    OpenReworkError, Place, ProjectApi as _, PullLook, PullRequest, PullState, RepoSource,
+    ReportMergeError, RoostPorts, Stage, VerifyAgainError, WithdrawItemError, Workspaces as _,
+    full_reason,
 };
 
 const MOST_LINE: usize = 500;
@@ -51,6 +52,13 @@ pub(super) enum Landing {
     Conflicts(String),
     /// It cannot be merged as it is.
     Blocked(String),
+}
+
+#[derive(Default)]
+struct Watched {
+    asks: Vec<(RepoSource, BranchName)>,
+    reopenable: Vec<(ItemName, RepoSource)>,
+    held: Vec<(ItemName, Option<GateKind>, RepoName, RepoSource)>,
 }
 
 /// What became of merging verified work.
@@ -464,54 +472,33 @@ impl<P: RoostPorts> Desk<P> {
             .load_with_removed()
             .await
             .map_err(|error| Trouble::server(&error))?;
-        let waiting: Vec<(ItemName, Option<GateKind>)> = board
-            .waiting
-            .cards
-            .iter()
-            .filter_map(|card| {
-                card.merge_wait
-                    .as_ref()
-                    .map(|wait| (card.name.clone(), wait.gate))
-            })
-            .collect();
-        let closed = Remark::pull_request_closed();
-        let withdrawn: Vec<ItemName> = board
-            .withdrawn
-            .cards
-            .iter()
-            .filter(|card| {
-                card.withdrawn
-                    .as_ref()
-                    .is_some_and(|withdrawal| withdrawal.reason == closed)
-                    && matches!(card.state, CardState::Done { .. })
-            })
-            .map(|card| card.name.clone())
-            .collect();
-        for work in withdrawn.into_iter().chain(removed) {
-            self.reopen_if_open_again(&work).await?;
+        let Watched {
+            asks,
+            reopenable,
+            held,
+        } = self.watched(&board, removed).await?;
+        let looks = self.pull_looks(&asks).await?;
+        let look_of = |source: &RepoSource, work: &ItemName| {
+            looks
+                .get(&(source.name.clone(), BranchName::for_item(work)))
+                .cloned()
+        };
+        for (work, source) in reopenable {
+            if look_of(&source, &work).is_some_and(|look| look.state == PullState::Open) {
+                self.reopened(&work, &source).await?;
+            }
         }
         let mut gate_gone = None;
-        for (work, held_at) in waiting {
-            let item = self.read(&work).await?;
-            let Some(repo) = item.brief.repo else {
+        for (work, held_at, repo, source) in held {
+            let Some(look) = look_of(&source, &work) else {
                 continue;
             };
-            let Ok(source) = self.source(&repo) else {
-                continue;
-            };
-            let branch = BranchName::for_item(&work);
-            let state = self
-                .ports
-                .forge()
-                .pull_state(&source, &branch)
-                .await
-                .map_err(opened)?;
-            match state {
+            match look.state {
                 PullState::Open => {
                     if held_at == Some(GateKind::YourApproval)
                         && let Some(verification) = passing_verification(&work, &cards)
                         && self
-                            .rework_if_it_no_longer_fits(&verification, &work, &source)
+                            .rework_if_it_no_longer_fits(&verification, &work, &source, &look)
                             .await?
                     {
                         continue;
@@ -536,6 +523,49 @@ impl<P: RoostPorts> Desk<P> {
         }
         self.close_pulls_of_withdrawn_and_replaced(&cards).await?;
         Ok(gate_gone)
+    }
+
+    /// The branches whose pull requests settling merge waits looks at: of work that waits for a
+    /// person, and of work withdrawn or removed because its pull request was closed.
+    async fn watched(&self, board: &BoardView, removed: Vec<ItemName>) -> Result<Watched, Trouble> {
+        let waiting = board.waiting.cards.iter().filter_map(|card| {
+            card.merge_wait
+                .as_ref()
+                .map(|wait| (card.name.clone(), wait.gate))
+        });
+        let closed = Remark::pull_request_closed();
+        let withdrawn = board.withdrawn.cards.iter().filter(|card| {
+            card.withdrawn
+                .as_ref()
+                .is_some_and(|withdrawal| withdrawal.reason == closed)
+                && matches!(card.state, CardState::Done { .. })
+        });
+        let mut watched = Watched::default();
+        for work in withdrawn.map(|card| card.name.clone()).chain(removed) {
+            let branch = BranchName::for_item(&work);
+            let source = match self.settled_source(&branch) {
+                Some(source) => Some(source),
+                None => self.source_of(&work).await?,
+            };
+            if let Some(source) = source {
+                watched.asks.push((source.clone(), branch));
+                watched.reopenable.push((work, source));
+            }
+        }
+        for (work, held_at) in waiting {
+            let item = self.read(&work).await?;
+            let Some(repo) = item.brief.repo else {
+                continue;
+            };
+            let Ok(source) = self.source(&repo) else {
+                continue;
+            };
+            watched
+                .asks
+                .push((source.clone(), BranchName::for_item(&work)));
+            watched.held.push((work, held_at, repo, source));
+        }
+        Ok(watched)
     }
 
     /// The latest passing verification of work held at a gate its project has since removed, for a
@@ -575,6 +605,7 @@ impl<P: RoostPorts> Desk<P> {
         verification: &ItemName,
         work: &ItemName,
         source: &RepoSource,
+        look: &PullLook,
     ) -> Result<bool, Trouble> {
         let Some(verified) = self
             .read(verification)
@@ -593,13 +624,16 @@ impl<P: RoostPorts> Desk<P> {
             Ok(Mergeability::Conflicts(files)) => Some(files),
             Ok(Mergeability::Clean) | Err(_) => None,
         };
+        let branch = BranchName::for_item(work);
         let red = conflicts.is_none()
             && !self.signs().held_green.contains(&verified)
-            && self.held_checks(source, &verified).await? == CiState::Failed;
+            && self
+                .held_checks_if_changed(source, &branch, &verified, look)
+                .await?
+                == CiState::Failed;
         if conflicts.is_none() && !red {
             return Ok(false);
         }
-        let branch = BranchName::for_item(work);
         let Some(pull) = self
             .ports
             .forge()
@@ -645,6 +679,37 @@ impl<P: RoostPorts> Desk<P> {
         )
         .await?;
         Ok(true)
+    }
+
+    /// Reads the checks of a commit of held work in detail only where its pull request's light look
+    /// does not already tell them and changed since they were last read. Otherwise the light look
+    /// is taken as it is, and what it cannot tell counts as still waiting.
+    async fn held_checks_if_changed(
+        &self,
+        source: &RepoSource,
+        branch: &BranchName,
+        verified: &CommitId,
+        look: &PullLook,
+    ) -> Result<CiState, Trouble> {
+        if look.head.as_ref() == Some(verified) {
+            match look.checks {
+                Some(state @ (CiState::Passed | CiState::Absent)) => {
+                    self.signs().held_green.insert(verified.clone());
+                    return Ok(state);
+                }
+                Some(state @ (CiState::Pending | CiState::Unreported)) => return Ok(state),
+                Some(CiState::Failed) | None => {}
+            }
+        }
+        if !self.detail_due(source, branch, look) {
+            return Ok(CiState::Pending);
+        }
+        let was_rerun = self.signs().rerun.contains(verified);
+        let state = self.held_checks(source, verified).await?;
+        if !was_rerun && self.signs().rerun.contains(verified) {
+            self.forget_detail(source, branch);
+        }
+        Ok(state)
     }
 
     /// Reads the checks of a commit of held work, and remembers a commit whose checks passed so
@@ -791,28 +856,12 @@ impl<P: RoostPorts> Desk<P> {
         }
     }
 
-    async fn reopen_if_open_again(&self, work: &ItemName) -> Result<(), Trouble> {
-        let item = self.read(work).await?;
-        let Some(repo) = item.brief.repo else {
-            return Ok(());
-        };
-        let Ok(source) = self.source(&repo) else {
-            return Ok(());
-        };
+    async fn reopened(&self, work: &ItemName, source: &RepoSource) -> Result<(), Trouble> {
         let branch = BranchName::for_item(work);
-        let state = self
-            .ports
-            .forge()
-            .pull_state(&source, &branch)
-            .await
-            .map_err(opened)?;
-        if state != PullState::Open {
-            return Ok(());
-        }
         let pull = self
             .ports
             .forge()
-            .find_or_open(&source, &branch, "")
+            .find_or_open(source, &branch, "")
             .await
             .map_err(opened)?;
         self.report_wait(work, "its pull request was reopened", &pull, None)
@@ -1115,6 +1164,7 @@ impl<P: RoostPorts> Desk<P> {
                 pull.name
             ))),
             Err(MergeError::ForgeUnreachable(why)) => Err(Trouble::Remote(why)),
+            Err(MergeError::OutOfAllowance(why)) => Err(Trouble::Allowance(why)),
             Err(error @ MergeError::Unavailable(_)) => Err(Trouble::Checks(full_reason(&error))),
         }
     }

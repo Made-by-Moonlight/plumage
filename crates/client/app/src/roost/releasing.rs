@@ -93,6 +93,7 @@ impl<P: RoostPorts> Desk<P> {
             Err(
                 ReadCiError::UnknownCommit(_)
                 | ReadCiError::ForgeUnreachable(_)
+                | ReadCiError::OutOfAllowance(_)
                 | ReadCiError::Unavailable(_),
             ) => return Watch::Keep,
         };

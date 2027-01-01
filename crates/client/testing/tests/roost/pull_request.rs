@@ -385,6 +385,40 @@ fn a_forge_that_cannot_be_reached_waits_and_loses_nothing() {
 }
 
 #[test]
+fn a_forge_out_of_allowance_is_waited_for_without_blaming_the_login_or_the_remote() {
+    let world = World::with_pull_request();
+    for _ in 0..50 {
+        world.0.forge.fail_next_ci(ReadCiError::OutOfAllowance(
+            "API rate limit exceeded for user ID 1.".to_owned(),
+        ));
+    }
+    world.0.harnesses.every_agent(builder());
+    let seen = std::cell::RefCell::new(None);
+
+    world.during(HOUR, |roost| {
+        *seen.borrow_mut() = Some((doing(roost), roost.status().advice));
+    });
+
+    let (doing, advice) = seen.into_inner().expect("it was looked at");
+    let Doing::Held { why, .. } = doing else {
+        panic!("{doing:?}");
+    };
+    assert!(
+        why.contains("hourly allowance of requests is used up"),
+        "{why}"
+    );
+    assert!(
+        why.contains("nothing is wrong with the login or the remote"),
+        "{why}"
+    );
+    assert!(!why.contains("cannot be reached"), "{why}");
+    assert!(
+        !advice.iter().any(|line| line == REMOTE_CUT_OFF),
+        "{advice:?}"
+    );
+}
+
+#[test]
 fn mergeability_failures_wait_and_lose_nothing() {
     let world = World::with_pull_request();
     let unknown = CommitId::parse(&"c".repeat(40)).unwrap();

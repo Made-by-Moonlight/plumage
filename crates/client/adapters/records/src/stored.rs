@@ -5,9 +5,9 @@ use std::str::FromStr;
 
 use plumage_client_app::{
     Awaited, CheckRun, Conversation, Duty, GitIdentity, IdentityError, KnownProcess, Offered,
-    PlumeRecord, PlumeSetup, RemoteAddress, Removal, RepoSource, ResourceLimit, Role, SessionId,
-    SessionMarker, SessionTrace, Submission, Tally, Toolchain, ToolchainError, ToolchainVariable,
-    UnsavedWork, Waiting,
+    PlumeRecord, PlumeSetup, PullState, RemoteAddress, Removal, RepoSource, ResourceLimit, Role,
+    SessionId, SessionMarker, SessionTrace, SettledPull, Submission, Tally, Toolchain,
+    ToolchainError, ToolchainVariable, UnsavedWork, Waiting,
 };
 use plumage_kernel::UnixMillis;
 use serde::{Deserialize, Serialize};
@@ -789,6 +789,72 @@ impl StoredRepos {
                         .iter()
                         .map(|check| parse("repos.checks", check))
                         .collect::<Result<_, _>>()?,
+                })
+            })
+            .collect()
+    }
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct StoredSettledPulls {
+    version: u32,
+    pulls: Vec<StoredSettledPull>,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct StoredSettledPull {
+    repo: String,
+    branch: String,
+    state: StoredPullState,
+}
+
+#[derive(Clone, Copy, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum StoredPullState {
+    Open,
+    Merged,
+    Closed,
+    Missing,
+}
+
+impl StoredSettledPulls {
+    pub fn of(settled: &[SettledPull]) -> Self {
+        Self {
+            version: VERSION,
+            pulls: settled
+                .iter()
+                .map(|pull| StoredSettledPull {
+                    repo: pull.repo.to_string(),
+                    branch: pull.branch.to_string(),
+                    state: match pull.state {
+                        PullState::Open => StoredPullState::Open,
+                        PullState::Merged => StoredPullState::Merged,
+                        PullState::Closed => StoredPullState::Closed,
+                        PullState::Missing => StoredPullState::Missing,
+                    },
+                })
+                .collect(),
+        }
+    }
+
+    pub fn parse(self) -> Result<Vec<SettledPull>, Nonsense> {
+        if self.version != VERSION {
+            return Err(Nonsense::Version(self.version));
+        }
+        self.pulls
+            .into_iter()
+            .map(|pull| {
+                Ok(SettledPull {
+                    repo: parse("pulls.repo", &pull.repo)?,
+                    branch: parse("pulls.branch", &pull.branch)?,
+                    state: match pull.state {
+                        StoredPullState::Open => PullState::Open,
+                        StoredPullState::Merged => PullState::Merged,
+                        StoredPullState::Closed => PullState::Closed,
+                        StoredPullState::Missing => PullState::Missing,
+                    },
                 })
             })
             .collect()
