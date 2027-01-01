@@ -77,14 +77,12 @@ fn in_memory(mounts: &str, folder: &Path) -> bool {
     holding.is_some_and(|(_, kind)| IN_MEMORY.contains(&kind))
 }
 
-fn scratch_root() -> PathBuf {
-    let mounts = fs::read_to_string(MOUNTS).unwrap_or_default();
-    let usable = |root: &str| {
-        let folder = Path::new(root);
-        folder.is_dir() && !in_memory(&mounts, folder)
-    };
-    let chosen = SCRATCH_ROOTS.into_iter().find(|root| usable(root));
-    PathBuf::from(chosen.unwrap_or(FALLBACK_ROOT))
+fn scratch_root(mounts: &str, is_folder: impl Fn(&Path) -> bool) -> &'static Path {
+    SCRATCH_ROOTS
+        .into_iter()
+        .map(Path::new)
+        .find(|root| is_folder(root) && !in_memory(mounts, root))
+        .unwrap_or(Path::new(FALLBACK_ROOT))
 }
 
 fn own_part(marker: &SessionMarker) -> Option<&str> {
@@ -100,7 +98,8 @@ fn scratch_path(root: &Path, own: &str) -> PathBuf {
 impl Scratch {
     fn create(marker: &SessionMarker) -> io::Result<Self> {
         let own = own_part(marker).ok_or_else(|| io::Error::from(io::ErrorKind::InvalidInput))?;
-        let folder = scratch_path(&scratch_root(), own);
+        let mounts = fs::read_to_string(MOUNTS).unwrap_or_default();
+        let folder = scratch_path(scratch_root(&mounts, Path::is_dir), own);
         DirBuilder::new().mode(0o700).create(&folder)?;
         Ok(Self(folder))
     }
@@ -314,8 +313,9 @@ impl Tail {
 mod scratch_tests {
     use std::fs;
     use std::os::unix::fs::PermissionsExt;
+    use std::path::Path;
 
-    use super::{MOUNTS, Scratch, in_memory, own_part, remove_scratch_of};
+    use super::{Scratch, in_memory, own_part, remove_scratch_of, scratch_root};
     use crate::process::Marker;
     use plumage_client_app::SessionMarker;
 
@@ -325,10 +325,6 @@ mod scratch_tests {
         let scratch = Scratch::create(marker.recorded()).unwrap();
         let folder = scratch.0.clone();
         assert!(folder.as_os_str().len() < 60);
-        assert!(!in_memory(
-            &fs::read_to_string(MOUNTS).unwrap_or_default(),
-            &folder
-        ));
         let inner = folder.join("locked");
         fs::create_dir(&inner).unwrap();
         fs::write(inner.join("file"), "x").unwrap();
@@ -338,6 +334,21 @@ mod scratch_tests {
     }
 
     const MOUNTS_TEXT: &str = "tmpfs /tmp tmpfs rw 0 0\n/dev/sda1 / ext4 rw 0 0\n/dev/sda2 /var ext4 rw 0 0\ntmpfs /var/tmp/ram tmpfs rw 0 0\n";
+
+    #[test]
+    fn a_scratch_folder_is_on_disk_wherever_there_is_a_disk_to_hold_it() {
+        let disk = "/dev/sda1 / ext4 rw 0 0\n";
+        let temp_in_memory = "/dev/sda1 / ext4 rw 0 0\ntmpfs /tmp tmpfs rw 0 0\n";
+        let all_in_memory = "tmpfs / tmpfs rw 0 0\ntmpfs /tmp tmpfs rw 0 0\n";
+        let only_temp = |folder: &Path| folder == Path::new("/tmp");
+        assert_eq!(
+            scratch_root(temp_in_memory, |_| true),
+            Path::new("/var/tmp")
+        );
+        assert_eq!(scratch_root(disk, only_temp), Path::new("/tmp"));
+        assert_eq!(scratch_root(all_in_memory, |_| true), Path::new("/tmp"));
+        assert_eq!(scratch_root(temp_in_memory, only_temp), Path::new("/tmp"));
+    }
 
     #[test]
     fn a_folder_is_in_memory_by_the_longest_mount_holding_it() {
