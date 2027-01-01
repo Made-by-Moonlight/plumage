@@ -327,6 +327,93 @@ impl CheckRun {
 pub struct CombinedStatus {
     pub state: String,
     pub total_count: u64,
+    #[serde(default)]
+    pub statuses: Vec<StatusEntry>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct StatusEntry {
+    #[serde(default)]
+    pub context: String,
+    #[serde(default)]
+    pub state: String,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct BranchInfo {
+    #[serde(default)]
+    pub protected: bool,
+    #[serde(default)]
+    pub protection: Option<Protection>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct Protection {
+    #[serde(default)]
+    pub required_status_checks: Option<RequiredStatusChecks>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct RequiredStatusChecks {
+    #[serde(default)]
+    pub contexts: Vec<String>,
+    #[serde(default)]
+    pub checks: Vec<RequiredContext>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct RequiredContext {
+    pub context: String,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct Rule {
+    #[serde(default, rename = "type")]
+    pub kind: String,
+    #[serde(default)]
+    pub parameters: Option<RuleParameters>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct RuleParameters {
+    #[serde(default)]
+    pub required_status_checks: Vec<RequiredContext>,
+}
+
+impl BranchInfo {
+    pub fn required(self) -> Option<Vec<String>> {
+        match self.protection {
+            Some(protection) => {
+                let named = protection.required_status_checks.map(|required| {
+                    required
+                        .contexts
+                        .into_iter()
+                        .chain(required.checks.into_iter().map(|check| check.context))
+                });
+                Some(named.into_iter().flatten().collect())
+            }
+            None if self.protected => None,
+            None => Some(Vec::new()),
+        }
+    }
+}
+
+pub fn required_by_rules(rules: Vec<Rule>) -> Vec<String> {
+    rules
+        .into_iter()
+        .filter(|rule| rule.kind == "required_status_checks")
+        .filter_map(|rule| rule.parameters)
+        .flat_map(|parameters| parameters.required_status_checks)
+        .map(|check| check.context)
+        .collect()
+}
+
+impl CheckRun {
+    pub fn is_among(&self, required: &[String]) -> bool {
+        self.name
+            .as_deref()
+            .is_none_or(|name| required.iter().any(|context| context == name))
+    }
 }
 
 #[derive(Debug, Deserialize)]
@@ -392,6 +479,59 @@ impl WorkflowRun {
 }
 
 pub fn aggregate_ci(check_runs: &[CheckRun], status: &CombinedStatus) -> CiState {
+    aggregate(check_runs.iter(), status.total_count > 0, &status.state)
+}
+
+pub fn aggregate_required(
+    check_runs: &[CheckRun],
+    status: &CombinedStatus,
+    required: &[String],
+) -> CiState {
+    let statuses: Vec<&StatusEntry> = status
+        .statuses
+        .iter()
+        .filter(|entry| required.contains(&entry.context))
+        .collect();
+    let state = if statuses
+        .iter()
+        .all(|entry| entry.state.eq_ignore_ascii_case("success"))
+    {
+        "success"
+    } else if statuses.iter().any(|entry| {
+        entry.state.eq_ignore_ascii_case("failure") || entry.state.eq_ignore_ascii_case("error")
+    }) {
+        "failure"
+    } else {
+        "pending"
+    };
+    let reported = |context: &String| {
+        statuses.iter().any(|entry| entry.context == *context)
+            || check_runs
+                .iter()
+                .any(|run| run.name.as_deref() == Some(context.as_str()))
+    };
+    let all_reported = required.iter().all(reported);
+    match aggregate(
+        check_runs.iter().filter(|run| run.is_among(required)),
+        !statuses.is_empty(),
+        state,
+    ) {
+        CiState::Passed | CiState::Unreported | CiState::Absent if !all_reported => {
+            CiState::Pending
+        }
+        told @ (CiState::Passed
+        | CiState::Unreported
+        | CiState::Absent
+        | CiState::Pending
+        | CiState::Failed) => told,
+    }
+}
+
+fn aggregate<'a>(
+    check_runs: impl Iterator<Item = &'a CheckRun>,
+    has_status: bool,
+    status_state: &str,
+) -> CiState {
     let mut signals: usize = 0;
     let mut any_pending = false;
     let mut any_failed = false;
@@ -412,10 +552,10 @@ pub fn aggregate_ci(check_runs: &[CheckRun], status: &CombinedStatus) -> CiState
         }
     }
 
-    if status.total_count > 0 {
+    if has_status {
         signals += 1;
-        if status.state.eq_ignore_ascii_case("success") {
-        } else if status.state.eq_ignore_ascii_case("pending") {
+        if status_state.eq_ignore_ascii_case("success") {
+        } else if status_state.eq_ignore_ascii_case("pending") {
             any_pending = true;
         } else {
             any_failed = true;

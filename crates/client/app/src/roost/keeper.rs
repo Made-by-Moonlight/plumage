@@ -665,16 +665,28 @@ impl<P: RoostPorts> Keeper<P> {
     /// Merges verified work if it can be at once, and otherwise leaves it to the plume's tender.
     async fn merge_or_queue(&self, item: &ItemName, repo: &RepoName) -> Result<(), Trouble> {
         let judged = self.read(item).await?;
-        if let Some(work) = judged.card.verifies {
-            self.ledger.show(Doing::Merging { work });
+        if let Some(work) = &judged.card.verifies {
+            self.ledger.show(Doing::Merging { work: work.clone() });
         }
-        let Merge::Waits {
-            work,
-            priority,
-            stage,
-        } = self.merge_verified(item, repo).await?
-        else {
-            return Ok(());
+        let (work, priority, stage) = match self.merge_verified(item, repo).await {
+            Ok(Merge::Waits {
+                work,
+                priority,
+                stage,
+            }) => (work, priority, stage),
+            Ok(Merge::Over) => return Ok(()),
+            Err(trouble @ Trouble::Checks(_)) => {
+                let Some(work) = judged.card.verifies else {
+                    return Err(trouble);
+                };
+                let priority = match self.read(&work).await {
+                    Ok(built) => built.card.priority,
+                    Err(_) => false,
+                };
+                let why = trouble.words();
+                (work, priority, Stage::Trouble { why })
+            }
+            Err(trouble) => return Err(trouble),
         };
         let now = self.ports.clock().now();
         if !matches!(stage, Stage::InLine { .. }) {

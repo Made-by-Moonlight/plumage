@@ -374,6 +374,41 @@ impl GitlabForge {
         Ok(!waiting.is_empty())
     }
 
+    async fn fails_for_real(
+        &self,
+        project: &Project,
+        failed: &Pipeline,
+    ) -> Result<bool, GlabFailure> {
+        let failing = ["scope[]=failed", "scope[]=canceled", MANY];
+        let owner = project.api();
+        let mut allowed_ones = false;
+        let mut left = vec![failed.id];
+        while let Some(id) = left.pop() {
+            let jobs = format!("{owner}/pipelines/{id}/jobs");
+            let jobs: Vec<Job> = self.send(project, "GET", &jobs, &failing).await?;
+            if jobs.iter().any(|job| !job.allow_failure) {
+                return Ok(true);
+            }
+            allowed_ones |= !jobs.is_empty();
+            let bridges = format!("{owner}/pipelines/{id}/bridges");
+            let bridges: Vec<Job> = self.send(project, "GET", &bridges, &failing).await?;
+            for bridge in bridges {
+                allowed_ones |= bridge.allow_failure;
+                if bridge.allow_failure {
+                    continue;
+                }
+                match bridge
+                    .downstream_pipeline
+                    .filter(|child| child.project_id == failed.project_id)
+                {
+                    Some(child) => left.push(child.id),
+                    None => return Ok(true),
+                }
+            }
+        }
+        Ok(!allowed_ones)
+    }
+
     async fn failures_of(
         &self,
         project: &Project,
@@ -704,8 +739,17 @@ impl Forge for GitlabForge {
             });
         }
         let any = |wanted| pipelines.iter().any(|pipeline| pipeline.state() == wanted);
-        if any(PipelineState::Failed) {
-            return Ok(CiState::Failed);
+        for pipeline in pipelines
+            .iter()
+            .filter(|pipeline| pipeline.state() == PipelineState::Failed)
+        {
+            if self
+                .fails_for_real(&project, pipeline)
+                .await
+                .map_err(reading)?
+            {
+                return Ok(CiState::Failed);
+            }
         }
         if any(PipelineState::Going) {
             return Ok(CiState::Pending);
@@ -770,7 +814,7 @@ impl Forge for GitlabForge {
                 .await
             {
                 Ok(_) => {}
-                Err(already_retrying) if already_retrying.has_status(409) => {}
+                Err(refused) if refused.has_status(409) || refused.has_status(403) => {}
                 Err(failure) => return Err(reading(failure, commit)),
             }
         }
