@@ -354,13 +354,21 @@ mod sandbox {
         git(seed.path(), &["push", "--quiet", "origin", "main"]);
     }
 
-    fn lfs_process() -> String {
+    fn git_lfs() -> PathBuf {
         let path = std::env::var_os("PATH").unwrap();
-        let program = std::env::split_paths(&path)
+        std::env::split_paths(&path)
             .map(|folder| folder.join("git-lfs"))
             .find(|file| file.is_file())
-            .unwrap_or_else(|| panic!("git-lfs is needed for these tests; run `mise install`"));
-        format!("'{}' filter-process", program.display())
+            .unwrap_or_else(|| panic!("git-lfs is needed for these tests; run `mise install`"))
+    }
+
+    fn lfs_process() -> String {
+        format!("'{}' filter-process", git_lfs().display())
+    }
+
+    fn with_git_lfs(confinement: Confinement) -> Confinement {
+        let real = git_lfs().canonicalize().unwrap();
+        confinement.with_tools([real.parent().unwrap().to_owned()])
     }
 
     fn follow(workspace: &Path, mirror: &Path) {
@@ -449,7 +457,7 @@ mod sandbox {
         let mirrors = TempDir::new().unwrap();
         let own = mirror_in(mirrors.path(), "own.git");
         let other = mirror_in(mirrors.path(), "other.git");
-        let machine = machine(|confinement| confinement);
+        let machine = machine(with_git_lfs);
         let workspace = machine.workspace.path();
         follow(workspace, &own);
         move_main(&own);
