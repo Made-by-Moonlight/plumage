@@ -1385,6 +1385,12 @@ impl FakeWorkspaces {
         Ok(folder.join(file))
     }
 
+    fn reads_folder_now(&self, place: &Place) -> PathBuf {
+        let mut world = self.world();
+        world.calls.push("reads_folder");
+        reads_of(&place.plume, &place.repo)
+    }
+
     fn close_reads_now(&self, place: &Place) -> Result<(), CheckoutError> {
         let mut world = self.world();
         world.calls.push("close_reads");
@@ -1712,6 +1718,13 @@ impl Workspaces for FakeWorkspaces {
         order: &DesignOrder,
     ) -> impl Future<Output = Result<PathBuf, CheckoutError>> + Send {
         ready(self.put_design_now(order))
+    }
+
+    fn reads_folder(
+        &self,
+        place: &Place,
+    ) -> impl Future<Output = Result<PathBuf, CheckoutError>> + Send {
+        ready(Ok(self.reads_folder_now(place)))
     }
 
     fn close_reads(&self, place: &Place) -> impl Future<Output = Result<(), CheckoutError>> + Send {

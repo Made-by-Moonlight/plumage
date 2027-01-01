@@ -1,6 +1,7 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::num::NonZeroU32;
 use std::ops::Deref;
+use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
@@ -1248,19 +1249,26 @@ impl<P: RoostPorts> Keeper<P> {
         })
     }
 
-    async fn mirrors_read_by(
-        &self,
-        detail: &ItemDetail,
-    ) -> Result<Vec<std::path::PathBuf>, Trouble> {
-        if detail.card.verifies.is_some() {
-            return Ok(Vec::new());
-        }
+    pub(super) async fn reads_folder_of(&self, repo: &RepoName) -> Result<PathBuf, Trouble> {
+        let place = Place {
+            plume: self.ledger.record().setup.plume,
+            repo: repo.clone(),
+        };
+        let made = self.ports.workspaces().reads_folder(&place).await;
+        made.map_err(|error| Trouble::Workspace(full_reason(&error)))
+    }
+
+    async fn shown_to(&self, detail: &ItemDetail) -> Result<Vec<PathBuf>, Trouble> {
         let own = self.repo_of(detail).await?;
+        let reads = self.reads_folder_of(&own).await?;
+        if detail.card.verifies.is_some() {
+            return Ok(vec![reads]);
+        }
         let workspaces = self.ports.workspaces();
-        Ok(std::iter::once(&own)
+        let mirrors = std::iter::once(&own)
             .chain(&detail.brief.reads)
-            .map(|repo| workspaces.mirror_of(repo))
-            .collect())
+            .map(|repo| workspaces.mirror_of(repo));
+        Ok(mirrors.chain(std::iter::once(reads)).collect())
     }
 
     async fn open(&mut self, repo: &RepoName) -> Result<Session<P>, Trouble> {
@@ -1312,7 +1320,7 @@ impl<P: RoostPorts> Keeper<P> {
             builds,
             identity: self.identity()?,
             command: None,
-            mirrors: self.mirrors_read_by(&detail).await?,
+            mirrors: self.shown_to(&detail).await?,
         };
         let ledger = Arc::clone(&self.ledger);
         ledger.show(Doing::Starting { item: item.clone() });
