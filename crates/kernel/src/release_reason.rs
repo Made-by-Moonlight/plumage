@@ -20,6 +20,9 @@ pub enum ReleaseReason {
     Overlapping,
     /// Its project was suspended, and the sessions on its items ended.
     ProjectSuspended,
+    /// What the item builds on is not on the default branch. Like `Overlapping` it keeps the item
+    /// from the plume for a while without counting as giving up.
+    BaseMissing,
 }
 
 impl ReleaseReason {
@@ -27,6 +30,7 @@ impl ReleaseReason {
         match self {
             ReleaseReason::GaveUp => true,
             ReleaseReason::Overlapping
+            | ReleaseReason::BaseMissing
             | ReleaseReason::WorkspaceFailed
             | ReleaseReason::ProjectSuspended
             | ReleaseReason::Split
@@ -38,7 +42,7 @@ impl ReleaseReason {
 
     pub fn is_holding_back(self) -> bool {
         match self {
-            ReleaseReason::Overlapping => true,
+            ReleaseReason::Overlapping | ReleaseReason::BaseMissing => true,
             ReleaseReason::GaveUp
             | ReleaseReason::WorkspaceFailed
             | ReleaseReason::ProjectSuspended

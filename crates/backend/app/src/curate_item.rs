@@ -7,6 +7,7 @@ use plumage_kernel::ItemEdit;
 use plumage_kernel::{Fault, ItemName, PlumeName, ProjectId, QuestionId, Remark, UnixMillis};
 
 use crate::following::follow;
+use crate::small_differences::settle_follow_ups;
 use crate::{
     Change, ChatStore, Clock, ItemStore, ItemStoreError, MAX_ATTEMPTS, Revision, Stored,
     UpdateError, UsageStore,
@@ -115,6 +116,9 @@ impl<S: ItemStore + UsageStore + ChatStore, C: Clock> WithdrawItem<'_, S, C> {
             match self.store.update(&withdrawn, stored.revision).await {
                 Ok(()) => {
                     follow(self.store, now, Some(&stored.item), &withdrawn)
+                        .await
+                        .map_err(unavailable)?;
+                    settle_follow_ups(self.store, by, now)
                         .await
                         .map_err(unavailable)?;
                     return Ok(withdrawn);

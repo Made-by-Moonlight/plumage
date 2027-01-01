@@ -76,6 +76,8 @@ pub enum AgentCall {
     },
     Release {
         why: Prose,
+        /// What the item builds on is not on the default branch: not giving the item up.
+        base_missing: bool,
     },
     /// Breaks the item into smaller work items and waits for them.
     Split(Division),
@@ -383,7 +385,11 @@ impl<B: BoardApi + BrainApi, W: Workspaces> AgentSession<B, W> {
                 )),
                 Err(error) => AgentAnswer::failed(suggestion_refused(&error)),
             },
-            AgentCall::Release { why } => match self.release(why).await {
+            AgentCall::Release { why, base_missing } => match if base_missing {
+                self.release_base_missing(why).await
+            } else {
+                self.release(why).await
+            } {
                 Ok(_files) => AgentAnswer::done(format!("The item has been given back. {END}")),
                 Err(error) => AgentAnswer::failed(release_refused(&error)),
             },

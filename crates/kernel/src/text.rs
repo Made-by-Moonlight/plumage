@@ -651,6 +651,14 @@ impl Remark {
         Self("The pull request was closed without being merged.".to_owned())
     }
 
+    /// Why a follow-up is taken off the board: the work it followed was withdrawn and nothing
+    /// replaced it.
+    pub fn follows_withdrawn(work: &ItemName) -> Self {
+        Self(format!(
+            "{work}, the work it followed, was withdrawn with nothing in its place."
+        ))
+    }
+
     /// Why a rework that waited for something new is offered again after a person edited it.
     pub fn edited_instead() -> Self {
         Self("The item was edited, which is something new to go on.".to_owned())

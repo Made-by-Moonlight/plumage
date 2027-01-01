@@ -1,5 +1,7 @@
-use plumage_backend_domain::{Filed, ItemState, Task, small_differences_filed};
-use plumage_kernel::{ItemName, StepKind, UnixMillis, Verdict};
+use plumage_backend_domain::{
+    Filed, ItemState, Task, follow_ups_without_their_work, small_differences_filed,
+};
+use plumage_kernel::{ItemName, PlumeName, StepKind, UnixMillis, Verdict};
 
 use crate::following::follow;
 use crate::{
@@ -106,6 +108,36 @@ async fn file_small_differences<S: ItemStore + UsageStore + ChatStore>(
                             return Err(ItemStoreError::Unavailable(fault));
                         }
                     }
+                }
+            }
+        }
+        if !stale {
+            return Ok(());
+        }
+    }
+    Ok(())
+}
+
+/// After work was withdrawn, takes the follow-ups that waited for it, and for nothing else, off the
+/// board, and lets the ones that wait for other work too stop waiting for it.
+pub(crate) async fn settle_follow_ups<S: ItemStore + UsageStore + ChatStore>(
+    store: &S,
+    by: &PlumeName,
+    at: UnixMillis,
+) -> Result<(), ItemStoreError> {
+    for _ in 0..MAX_ATTEMPTS {
+        let all = store.list().await?;
+        let changed = follow_ups_without_their_work(all.iter().map(|stored| &stored.item), by, at);
+        let mut stale = false;
+        for item in &changed {
+            let Some(kept) = all.iter().find(|stored| stored.item.name == item.name) else {
+                continue;
+            };
+            match store.update(item, kept.revision).await {
+                Ok(()) => follow(store, at, Some(&kept.item), item).await?,
+                Err(UpdateError::Stale) => stale = true,
+                Err(UpdateError::Unavailable(fault)) => {
+                    return Err(ItemStoreError::Unavailable(fault));
                 }
             }
         }

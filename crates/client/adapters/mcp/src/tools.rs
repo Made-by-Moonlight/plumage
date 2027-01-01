@@ -48,6 +48,7 @@ const POINTS: &str = "points";
 const RESULTS: &str = "results";
 const OTHER_FAULT: &str = "other_fault";
 const SMALL_DIFFERENCES: &str = "small_differences";
+const BASE_MISSING: &str = "base_missing";
 
 const DEFAULT_RECALL_LIMIT: usize = 10;
 const MAX_RECALL_LIMIT: usize = 50;
@@ -185,6 +186,8 @@ struct WithdrawArguments {
 #[serde(deny_unknown_fields)]
 struct ReleaseArguments {
     why: String,
+    #[serde(default)]
+    base_missing: bool,
 }
 
 #[derive(Deserialize)]
@@ -522,9 +525,10 @@ pub(crate) fn parse(tool: &str, arguments: Map<String, Value>) -> Result<AgentCa
             })
         }
         RELEASE => {
-            let ReleaseArguments { why } = read(arguments)?;
+            let ReleaseArguments { why, base_missing } = read(arguments)?;
             Ok(AgentCall::Release {
                 why: prose("why", &why)?,
+                base_missing,
             })
         }
         SPLIT => Ok(AgentCall::Split(division(read(arguments)?)?)),
@@ -779,7 +783,8 @@ fn submit_tool() -> Tool {
                 SMALL_DIFFERENCES,
                 "Verifier only: what differs from the design on a screen, and is small: nothing \
                      is missing, unreadable, misleading, out of reach by keyboard or cut off, such \
-                     as a shade or a gap. Give the `screen` and `what` for each. They are not \
+                     as a shade or a gap. Leave out what needs no change, such as a difference \
+                     that is fine either way. Give the `screen` and `what` for each. They are not \
                      faults: work with only these passes, and they are gathered in one follow-up \
                      item for the screen. Anything bigger is a fault.",
             ),
@@ -867,7 +872,12 @@ pub(crate) fn definitions() -> Vec<Tool> {
                 "why",
                 "Why you cannot do it, and what would have to change.",
             )],
-            &[],
+            &[(
+                BASE_MISSING,
+                "True when you cannot do it only because what it builds on, such as a page it \
+                 changes, is not on the default branch yet. That is not giving up: the item is \
+                 kept from you until other work has ended, and no person is asked to allow it.",
+            )],
         ),
         split_tool(),
         suggest_tool(),
@@ -1253,6 +1263,7 @@ fn field_schema(field: &str, meaning: &str) -> Value {
         VERDICT => {
             json!({"type": "string", "enum": ["pass", "fail"], "description": meaning})
         }
+        BASE_MISSING => json!({"type": "boolean", "description": meaning}),
         CHOICES => {
             let items = json!({
                 "type": "object",
@@ -1393,6 +1404,16 @@ mod tests {
                 ));
             }
         }
+    }
+
+    #[test]
+    fn a_release_says_whether_what_the_item_builds_on_is_missing() {
+        let release = |arguments: Value| match parse("release", object(arguments)) {
+            Ok(AgentCall::Release { base_missing, .. }) => base_missing,
+            other => panic!("expected a release: {other:?}"),
+        };
+        assert!(!release(json!({"why": "Too hard."})));
+        assert!(release(json!({"why": "No page.", "base_missing": true})));
     }
 
     #[test]

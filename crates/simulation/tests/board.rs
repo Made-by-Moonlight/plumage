@@ -1587,6 +1587,7 @@ mod board {
             (ReleaseReason::PausedTooLong, Some("a".to_owned())),
             (ReleaseReason::PlumeRemoved, Some("a".to_owned())),
             (ReleaseReason::Overlapping, None),
+            (ReleaseReason::BaseMissing, None),
         ] {
             let world = World::start();
             world.add_here("a").await;
@@ -1597,6 +1598,22 @@ mod board {
 
             assert_eq!(world.assign("tawny").await, again, "{reason:?}");
         }
+    }
+
+    #[tokio::test]
+    async fn an_item_given_back_for_a_missing_base_by_two_plumes_still_waits_for_no_person() {
+        let world = World::start();
+        world.add_here("a").await;
+        for plume in ["tawny", "snowy"] {
+            world.assign(plume).await.unwrap();
+            let release = ClaimAction::Release(ReleaseReason::BaseMissing);
+            world.act("a", plume, release).await.unwrap();
+        }
+
+        let detail = world.api.detail(&"a".parse().unwrap()).await.unwrap();
+        assert!(!detail.card.needs_person);
+        assert_eq!(detail.card.given_up.len(), 0);
+        assert_eq!(world.assign("wren").await, Some("a".to_owned()));
     }
 
     #[tokio::test]

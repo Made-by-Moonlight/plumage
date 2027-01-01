@@ -1212,6 +1212,7 @@ pub fn release_reason(reason: ReleaseReason) -> pb::ReleaseReason {
         ReleaseReason::PlumeRemoved => pb::ReleaseReason::PlumeRemoved,
         ReleaseReason::Overlapping => pb::ReleaseReason::Overlapping,
         ReleaseReason::ProjectSuspended => pb::ReleaseReason::ProjectSuspended,
+        ReleaseReason::BaseMissing => pb::ReleaseReason::BaseMissing,
     }
 }
 

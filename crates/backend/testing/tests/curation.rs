@@ -75,6 +75,18 @@ mod curation {
             block_on(add.run(new)).unwrap();
         }
 
+        fn tag(&self, raw: &str, tag: &str) {
+            let stored = block_on(self.store.get(&name(raw))).unwrap().unwrap();
+            let mut item = stored.item;
+            item.tags.insert(tag.parse().unwrap());
+            block_on(self.store.update(&item, stored.revision)).unwrap();
+        }
+
+        fn withdrawn(&self, raw: &str) -> bool {
+            let stored = block_on(self.store.get(&name(raw))).unwrap().unwrap();
+            stored.item.withdrawn.is_some()
+        }
+
         fn claim(&self, raw: &str, who: &str) -> Result<(), ClaimItemError> {
             let claim = ClaimItem {
                 store: &self.store,
@@ -520,5 +532,23 @@ mod curation {
         let board = listed();
         assert_eq!(board.items.len(), 0);
         assert_eq!(board.removed_after_closed_pull, [name("closed")]);
+    }
+
+    #[test]
+    fn withdrawing_work_takes_off_the_follow_up_that_waited_for_it_and_only_that() {
+        let world = World::new();
+        world.add("page", &[]);
+        world.add("other-page", &[]);
+        world.add("follow-up", &["page"]);
+        world.tag("follow-up", "small-differences");
+        world.add("plain", &["page"]);
+
+        world.withdraw("other-page", "kit").unwrap();
+        assert!(!world.withdrawn("follow-up"));
+
+        world.withdraw("page", "kit").unwrap();
+
+        assert!(world.withdrawn("follow-up"));
+        assert!(!world.withdrawn("plain"));
     }
 }
