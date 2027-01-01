@@ -603,18 +603,22 @@ class FeatureTalkPane extends StatelessWidget {
             Semantics(
               liveRegion: true,
               child: Container(
-                constraints: const BoxConstraints(minHeight: 22),
-                padding: const EdgeInsets.symmetric(horizontal: 22),
-                child: Text(
-                  refusal ?? waiting,
-                  key: const Key('talk-status'),
-                  style: TextStyle(
-                    color: refusal == null
-                        ? colors.textMuted
-                        : colors.attention,
-                    fontSize: 13,
-                  ),
+                constraints: BoxConstraints(
+                  minHeight: refusal == null && waiting.isEmpty ? 0 : 22,
                 ),
+                padding: const EdgeInsets.symmetric(horizontal: 22),
+                child: refusal == null && waiting.isEmpty
+                    ? null
+                    : Text(
+                        refusal ?? waiting,
+                        key: const Key('talk-status'),
+                        style: TextStyle(
+                          color: refusal == null
+                              ? colors.textMuted
+                              : colors.attention,
+                          fontSize: 13,
+                        ),
+                      ),
               ),
             ),
             if (thread == null)
@@ -805,10 +809,10 @@ class TalkLines extends StatelessWidget {
       builder: (context, box) => SingleChildScrollView(
         key: const Key('talk-lines'),
         reverse: true,
-        padding: const EdgeInsets.only(top: 12, bottom: 16),
+        padding: const EdgeInsets.only(top: 14),
         child: ConstrainedBox(
           constraints: BoxConstraints(
-            minHeight: (box.maxHeight - 28).clamp(0, double.infinity),
+            minHeight: (box.maxHeight - 12).clamp(0, double.infinity),
           ),
           child: Align(
             alignment: Alignment.topCenter,
@@ -839,7 +843,7 @@ class TalkRow extends StatelessWidget {
     final colors = PlumageTheme.of(context);
     final day = line.day;
     final told = line.told;
-    final said = TextStyle(color: colors.text, fontSize: 15, height: 1.45);
+    final said = TextStyle(color: colors.text, fontSize: 15, height: 1.3);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -864,7 +868,7 @@ class TalkRow extends StatelessWidget {
             ),
           ),
         Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 8),
+          padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 6),
           child: Row(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [

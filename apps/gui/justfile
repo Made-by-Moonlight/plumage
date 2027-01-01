@@ -8,7 +8,7 @@ test:
 
 screens name="":
     flutter pub get
-    PLUMAGE_DRAW=1 PLUMAGE_ONLY={{name}} flutter test test/atlas_goldens_test.dart test/screens_test.dart
+    PLUMAGE_DRAW=1 PLUMAGE_ONLY={{name}} flutter test test/atlas_goldens_test.dart test/screens_test.dart test/feature_talk_pictures_test.dart
     @echo "Nightjar pictures, to keep: apps/gui/test/pictures"
     @echo "The other four themes, not kept: apps/gui/build/pictures"
 

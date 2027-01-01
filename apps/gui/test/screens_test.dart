@@ -48,30 +48,6 @@ void main() {
     await tester.pumpAndSettle();
   });
 
-  for (final (name, state) in [
-    ('FeatureTalk', TalkState.talking),
-    ('FeatureTalk-just-asked', TalkState.asked),
-    ('FeatureTalk-decided', TalkState.settled),
-    ('FeatureTalk-given-back', TalkState.givenBack),
-    ('FeatureTalk-approval', TalkState.approval),
-    ('FeatureTalk-nothing-waiting', TalkState.quiet),
-  ]) {
-    screen(name, const Size(1440, 900), (tester, colors) async {
-      await tester.pumpWidget(
-        app(
-          designSignOffs: 1,
-          underWay: underWayDesign,
-          workView: WorkView.underWay,
-          boardDesk: FakeBoardDesk(featurePage: featureTalkDesign(state)),
-          colors: colors,
-        ),
-      );
-      await tester.pumpAndSettle();
-      await tester.tap(find.text('Withdrawn section on the board'));
-      await tester.pumpAndSettle();
-    });
-  }
-
   screen('FeaturePieces', const Size(1440, 900), (tester, colors) async {
     await tester.pumpWidget(
       app(

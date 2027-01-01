@@ -9,6 +9,7 @@ import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 const keptFolder = 'test/pictures';
+const textRobotoFile = 'test/fonts/Geologica-Text.ttf';
 const otherThemesFolder = 'build/pictures';
 const drawVariable = 'PLUMAGE_DRAW';
 const onlyVariable = 'PLUMAGE_ONLY';
@@ -105,7 +106,9 @@ void _formatTwelve(ByteData data, int start, Set<int> found) {
 final coverage = FontCoverage();
 bool _fontsLoaded = false;
 
-Future<void> loadFonts() async {
+Future<void> loadFonts() => loadFontsWith('test/fonts/Geologica.ttf');
+
+Future<void> loadFontsWith(String robotoFile) async {
   if (_fontsLoaded) {
     return;
   }
@@ -126,7 +129,7 @@ Future<void> loadFonts() async {
     }
     await loader.load();
   }
-  final geologica = await File('test/fonts/Geologica.ttf').readAsBytes();
+  final geologica = await File(robotoFile).readAsBytes();
   for (final family in ['Roboto', 'monospace']) {
     final loader = FontLoader(family)
       ..addFont(Future.value(ByteData.sublistView(geologica)));
@@ -293,8 +296,9 @@ void screen(
     PlumagePalette.snowy,
     PlumagePalette.kingfisher,
   ],
+  Future<void> Function() fonts = loadFonts,
 }) {
-  setUpAll(loadFonts);
+  setUpAll(fonts);
   testWidgets('draws $name on Nightjar at ${size.width}x${size.height}', (
     tester,
   ) async {
