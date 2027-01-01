@@ -3464,6 +3464,92 @@ mod board {
     }
 
     #[tokio::test]
+    async fn one_piece_is_held_for_approval_when_added_and_later_over_the_wire() {
+        use plumage_client_app::ProjectApi as _;
+        use plumage_kernel::{Approval, Gate, GateChange, GateKind};
+
+        let world = World::start();
+        world.start_project("finch").await;
+        let finch: plumage_kernel::ProjectId = "finch".parse().unwrap();
+        let careful = Draft {
+            brief: Brief {
+                hold_for_approval: true,
+                ..draft("held", None).brief
+            },
+            ..draft("held", None)
+        };
+        world.api.add(&careful).await.unwrap();
+        world.add("plain", None).await.unwrap();
+        for name in ["held", "plain"] {
+            let changes = in_project("finch");
+            world
+                .api
+                .edit(&item(name), &person(), &changes)
+                .await
+                .unwrap();
+        }
+        world
+            .api
+            .change_merge_gates(
+                &finch,
+                GateChange::Remove(GateKind::YourApproval),
+                &person(),
+            )
+            .await
+            .unwrap();
+
+        assert!(
+            world
+                .api
+                .detail(&item("held"))
+                .await
+                .unwrap()
+                .brief
+                .hold_for_approval
+        );
+        let of = |name: &str| {
+            let api = &world.api;
+            let name = item(name);
+            async move { api.item_merge_gates(&name).await.unwrap() }
+        };
+        assert_eq!(
+            of("held").await.gates().last(),
+            Some(&Gate::YourApproval(Approval::Everything))
+        );
+        assert!(!of("plain").await.has(GateKind::YourApproval));
+
+        let hold = |on| ItemChanges {
+            hold_for_approval: Some(on),
+            ..ItemChanges::default()
+        };
+        let edited = world
+            .api
+            .edit(&item("plain"), &person(), &hold(true))
+            .await
+            .unwrap();
+        assert_eq!(
+            edited.edit.unwrap().changes[0].field,
+            ItemField::HoldForApproval
+        );
+        assert!(of("plain").await.has(GateKind::YourApproval));
+        world
+            .api
+            .edit(&item("held"), &person(), &hold(false))
+            .await
+            .unwrap();
+        assert!(!of("held").await.has(GateKind::YourApproval));
+        assert!(
+            !world
+                .api
+                .detail(&item("held"))
+                .await
+                .unwrap()
+                .brief
+                .hold_for_approval
+        );
+    }
+
+    #[tokio::test]
     async fn a_stopped_server_is_unreachable() {
         let api = GrpcBoardApi::new("http://127.0.0.1:1").unwrap();
         assert!(matches!(

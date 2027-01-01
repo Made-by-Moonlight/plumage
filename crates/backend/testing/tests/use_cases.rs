@@ -23,10 +23,11 @@ mod board {
     };
     use plumage_backend_testing::{FixedClock, InMemoryItemStore, item_store_contract};
     use plumage_kernel::{
-        CheckCommand, Choices, CommitId, DecisionId, Finding, ItemName, Line, MergeWait, Outcome,
-        Phase, PlumeName, PointResult, Project, ProjectId, Prose, QuestionId, QuestionText,
-        ReleaseReason, Remark, RepoName, Results, ResultsError, ReworkReason, SmallDifference,
-        StatusSource, StepKind, Title, UnixMillis, Verdict, VerifyAgainReason, VerifyWhen, WorkId,
+        CheckCommand, Choices, CommitId, DecisionId, Finding, ItemEdit, ItemField, ItemName, Line,
+        MergeWait, Outcome, Phase, PlumeName, PointResult, Project, ProjectId, Prose, QuestionId,
+        QuestionText, ReleaseReason, Remark, RepoName, Results, ResultsError, ReworkReason,
+        SmallDifference, StatusSource, StepKind, Title, UnixMillis, Verdict, VerifyAgainReason,
+        VerifyWhen, WorkId,
     };
 
     const LEASE: Lease = Lease {
@@ -919,6 +920,77 @@ mod board {
             move_to(&world, "built", "wren"),
             Err(EditItemError::UnknownProject(unknown)) if unknown == project("wren")
         ));
+    }
+
+    fn hold(world: &World, raw: &str, held: bool) -> Result<Option<ItemEdit>, EditItemError> {
+        let edit = EditItem {
+            store: &world.store,
+            clock: &world.clock,
+        };
+        let changes = ItemChanges {
+            hold_for_approval: Some(held),
+            ..ItemChanges::default()
+        };
+        block_on(edit.run(&name(raw), &plume("kit"), &changes)).map(|(_, edit)| edit)
+    }
+
+    #[test]
+    fn one_piece_is_held_for_approval_when_added_and_later_even_while_a_plume_holds_it() {
+        let world = World::new();
+        world
+            .add_new(NewItem {
+                brief: Brief {
+                    hold_for_approval: true,
+                    ..brief()
+                },
+                ..new_item("held-at-first", Task::Work)
+            })
+            .unwrap();
+        assert!(world.get("held-at-first").unwrap().brief.hold_for_approval);
+        world.add("later", Task::Work).unwrap();
+        assert!(!world.get("later").unwrap().brief.hold_for_approval);
+
+        world.claim("later", "tawny").unwrap();
+        let claimed = world.get("later").unwrap().state;
+        let edit = hold(&world, "later", true).unwrap().unwrap();
+
+        assert_eq!(edit.changes[0].field, ItemField::HoldForApproval);
+        assert_eq!(edit.changes[0].was, ["not held"]);
+        let later = world.get("later").unwrap();
+        assert!(later.brief.hold_for_approval);
+        assert_eq!(later.state, claimed, "the plume keeps its claim");
+        assert!(hold(&world, "later", true).unwrap().is_none());
+        assert_eq!(
+            hold(&world, "later", false).unwrap().unwrap().changes[0].was,
+            ["held"]
+        );
+        assert!(!world.get("later").unwrap().brief.hold_for_approval);
+    }
+
+    #[test]
+    fn work_that_is_done_can_be_held_for_approval_while_it_waits_to_merge() {
+        let world = World::new();
+        world.add("built", Task::Work).unwrap();
+        world.build("built", "tawny");
+
+        assert!(hold(&world, "built", true).unwrap().is_some());
+        assert!(world.get("built").unwrap().brief.hold_for_approval);
+        assert!(matches!(
+            move_outcome(&world, "built"),
+            Err(EditItemError::AlreadyDone)
+        ));
+    }
+
+    fn move_outcome(world: &World, raw: &str) -> Result<(), EditItemError> {
+        let edit = EditItem {
+            store: &world.store,
+            clock: &world.clock,
+        };
+        let changes = ItemChanges {
+            priority: Some(true),
+            ..ItemChanges::default()
+        };
+        block_on(edit.run(&name(raw), &plume("kit"), &changes)).map(drop)
     }
 
     #[test]

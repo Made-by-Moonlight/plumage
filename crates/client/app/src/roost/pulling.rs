@@ -227,6 +227,13 @@ impl<P: RoostPorts> Desk<P> {
                 ))?;
                 Ok(Ready::Waiting(Stage::Person))
             }
+            Landing::HeldForApproval => {
+                self.notice(format!(
+                    "{name} is ready to merge before its verification, but it is held for a \
+                     person's approval, so a person has to merge it"
+                ))?;
+                Ok(Ready::Waiting(Stage::Person))
+            }
             Landing::StoredData(files) => {
                 self.notice(format!(
                     "{name} is ready to merge before its verification, but deletes or converts \

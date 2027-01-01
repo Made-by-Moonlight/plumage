@@ -7,7 +7,7 @@ import '../frb_generated.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-// These functions are ignored because they are not marked as `pub`: `addable_dto`, `aerie_dto`, `count`, `failed`, `feature_dto`, `gate_detail`, `gate_who`, `gate_words`, `gates_dto`, `kind_dto`, `project_dto`, `stop_dto`, `under_way_dto`
+// These functions are ignored because they are not marked as `pub`: `addable_dto`, `aerie_dto`, `count`, `failed`, `feature_dto`, `gate_detail`, `gate_who`, `gate_words_of`, `gate_words`, `gates_dto`, `kind_dto`, `project_dto`, `stop_dto`, `switch_dto`, `under_way_dto`
 // These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`
 
 class AerieDto {
@@ -186,6 +186,7 @@ class GateDto {
   final bool canMoveEarlier;
   final bool canMoveLater;
   final bool canRemove;
+  final GateSwitchDto? switch_;
 
   const GateDto({
     required this.slug,
@@ -195,6 +196,7 @@ class GateDto {
     required this.canMoveEarlier,
     required this.canMoveLater,
     required this.canRemove,
+    this.switch_,
   });
 
   @override
@@ -205,7 +207,8 @@ class GateDto {
       who.hashCode ^
       canMoveEarlier.hashCode ^
       canMoveLater.hashCode ^
-      canRemove.hashCode;
+      canRemove.hashCode ^
+      switch_.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -218,7 +221,8 @@ class GateDto {
           who == other.who &&
           canMoveEarlier == other.canMoveEarlier &&
           canMoveLater == other.canMoveLater &&
-          canRemove == other.canRemove;
+          canRemove == other.canRemove &&
+          switch_ == other.switch_;
 }
 
 class GateStopDto {
@@ -247,6 +251,24 @@ class GateStopDto {
           title == other.title &&
           words == other.words &&
           waitsForYou == other.waitsForYou;
+}
+
+class GateSwitchDto {
+  final String gate;
+  final String words;
+
+  const GateSwitchDto({required this.gate, required this.words});
+
+  @override
+  int get hashCode => gate.hashCode ^ words.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is GateSwitchDto &&
+          runtimeType == other.runtimeType &&
+          gate == other.gate &&
+          words == other.words;
 }
 
 enum GateWho { plumage, aPlume, you }

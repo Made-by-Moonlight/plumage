@@ -2,9 +2,9 @@ use std::sync::Arc;
 
 use plumage_client_domain::{BoardView, Card, CardState, Guarded, StoredData};
 use plumage_kernel::{
-    BranchName, CheckCommand, CommitId, Gate, GateKind, ItemName, Line, MOST_REWORKS_TO_LAND,
-    MergeGates, MergeWait, Micros, PlumeName, Prose, Remark, RepoName, ReworkReason, Verdict,
-    VerifyAgainReason, screen_of,
+    Approval, BranchName, CheckCommand, CommitId, Gate, GateKind, ItemName, Line,
+    MOST_REWORKS_TO_LAND, MergeGates, MergeWait, Micros, PlumeName, Prose, Remark, RepoName,
+    ReworkReason, Verdict, VerifyAgainReason, screen_of,
 };
 
 use super::keeper::Desk;
@@ -37,6 +37,9 @@ pub(super) enum Landing {
     Waiting(Stage),
     /// It changes files its repo guards, so only a person merges it. Look again for their merge.
     Guarded(Vec<String>),
+    /// Its project, or the person who put it on the board, holds all work for a person's approval,
+    /// so only a person merges it. Look again for their merge.
+    HeldForApproval,
     /// It deletes or converts stored data in these files, so only a person merges it.
     StoredData(Vec<String>),
     /// What the work cost is more than the project's cost limit, so only a person merges it.
@@ -151,6 +154,7 @@ impl<P: RoostPorts> Desk<P> {
             Landing::Waiting(stage) => Ok(waits(stage)),
             landing @ (Landing::Merged(_)
             | Landing::Guarded(_)
+            | Landing::HeldForApproval
             | Landing::StoredData(_)
             | Landing::OverCost(_)
             | Landing::Changed(..)
@@ -191,6 +195,14 @@ impl<P: RoostPorts> Desk<P> {
                 self.notice(format!(
                     "{work} is verified but changes guarded files, so it is not merged: {}",
                     files.join(", ")
+                ))?;
+                self.waits_for_a_person(judged, work, &why, pull, Some(GateKind::YourApproval))
+                    .await
+            }
+            Landing::HeldForApproval => {
+                let why = "it is held for a person's approval".to_owned();
+                self.notice(format!(
+                    "{work} is verified but held for a person's approval, so it is not merged"
                 ))?;
                 self.waits_for_a_person(judged, work, &why, pull, Some(GateKind::YourApproval))
                     .await
@@ -506,7 +518,7 @@ impl<P: RoostPorts> Desk<P> {
                     if gate_gone.is_none()
                         && let Some(gate) = held_at
                         && let Some(verification) = self
-                            .verification_if_gate_is_gone(&work, gate, &cards)
+                            .verification_if_gate_is_gone(&work, gate, &source, &cards)
                             .await?
                     {
                         gate_gone = Some((verification, repo));
@@ -568,32 +580,66 @@ impl<P: RoostPorts> Desk<P> {
         Ok(watched)
     }
 
-    /// The latest passing verification of work held at a gate its project has since removed, for a
-    /// free plume to take up as its merging duty. Nothing is landed from here.
+    /// The latest passing verification of work held at a gate its project has since removed or set
+    /// so that it no longer holds the work, for a free plume to take up as its merging duty.
+    /// Nothing is landed from here.
     async fn verification_if_gate_is_gone(
         &self,
         work: &ItemName,
         gate: GateKind,
+        source: &RepoSource,
         cards: &[Card],
     ) -> Result<Option<ItemName>, Trouble> {
         let gates = self.gates_of(work).await?;
-        if gates.in_order().contains(&gate) {
-            let limit = gates.gates().iter().find_map(|held| match held {
-                Gate::CostLimit(limit) if gate == GateKind::CostLimit => Some(*limit),
-                Gate::CostLimit(_)
-                | Gate::FitsOnMain
+        let kept = gates.gates().iter().find(|kept| kept.kind() == gate);
+        let still_held = match kept {
+            Some(Gate::CostLimit(limit)) => self.spent_on(work).await? > *limit,
+            Some(Gate::YourApproval(Approval::ProtectedFiles)) => {
+                self.still_changes_what_is_protected(work, source, cards)
+                    .await?
+            }
+            Some(
+                Gate::FitsOnMain
                 | Gate::ChecksAreGreen
                 | Gate::MatchesItsSpec
                 | Gate::DesignSignOff
-                | Gate::YourApproval
-                | Gate::RunCommand(_) => None,
-            });
-            match limit {
-                Some(limit) if self.spent_on(work).await? <= limit => {}
-                Some(_) | None => return Ok(None),
-            }
+                | Gate::YourApproval(Approval::Everything)
+                | Gate::RunCommand(_),
+            ) => true,
+            None => false,
+        };
+        if still_held {
+            return Ok(None);
         }
         Ok(passing_verification(work, cards))
+    }
+
+    /// Whether work held at Your approval, set to protected files only, still changes some, or
+    /// deletes or converts stored data. What cannot be told counts as still held.
+    async fn still_changes_what_is_protected(
+        &self,
+        work: &ItemName,
+        source: &RepoSource,
+        cards: &[Card],
+    ) -> Result<bool, Trouble> {
+        let Some(verification) = passing_verification(work, cards) else {
+            return Ok(true);
+        };
+        let Some(verified) = self
+            .read(&verification)
+            .await?
+            .result
+            .and_then(|result| result.final_commit)
+        else {
+            return Ok(true);
+        };
+        match self
+            .approved(source, &verified, Approval::ProtectedFiles)
+            .await
+        {
+            Ok(held) => Ok(held.is_some()),
+            Err(_) => Ok(true),
+        }
     }
 
     /// Has work that waits for a person, whose pull request now conflicts with the default branch,
@@ -916,7 +962,7 @@ impl<P: RoostPorts> Desk<P> {
             let held = match gate {
                 Gate::FitsOnMain => self.fits_on_main(repo, commit, pull).await?,
                 Gate::ChecksAreGreen => self.checks_are_green(repo, commit, pull).await?,
-                Gate::YourApproval => self.approved(repo, commit).await?,
+                Gate::YourApproval(approval) => self.approved(repo, commit, *approval).await?,
                 Gate::RunCommand(command) => self.runs_command(repo, commit, command).await?,
                 Gate::CostLimit(limit) => self.within_cost(item, *limit).await?,
                 Gate::MatchesItsSpec | Gate::DesignSignOff => None,
@@ -933,7 +979,11 @@ impl<P: RoostPorts> Desk<P> {
         &self,
         repo: &RepoSource,
         commit: &CommitId,
+        approval: Approval,
     ) -> Result<Option<Landing>, Trouble> {
+        if approval == Approval::Everything {
+            return Ok(Some(Landing::HeldForApproval));
+        }
         let changes = self
             .ports
             .workspaces()

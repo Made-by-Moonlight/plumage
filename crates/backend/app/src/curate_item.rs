@@ -171,7 +171,7 @@ impl<S: ItemStore + UsageStore + ChatStore, C: Clock> EditItem<'_, S, C> {
                 .map_err(unavailable)?
                 .ok_or(EditItemError::NotFound)?;
             let now = self.clock.now();
-            let released = if changes.only_moves_it() {
+            let released = if changes.only_moves_it() || changes.only_holds_it() {
                 None
             } else {
                 stored.item.learned(by, now, &Remark::edited_instead())

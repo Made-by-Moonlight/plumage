@@ -4,8 +4,8 @@ use plumage_client_app::{
 };
 use plumage_client_domain::{AfterMerge, BoardView, CardState};
 use plumage_kernel::{
-    BranchName, CheckCommand, CommitId, Gate, GateChange, GateKind, ItemCost, Line, MergeWait,
-    Micros, Project, ProjectId, Prose, Remark, ReworkReason, Title, UnixMillis, Verdict,
+    Approval, BranchName, CheckCommand, CommitId, Gate, GateChange, GateKind, ItemCost, Line,
+    MergeWait, Micros, Project, ProjectId, Prose, Remark, ReworkReason, Title, UnixMillis, Verdict,
     VerifyAgainReason, VerifyWhen,
 };
 
@@ -2254,4 +2254,246 @@ fn a_verifiers_session_may_read_no_mirror() {
 
     let verifier = &world.0.harnesses.launches()[0];
     assert_eq!(verifier.mirrors, Vec::<PathBuf>::new());
+}
+
+fn approval(setting: Approval) -> GateChange {
+    GateChange::Set(Gate::YourApproval(setting))
+}
+
+fn holds_everything(world: &World, raw: &str) -> ProjectId {
+    in_project(world, raw, &[approval(Approval::Everything)])
+}
+
+fn is_held_at_your_approval(world: &World) -> bool {
+    world
+        .item("a")
+        .card
+        .merge_wait
+        .is_some_and(|wait| wait.gate == Some(GateKind::YourApproval))
+}
+
+#[test]
+fn a_project_holding_everything_holds_work_that_touches_no_protected_file() {
+    let world = World::with_item("a");
+    holds_everything(&world, "careful");
+    world.built_by_someone_else();
+    world
+        .0
+        .workspaces
+        .change_in_every_commit(&["tools/rules.toml"], Some(GUARDED_RULES));
+
+    world.verify_with(Verdict::Pass);
+
+    assert_eq!(world.0.forge.merges(), []);
+    assert!(is_held_at_your_approval(&world));
+}
+
+#[test]
+fn a_project_holding_everything_holds_work_of_a_repo_without_rules() {
+    let world = World::with_item("a");
+    holds_everything(&world, "careful");
+    world.built_by_someone_else();
+    world
+        .0
+        .workspaces
+        .change_in_every_commit(&["tools/rules.toml", "Cargo.toml"], None);
+
+    world.verify_with(Verdict::Pass);
+
+    assert_eq!(world.0.forge.merges(), []);
+    let wait = world.item("a").card.merge_wait.expect("it waits");
+    assert_eq!(wait.gate, Some(GateKind::YourApproval));
+    assert_eq!(wait.pull_request.as_str(), "https://forge.test/pull/1");
+    let view = BoardView::arrange(UnixMillis::new(0), vec![world.item("a").card]);
+    assert_eq!(view.waiting.cards.len(), 1);
+}
+
+#[test]
+fn work_held_at_everything_merges_once_a_person_merges_its_pull_request() {
+    let world = World::with_item("a");
+    holds_everything(&world, "careful");
+    let commit = world.built_by_someone_else();
+    world.verify_with(Verdict::Pass);
+    world.doing_after(HOUR);
+    assert_eq!(world.0.forge.merges(), []);
+    assert!(is_held_at_your_approval(&world));
+
+    let pull = world.0.forge.pulls()[0].clone();
+    block_on(plumage_client_app::Forge::merge(
+        &world.0.forge,
+        &source(),
+        pull.number,
+        &commit,
+        MergeMethod::Rebase,
+    ))
+    .unwrap();
+    world.doing_after(HOUR);
+
+    assert_eq!(world.item("a").card.merge_wait, None);
+}
+
+#[test]
+fn a_project_holding_only_protected_files_merges_work_of_a_repo_without_rules() {
+    let world = World::with_item("a");
+    in_project(&world, "careful", &[approval(Approval::Everything)]);
+    block_on(world.0.projects.change_merge_gates(
+        &ProjectId::parse("careful").unwrap(),
+        approval(Approval::ProtectedFiles),
+        &plume("tawny"),
+    ))
+    .unwrap();
+    world.built_by_someone_else();
+    world
+        .0
+        .workspaces
+        .change_in_every_commit(&["tools/rules.toml", "Cargo.toml"], None);
+
+    world.verify_with(Verdict::Pass);
+
+    assert_eq!(world.0.forge.merges().len(), 1);
+    assert_eq!(world.item("a").card.merge_wait, None);
+}
+
+#[test]
+fn a_project_that_removed_your_approval_merges_work_even_if_it_holds_everything_elsewhere() {
+    let world = World::with_item("a");
+    in_project(
+        &world,
+        "easygoing",
+        &[GateChange::Remove(GateKind::YourApproval)],
+    );
+    world.built_by_someone_else();
+
+    world.verify_with(Verdict::Pass);
+
+    assert_eq!(world.0.forge.merges().len(), 1);
+}
+
+#[test]
+fn one_piece_held_for_approval_waits_whatever_its_project_says() {
+    let world = World::with_item("a");
+    in_project(
+        &world,
+        "easygoing",
+        &[GateChange::Remove(GateKind::YourApproval)],
+    );
+    world.0.projects.hold_for_approval(&name("a"));
+    world.built_by_someone_else();
+
+    world.verify_with(Verdict::Pass);
+
+    assert_eq!(world.0.forge.merges(), []);
+    let wait = world.item("a").card.merge_wait.expect("it waits");
+    assert_eq!(wait.gate, Some(GateKind::YourApproval));
+    assert_eq!(wait.pull_request.as_str(), "https://forge.test/pull/1");
+}
+
+#[test]
+fn one_piece_held_for_approval_does_not_hold_the_rest_of_its_project() {
+    let world = World::with_item("a");
+    world.0.projects.hold_for_approval(&name("b"));
+    world.built_by_someone_else();
+
+    world.verify_with(Verdict::Pass);
+
+    assert_eq!(world.0.forge.merges().len(), 1);
+}
+
+#[test]
+fn work_that_no_project_sent_is_held_once_it_is_held_for_approval() {
+    let world = World::with_item("a");
+    world.0.projects.hold_for_approval(&name("a"));
+    world.built_by_someone_else();
+
+    world.verify_with(Verdict::Pass);
+
+    assert_eq!(world.0.forge.merges(), []);
+    assert!(is_held_at_your_approval(&world));
+}
+
+#[test]
+fn work_waiting_for_its_checks_is_held_once_its_project_holds_everything() {
+    let world = World::with_item("a");
+    let project = in_project(&world, "careful", &[]);
+    let commit = world.built_by_someone_else();
+    world.0.forge.report_ci(&commit, CiState::Pending);
+    world.verify_with(Verdict::Pass);
+    assert_eq!(world.0.forge.merges(), []);
+    assert!(is_waiting_to_merge(&world, "a"));
+
+    block_on(world.0.projects.change_merge_gates(
+        &project,
+        approval(Approval::Everything),
+        &plume("tawny"),
+    ))
+    .unwrap();
+    world.0.forge.report_ci(&commit, CiState::Passed);
+    world.doing_after(HOUR);
+    world.doing_after(HOUR);
+
+    assert_eq!(world.0.forge.merges(), []);
+    assert!(is_held_at_your_approval(&world));
+}
+
+#[test]
+fn work_held_at_everything_merges_by_itself_once_its_project_holds_only_protected_files() {
+    let world = World::with_item("a");
+    let project = holds_everything(&world, "careful");
+    world.built_by_someone_else();
+    world.verify_with(Verdict::Pass);
+    assert_eq!(world.0.forge.merges(), []);
+    assert!(is_held_at_your_approval(&world));
+
+    block_on(world.0.projects.change_merge_gates(
+        &project,
+        approval(Approval::ProtectedFiles),
+        &plume("tawny"),
+    ))
+    .unwrap();
+    world.doing_after(HOUR);
+
+    assert_eq!(world.0.forge.merges().len(), 1);
+    assert_eq!(world.item("a").card.merge_wait, None);
+}
+
+#[test]
+fn work_held_at_everything_stays_held_when_its_project_goes_back_to_protected_files_it_changes() {
+    let world = World::with_item("a");
+    let project = holds_everything(&world, "careful");
+    world.built_by_someone_else();
+    guarded_change(&world);
+    world.verify_with(Verdict::Pass);
+    assert!(is_held_at_your_approval(&world));
+
+    block_on(world.0.projects.change_merge_gates(
+        &project,
+        approval(Approval::ProtectedFiles),
+        &plume("tawny"),
+    ))
+    .unwrap();
+    world.doing_after(HOUR);
+
+    assert_eq!(world.0.forge.merges(), []);
+    assert!(is_held_at_your_approval(&world));
+}
+
+#[test]
+fn work_held_at_protected_files_stays_held_while_its_project_holds_everything() {
+    let world = World::with_item("a");
+    let project = in_project(&world, "careful", &[]);
+    world.built_by_someone_else();
+    guarded_change(&world);
+    world.verify_with(Verdict::Pass);
+    assert!(is_held_at_your_approval(&world));
+
+    block_on(world.0.projects.change_merge_gates(
+        &project,
+        approval(Approval::Everything),
+        &plume("tawny"),
+    ))
+    .unwrap();
+    world.doing_after(HOUR);
+
+    assert_eq!(world.0.forge.merges(), []);
+    assert!(is_held_at_your_approval(&world));
 }

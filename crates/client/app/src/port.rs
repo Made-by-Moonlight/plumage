@@ -141,6 +141,8 @@ pub struct ItemChanges {
     pub level: Option<ItemLevel>,
     /// Whether the item is taken before others.
     pub priority: Option<bool>,
+    /// Whether a person approves the work before it merges, whatever its project's gates say.
+    pub hold_for_approval: Option<bool>,
     /// The project the item belongs to, with everything that checks, reworks or splits it.
     pub project: Option<ProjectId>,
     /// The person was told a plume holds the item and goes on: it is given back, unfinished,

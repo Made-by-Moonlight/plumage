@@ -120,7 +120,8 @@ fn change_unavailable(error: ItemStoreError) -> ChangeMergeGatesError {
 }
 
 /// The gates an item must pass: those of the project it belongs to, or the standard five for an
-/// item of no project.
+/// item of no project. An item held for a person's approval has Your approval hold everything,
+/// put last if its project has removed it.
 pub struct ItemMergeGates<'a, S> {
     pub store: &'a S,
 }
@@ -128,14 +129,23 @@ pub struct ItemMergeGates<'a, S> {
 impl<S: ChatStore + ItemStore> ItemMergeGates<'_, S> {
     pub async fn run(&self, item: &ItemName) -> Result<MergeGates, ReadMergeGatesError> {
         let stored = self.store.get(item).await.map_err(read_unavailable)?;
-        let Some(project) = stored.and_then(|stored| stored.item.links.project) else {
+        let Some(stored) = stored else {
             return Ok(MergeGates::standard());
         };
-        Ok(self
-            .store
-            .merge_gates(&project)
-            .await
-            .map_err(read_unavailable)?
-            .unwrap_or_default())
+        let held = stored.item.brief.hold_for_approval;
+        let gates = match stored.item.links.project {
+            Some(project) => self
+                .store
+                .merge_gates(&project)
+                .await
+                .map_err(read_unavailable)?
+                .unwrap_or_default(),
+            None => MergeGates::standard(),
+        };
+        Ok(if held {
+            gates.holding_everything()
+        } else {
+            gates
+        })
     }
 }

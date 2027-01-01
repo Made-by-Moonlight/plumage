@@ -932,6 +932,7 @@ fn changes_in(input: &EditInput) -> Result<ItemChanges, CurateFailure> {
             .transpose()?,
         level: input.level.map(item_level),
         priority: None,
+        hold_for_approval: None,
         project: None,
         give_back: input.give_back,
     })
@@ -1192,6 +1193,7 @@ fn field_label(field: ItemField) -> &'static str {
         ItemField::Level => "level was",
         ItemField::Priority => "priority was",
         ItemField::Project => "project was",
+        ItemField::HoldForApproval => "held for approval was",
     }
 }
 

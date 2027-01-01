@@ -648,7 +648,10 @@ void main() {
       findsOneWidget,
     );
     expect(
-      find.textContaining('Your approval', findRichText: true),
+      find.textContaining(
+        'Your approval (protected files)',
+        findRichText: true,
+      ),
       findsOneWidget,
     );
     expect(find.text('Change'), findsOneWidget);
@@ -1002,6 +1005,7 @@ void main() {
     await tester.tap(find.text('Later'));
     await tester.tap(find.text('Remove').first);
     await tester.tap(find.text('Extra gate'));
+    await tester.tap(find.text('Hold everything'));
     await tester.pump();
 
     expect(desk.calls, [
@@ -1009,6 +1013,7 @@ void main() {
       'gates plumage move design-sign-off 5',
       'gates plumage remove design-sign-off 0',
       'gates plumage add x-gate 0',
+      'gates plumage choose your-approval:everything 0',
     ]);
 
     await tester.tap(find.text('Done'));

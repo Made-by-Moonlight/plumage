@@ -2947,6 +2947,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  GateSwitchDto dco_decode_box_autoadd_gate_switch_dto(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return dco_decode_gate_switch_dto(raw);
+  }
+
+  @protected
   PlatformInt64 dco_decode_box_autoadd_i_64(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return dco_decode_i_64(raw);
@@ -3566,8 +3572,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   GateDto dco_decode_gate_dto(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 7)
-      throw Exception('unexpected arr length: expect 7 but see ${arr.length}');
+    if (arr.length != 8)
+      throw Exception('unexpected arr length: expect 8 but see ${arr.length}');
     return GateDto(
       slug: dco_decode_String(arr[0]),
       title: dco_decode_String(arr[1]),
@@ -3576,6 +3582,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       canMoveEarlier: dco_decode_bool(arr[4]),
       canMoveLater: dco_decode_bool(arr[5]),
       canRemove: dco_decode_bool(arr[6]),
+      switch_: dco_decode_opt_box_autoadd_gate_switch_dto(arr[7]),
     );
   }
 
@@ -3596,6 +3603,18 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       title: dco_decode_String(arr[1]),
       words: dco_decode_String(arr[2]),
       waitsForYou: dco_decode_bool(arr[3]),
+    );
+  }
+
+  @protected
+  GateSwitchDto dco_decode_gate_switch_dto(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 2)
+      throw Exception('unexpected arr length: expect 2 but see ${arr.length}');
+    return GateSwitchDto(
+      gate: dco_decode_String(arr[0]),
+      words: dco_decode_String(arr[1]),
     );
   }
 
@@ -4283,6 +4302,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   GateStopDto? dco_decode_opt_box_autoadd_gate_stop_dto(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return raw == null ? null : dco_decode_box_autoadd_gate_stop_dto(raw);
+  }
+
+  @protected
+  GateSwitchDto? dco_decode_opt_box_autoadd_gate_switch_dto(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return raw == null ? null : dco_decode_box_autoadd_gate_switch_dto(raw);
   }
 
   @protected
@@ -5367,6 +5392,14 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  GateSwitchDto sse_decode_box_autoadd_gate_switch_dto(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    return (sse_decode_gate_switch_dto(deserializer));
+  }
+
+  @protected
   PlatformInt64 sse_decode_box_autoadd_i_64(SseDeserializer deserializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     return (sse_decode_i_64(deserializer));
@@ -6053,6 +6086,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_canMoveEarlier = sse_decode_bool(deserializer);
     var var_canMoveLater = sse_decode_bool(deserializer);
     var var_canRemove = sse_decode_bool(deserializer);
+    var var_switch_ = sse_decode_opt_box_autoadd_gate_switch_dto(deserializer);
     return GateDto(
       slug: var_slug,
       title: var_title,
@@ -6061,6 +6095,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       canMoveEarlier: var_canMoveEarlier,
       canMoveLater: var_canMoveLater,
       canRemove: var_canRemove,
+      switch_: var_switch_,
     );
   }
 
@@ -6084,6 +6119,14 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       words: var_words,
       waitsForYou: var_waitsForYou,
     );
+  }
+
+  @protected
+  GateSwitchDto sse_decode_gate_switch_dto(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_gate = sse_decode_String(deserializer);
+    var var_words = sse_decode_String(deserializer);
+    return GateSwitchDto(gate: var_gate, words: var_words);
   }
 
   @protected
@@ -7281,6 +7324,19 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  GateSwitchDto? sse_decode_opt_box_autoadd_gate_switch_dto(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    if (sse_decode_bool(deserializer)) {
+      return (sse_decode_box_autoadd_gate_switch_dto(deserializer));
+    } else {
+      return null;
+    }
+  }
+
+  @protected
   PlatformInt64? sse_decode_opt_box_autoadd_i_64(SseDeserializer deserializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
 
@@ -8449,6 +8505,15 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  void sse_encode_box_autoadd_gate_switch_dto(
+    GateSwitchDto self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_gate_switch_dto(self, serializer);
+  }
+
+  @protected
   void sse_encode_box_autoadd_i_64(
     PlatformInt64 self,
     SseSerializer serializer,
@@ -8998,6 +9063,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_bool(self.canMoveEarlier, serializer);
     sse_encode_bool(self.canMoveLater, serializer);
     sse_encode_bool(self.canRemove, serializer);
+    sse_encode_opt_box_autoadd_gate_switch_dto(self.switch_, serializer);
   }
 
   @protected
@@ -9013,6 +9079,16 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_String(self.title, serializer);
     sse_encode_String(self.words, serializer);
     sse_encode_bool(self.waitsForYou, serializer);
+  }
+
+  @protected
+  void sse_encode_gate_switch_dto(
+    GateSwitchDto self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_String(self.gate, serializer);
+    sse_encode_String(self.words, serializer);
   }
 
   @protected
@@ -10044,6 +10120,19 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_bool(self != null, serializer);
     if (self != null) {
       sse_encode_box_autoadd_gate_stop_dto(self, serializer);
+    }
+  }
+
+  @protected
+  void sse_encode_opt_box_autoadd_gate_switch_dto(
+    GateSwitchDto? self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    sse_encode_bool(self != null, serializer);
+    if (self != null) {
+      sse_encode_box_autoadd_gate_switch_dto(self, serializer);
     }
   }
 

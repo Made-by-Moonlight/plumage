@@ -19,6 +19,7 @@ use plumage_kernel::{
 use crate::question::OpenQuestions;
 
 const FOR_CHECKS: &str = "checks";
+const HELD_FOR_APPROVAL: &str = "held";
 
 #[derive(Debug, sqlx::FromRow)]
 pub struct ItemRow {
@@ -73,6 +74,7 @@ pub struct ItemRow {
     suspended_at: Option<i64>,
     ends_sessions: Option<bool>,
     listing: String,
+    hold_for_approval: Option<String>,
     harness: Option<String>,
     model: Option<String>,
     effort: Option<String>,
@@ -274,6 +276,7 @@ pub struct Columns<'a> {
     pub merge_gate: Option<&'a str>,
     pub project: Option<&'a str>,
     pub listing: &'static str,
+    pub hold_for_approval: Option<&'static str>,
     pub harness: Option<&'a str>,
     pub model: Option<&'a str>,
     pub effort: Option<&'a str>,
@@ -349,6 +352,7 @@ impl<'a> Columns<'a> {
             project: links.project.as_ref().map(ProjectId::as_str),
             merge_pull: merge.map(|wait| wait.pull_request.as_str()),
             listing: item.listing.as_str(),
+            hold_for_approval: brief.hold_for_approval.then_some(HELD_FOR_APPROVAL),
             harness: None,
             model: None,
             effort: None,
@@ -604,6 +608,7 @@ impl ItemRow {
                 Some(reason) => VerifyWhen::AfterMerge { reason },
                 None => VerifyWhen::BeforeMerge,
             },
+            hold_for_approval: self.hold_for_approval.is_some(),
         })
     }
 

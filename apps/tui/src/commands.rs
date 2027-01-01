@@ -176,6 +176,7 @@ fn draft(args: AddArgs, title: Title) -> Draft {
                 .map_or(VerifyWhen::BeforeMerge, |reason| VerifyWhen::AfterMerge {
                     reason,
                 }),
+            hold_for_approval: args.hold_for_approval,
         },
         links: Links {
             parent: args.parent,
@@ -407,6 +408,7 @@ pub fn field_word(field: ItemField) -> &'static str {
         ItemField::Level => "level",
         ItemField::Priority => "priority",
         ItemField::Project => "project",
+        ItemField::HoldForApproval => "held for approval",
     }
 }
 
@@ -431,6 +433,7 @@ fn changes(args: EditArgs) -> (ItemName, Option<PlumeName>, ItemChanges) {
             (false, true) => Some(false),
             (false, false) => None,
         },
+        hold_for_approval: args.hold_for_approval,
         give_back: args.give_back,
     };
     (args.name, args.person, changes)
@@ -489,6 +492,52 @@ mod project_tests {
         let (_name, _person, changes) = changes(*args);
         assert_eq!(changes.project.unwrap().as_str(), "wren");
         assert_eq!(changes.repo, None);
+        assert_eq!(changes.hold_for_approval, None);
+    }
+
+    fn edit_changes(options: &[&str]) -> plumage_client_app::ItemChanges {
+        let words = ["plumage", "edit", "song"];
+        let parsed = Args::try_parse_from(words.iter().chain(options)).unwrap();
+        let Some(Command::Curate(CurateCommand::Edit(args))) = parsed.command else {
+            panic!("not an edit");
+        };
+        changes(*args).2
+    }
+
+    #[test]
+    fn one_piece_is_held_for_approval_when_added_and_when_edited() {
+        let words = [
+            "plumage",
+            "add",
+            "song",
+            "--title",
+            "Sing",
+            "--outcome",
+            "It sings.",
+        ];
+        let parse = |more: &[&str]| {
+            let parsed = Args::try_parse_from(words.iter().chain(more)).unwrap();
+            let Some(Command::Board(BoardCommand::Add(args))) = parsed.command else {
+                panic!("not an add");
+            };
+            draft(*args, Title::parse("Sing").unwrap())
+                .brief
+                .hold_for_approval
+        };
+        assert!(parse(&["--hold-for-approval"]));
+        assert!(!parse(&[]));
+        assert_eq!(
+            edit_changes(&["--hold-for-approval"]).hold_for_approval,
+            Some(true)
+        );
+        assert_eq!(
+            edit_changes(&["--hold-for-approval=false"]).hold_for_approval,
+            Some(false)
+        );
+        assert_eq!(edit_changes(&[]).hold_for_approval, None);
+        assert!(
+            Args::try_parse_from(["plumage", "edit", "song", "--hold-for-approval=maybe"]).is_err()
+        );
     }
 }
 
