@@ -169,6 +169,7 @@ impl<P: RoostPorts> Keeper<P> {
                 .reading(freshness.clone())
                 .checking_with(self.ports.checks().programs(&self.toolchain()));
         let admitted = self.ports.door().admit(session)?;
+        let reads = self.reads_folder_of(&repo.name).await?;
         let launch = SessionLaunch {
             harness: harness.clone(),
             workspace: folder,
@@ -186,7 +187,7 @@ impl<P: RoostPorts> Keeper<P> {
                 designer: setup.plume.clone(),
                 asked_by: asker(brief, &setup.plume),
             }),
-            mirrors: Vec::new(),
+            mirrors: vec![reads],
         };
         let ledger = Arc::clone(&self.ledger);
         if freshness != Freshness::Latest {

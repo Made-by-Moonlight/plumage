@@ -12,13 +12,16 @@ mod sandbox {
         AcpHarnesses, CheckLimits, Confinement, Limits, ShellChecks, shipped_definitions,
     };
     use plumage_client_app::{
-        CheckEnd, CheckOrder, CheckRunner, CommandAccess, EnvVar, GitIdentity, HarnessDefinition,
-        HarnessSession, Harnesses, InstructionChannel, KeyringEntry, PermissionPolicy,
-        PlumageCommand, Sandbox, SessionLaunch, Toolchain, ToolchainVariable,
+        CheckEnd, CheckOrder, CheckRunner, CommandAccess, DesignOrder, EnvVar, GitIdentity,
+        HarnessDefinition, HarnessSession, Harnesses, InstructionChannel, KeyringEntry,
+        PermissionPolicy, Place, PlumageCommand, ReadOrder, RemoteAddress, RepoSource, Sandbox,
+        SessionLaunch, Toolchain, ToolchainVariable, Workspaces,
     };
     use plumage_client_bubblewrap::Bubblewrap;
+    use plumage_client_git::{GitWorkspaces, Identity};
     use plumage_client_seatbelt::Seatbelt;
     use plumage_client_testing::FakeKeyring;
+    use plumage_kernel::{DesignVersion, KeptDesign, Line, PlumeName, RepoName, UnixMillis};
     use plumage_roost::with_persons_tools;
     use tempfile::TempDir;
     use tokio::time::timeout;
@@ -507,6 +510,148 @@ mod sandbox {
         let steps = workspace.join("check.sh");
         fs::write(&steps, cannot.replace("&& git fetch origin", "")).unwrap();
         check(&machine, &format!("sh '{}'", steps.display())).await;
+    }
+
+    async fn session_shown(
+        machine: &Machine,
+        builds: bool,
+        shown: &[&Path],
+        script: &str,
+        meanwhile: impl std::future::Future<Output = ()>,
+    ) -> String {
+        let said = machine.workspace.path().join("steps.err");
+        let telling = format!("exec 2>'{}'\n{script}", said.display());
+        fs::write(machine.workspace.path().join("steps.sh"), telling).unwrap();
+        let mut launch = launch(machine, &helper(), &own_file(machine));
+        launch.harness.args = vec!["shell".to_owned()];
+        launch.builds = builds;
+        launch.mirrors = shown.iter().map(|path| path.to_path_buf()).collect();
+        let harnesses = AcpHarnesses::new(LIMITS, machine.confinement.clone());
+        let session = timeout(SOON, harnesses.start(&launch, Arc::new(())))
+            .await
+            .unwrap()
+            .unwrap_or_else(|error| panic!("the harness did not start: {error:?}"));
+        let (prompted, ()) =
+            tokio::join!(timeout(SOON, session.prompt("run the steps")), meanwhile);
+        prompted.unwrap().unwrap();
+        session.stop().await.unwrap();
+        let exit = machine.workspace.path().join("shell-exit");
+        let code = fs::read_to_string(&exit).unwrap();
+        fs::remove_file(exit).unwrap();
+        match code.as_str() {
+            "0" => code,
+            failed => format!("{failed}: {}", fs::read_to_string(said).unwrap()),
+        }
+    }
+
+    fn source_of(name: &str, remote: &Path) -> RepoSource {
+        RepoSource {
+            name: RepoName::parse(name).unwrap(),
+            remote: RemoteAddress::new(remote.to_str().unwrap()),
+            checks: Vec::new(),
+        }
+    }
+
+    #[tokio::test]
+    async fn a_builder_a_checker_and_a_designer_read_every_named_path_and_write_none() {
+        for (who, builds) in [("builder", true), ("checker", false), ("designer", false)] {
+            let home = TempDir::new().unwrap();
+            let remotes = TempDir::new().unwrap();
+            let workspaces = GitWorkspaces::new(
+                &home.path().join("data"),
+                Identity {
+                    name: "Test".to_owned(),
+                    email: "test@localhost".to_owned(),
+                },
+                plumage_client_git::Limits::default(),
+            )
+            .unwrap();
+            let plume = PlumeName::parse("kite").unwrap();
+            let own = source_of("app", &mirror_in(remotes.path(), "app.git"));
+            let docs = source_of("docs", &mirror_in(remotes.path(), "docs.git"));
+            let later = source_of("later", &mirror_in(remotes.path(), "later.git"));
+            let beside = |repo: &RepoSource| ReadOrder {
+                plume: plume.clone(),
+                beside: own.name.clone(),
+                repo: repo.clone(),
+            };
+            let place = Place {
+                plume: plume.clone(),
+                repo: own.name.clone(),
+            };
+            let reads = workspaces.reads_folder(&place).await.unwrap();
+            let read = workspaces.open_read(&beside(&docs)).await.unwrap();
+            let design = workspaces
+                .put_design(&DesignOrder {
+                    plume: plume.clone(),
+                    beside: own.name.clone(),
+                    design: KeptDesign {
+                        version: DesignVersion {
+                            name: Line::parse("login").unwrap(),
+                            version: 1,
+                            by: plume.clone(),
+                            at: UnixMillis::new(1),
+                        },
+                        html: "<p>signed</p>".to_owned(),
+                    },
+                })
+                .await
+                .unwrap();
+            let desk = reads.parent().unwrap().to_owned();
+            let machine = machine(|confinement| confinement);
+            let script = format!(
+                "test \"$(cat '{docs}/first')\" = docs.git && grep -q signed '{design}' \
+                 && ! touch '{reads}/planted' && ! touch '{docs}/planted' \
+                 && ! sh -c 'echo changed >> \"{design}\"' && ! rm '{docs}/first' \
+                 && test \"$(ls '{desk}')\" = reads \
+                 && for waited in $(seq 100); do test -f '{later}'/later-*/first && break; sleep 0.1; done \
+                 && test \"$(cat '{later}'/later-*/first)\" = later.git",
+                docs = read.display(),
+                design = design.display(),
+                reads = reads.display(),
+                desk = desk.display(),
+                later = reads.display(),
+            );
+            let asking = async {
+                workspaces
+                    .open_reading_beside(&beside(&later))
+                    .await
+                    .unwrap();
+            };
+            let said = session_shown(&machine, builds, &[&reads], &script, asking).await;
+            assert_eq!(said, "0", "{who}");
+            assert_eq!(fs::read_to_string(read.join("first")).unwrap(), "docs.git");
+            assert!(!reads.join("planted").exists() && !read.join("planted").exists());
+        }
+    }
+
+    #[tokio::test]
+    async fn a_path_named_to_a_session_that_the_sandbox_does_not_show_cannot_be_opened() {
+        let home = TempDir::new().unwrap();
+        let remotes = TempDir::new().unwrap();
+        let workspaces = GitWorkspaces::new(
+            &home.path().join("data"),
+            Identity {
+                name: "Test".to_owned(),
+                email: "test@localhost".to_owned(),
+            },
+            plumage_client_git::Limits::default(),
+        )
+        .unwrap();
+        let plume = PlumeName::parse("kite").unwrap();
+        let docs = source_of("docs", &mirror_in(remotes.path(), "docs.git"));
+        let read = workspaces
+            .open_read(&ReadOrder {
+                plume,
+                beside: RepoName::parse("app").unwrap(),
+                repo: docs,
+            })
+            .await
+            .unwrap();
+        let machine = machine(|confinement| confinement);
+        let script = format!("cat '{}/first'", read.display());
+        let said = session_shown(&machine, true, &[], &script, async {}).await;
+        assert!(said.starts_with("1:"), "{said}");
     }
 
     #[tokio::test]

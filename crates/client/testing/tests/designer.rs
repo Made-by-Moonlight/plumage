@@ -361,6 +361,22 @@ mod designer {
     }
 
     #[test]
+    fn a_chat_designer_is_shown_the_folder_its_repos_are_read_in() {
+        let ports = chat_ports();
+        said(&ports, "store");
+        ports.harnesses.every_agent(agent([
+            WHOAMI,
+            FakeStep::Call(AgentCall::Reply(chat_reply("Done."))),
+        ]));
+
+        run_roost(&ports);
+
+        let launches = ports.harnesses.launches();
+        assert_eq!(launches[0].mirrors.len(), 1);
+        assert!(launches[0].mirrors[0].starts_with("/reads/owl"));
+    }
+
+    #[test]
     fn a_chat_designer_is_told_to_recall_first_and_to_write_small_linked_facts() {
         let ports = chat_ports();
         said(&ports, "store");

@@ -1206,6 +1206,14 @@ impl GitWorkspaces {
         Ok(file)
     }
 
+    async fn reads_folder(&self, place: &Place) -> Result<PathBuf, Trouble> {
+        let desk = self.desk(&place.plume, &place.repo).await?;
+        let reads = desk.lock.folder().join(READS);
+        at(&reads, std::fs::create_dir_all(&reads))?;
+        self.tidy(&desk).await?;
+        Ok(reads)
+    }
+
     async fn close_reads(&self, place: &Place) -> Result<(), Trouble> {
         if !self.has_folder(place)? {
             return Ok(());
@@ -1455,6 +1463,12 @@ impl Workspaces for GitWorkspaces {
 
     async fn put_design(&self, order: &DesignOrder) -> Result<PathBuf, CheckoutError> {
         self.put_design(order).await.map_err(trouble::checking_out)
+    }
+
+    async fn reads_folder(&self, place: &Place) -> Result<PathBuf, CheckoutError> {
+        self.reads_folder(place)
+            .await
+            .map_err(trouble::checking_out)
     }
 
     async fn close_reads(&self, place: &Place) -> Result<(), CheckoutError> {
