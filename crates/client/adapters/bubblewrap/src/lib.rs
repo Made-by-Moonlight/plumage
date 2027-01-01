@@ -213,6 +213,10 @@ fn flags(policy: &SandboxPolicy, overlays: bool) -> Result<Vec<OsString>, Sandbo
             bind(&mut flags, "--ro-bind", path);
         }
     }
+    for path in &policy.mirrors {
+        require_absolute(Limit::Mirrors, path)?;
+        bind(&mut flags, "--ro-bind", path);
+    }
     for own in &policy.harness_login {
         require_absolute(Limit::HarnessLogin, &own.person)?;
         require_absolute(Limit::HarnessLogin, &own.copy)?;

@@ -89,6 +89,7 @@ mod confinement {
         servers: &'a [McpServer],
         command: Option<&'a CommandAccess>,
         login_env: &'a [String],
+        mirrors: &'a [PathBuf],
     }
 
     impl<'a> Asked<'a> {
@@ -98,6 +99,7 @@ mod confinement {
                 servers: &[],
                 command: None,
                 login_env: &[],
+                mirrors: &[],
             }
         }
     }
@@ -113,6 +115,7 @@ mod confinement {
             login_keyring: None,
             mcp_servers: asked.servers,
             command: asked.command,
+            mirrors: asked.mirrors,
             program: asked.program,
             arguments: &[],
         };
@@ -304,6 +307,7 @@ mod confinement {
             login_keyring: None,
             mcp_servers: &[],
             command: None,
+            mirrors: &[],
             program: Path::new("/usr/bin/env"),
             arguments: &[],
         };
@@ -388,6 +392,7 @@ mod confinement {
             login_keyring: None,
             mcp_servers: &[],
             command: None,
+            mirrors: &[],
             program: Path::new("/usr/bin/env"),
             arguments: &[],
         };
@@ -434,6 +439,7 @@ mod confinement {
             login_keyring: None,
             mcp_servers: &[],
             command: None,
+            mirrors: &[],
             program: Path::new("/usr/bin/env"),
             arguments: &[],
         };
@@ -475,5 +481,29 @@ mod confinement {
         let plain = confinement(&room, &[]);
         let without_caches = launched(&room, &plain, &[]);
         assert_eq!(without_caches("MISE_CARGO_HOME"), None);
+    }
+    #[test]
+    fn the_mirrors_are_those_the_launch_names_and_no_file_of_the_workspace_chooses_them() {
+        let room = Room::new();
+        let own = room.folder("mirrors/own.git");
+        let other = room.folder("mirrors/other.git");
+        create_dir_all(room.at("workspace/.git")).unwrap();
+        let config = format!("[remote \"origin\"]\n\turl = {}\n", other.display());
+        write(room.at("workspace/.git/config"), config).unwrap();
+        let named = |mirrors: &[PathBuf]| {
+            let asked = Asked {
+                mirrors,
+                ..Asked::program(Path::new("/usr/bin/env"))
+            };
+            policy(&room, &confinement(&room, &[]), &asked).mirrors
+        };
+        assert_eq!(named(&[]), Vec::<PathBuf>::new());
+        assert_eq!(named(std::slice::from_ref(&own)), vec![own.clone()]);
+        let gone = room.at("mirrors/gone.git");
+        let relative = PathBuf::from("mirrors/own.git");
+        assert_eq!(
+            named(&[own.clone(), own.clone(), gone, relative]),
+            vec![own]
+        );
     }
 }

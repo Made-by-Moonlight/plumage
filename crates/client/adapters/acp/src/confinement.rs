@@ -142,6 +142,7 @@ pub struct Launch<'a> {
     pub login_keyring: Option<&'a KeyringLogin>,
     pub mcp_servers: &'a [McpServer],
     pub command: Option<&'a CommandAccess>,
+    pub mirrors: &'a [PathBuf],
     pub program: &'a Path,
     pub arguments: &'a [OsString],
 }
@@ -416,6 +417,7 @@ impl Confinement {
                 .collect(),
             tools: existing_and_absolute(tools),
             changing_tools: existing_and_absolute(self.changing_tools.iter().cloned()),
+            mirrors: existing_and_absolute(launch.mirrors.iter().cloned()),
         }
     }
 
@@ -552,6 +554,7 @@ impl Confinement {
             login_keyring: None,
             mcp_servers: &[],
             command: None,
+            mirrors: &[],
             program: Path::new("/usr/bin/env"),
             arguments: &[],
         };

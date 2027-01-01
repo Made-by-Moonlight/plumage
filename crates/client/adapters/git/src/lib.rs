@@ -1249,6 +1249,10 @@ fn dropped(strangers: &[PathBuf], hidden: &[PathBuf]) -> Vec<PathBuf> {
 }
 
 impl Workspaces for GitWorkspaces {
+    fn mirror_of(&self, repo: &RepoName) -> PathBuf {
+        Mirror::folder_of(&self.root, repo)
+    }
+
     async fn inspect(
         &self,
         repo: &RepoSource,

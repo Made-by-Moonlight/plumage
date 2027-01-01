@@ -140,6 +140,7 @@ async fn run(name: &str, relay: &str, home: &Path, model: Option<String>) -> Res
             email: "test@localhost".to_owned(),
         },
         command: None,
+        mirrors: Vec::new(),
     };
     let running = AcpHarnesses::new(
         SessionLimits::default(),

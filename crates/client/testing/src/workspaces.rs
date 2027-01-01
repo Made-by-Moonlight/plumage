@@ -1482,6 +1482,10 @@ impl FakeWorkspaces {
 }
 
 impl Workspaces for FakeWorkspaces {
+    fn mirror_of(&self, repo: &RepoName) -> PathBuf {
+        PathBuf::from(format!("/mirrors/{repo}"))
+    }
+
     fn inspect(
         &self,
         repo: &RepoSource,
