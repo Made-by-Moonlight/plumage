@@ -283,8 +283,11 @@ pub trait Forge: Send + Sync {
         comment: &str,
     ) -> impl Future<Output = Result<(), OpenPullRequestError>> + Send;
 
-    /// What the checks say about exactly this commit, whatever else the branch holds. Checks that
-    /// go on only once a person starts them are [`ReadCiError::Unavailable`], which says so.
+    /// What the checks say about exactly this commit, whatever else the branch holds. Where the
+    /// forge names the checks the branch requires, only those count, and a failed check that is
+    /// not required does not. Where none are named, every check counts. Where which are required
+    /// cannot be read, that is [`ReadCiError::Unavailable`]. Checks that go on only once a person
+    /// starts them are [`ReadCiError::Unavailable`], which says so.
     fn ci_at(
         &self,
         repo: &RepoSource,
@@ -299,7 +302,8 @@ pub trait Forge: Send + Sync {
         commit: &CommitId,
     ) -> impl Future<Output = Result<Vec<FailedCheck>, ReadCiError>> + Send;
 
-    /// Runs the failed checks of exactly this commit again, for a failure that may be a flake.
+    /// Runs the failed checks of exactly this commit again, for a failure that may be a flake. A
+    /// check the forge refuses to run again is not an error: it stays failed.
     fn rerun_failed(
         &self,
         repo: &RepoSource,

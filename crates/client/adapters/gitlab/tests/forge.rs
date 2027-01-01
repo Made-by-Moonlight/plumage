@@ -272,7 +272,9 @@ mod forge {
                     with_pipelines(&[pipeline(1, BRANCH, HEAD, "success")])
                 }
                 Scene::Checks(CiState::Failed) => {
-                    with_pipelines(&[pipeline(1, BRANCH, HEAD, "failed")])
+                    let mut routes = with_pipelines(&[pipeline(1, BRANCH, HEAD, "failed")]);
+                    routes.push(on("GET pipelines/1/jobs", r#"[{"id":1,"name":"unit"}]"#));
+                    routes
                 }
                 Scene::UnknownCommit => vec![
                     on("GET pipelines", "[]"),
@@ -731,7 +733,9 @@ mod forge {
             ("failed", CiState::Failed),
             ("canceled", CiState::Failed),
         ] {
-            let found = ci(with_pipelines(&[pipeline(1, BRANCH, HEAD, status)])).await;
+            let mut routes = with_pipelines(&[pipeline(1, BRANCH, HEAD, status)]);
+            routes.push(on("GET pipelines/1/jobs", r#"[{"id":1,"name":"unit"}]"#));
+            let found = ci(routes).await;
             assert_eq!(found.unwrap(), expected, "{status}");
         }
     }
@@ -744,12 +748,39 @@ mod forge {
         ]))
         .await;
         assert_eq!(found.unwrap(), CiState::Passed);
-        let found = ci(with_pipelines(&[
+        let mut routes = with_pipelines(&[
             pipeline(2, BRANCH, HEAD, "success"),
             pipeline(1, "refs/merge-requests/1/head", HEAD, "failed"),
-        ]))
-        .await;
+        ]);
+        routes.push(on("GET pipelines/1/jobs", r#"[{"id":1,"name":"unit"}]"#));
+        let found = ci(routes).await;
         assert_eq!(found.unwrap(), CiState::Failed);
+    }
+
+    #[tokio::test]
+    async fn a_failed_pipeline_whose_failed_jobs_may_fail_passes() {
+        let allowed = |jobs: &str, bridges: &str| {
+            let mut routes = with_pipelines(&[pipeline(1, BRANCH, HEAD, "failed")]);
+            routes.extend([
+                on("GET pipelines/1/jobs", jobs),
+                on("GET pipelines/1/bridges", bridges),
+            ]);
+            routes
+        };
+        let flaky = r#"[{"id":1,"name":"flaky","allow_failure":true}]"#;
+        assert_eq!(ci(allowed(flaky, "[]")).await.unwrap(), CiState::Passed);
+        let also_required =
+            r#"[{"id":1,"name":"flaky","allow_failure":true},{"id":2,"name":"unit"}]"#;
+        assert_eq!(
+            ci(allowed(also_required, "[]")).await.unwrap(),
+            CiState::Failed
+        );
+        let other_project = r#"[{"id":3,"name":"other project"}]"#;
+        assert_eq!(
+            ci(allowed(flaky, other_project)).await.unwrap(),
+            CiState::Failed
+        );
+        assert_eq!(ci(allowed("[]", "[]")).await.unwrap(), CiState::Failed);
     }
 
     #[tokio::test]
@@ -793,6 +824,7 @@ mod forge {
                 ),
                 on("GET ", project("")),
                 on("GET repository/files/.gitlab-ci.yml", "{}"),
+                on("GET pipelines/4/jobs", r#"[{"id":1,"name":"unit"}]"#),
             ]
         };
         for git_ref in ["refs/merge-requests/1/merge", "refs/merge-requests/1/train"] {
@@ -945,6 +977,7 @@ mod forge {
         for retry in [
             on("POST pipelines/7/retry", "{}"),
             fails("POST pipelines/7/retry", 409, "409 Conflict"),
+            fails("POST pipelines/7/retry", 403, "403 Forbidden"),
         ] {
             let mut routes = with_pipelines(&[
                 pipeline(7, BRANCH, HEAD, "failed"),
