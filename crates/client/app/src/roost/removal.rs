@@ -39,6 +39,7 @@ impl<P: RoostPorts> Keeper<P> {
             }
             Trouble::Server(_)
             | Trouble::Remote(_)
+            | Trouble::Allowance(_)
             | Trouble::Workspace(_)
             | Trouble::Damaged(_)
             | Trouble::Harness(_)

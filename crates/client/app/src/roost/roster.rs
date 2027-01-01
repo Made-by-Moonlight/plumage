@@ -6,6 +6,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use plumage_kernel::{CheckCommand, Fault, ItemName, PlumeName, RepoName, UnixMillis};
 
 use super::ledger::Ledger;
+use super::pull_watch::PullWatch;
 use super::signal::{Asks, Farewell, First, Rest, race};
 use super::trouble::Trouble;
 use crate::repo_check::missing_in;
@@ -74,6 +75,8 @@ pub struct Known<P> {
     pub disk: Option<DiskUse>,
     /// Why no new work starts, while the disk is too full.
     pub short_of_room: Option<String>,
+    /// The one watch on pull requests that every plume asks.
+    pub pulls: PullWatch,
 }
 
 /// A plume's place among those taking work. It is given up when this is dropped, whether the plume
@@ -146,7 +149,7 @@ impl<P: RoostPorts> Known<P> {
     }
 
     /// What a person should know about the machine itself, one line each.
-    fn advice(&self) -> Vec<String> {
+    fn advice(&self, now: UnixMillis) -> Vec<String> {
         let cut_off = (!self.cut_off.is_empty()).then(|| REMOTE_CUT_OFF.to_owned());
         let unusable = self.unusable.iter().map(|(repo, problems)| {
             let lines: Vec<String> = problems.iter().map(RepoProblem::line).collect();
@@ -162,6 +165,7 @@ impl<P: RoostPorts> Known<P> {
             .chain(unusable)
             .chain(self.cleaning.values().cloned())
             .chain(self.short_of_room.clone())
+            .chain(self.pulls.advice(now))
             .collect()
     }
 
@@ -259,6 +263,7 @@ impl<P: RoostPorts> Roost<P> {
         let records = ports.records().load()?;
         let repos = ports.records().repos()?;
         let work_limit = ports.records().work_limit()?;
+        let settled_pulls = ports.records().settled_pulls()?;
         let resource_limit = ports.records().resource_limit()?;
         let mut plumes = BTreeMap::new();
         let mut has_designer = false;
@@ -310,6 +315,7 @@ impl<P: RoostPorts> Roost<P> {
             cleaning: BTreeMap::new(),
             disk: None,
             short_of_room: None,
+            pulls: PullWatch::remembering(settled_pulls),
         }));
         Self::apply_identities(
             &ports,
@@ -506,7 +512,7 @@ impl<P: RoostPorts> Roost<P> {
                 .values()
                 .find(|one| one.record().setup.role == Role::Designer)
                 .map(|one| known.status_of(one)),
-            advice: known.advice(),
+            advice: known.advice(self.ports.clock().now()),
             toolchain: known.toolchain.clone(),
             identity: known.identity.clone(),
             repos: known.repos.clone(),
@@ -945,6 +951,7 @@ impl<P: RoostPorts> Roost<P> {
                 Trouble::Record(why) => RoostControlError::NotRecorded(why),
                 trouble @ (Trouble::Server(_)
                 | Trouble::Remote(_)
+                | Trouble::Allowance(_)
                 | Trouble::Workspace(_)
                 | Trouble::Damaged(_)
                 | Trouble::Harness(_)

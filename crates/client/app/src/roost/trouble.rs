@@ -10,6 +10,9 @@ use crate::{
 pub enum Trouble {
     Server(String),
     Remote(String),
+    /// The forge's allowance of requests is used up for now. Nothing is wrong with the login or
+    /// the remote.
+    Allowance(String),
     Workspace(String),
     Damaged(String),
     Harness(String),
@@ -93,6 +96,11 @@ impl Trouble {
             Self::Server(why) => ("the Plumage server cannot be used", why),
             Self::Remote(why) => (
                 "the git remote cannot be reached or refuses the login, and nothing is lost",
+                why,
+            ),
+            Self::Allowance(why) => (
+                "Plumage waits for the forge, whose hourly allowance of requests is used up for \
+                 now; nothing is wrong with the login or the remote, and nothing is lost",
                 why,
             ),
             Self::Workspace(why) => ("its workspace is not ready", why),

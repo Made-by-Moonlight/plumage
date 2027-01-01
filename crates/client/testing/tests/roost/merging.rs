@@ -1594,7 +1594,7 @@ fn work_held_at_your_approval_that_is_only_behind_main_or_not_known_yet_gets_no_
     assert!(
         asked
             .iter()
-            .all(|(what, _)| *what == "state" || *what == "ci"),
+            .all(|(what, _)| *what == "look" || *what == "ci"),
         "{asked:?}"
     );
 }
@@ -1620,7 +1620,7 @@ fn work_held_at_your_approval_whose_checks_turn_red_gets_one_rework_naming_the_c
 }
 
 #[test]
-fn work_held_at_your_approval_whose_checks_pass_is_asked_about_them_once() {
+fn work_held_at_your_approval_whose_checks_pass_by_the_batched_look_is_never_asked_in_detail() {
     let world = World::with_item("a");
     let (_, commit) = held_at_your_approval(&world);
     world.0.forge.report_ci(&commit, CiState::Passed);
@@ -1628,7 +1628,22 @@ fn work_held_at_your_approval_whose_checks_pass_is_asked_about_them_once() {
 
     world.doing_after(10 * HOUR);
 
+    assert_eq!(ci_reads(&world) - before, 0);
+    assert_eq!(reworks_of_a(&world), Vec::<String>::new());
+}
+
+#[test]
+fn work_held_at_your_approval_is_read_in_detail_only_when_its_batched_look_changes() {
+    let world = World::with_item("a");
+    let (_, commit) = held_at_your_approval(&world);
+    world.0.forge.report_ci(&commit, CiState::Failed);
+    world.0.forge.rerun_ends_as(CiState::Pending);
+    let before = ci_reads(&world);
+
+    world.doing_after(10 * HOUR);
+
     assert_eq!(ci_reads(&world) - before, 1);
+    assert_eq!(world.0.forge.reruns(), [commit]);
     assert_eq!(reworks_of_a(&world), Vec::<String>::new());
 }
 

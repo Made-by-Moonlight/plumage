@@ -5,14 +5,14 @@ mod forge {
     use std::time::Duration;
 
     use plumage_client_app::{
-        CiState, Forge, HostLogin, MergeError, MergeMethod, OpenPullRequestError, PullRequest,
-        PullState, ReadCiError, RemoteAddress, RepoSource,
+        Allowance, CiState, Forge, HostLogin, MergeError, MergeMethod, OpenPullRequestError,
+        PullLook, PullRequest, PullState, ReadCiError, RemoteAddress, RepoLookup, RepoSource,
     };
     use plumage_client_github::GithubForge;
     use plumage_client_testing::forge_contract::{
         BRANCH, HEAD, MOVED, NUMBER, Scene, Stage, forge_contract,
     };
-    use plumage_kernel::{BranchName, CommitId, RepoName};
+    use plumage_kernel::{BranchName, CommitId, RepoName, UnixMillis};
     use tempfile::TempDir;
 
     struct RecordedReply {
@@ -156,6 +156,41 @@ mod forge {
         )
     }
 
+    fn pull_node(state: &str, head_sha: &str, owner: &str, rollup: &str) -> String {
+        format!(
+            r#"{{"state":"{state}","headRefOid":"{head_sha}","mergeable":"MERGEABLE","headRepositoryOwner":{{"login":"{owner}"}},"commits":{{"nodes":[{{"commit":{{"statusCheckRollup":{rollup}}}}}]}}}}"#
+        )
+    }
+
+    fn graphql(repos: &str) -> String {
+        format!(
+            r#"{{"data":{{"rateLimit":{{"limit":5000,"remaining":1200,"resetAt":"2027-01-01T01:00:00Z"}},{repos}}}}}"#
+        )
+    }
+
+    fn looked_json(states: &[&str]) -> String {
+        let nodes: Vec<String> = states
+            .iter()
+            .filter(|state| !state.is_empty())
+            .map(|state| pull_node(state, HEAD, "acme", "null"))
+            .collect();
+        graphql(&format!(
+            r#""r0":{{"b0":{{"nodes":[{}]}}}}"#,
+            nodes.join(",")
+        ))
+    }
+
+    fn lookup(repo: RepoSource, branches: &[&str], open_ones: bool) -> RepoLookup {
+        RepoLookup {
+            repo,
+            branches: branches
+                .iter()
+                .map(|name| BranchName::parse(name).unwrap())
+                .collect(),
+            open_ones,
+        }
+    }
+
     fn pr_detail_json(
         number: u64,
         state: &str,
@@ -291,25 +326,143 @@ mod forge {
     }
 
     #[tokio::test]
-    async fn a_pull_request_is_open_merged_closed_or_missing() {
-        let open = format!("[{}]", pr_json(17, "open", None, &sha("a")));
-        let merged = format!(
-            "[{}]",
-            pr_json(12, "closed", Some("2026-12-19T22:00:00Z"), &sha("a"))
+    async fn one_aliased_query_reads_every_branch_of_a_host_with_the_allowance_left() {
+        let own = |state: &str, rollup: &str| pull_node(state, &sha("a"), "plumage-dev", rollup);
+        let answer = graphql(&format!(
+            r#""r0":{{"b0":{{"nodes":[{},{}]}},"b1":{{"nodes":[{}]}},"b2":{{"nodes":[]}},"b3":{{"nodes":[{}]}},"open":{{"nodes":[{{"headRefName":"plumage/reopened"}},{{"headRefName":"not a branch"}}]}}}},"r1":{{"b0":{{"nodes":[{}]}}}}"#,
+            own("CLOSED", "null"),
+            own("OPEN", r#"{"state":"FAILURE"}"#),
+            own("MERGED", r#"{"state":"SUCCESS"}"#),
+            own("CLOSED", "null"),
+            pull_node("OPEN", &sha("b"), "team", r#"{"state":"PENDING"}"#),
+        ));
+        let fake = FakeGh::replaying(&[RecordedReply::ok(&answer)]);
+        let other = RepoSource {
+            name: RepoName::parse("tools").unwrap(),
+            remote: RemoteAddress::new("git@github.com:team/tools.git"),
+            checks: Vec::new(),
+        };
+        let branches = [
+            "plumage/open",
+            "plumage/merged",
+            "plumage/missing",
+            "plumage/closed",
+        ];
+
+        let found = fake
+            .forge
+            .look_at_pulls(&[
+                lookup(repo(), &branches, true),
+                lookup(other.clone(), &["plumage/tool"], false),
+            ])
+            .await
+            .unwrap();
+
+        let calls = fake.calls();
+        assert_eq!(calls.len(), 1, "{calls:?}");
+        assert_eq!(
+            calls[0][..5],
+            ["api", "--hostname", "github.com", "graphql", "-f"]
         );
-        let closed = format!("[{}]", pr_json(13, "closed", None, &sha("a")));
+        let query = &calls[0][5];
+        assert!(
+            query.contains("rateLimit { limit remaining resetAt }"),
+            "{query}"
+        );
+        assert!(
+            query.contains(r#"r0: repository(owner: "plumage-dev", name: "plumage")"#),
+            "{query}"
+        );
+        assert!(
+            query.contains(r#"b3: pullRequests(headRefName: "plumage/closed""#),
+            "{query}"
+        );
+        assert!(query.contains("open: pullRequests(states: OPEN"), "{query}");
+        assert_eq!(query.matches("open: ").count(), 1, "{query}");
+        let state = |repo: &RepoSource, name: &str| {
+            found.looks[&(repo.name.clone(), BranchName::parse(name).unwrap())].clone()
+        };
+        assert_eq!(
+            state(&repo(), "plumage/open"),
+            PullLook {
+                state: PullState::Open,
+                head: Some(commit("a")),
+                checks: Some(CiState::Failed),
+                mergeable: Some(true),
+            }
+        );
+        assert_eq!(state(&repo(), "plumage/merged").state, PullState::Merged);
+        assert_eq!(
+            state(&repo(), "plumage/merged").checks,
+            Some(CiState::Passed)
+        );
+        assert_eq!(state(&repo(), "plumage/missing").state, PullState::Missing);
+        assert_eq!(state(&repo(), "plumage/closed").state, PullState::Closed);
+        assert_eq!(state(&other, "plumage/tool").checks, Some(CiState::Pending));
+        assert_eq!(
+            found.open[&repo().name],
+            [BranchName::parse("plumage/reopened").unwrap()]
+        );
+        assert!(!found.open.contains_key(&other.name));
+        assert_eq!(
+            found.allowance,
+            Some(Allowance {
+                remaining: 1200,
+                limit: 5000,
+                resets_at: UnixMillis::new(1_798_765_200_000),
+            })
+        );
+    }
 
-        for (reply, expected) in [
-            (open, PullState::Open),
-            (merged, PullState::Merged),
-            (closed, PullState::Closed),
-            ("[]".to_owned(), PullState::Missing),
+    #[tokio::test]
+    async fn each_host_is_asked_once_and_a_pull_request_from_a_fork_is_not_the_branchs_own() {
+        let fork = graphql(&format!(
+            r#""r0":{{"b0":{{"nodes":[{}]}}}}"#,
+            pull_node("OPEN", &sha("a"), "someone-else", "null")
+        ));
+        let fake = FakeGh::replaying(&[RecordedReply::ok(&fork), RecordedReply::ok(&fork)]);
+
+        let found = fake
+            .forge
+            .look_at_pulls(&[
+                lookup(repo(), &["plumage/token-rotation"], false),
+                lookup(enterprise_repo(), &["plumage/token-rotation"], false),
+            ])
+            .await
+            .unwrap();
+
+        let calls = fake.calls();
+        let hosts: Vec<&str> = calls.iter().map(|call| call[2].as_str()).collect();
+        assert_eq!(hosts, ["github.com", "github.example.com"]);
+        assert_eq!(
+            found.looks[&(repo().name, branch())].state,
+            PullState::Missing
+        );
+    }
+
+    #[tokio::test]
+    async fn a_look_refused_for_the_allowance_says_so_and_not_that_the_forge_is_unreachable() {
+        for reply in [
+            RecordedReply::err(
+                1,
+                r#"{"message":"API rate limit exceeded for user ID 1.","status":"403"}"#,
+                "gh: API rate limit exceeded for user ID 1. (HTTP 403)\n",
+            ),
+            RecordedReply::err(
+                1,
+                r#"{"data":null,"errors":[{"type":"RATE_LIMITED","message":"API rate limit already exceeded for user ID 1."}]}"#,
+                "gh: API rate limit already exceeded for user ID 1.\n",
+            ),
         ] {
-            let fake = FakeGh::replaying(&[RecordedReply::ok(&reply)]);
-
-            let found = fake.forge.pull_state(&repo(), &branch()).await.unwrap();
-
-            assert_eq!(found, expected, "{reply}");
+            let fake = FakeGh::replaying(&[reply]);
+            let looked = fake
+                .forge
+                .look_at_pulls(&[lookup(repo(), &["plumage/token-rotation"], false)])
+                .await;
+            assert!(
+                matches!(looked, Err(OpenPullRequestError::OutOfAllowance(_))),
+                "{looked:?}"
+            );
         }
     }
 
@@ -991,7 +1144,7 @@ mod forge {
         )]);
         assert!(matches!(
             rate_limited.forge.ci_at(&repo(), &commit("a")).await,
-            Err(ReadCiError::ForgeUnreachable(_))
+            Err(ReadCiError::OutOfAllowance(_))
         ));
 
         let service_down = FakeGh::replaying(&[RecordedReply::err(
@@ -1296,7 +1449,7 @@ mod forge {
                 .forge
                 .merge(&repo(), 42, &commit("a"), MergeMethod::Rebase)
                 .await,
-            Err(MergeError::ForgeUnreachable(_))
+            Err(MergeError::OutOfAllowance(_))
         ));
 
         let timed_out = FakeGh::sleeping();
@@ -1467,6 +1620,12 @@ mod forge {
                 }
                 Scene::Pull(PullState::Closed) => vec![pull("closed", "null")],
                 Scene::Pull(PullState::Missing) => vec![ok("[]")],
+                Scene::Looked(state) => vec![ok(&looked_json(&[match state {
+                    PullState::Open => "OPEN",
+                    PullState::Merged => "MERGED",
+                    PullState::Closed => "CLOSED",
+                    PullState::Missing => "",
+                }]))],
                 Scene::NotPushed => vec![
                     ok("[]"),
                     ok(r#"{"default_branch":"main"}"#),

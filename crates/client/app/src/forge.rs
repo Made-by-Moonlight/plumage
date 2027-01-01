@@ -1,6 +1,7 @@
+use std::collections::BTreeMap;
 use std::future::Future;
 
-use plumage_kernel::{BranchName, CommitId, Fault};
+use plumage_kernel::{BranchName, CommitId, Fault, RepoName, UnixMillis};
 
 use crate::{HostUnfit, RepoSource, Toolchain};
 
@@ -31,6 +32,77 @@ pub enum PullState {
     Closed,
     /// The branch never had a pull request.
     Missing,
+}
+
+/// Most branches asked about in one [`Forge::look_at_pulls`], which the forge answers in one
+/// request.
+pub const MOST_PULLS_PER_LOOK: usize = 50;
+
+/// Where the pull request of a branch stands, as one batched look tells it, without the detail of
+/// its checks.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PullLook {
+    pub state: PullState,
+    /// The commit its branch is at; `None` where the branch has no pull request.
+    pub head: Option<CommitId>,
+    /// What the checks of the head say together; `None` where the forge does not say in a batch,
+    /// or nothing was reported.
+    pub checks: Option<CiState>,
+    /// Whether it merges cleanly into the default branch; `None` until the forge has worked it
+    /// out, or where it does not say in a batch.
+    pub mergeable: Option<bool>,
+}
+
+/// The branches of one repo to look at in a batch.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RepoLookup {
+    pub repo: RepoSource,
+    pub branches: Vec<BranchName>,
+    /// Also list the branches of its open pull requests that changed last, so that one that was
+    /// settled and opened again is seen without asking about it.
+    pub open_ones: bool,
+}
+
+/// How much of the forge's allowance of requests is left, as the forge itself says.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Allowance {
+    pub remaining: u32,
+    pub limit: u32,
+    /// When it is full again.
+    pub resets_at: UnixMillis,
+}
+
+impl Allowance {
+    /// Whether less than `percent` of the allowance is left.
+    pub fn below(&self, percent: u32) -> bool {
+        u64::from(self.remaining) * 100 < u64::from(self.limit) * u64::from(percent)
+    }
+
+    /// What is left, as a whole percentage.
+    pub fn percent_left(&self) -> u32 {
+        let limit = u64::from(self.limit.max(1));
+        u32::try_from(u64::from(self.remaining) * 100 / limit).unwrap_or(100)
+    }
+}
+
+/// What one batched look found.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct PullLooks {
+    /// Every branch asked about, by its repo.
+    pub looks: BTreeMap<(RepoName, BranchName), PullLook>,
+    /// The branches of recently changed open pull requests, for each repo whose were asked for.
+    pub open: BTreeMap<RepoName, Vec<BranchName>>,
+    /// What is left of the allowance, where the forge says.
+    pub allowance: Option<Allowance>,
+}
+
+/// A pull request that has settled: merged, closed, or never opened. It is not asked about again
+/// unless it shows up among the open ones.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SettledPull {
+    pub repo: RepoName,
+    pub branch: BranchName,
+    pub state: PullState,
 }
 
 /// What the forge's checks say about one exact commit.
@@ -87,6 +159,10 @@ pub enum OpenPullRequestError {
     BranchNotPushed(BranchName),
     #[error("the forge could not be reached: {0}")]
     ForgeUnreachable(String),
+    /// The forge's allowance of requests is used up for now, which says nothing about the login
+    /// or the remote.
+    #[error("the forge's allowance of requests is used up for now: {0}")]
+    OutOfAllowance(String),
     #[error("the pull request could not be opened")]
     Unavailable(#[source] Fault),
 }
@@ -108,6 +184,9 @@ pub enum ReadCiError {
     UnknownCommit(CommitId),
     #[error("the forge could not be reached: {0}")]
     ForgeUnreachable(String),
+    /// The forge's allowance of requests is used up for now.
+    #[error("the forge's allowance of requests is used up for now: {0}")]
+    OutOfAllowance(String),
     #[error("the checks could not be read")]
     Unavailable(#[source] Fault),
 }
@@ -137,6 +216,9 @@ pub enum MergeError {
     NotClean { state: String },
     #[error("the forge could not be reached: {0}")]
     ForgeUnreachable(String),
+    /// The forge's allowance of requests is used up for now.
+    #[error("the forge's allowance of requests is used up for now: {0}")]
+    OutOfAllowance(String),
     #[error("the pull request could not be merged")]
     Unavailable(#[source] Fault),
 }
@@ -184,12 +266,13 @@ pub trait Forge: Send + Sync {
         branch: &BranchName,
     ) -> impl Future<Output = Result<Option<PullRequest>, OpenPullRequestError>> + Send;
 
-    /// Where the branch's pull request stands now: open, merged, closed without a merge, or none.
-    fn pull_state(
+    /// Where the pull requests of many branches stand, in as few requests as the forge allows:
+    /// one for up to [`MOST_PULLS_PER_LOOK`] branches over all repos of a host where it can answer
+    /// in a batch. Every branch asked about is in the answer.
+    fn look_at_pulls(
         &self,
-        repo: &RepoSource,
-        branch: &BranchName,
-    ) -> impl Future<Output = Result<PullState, OpenPullRequestError>> + Send;
+        lookups: &[RepoLookup],
+    ) -> impl Future<Output = Result<PullLooks, OpenPullRequestError>> + Send;
 
     /// Closes the open pull request of the branch with `comment` on it, and leaves the branch.
     /// Nothing happens where the branch has no open pull request.

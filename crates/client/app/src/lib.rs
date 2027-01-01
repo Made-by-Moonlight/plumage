@@ -62,8 +62,9 @@ pub use designs_shown::{ShownDesign, show_designs};
 pub use feature_page::{FeaturePageActions, LoadFeatureError};
 pub use folds::{ThreadFolds, ThreadFoldsError};
 pub use forge::{
-    CiState, FailedCheck, Forge, HostLogin, MergeError, MergeMethod, OpenPullRequestError,
-    PullRequest, PullState, ReadCiError, ReleaseRun, ReleaseState,
+    Allowance, CiState, FailedCheck, Forge, HostLogin, MOST_PULLS_PER_LOOK, MergeError,
+    MergeMethod, OpenPullRequestError, PullLook, PullLooks, PullRequest, PullState, ReadCiError,
+    ReleaseRun, ReleaseState, RepoLookup, SettledPull,
 };
 pub use harness::{
     ASKED_BY_VARIABLE, CommandAccess, DESIGNER_VARIABLE, EnvVar, HOME_VARIABLE, HarnessDefinition,

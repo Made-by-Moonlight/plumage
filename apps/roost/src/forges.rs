@@ -3,8 +3,8 @@ use std::sync::{Mutex, PoisonError};
 
 use plumage_client_app::{
     CiState, FailedCheck, Forge, HostLogin, HostUnfit, MergeError, MergeMethod,
-    OpenPullRequestError, PullRequest, PullState, ReadCiError, ReleaseRun, RemoteAddress,
-    RepoSource, Toolchain,
+    OpenPullRequestError, PullLooks, PullRequest, ReadCiError, ReleaseRun, RemoteAddress,
+    RepoLookup, RepoSource, Toolchain,
 };
 use plumage_client_github::GithubForge;
 use plumage_client_gitlab::GitlabForge;
@@ -193,15 +193,42 @@ impl Forge for Forges {
         }
     }
 
-    async fn pull_state(
+    async fn look_at_pulls(
         &self,
-        repo: &RepoSource,
-        branch: &BranchName,
-    ) -> Result<PullState, OpenPullRequestError> {
-        match self.kind_of(&repo.remote).await.map_err(no_opening)? {
-            Kind::GitHub => self.github.pull_state(repo, branch).await,
-            Kind::GitLab => self.gitlab.pull_state(repo, branch).await,
+        lookups: &[RepoLookup],
+    ) -> Result<PullLooks, OpenPullRequestError> {
+        let (mut github, mut gitlab) = (Vec::new(), Vec::new());
+        for lookup in lookups {
+            match self
+                .kind_of(&lookup.repo.remote)
+                .await
+                .map_err(no_opening)?
+            {
+                Kind::GitHub => github.push(lookup.clone()),
+                Kind::GitLab => gitlab.push(lookup.clone()),
+            }
         }
+        let mut found = PullLooks::default();
+        for looked in [
+            if github.is_empty() {
+                None
+            } else {
+                Some(self.github.look_at_pulls(&github).await?)
+            },
+            if gitlab.is_empty() {
+                None
+            } else {
+                Some(self.gitlab.look_at_pulls(&gitlab).await?)
+            },
+        ]
+        .into_iter()
+        .flatten()
+        {
+            found.looks.extend(looked.looks);
+            found.open.extend(looked.open);
+            found.allowance = found.allowance.or(looked.allowance);
+        }
+        Ok(found)
     }
 
     async fn close(
@@ -274,7 +301,7 @@ mod tests {
 
     use plumage_client_app::{
         Forge, HostUnfit, MergeError, MergeMethod, OpenPullRequestError, PullState, ReadCiError,
-        RemoteAddress, RepoSource, Toolchain, full_reason,
+        RemoteAddress, RepoLookup, RepoSource, Toolchain, full_reason,
     };
     use plumage_client_github::GithubForge;
     use plumage_client_gitlab::GitlabForge;
@@ -290,6 +317,7 @@ mod tests {
              *quiet.example.com) echo 'dial tcp: i/o timeout' >&2; exit 1;;\n\
              config*) exit 1;;\n\
              auth*) echo 'not logged into any: has not been authenticated' >&2; exit 1;;\n\
+             *graphql*) echo '{{\"data\":{{}}}}';;\n\
              *) echo '[]';;\nesac\n"
         );
         write(&path, script).unwrap();
@@ -316,6 +344,20 @@ mod tests {
         BranchName::parse("plumage/token-rotation").unwrap()
     }
 
+    async fn state_of(
+        forges: &Forges,
+        repo: &RepoSource,
+        branch: &BranchName,
+    ) -> Result<PullState, OpenPullRequestError> {
+        let lookup = RepoLookup {
+            repo: repo.clone(),
+            branches: vec![branch.clone()],
+            open_ones: false,
+        };
+        let looks = forges.look_at_pulls(&[lookup]).await?;
+        Ok(looks.looks[&(repo.name.clone(), branch.clone())].state)
+    }
+
     #[tokio::test]
     async fn each_repo_goes_to_the_forge_its_host_is() {
         for (remote, asked, other) in [
@@ -328,7 +370,7 @@ mod tests {
             let forges = forges(folder.path());
             let is_home = !remote.contains("example.com");
             for _ in 0..2 {
-                let state = forges.pull_state(&repo(remote), &branch()).await.unwrap();
+                let state = state_of(&forges, &repo(remote), &branch()).await.unwrap();
                 assert_eq!(state, PullState::Missing, "{remote}");
             }
             let calls = |name: &str| {
@@ -348,6 +390,54 @@ mod tests {
             );
             assert!(!is_home || calls(other).is_empty(), "{remote}");
         }
+    }
+
+    #[tokio::test]
+    async fn one_look_reads_github_in_a_batch_and_gitlab_by_its_own_calls() {
+        let folder = tempfile::tempdir().unwrap();
+        let forges = forges(folder.path());
+        let on = |name: &str, remote: &str| RepoSource {
+            name: RepoName::parse(name).unwrap(),
+            remote: RemoteAddress::new(remote),
+            checks: Vec::new(),
+        };
+        let hub = on("widgets", "git@github.com:acme/widgets.git");
+        let lab = on("gadgets", "https://gitlab.com/acme/gadgets.git");
+        let second = BranchName::parse("plumage/second").unwrap();
+        let lookups = [
+            RepoLookup {
+                repo: hub.clone(),
+                branches: vec![branch(), second.clone()],
+                open_ones: true,
+            },
+            RepoLookup {
+                repo: lab.clone(),
+                branches: vec![branch(), second.clone()],
+                open_ones: true,
+            },
+        ];
+
+        let found = forges.look_at_pulls(&lookups).await.unwrap();
+
+        for repo in [&hub, &lab] {
+            for one in [branch(), second.clone()] {
+                assert_eq!(
+                    found.looks[&(repo.name.clone(), one)].state,
+                    PullState::Missing
+                );
+            }
+            assert_eq!(found.open[&repo.name], Vec::<BranchName>::new());
+        }
+        let calls =
+            |name: &str| read_to_string(folder.path().join(format!("{name}.calls"))).unwrap();
+        assert_eq!(calls("gh").matches("graphql").count(), 1, "{}", calls("gh"));
+        assert_eq!(calls("gh").lines().count(), 1, "{}", calls("gh"));
+        assert_eq!(
+            calls("glab").matches("api ").count(),
+            3,
+            "{}",
+            calls("glab")
+        );
     }
 
     #[tokio::test]
@@ -378,9 +468,7 @@ mod tests {
             );
             assert!(!reason.contains("s3cret"), "{reason}");
         }
-        let folder = forges
-            .pull_state(&repo("/srv/git/widgets.git"), &branch())
-            .await;
+        let folder = state_of(&forges, &repo("/srv/git/widgets.git"), &branch()).await;
         let reason = full_reason(&folder.unwrap_err());
         assert!(
             reason.contains("/srv/git/widgets.git names no host"),
@@ -409,7 +497,7 @@ mod tests {
         let home = repo("git@gitlab.com:acme/widgets.git");
 
         for lost in [&own, &home] {
-            let error = forges.pull_state(lost, &branch()).await.unwrap_err();
+            let error = state_of(&forges, lost, &branch()).await.unwrap_err();
             assert!(matches!(error, OpenPullRequestError::Unavailable(_)));
             let reason = full_reason(&error);
             assert!(reason.contains("is not installed"), "{reason}");
@@ -422,7 +510,7 @@ mod tests {
 
         forges.use_toolchain(&Toolchain::new([shims.path().to_owned()]).unwrap());
         for found in [&own, &home] {
-            let state = forges.pull_state(found, &branch()).await.unwrap();
+            let state = state_of(&forges, found, &branch()).await.unwrap();
             assert_eq!(state, PullState::Missing);
         }
         let folders = read_to_string(shims.path().join(format!("{ONLY_HERE}.folders"))).unwrap();
@@ -436,7 +524,7 @@ mod tests {
         let quiet = repo("git@quiet.example.com:acme/widgets.git");
         let commit = CommitId::parse(&"a".repeat(40)).unwrap();
         assert!(matches!(
-            forges.pull_state(&quiet, &branch()).await,
+            state_of(&forges, &quiet, &branch()).await,
             Err(OpenPullRequestError::ForgeUnreachable(why)) if why.contains("quiet.example.com")
         ));
         assert!(matches!(
@@ -460,7 +548,7 @@ mod tests {
             GitlabForge::with_program(broken),
         );
         let lost = repo("git@git.example.com:acme/widgets.git");
-        let reason = full_reason(&forges.pull_state(&lost, &branch()).await.unwrap_err());
+        let reason = full_reason(&state_of(&forges, &lost, &branch()).await.unwrap_err());
         assert!(
             reason.contains("gh is not logged in to it; glab failed: no version is set"),
             "{reason}"
@@ -489,7 +577,7 @@ mod tests {
         }
         let known = repo("git@gitlab.example.com:acme/widgets.git");
         forges.finishes_on(&known).await.unwrap();
-        forges.pull_state(&known, &branch()).await.unwrap();
+        state_of(&forges, &known, &branch()).await.unwrap();
 
         let gone = tempfile::tempdir().unwrap();
         let logged_out = Forges::new(

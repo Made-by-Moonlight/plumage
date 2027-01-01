@@ -11,6 +11,7 @@ mod pace;
 mod pause;
 mod ports;
 mod previewing;
+mod pull_watch;
 mod pulling;
 mod record;
 mod releasing;
