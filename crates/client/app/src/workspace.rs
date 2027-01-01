@@ -891,6 +891,16 @@ pub trait Workspaces: Send + Sync {
         order: &DesignOrder,
     ) -> impl Future<Output = Result<PathBuf, CheckoutError>> + Send;
 
+    /// Makes the folder beside the workspace that holds what [`open_read`](Self::open_read),
+    /// [`open_reading_beside`](Self::open_reading_beside) and [`put_design`](Self::put_design)
+    /// put there, and returns its path, which is the same every time. A sandbox shows this folder
+    /// and nothing else beside the workspace, so that what is put there later can be opened by a
+    /// session that is already running.
+    fn reads_folder(
+        &self,
+        place: &Place,
+    ) -> impl Future<Output = Result<PathBuf, CheckoutError>> + Send;
+
     /// Deletes every folder [`open_read`](Self::open_read) made beside this workspace, with what
     /// was written there. It is fine if there are none.
     fn close_reads(&self, place: &Place) -> impl Future<Output = Result<(), CheckoutError>> + Send;

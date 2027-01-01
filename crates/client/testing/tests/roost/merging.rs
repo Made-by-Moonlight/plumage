@@ -2232,14 +2232,14 @@ fn work_that_deletes_stored_data_merges_in_a_project_without_your_approval() {
 }
 
 #[test]
-fn a_verifiers_session_may_read_no_mirror() {
+fn a_verifiers_session_is_shown_only_the_folder_of_what_it_is_told_to_read() {
     let world = World::with_item("a");
     world.delivered_by_default_branch();
 
     world.verify_with(Verdict::Pass);
 
     let verifier = &world.0.harnesses.launches()[0];
-    assert_eq!(verifier.mirrors, Vec::<PathBuf>::new());
+    assert_eq!(verifier.mirrors, [PathBuf::from("/reads/tawny/plumage")]);
 }
 
 const ABOUT_A: &str =
