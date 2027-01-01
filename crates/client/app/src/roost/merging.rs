@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use plumage_client_domain::{Card, CardState, Guarded, StoredData};
+use plumage_client_domain::{BoardView, Card, CardState, Guarded, StoredData};
 use plumage_kernel::{
     BranchName, CheckCommand, CommitId, Gate, GateKind, ItemName, Line, MOST_REWORKS_TO_LAND,
     MergeGates, MergeWait, Micros, PlumeName, Prose, Remark, RepoName, ReworkReason, Verdict,
@@ -22,6 +22,19 @@ use crate::{
 const MOST_LINE: usize = 500;
 
 const TURNS_OF_WAITING_WORK: u32 = 5;
+
+const ABOUT_A_PIECE: [&str; 3] = [
+    " is verified but ",
+    " changed after it was verified: ",
+    " is ready to merge before its verification, but ",
+];
+
+fn piece_of(notice: &str) -> Option<ItemName> {
+    let (name, _) = ABOUT_A_PIECE
+        .iter()
+        .find_map(|marker| notice.split_once(marker))?;
+    ItemName::parse(name).into_iter().next()
+}
 
 fn money(amount: Micros) -> String {
     let cents = amount.0.div_ceil(10_000);
@@ -474,23 +487,9 @@ impl<P: RoostPorts> Desk<P> {
                     .map(|wait| (card.name.clone(), wait.gate))
             })
             .collect();
-        let closed = Remark::pull_request_closed();
-        let withdrawn: Vec<ItemName> = board
-            .withdrawn
-            .cards
-            .iter()
-            .filter(|card| {
-                card.withdrawn
-                    .as_ref()
-                    .is_some_and(|withdrawal| withdrawal.reason == closed)
-                    && matches!(card.state, CardState::Done { .. })
-            })
-            .map(|card| card.name.clone())
-            .collect();
-        for work in withdrawn.into_iter().chain(removed) {
-            self.reopen_if_open_again(&work).await?;
-        }
+        self.reopen_withdrawn(&board, removed).await?;
         let mut gate_gone = None;
+        let mut settled = Vec::new();
         for (work, held_at) in waiting {
             let item = self.read(&work).await?;
             let Some(repo) = item.brief.repo else {
@@ -527,15 +526,115 @@ impl<P: RoostPorts> Desk<P> {
                 }
                 PullState::Merged | PullState::Missing => {
                     self.merge_held_work_landed(&work, &source, &cards).await?;
+                    settled.push(work);
                 }
                 PullState::Closed if self.replaced_by_a_merged_version(&work, &cards).await? => {
                     self.merge_settled(&work).await?;
+                    settled.push(work);
                 }
-                PullState::Closed => self.let_go(&work).await?,
+                PullState::Closed => {
+                    self.let_go(&work).await?;
+                    settled.push(work);
+                }
             }
         }
+        self.forget_notes_of_settled_work(&cards, &settled).await?;
         self.close_pulls_of_withdrawn_and_replaced(&cards).await?;
         Ok(gate_gone)
+    }
+
+    async fn reopen_withdrawn(
+        &self,
+        board: &BoardView,
+        removed: Vec<ItemName>,
+    ) -> Result<(), Trouble> {
+        let closed = Remark::pull_request_closed();
+        let withdrawn: Vec<ItemName> = board
+            .withdrawn
+            .cards
+            .iter()
+            .filter(|card| {
+                card.withdrawn
+                    .as_ref()
+                    .is_some_and(|withdrawal| withdrawal.reason == closed)
+                    && matches!(card.state, CardState::Done { .. })
+            })
+            .map(|card| card.name.clone())
+            .collect();
+        for work in withdrawn.into_iter().chain(removed) {
+            self.reopen_if_open_again(&work).await?;
+        }
+        Ok(())
+    }
+
+    /// Removes the notices about work that has landed or was withdrawn since, whoever did it and
+    /// whenever it happened. Notices about work that still waits, or is put right by a rework,
+    /// stay, and so does every notice if the board or the forge cannot be read.
+    async fn forget_notes_of_settled_work(
+        &self,
+        cards: &[Card],
+        settled: &[ItemName],
+    ) -> Result<(), Trouble> {
+        let mut pieces: Vec<ItemName> = Vec::new();
+        for notice in self.ledger.record().notices {
+            if let Some(piece) = piece_of(&notice)
+                && !pieces.contains(&piece)
+            {
+                pieces.push(piece);
+            }
+        }
+        let mut over = Vec::new();
+        for piece in pieces {
+            if self.is_over(&piece, cards, settled).await? {
+                over.push(piece);
+            }
+        }
+        if over.is_empty() {
+            return Ok(());
+        }
+        self.ledger.change(|record| {
+            record
+                .notices
+                .retain(|notice| piece_of(notice).is_none_or(|piece| !over.contains(&piece)));
+        })?;
+        Ok(())
+    }
+
+    async fn is_over(
+        &self,
+        piece: &ItemName,
+        cards: &[Card],
+        settled: &[ItemName],
+    ) -> Result<bool, Trouble> {
+        if settled.contains(piece) {
+            return Ok(true);
+        }
+        let Some(card) = cards.iter().find(|card| card.name == *piece) else {
+            return Ok(true);
+        };
+        if card.withdrawn.is_some() {
+            return Ok(true);
+        }
+        if card.merge_wait.is_some() {
+            return Ok(false);
+        }
+        let Some(repo) = self.read(piece).await?.brief.repo else {
+            return Ok(false);
+        };
+        let Ok(source) = self.source(&repo) else {
+            return Ok(false);
+        };
+        let state = self
+            .ports
+            .forge()
+            .pull_state(&source, &BranchName::for_item(piece))
+            .await
+            .map_err(opened)?;
+        match state {
+            PullState::Merged => Ok(true),
+            PullState::Closed => self.replaced_by_a_merged_version(piece, cards).await,
+            PullState::Open | PullState::Missing => Ok(false),
+        }
     }
 
     /// The latest passing verification of work held at a gate its project has since removed, for a

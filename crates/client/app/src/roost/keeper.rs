@@ -17,7 +17,9 @@ use super::releasing::Landed;
 use super::roster::{Known, SetAside, Slot};
 use super::session::{Ending, PROMPT, PROMPT_AGAIN, permissions};
 use super::signal::{First, Order, race};
-use super::sweeping::{HELD_BACK_SLOWDOWN, with_build_jobs, with_debug_info};
+use super::sweeping::{
+    HELD_BACK_SLOWDOWN, READS_KEPT, not_removed, removed, with_build_jobs, with_debug_info,
+};
 use super::tending::{Tender, is_changed};
 use super::trouble::Trouble;
 use crate::agent::{Files, checks_failed, failed_checks, failing_checks};
@@ -1413,14 +1415,20 @@ impl<P: RoostPorts> Keeper<P> {
             plume: record.setup.plume.clone(),
             repo: repo.clone(),
         };
-        if let Err(error) = self.ports.workspaces().close_reads(&place).await {
-            let why = full_reason(&error);
-            self.ledger.change(|record| {
-                let notice = format!("the repos it read were not removed: {why}");
-                if !record.notices.contains(&notice) {
-                    record.notices.push(notice);
-                }
-            })?;
+        match self.ports.workspaces().close_reads(&place).await {
+            Err(error) => {
+                let why = full_reason(&error);
+                self.ledger.change(|record| {
+                    let notice = not_removed(READS_KEPT, &place.repo, &why);
+                    if !record.notices.contains(&notice) {
+                        record.notices.push(notice);
+                    }
+                })?;
+            }
+            Ok(()) => {
+                self.ledger
+                    .change(|record| removed(record, READS_KEPT, &place.repo))?;
+            }
         }
         Ok(())
     }

@@ -363,11 +363,7 @@ fn a_head_with_more_than_the_default_branch_since_the_update_is_merged_only_once
     let merges = world.0.forge.merges();
     assert_eq!(merges.len(), 1);
     assert_eq!(merges[0].head, sneaked);
-    assert!(
-        world.record().notices[0].contains("more than the default branch"),
-        "{:?}",
-        world.record().notices
-    );
+    assert_eq!(world.record().notices, Vec::<String>::new());
 }
 
 #[test]
@@ -900,17 +896,7 @@ fn a_commit_that_changes_the_diff_after_verification_is_verified_again_and_then_
     assert_eq!(merges.len(), 1);
     assert_eq!(merges[0].head, changed);
     assert_eq!(world.record().duty, Duty::Free);
-    assert_eq!(
-        world.record().notices.len(),
-        1,
-        "{:?}",
-        world.record().notices
-    );
-    assert!(
-        world.record().notices[0].contains("verify-a-2 verifies it again"),
-        "{:?}",
-        world.record().notices
-    );
+    assert_eq!(world.record().notices, Vec::<String>::new());
 }
 
 #[test]
@@ -2228,4 +2214,86 @@ fn work_that_deletes_stored_data_merges_in_a_project_without_your_approval() {
     world.verify_with(Verdict::Pass);
 
     assert_eq!(world.0.forge.merges().len(), 1);
+}
+
+const ABOUT_A: &str =
+    "a is verified but changes guarded files, so it is not merged: tools/rules.toml";
+const UNSAVED_A: &str = "work left on a is not in its log: kept whole at /somewhere/a";
+
+fn guarded_and_noted(world: &World) -> CommitId {
+    let commit = world.built_by_someone_else();
+    world
+        .0
+        .workspaces
+        .change_in_every_commit(&["tools/rules.toml"], Some(GUARDED_RULES));
+    world.verify_with(Verdict::Pass);
+    let mut record = world.record();
+    record.notices.push(UNSAVED_A.to_owned());
+    plumage_client_app::PlumeRecords::store(&world.0.records, &record).unwrap();
+    assert!(world.record().notices.iter().any(|note| note == ABOUT_A));
+    commit
+}
+
+#[test]
+fn a_note_about_a_piece_a_person_merged_goes_also_if_that_happened_while_the_roost_was_stopped() {
+    let world = World::with_item("a");
+    let commit = guarded_and_noted(&world);
+
+    world.0.forge.merge_pull(&branch(), &commit);
+    world.doing_after(HOUR);
+
+    assert_eq!(world.record().notices, [UNSAVED_A]);
+}
+
+#[test]
+fn a_note_about_a_piece_whose_pull_request_was_closed_goes_with_its_withdrawal() {
+    let world = World::with_item("a");
+    guarded_and_noted(&world);
+
+    world.0.forge.close_pull(&branch());
+    world.doing_after(HOUR);
+
+    assert!(world.item("a").card.withdrawn.is_some());
+    assert_eq!(world.record().notices, [UNSAVED_A]);
+}
+
+#[test]
+fn a_note_about_a_piece_withdrawn_by_a_person_goes() {
+    let world = World::with_item("a");
+    guarded_and_noted(&world);
+
+    block_on(plumage_client_app::BoardApi::withdraw(
+        &world.0.board,
+        &name("a"),
+        &plume("barn"),
+        &Remark::pull_request_closed(),
+    ))
+    .unwrap();
+    world.doing_after(HOUR);
+
+    assert_eq!(world.record().notices, [UNSAVED_A]);
+}
+
+#[test]
+fn notes_about_a_piece_that_still_waits_stay() {
+    let world = World::with_item("a");
+    guarded_and_noted(&world);
+
+    world.doing_after(HOUR);
+
+    assert_eq!(world.record().notices, [ABOUT_A, UNSAVED_A]);
+}
+
+#[test]
+fn nothing_is_dropped_while_the_server_cannot_be_reached() {
+    let world = World::with_item("a");
+    let commit = guarded_and_noted(&world);
+    world.0.forge.merge_pull(&branch(), &commit);
+
+    for _ in 0..6 {
+        world.0.board.fail_next(unreachable());
+    }
+    world.doing_after(MINUTE / 2);
+
+    assert_eq!(world.record().notices, [ABOUT_A, UNSAVED_A]);
 }
