@@ -91,7 +91,10 @@ void main() {
     );
     final pinTop = tester.getTopLeft(find.byKey(const Key('talk-pin'))).dy;
 
-    await tester.drag(find.byKey(const Key('talk-lines')), const Offset(0, 600));
+    await tester.drag(
+      find.byKey(const Key('talk-lines')),
+      const Offset(0, 600),
+    );
     await tester.pumpAndSettle();
 
     expect(tester.getTopLeft(find.byKey(const Key('talk-pin'))).dy, pinTop);
@@ -247,9 +250,7 @@ void main() {
       tester,
       featureTalkDesign(TalkState.asked),
       said: said,
-      refusal: const ProjectFailure(
-        problem: ProjectProblem.serverUnreachable,
-      ),
+      refusal: const ProjectFailure(problem: ProjectProblem.serverUnreachable),
     );
 
     await tester.enterText(find.byKey(const Key('talk-message')), 'Both.');

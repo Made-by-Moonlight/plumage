@@ -10,7 +10,7 @@ import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 import 'pieces.dart';
 import 'under_way.dart';
 
-// These functions are ignored because they are not marked as `pub`: `asked_said`, `asked_why`, `event_dto`, `event_kind`, `failed`, `feature_page_dto`, `left_out_dto`, `line_dto`, `lowered`, `pin_dto`, `talk_dto`
+// These functions are ignored because they are not marked as `pub`: `asked_said`, `asked_why`, `event_dto`, `event_kind`, `failed`, `feature_page_dto`, `left_out_dto`, `line_dto`, `pin_dto`, `talk_dto`
 // These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`
 
 class EventAnswerDto {

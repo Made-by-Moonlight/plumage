@@ -41,12 +41,16 @@ pub struct ProjectView {
     pub ideas: Vec<WorkIdeas>,
 }
 
-/// What a designer proposes in an answer in a work's chat, for a person to accept.
+/// What a designer's answer in a work's chat carries besides its text: what it proposes for a
+/// person to accept, and what the person decided, once they did.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Proposing {
     pub ruling: Option<Ruling>,
     /// With a ruling, each carries it out whatever decision it names.
     pub drafts: Vec<DraftItem>,
+    /// Settled first; the answer then keeps what the builder was told. If it cannot be settled,
+    /// nothing is written.
+    pub settling: Option<Settling>,
 }
 
 /// What accepting a proposal did.
@@ -290,9 +294,8 @@ pub trait ProjectApi: Send + Sync {
 
     /// The designer that holds the work answers in its chat, which clears the mark that the work
     /// waits for the designer. A thread without a title is first given the title `filing` names, and the
-    /// answer goes there. What it proposes is kept for a person to accept. With `settling`, what the
-    /// person decided is settled first, and the answer keeps what the builder was told; if it cannot
-    /// be settled, nothing is written.
+    /// answer goes there. What it proposes is kept for a person to accept, and what the person
+    /// decided is settled first.
     fn answer_chat_reply(
         &self,
         project: &ProjectId,
@@ -301,7 +304,6 @@ pub trait ProjectApi: Send + Sync {
         text: &Prose,
         filing: Option<&ChatFiling>,
         proposing: &Proposing,
-        settling: Option<&Settling>,
     ) -> impl Future<Output = Result<ChatMessage, ProjectApiError>> + Send;
 
     /// A person takes what a designer proposed: its decision is recorded under their name and its

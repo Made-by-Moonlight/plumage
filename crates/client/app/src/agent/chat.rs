@@ -85,6 +85,7 @@ impl<B: BoardApi, W: Workspaces> AgentSession<B, W> {
         let proposing = Box::new(Proposing {
             ruling: reply.ruling.clone(),
             drafts: reply.drafts.clone(),
+            settling: None,
         });
         self.stage = Stage::Over(Standing::Answered {
             work,

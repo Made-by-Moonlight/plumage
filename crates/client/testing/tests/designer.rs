@@ -1179,7 +1179,7 @@ mod designer {
 
         run_roost(&ports);
 
-        assert!(ports.projects.settled().is_empty());
+        assert_eq!(ports.projects.settled(), Vec::new());
         let said = last_words(&ports);
         assert!(said.starts_with("wren is carrying on."), "{said}");
         assert!(

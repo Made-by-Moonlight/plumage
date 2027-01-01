@@ -616,11 +616,10 @@ class FakeProjectDesk implements ProjectDesk {
     String project,
     String? work,
     String text,
-    List<ImageDto> images, {
-    String? question,
-  }) async {
+    List<ImageDto> images,
+  ) async {
     final refused = await did(
-      'say $project ${work ?? 'unnamed'} ${question == null ? '' : '[$question] '}$text'
+      'say $project ${work ?? 'unnamed'} $text'
       '${images.isEmpty ? '' : ' with ${images.map((image) => image.name).join(', ')}'}',
     );
     if (refused == null && work != null) {

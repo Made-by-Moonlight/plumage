@@ -726,14 +726,7 @@ class _ProjectScreenState extends State<ProjectScreen> {
     if ((text.isEmpty && toSend.isEmpty) || isBusy) {
       return;
     }
-    await run(
-      () => widget.desk.say(
-        current.id,
-        work.id,
-        text,
-        toSend,
-      ),
-    );
+    await run(() => widget.desk.say(current.id, work.id, text, toSend));
     if (refused == null && mounted) {
       draft.clear();
       setState(() => keepPictures(const [], inThread: true));
@@ -1646,8 +1639,6 @@ class ThreadPane extends StatelessWidget {
           enabled: !work.archived,
           hint: work.archived
               ? 'Archived work: bring it back to write in it'
-              : work.waiting.isNotEmpty
-              ? 'Ask, disagree or decide'
               : 'Reply in ${work.label}',
           onSend: onSend,
         ),

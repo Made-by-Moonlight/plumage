@@ -411,12 +411,12 @@ mod talking_it_through {
         assert_eq!(told.decided, line("Both kinds of ticket give a reason"));
         assert_eq!(messages(&store, "store").last(), Some(&settled));
         let question = block_on(store.question(&asked)).unwrap().unwrap();
-        match question.stage() {
-            Stage::Settled(Settled::Answered { by }) => {
-                assert_eq!(by, plume("heron").acting_for(&plume("ana")));
-            }
-            other => panic!("the question is settled by the answer, not {other:?}"),
-        }
+        assert_eq!(
+            question.stage(),
+            Stage::Settled(Settled::Answered {
+                by: plume("heron").acting_for(&plume("ana"))
+            })
+        );
         let given = question.given(&[]).expect("the question has an answer");
         assert_eq!(given.text.as_str(), told.told.as_str());
         let spec = block_on(store.spec(&project(), &work("store"))).unwrap();
