@@ -126,6 +126,7 @@ mod sessions {
                 email: "test@localhost".to_owned(),
             },
             command: None,
+            mirrors: Vec::new(),
         }
     }
 

@@ -209,6 +209,9 @@ pub struct SessionLaunch {
     /// Lets the session run the `plumage` command against its own roost. `None` for a session
     /// that only works through its tools.
     pub command: Option<CommandAccess>,
+    /// Git mirrors a sandboxed session may read and not write: the folders its workspace fetches
+    /// from. Only the roost chooses them, as no file in the workspace may.
+    pub mirrors: Vec<PathBuf>,
 }
 
 /// Where a roost's own `plumage` command is, and the server and home it runs against.

@@ -55,6 +55,7 @@ async fn main() -> ExitCode {
             email: "test@localhost".to_owned(),
         },
         command: None,
+        mirrors: Vec::new(),
     };
     let session = match AcpHarnesses::new(
         SessionLimits::default(),

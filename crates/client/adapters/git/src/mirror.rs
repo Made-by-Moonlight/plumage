@@ -45,7 +45,7 @@ impl<'a> Mirror<'a> {
         let folder = root.join("mirrors");
         let name = disk::folder_name(repo.as_str());
         let lock = Lock::take(&folder, &format!("{name}.lock"), git.limits.lock).await?;
-        let dir = folder.join(format!("{name}.git"));
+        let dir = Self::folder_of(root, repo);
         let doomed = folder.join(format!("{name}.doomed"));
         let (stale, leavings) = (dir.clone(), doomed.clone());
         disk::aside(&lock, move || {
@@ -60,6 +60,11 @@ impl<'a> Mirror<'a> {
             doomed,
             lock,
         })
+    }
+
+    pub fn folder_of(root: &Path, repo: &RepoName) -> PathBuf {
+        let name = disk::folder_name(repo.as_str());
+        root.join("mirrors").join(format!("{name}.git"))
     }
 
     pub fn dir(&self) -> &Path {

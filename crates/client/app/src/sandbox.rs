@@ -8,6 +8,7 @@ pub enum Limit {
     BuildOutput,
     HarnessLogin,
     Tools,
+    Mirrors,
 }
 
 /// What an agent or check may touch. Everything else on the machine is out of reach. The network
@@ -26,6 +27,8 @@ pub struct SandboxPolicy {
     /// Tool folders that their tools write to as they start, as Flutter does. The program may
     /// write there, and the folders on disk do not change.
     pub changing_tools: Vec<PathBuf>,
+    /// The repositories its workspace fetches from, which it may read and not write.
+    pub mirrors: Vec<PathBuf>,
 }
 
 /// A file or folder of the person's that the program finds `copy` in place of. When `copy` does

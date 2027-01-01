@@ -1248,6 +1248,21 @@ impl<P: RoostPorts> Keeper<P> {
         })
     }
 
+    async fn mirrors_read_by(
+        &self,
+        detail: &ItemDetail,
+    ) -> Result<Vec<std::path::PathBuf>, Trouble> {
+        if detail.card.verifies.is_some() {
+            return Ok(Vec::new());
+        }
+        let own = self.repo_of(detail).await?;
+        let workspaces = self.ports.workspaces();
+        Ok(std::iter::once(&own)
+            .chain(&detail.brief.reads)
+            .map(|repo| workspaces.mirror_of(repo))
+            .collect())
+    }
+
     async fn open(&mut self, repo: &RepoName) -> Result<Session<P>, Trouble> {
         let seat = self.seat(repo)?;
         let source = seat.repo.clone();
@@ -1297,6 +1312,7 @@ impl<P: RoostPorts> Keeper<P> {
             builds,
             identity: self.identity()?,
             command: None,
+            mirrors: self.mirrors_read_by(&detail).await?,
         };
         let ledger = Arc::clone(&self.ledger);
         ledger.show(Doing::Starting { item: item.clone() });

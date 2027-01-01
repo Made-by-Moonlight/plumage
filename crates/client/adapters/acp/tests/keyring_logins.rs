@@ -100,6 +100,7 @@ mod keyring_logins {
             login_keyring: harness.login_keyring.as_ref(),
             mcp_servers: &[],
             command: None,
+            mirrors: &[],
             program: Path::new("/usr/bin/env"),
             arguments: &arguments,
         };

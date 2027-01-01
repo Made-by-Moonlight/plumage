@@ -129,6 +129,7 @@ impl CheckRunner for ShellChecks {
             login_keyring: None,
             mcp_servers: &[],
             command: None,
+            mirrors: &[],
             program: Path::new("sh"),
             arguments: &arguments,
         };
