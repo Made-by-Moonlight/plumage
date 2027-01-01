@@ -24,6 +24,19 @@ const MOST_LINE: usize = 500;
 
 const TURNS_OF_WAITING_WORK: u32 = 5;
 
+const ABOUT_A_PIECE: [&str; 3] = [
+    " is verified but ",
+    " changed after it was verified: ",
+    " is ready to merge before its verification, but ",
+];
+
+fn piece_of(notice: &str) -> Option<ItemName> {
+    let (name, _) = ABOUT_A_PIECE
+        .iter()
+        .find_map(|marker| notice.split_once(marker))?;
+    ItemName::parse(name).into_iter().next()
+}
+
 fn money(amount: Micros) -> String {
     let cents = amount.0.div_ceil(10_000);
     format!("{}.{:02}", cents / 100, cents % 100)
@@ -62,6 +75,18 @@ struct Watched {
     asks: Vec<(RepoSource, BranchName)>,
     reopenable: Vec<(ItemName, RepoSource)>,
     held: Vec<(ItemName, Option<GateKind>, RepoName, RepoSource)>,
+    noted: Vec<(ItemName, RepoSource)>,
+    gone: Vec<ItemName>,
+}
+
+fn notice_pieces(notices: &[String]) -> Vec<ItemName> {
+    let mut pieces: Vec<ItemName> = Vec::new();
+    for piece in notices.iter().filter_map(|notice| piece_of(notice)) {
+        if !pieces.contains(&piece) {
+            pieces.push(piece);
+        }
+    }
+    pieces
 }
 
 /// What became of merging verified work.
@@ -488,7 +513,9 @@ impl<P: RoostPorts> Desk<P> {
             asks,
             reopenable,
             held,
-        } = self.watched(&board, removed).await?;
+            noted,
+            gone,
+        } = self.watched(&board, &cards, removed).await?;
         let looks = self.pull_looks(&asks).await?;
         let look_of = |source: &RepoSource, work: &ItemName| {
             looks
@@ -501,6 +528,7 @@ impl<P: RoostPorts> Desk<P> {
             }
         }
         let mut gate_gone = None;
+        let mut over = gone;
         for (work, held_at, repo, source) in held {
             let Some(look) = look_of(&source, &work) else {
                 continue;
@@ -526,20 +554,44 @@ impl<P: RoostPorts> Desk<P> {
                 }
                 PullState::Merged | PullState::Missing => {
                     self.merge_held_work_landed(&work, &source, &cards).await?;
+                    over.push(work);
                 }
                 PullState::Closed if self.replaced_by_a_merged_version(&work, &cards).await? => {
                     self.merge_settled(&work).await?;
+                    over.push(work);
                 }
-                PullState::Closed => self.let_go(&work).await?,
+                PullState::Closed => {
+                    self.let_go(&work).await?;
+                    over.push(work);
+                }
             }
         }
+        for (piece, source) in noted {
+            let Some(look) = look_of(&source, &piece) else {
+                continue;
+            };
+            let landed_or_replaced = match look.state {
+                PullState::Merged => true,
+                PullState::Closed => self.replaced_by_a_merged_version(&piece, &cards).await?,
+                PullState::Open | PullState::Missing => false,
+            };
+            if landed_or_replaced {
+                over.push(piece);
+            }
+        }
+        self.forget_notes_of(&over)?;
         self.close_pulls_of_withdrawn_and_replaced(&cards).await?;
         Ok(gate_gone)
     }
 
     /// The branches whose pull requests settling merge waits looks at: of work that waits for a
     /// person, and of work withdrawn or removed because its pull request was closed.
-    async fn watched(&self, board: &BoardView, removed: Vec<ItemName>) -> Result<Watched, Trouble> {
+    async fn watched(
+        &self,
+        board: &BoardView,
+        cards: &[Card],
+        removed: Vec<ItemName>,
+    ) -> Result<Watched, Trouble> {
         let waiting = board.waiting.cards.iter().filter_map(|card| {
             card.merge_wait
                 .as_ref()
@@ -577,7 +629,36 @@ impl<P: RoostPorts> Desk<P> {
                 .push((source.clone(), BranchName::for_item(&work)));
             watched.held.push((work, held_at, repo, source));
         }
+        for piece in notice_pieces(&self.ledger.record().notices) {
+            match cards.iter().find(|card| card.name == piece) {
+                None => watched.gone.push(piece),
+                Some(card) if card.withdrawn.is_some() => watched.gone.push(piece),
+                Some(card) if card.merge_wait.is_none() => {
+                    if let Some(source) = self.source_of(&piece).await? {
+                        watched
+                            .asks
+                            .push((source.clone(), BranchName::for_item(&piece)));
+                        watched.noted.push((piece, source));
+                    }
+                }
+                Some(_) => {}
+            }
+        }
         Ok(watched)
+    }
+
+    /// Removes the notices about pieces that are over: landed, withdrawn or gone from the board.
+    /// Notices about pieces that still wait, or that a rework puts right, stay.
+    fn forget_notes_of(&self, over: &[ItemName]) -> Result<(), Trouble> {
+        if over.is_empty() {
+            return Ok(());
+        }
+        self.ledger.change(|record| {
+            record
+                .notices
+                .retain(|notice| piece_of(notice).is_none_or(|piece| !over.contains(&piece)));
+        })?;
+        Ok(())
     }
 
     /// The latest passing verification of work held at a gate its project has since removed or set
