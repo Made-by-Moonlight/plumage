@@ -1827,6 +1827,21 @@ impl<B: BoardApi, W: Workspaces> AgentSession<B, W> {
 
     /// Gives the item up. The reason goes in its progress log, with a branch holding the files.
     pub async fn release(&mut self, why: Prose) -> Result<FilesKept, GiveBackError> {
+        self.give_back_because(why, ReleaseReason::GaveUp).await
+    }
+
+    /// Gives the item back because what it builds on is not on the default branch, which is not
+    /// giving it up.
+    pub async fn release_base_missing(&mut self, why: Prose) -> Result<FilesKept, GiveBackError> {
+        self.give_back_because(why, ReleaseReason::BaseMissing)
+            .await
+    }
+
+    async fn give_back_because(
+        &mut self,
+        why: Prose,
+        reason: ReleaseReason,
+    ) -> Result<FilesKept, GiveBackError> {
         let assignment = self.assignment().map_err(|missing| match missing {
             NoItem::Yet => GiveBackError::NoItemYet,
             NoItem::Anymore => GiveBackError::SessionOver,
@@ -1848,7 +1863,7 @@ impl<B: BoardApi, W: Workspaces> AgentSession<B, W> {
             }
             Err(error) => return Err(GiveBackError::ReasonNotSaved(error)),
         }
-        let release = ClaimAction::Release(ReleaseReason::GaveUp);
+        let release = ClaimAction::Release(reason);
         let released = BoardActions { api: &self.board }
             .act(&item, &self.seat.plume, release)
             .await;

@@ -793,6 +793,7 @@ mod designer {
 
         let AgentAnswer { failed: true, .. } = block_on(session.answer(AgentCall::Release {
             why: "tired".parse().unwrap(),
+            base_missing: false,
         })) else {
             panic!("a chat designer holds no item");
         };

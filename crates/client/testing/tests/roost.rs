@@ -817,6 +817,7 @@ mod roost {
         let world = World::with_item("a");
         let release = FakeStep::Call(AgentCall::Release {
             why: prose("Too hard."),
+            base_missing: false,
         });
         world.0.harnesses.every_agent(agent([WHOAMI, release]));
         let status = world.doing_after(HOUR);

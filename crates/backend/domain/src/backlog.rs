@@ -334,6 +334,32 @@ impl<'a> Backlog<'a> {
         }
     }
 
+    pub fn is_given_up(&self, name: &ItemName) -> bool {
+        self.is_given_up_seen(name, &mut BTreeSet::new())
+    }
+
+    fn is_given_up_seen(&self, name: &ItemName, seen: &mut BTreeSet<ItemName>) -> bool {
+        let Some(item) = self.items.get(name) else {
+            return false;
+        };
+        if !seen.insert(name.clone()) {
+            return false;
+        }
+        match &item.task {
+            Task::Work => {
+                let reworks: Vec<&ItemName> =
+                    self.reworks_of(name).map(|rework| &rework.name).collect();
+                if reworks.is_empty() {
+                    return item.withdrawn.is_some();
+                }
+                reworks
+                    .into_iter()
+                    .all(|rework| self.is_given_up_seen(rework, seen))
+            }
+            Task::Verify(work) => item.withdrawn.is_some() || self.is_given_up_seen(work, seen),
+        }
+    }
+
     pub fn is_finished(&self, name: &ItemName) -> bool {
         let Some((name, item)) = self.items.get_key_value(name) else {
             return false;
@@ -2050,5 +2076,47 @@ mod tests {
         let (rework, _) =
             backlog.rework_for(&deep, &verification.name, &[], &judged, &plume("snowy"));
         assert_eq!(rework.level, plumage_kernel::ItemLevel::Deep);
+    }
+    #[test]
+    fn work_is_given_up_only_when_every_version_of_it_was_withdrawn() {
+        let mut items = vec![withdrawn(&done(&work("x", 0), "snowy"))];
+        assert!(Backlog::new(&items, NOW).is_given_up(&name("x")));
+        assert!(!Backlog::new(&items, NOW).is_given_up(&name("nothing")));
+
+        items.push(rework("x-rework-1", "x"));
+        assert!(!Backlog::new(&items, NOW).is_given_up(&name("x")));
+
+        items[1] = withdrawn(&items[1]);
+        assert!(Backlog::new(&items, NOW).is_given_up(&name("x")));
+        assert!(!Backlog::new(&items, NOW).is_given_up(&name("verify-x")));
+    }
+
+    #[test]
+    fn an_item_given_back_for_a_missing_base_is_not_given_up_and_is_kept_from_that_plume() {
+        let at = UnixMillis::new(NOW.get() - 1_000);
+        let back = |who: &str| {
+            held(&work("a", 0), who, at.get())
+                .release(&plume(who), at, ReleaseReason::BaseMissing)
+                .unwrap()
+        };
+        let first = back("tawny");
+        let second = back("snowy");
+        let twice = Item {
+            held_back_by: [(plume("tawny"), at), (plume("snowy"), at)].into(),
+            ..first.clone()
+        };
+        assert!(first.given_up_by.is_empty() && !first.needs_person);
+        assert!(second.given_up_by.is_empty() && !second.needs_person);
+        assert!(twice.given_up_by.is_empty() && !twice.needs_person);
+
+        let items = [first];
+        assert_eq!(offered(&items, &assignee(&[])), Vec::<String>::new());
+        let backlog = Backlog::new(&items, NOW);
+        assert!(backlog.skips_until(&items[0], &plume("tawny")).is_some());
+        assert_eq!(backlog.skips_until(&items[0], &plume("snowy")), None);
+
+        let later = [items[0].clone(), done(&work("other", 0), "barn")];
+        let later = Backlog::new(&later, NOW);
+        assert_eq!(later.skips_until(&items[0], &plume("tawny")), None);
     }
 }

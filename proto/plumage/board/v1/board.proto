@@ -809,6 +809,10 @@ enum ReleaseReason {
   RELEASE_REASON_OVERLAPPING = 7;
   // The item's project was suspended and its sessions were to end at once.
   RELEASE_REASON_PROJECT_SUSPENDED = 8;
+  // The plume found that what the item builds on is not on the default branch. It does not count
+  // as giving up, and keeps AssignItem from giving the item to that plume again until other work
+  // has ended.
+  RELEASE_REASON_BASE_MISSING = 9;
 }
 
 message ReleaseClaimRequest {

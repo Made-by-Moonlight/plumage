@@ -325,7 +325,10 @@ mod agent_session {
             },
             AgentCall::Ask(inquiry()),
             withdrawal(),
-            AgentCall::Release { why: prose("x") },
+            AgentCall::Release {
+                why: prose("x"),
+                base_missing: false,
+            },
             AgentCall::Split(division(&[])),
             AgentCall::Suggest(Box::new(piece("idea"))),
         ] {
@@ -2276,7 +2279,10 @@ mod agent_session {
                 points: Vec::new(),
                 results: None,
             },
-            AgentCall::Release { why: prose("x") },
+            AgentCall::Release {
+                why: prose("x"),
+                base_missing: false,
+            },
         ] {
             world.board.fail_next(unreachable());
             assert!(say(&mut session, call).failed);
